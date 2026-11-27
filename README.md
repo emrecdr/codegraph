@@ -7,12 +7,12 @@ A small, deterministic graph of a Python repository's code, built from the files
 from codegraph import build
 
 graph = build({"pkg/__init__.py": "", "pkg/core.py": "class Engine: ...\n"}, commit="abc123")
-graph.definition("Engine")                 # every definition a name could be
-graph.importers("pkg/core.py")             # who imports a file (tests=True, transitive=True)
-graph.tests_for("pkg/core.py")             # the tests that import or name it (transitive=True follows on)
-graph.parents("pkg/core.py::Engine")       # a class's bases
-graph.matching("start the engine")         # definitions sharing words with a request, with how many
-graph.unparsed()                           # what every answer is "at least" of
+graph.definition("Engine")  # every definition a name could be
+graph.importers("pkg/core.py")  # who imports a file (tests=True, transitive=True)
+graph.tests_for("pkg/core.py")  # the tests that import or name it (transitive=True follows on)
+graph.parents("pkg/core.py::Engine")  # a class's bases
+graph.matching("start the engine")  # definitions sharing words with a request, with how many
+graph.unparsed()  # what every answer is "at least" of
 ```
 
 Each caller reads files its own way and passes their text: adk-spec from the files git lists in a working tree,
