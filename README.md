@@ -24,10 +24,11 @@ from codegraph import store
 
 store.save(graph, project_root)  # whole or not at all; LF and UTF-8 on every system
 store.load(project_root)  # None where none; StoreError for another schema, a link, or past the cap
+store.load(project_root, commit=sha)  # None too where it was built from another commit, or from unsaved work
 ```
 
-A graph's `commit` says what it was built from. A reader uses a kept graph only for that commit, and only as leads it
-confirms by its own reading.
+A graph's `commit` says what it was built from: a commit, with `+dirty` where the work was not committed. A reader
+uses a kept graph only for that commit, and only as leads it confirms by its own reading.
 
 Each caller reads files its own way and passes their text: adk-spec from the files git lists in a working tree,
 adk-review from git objects at a commit. Ranking, weighing and what to read are each caller's own policy.

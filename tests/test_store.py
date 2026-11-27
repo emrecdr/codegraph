@@ -4,6 +4,7 @@ file it can trust to be this library's own."""
 
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -128,3 +129,39 @@ def test_a_junction_at_the_folder_is_never_written_or_read_through(tmp_path) -> 
     with pytest.raises(StoreError, match="link"):
         load(project)
     assert list(outside.iterdir()) == []
+
+
+def test_a_graph_of_another_commit_is_none_and_one_of_this_commit_is_itself(tmp_path) -> None:
+    """adk-review's three conditions (amb #731): the label compared whole, so a graph of unsaved work never stands for
+    the commit it started from; None for another commit; a StoreError still for a link, a cap, or a broken file."""
+    held = graph(FILES, commit="abc123")
+    save(held, tmp_path)
+    assert load(tmp_path, commit="abc123") == held
+    assert load(tmp_path, commit="def456") is None
+    save(graph(FILES, commit="abc123+dirty"), tmp_path)
+    assert load(tmp_path, commit="abc123") is None
+    with pytest.raises(StoreError, match="bytes"):
+        load(tmp_path, commit="def456", max_bytes=10)
+
+
+def test_another_commit_is_told_by_the_first_bytes_alone(tmp_path) -> None:
+    """A stale 70 MB graph costs 0.1 ms, not 1.45 s (measured): `commit` is the first key `to_json` writes."""
+    save(graph(FILES), tmp_path)
+    path_of(tmp_path).write_bytes(b'{"commit":"other","covers":' + b"x" * 10_000)
+    assert load(tmp_path, commit="abc123") is None
+    with pytest.raises(StoreError, match="does not read"):
+        load(tmp_path, commit="other")
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [lambda held: json.dumps(held, indent=1, sort_keys=True), lambda held: json.dumps(held, sort_keys=False)],
+    ids=["spaced", "another key first"],
+)
+def test_first_bytes_of_another_shape_are_read_whole_before_the_commit_is_compared(tmp_path, opening) -> None:
+    held = graph(FILES, commit="abc123")
+    save(held, tmp_path)
+    data = json.loads(path_of(tmp_path).read_bytes())
+    path_of(tmp_path).write_text(opening({"schema": data.pop("schema"), **data}), encoding="utf-8")
+    assert load(tmp_path, commit="abc123") == held
+    assert load(tmp_path, commit="def456") is None

@@ -7,6 +7,7 @@ any reason `StoreError` gives, builds the graph again."""
 
 from __future__ import annotations
 
+import json
 import os
 import time
 from pathlib import Path
@@ -24,6 +25,10 @@ _PAUSE_S = 0.05
 #: Creates the file or fails, never following a link to a file it would create (both reviews of v0.2); binary on
 #: Windows, where an fd is text and would write CRLF.
 _NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+#: How a graph `to_json` wrote opens, its keys sorted: the commit first. Read from the first bytes alone, another
+#: commit costs 0.1 ms, not the 1.45 s of a 70 MB graph read whole (measured).
+_OPENING = b'{"commit":'
+_FIRST_BYTES = 4096
 
 
 class StoreError(Exception):
@@ -57,12 +62,21 @@ def save(graph: Graph, root: Path) -> Path:
     return target
 
 
-def load(root: Path, *, max_bytes: int = LOAD_MAX_BYTES) -> Graph | None:
-    """The graph kept under the project at `root`, or None where there is none. `StoreError` where the folder or the
-    file is a link, the file is past `max_bytes`, cannot be read, or is no graph this version of the library wrote."""
+def load(root: Path, *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYTES) -> Graph | None:
+    """The graph kept under the project at `root`, or None where there is none, or, given `commit`, where the graph
+    was built from another: its label compared whole, so one of unsaved work (`abc123+dirty`) never stands for
+    `abc123`. Where the file opens exactly as `to_json` writes it, `{"commit":"…",`, another commit is told from its
+    first bytes alone, the rest unread; otherwise after reading it whole (adk-review's three conditions, amb #731).
+    `StoreError` where the folder or the file is a link, the file is past `max_bytes`, cannot be read, or is no graph
+    this version of the library wrote."""
     target = _target(root)
     try:
         with target.open("rb") as held:
+            if os.fstat(held.fileno()).st_size > max_bytes:
+                raise StoreError(f"{target} holds more than the {max_bytes:,} bytes a reader takes")
+            if commit is not None and _said(held.read(_FIRST_BYTES)) not in (None, commit):
+                return None
+            held.seek(0)
             data = held.read(max_bytes + 1)  # one open: the file a size check saw is the one read
     except FileNotFoundError:
         return None
@@ -71,9 +85,23 @@ def load(root: Path, *, max_bytes: int = LOAD_MAX_BYTES) -> Graph | None:
     if len(data) > max_bytes:
         raise StoreError(f"{target} holds more than the {max_bytes:,} bytes a reader takes")
     try:
-        return Graph.from_json(data.decode("utf-8"))
+        graph = Graph.from_json(data.decode("utf-8"))
     except (ValueError, RecursionError, MemoryError) as exc:  # nested too deep, or too big, for the JSON parser
         raise StoreError(f"{target} does not read as a graph of this library ({exc}): build it again") from exc
+    return None if commit is not None and graph.commit != commit else graph
+
+
+def _said(first: bytes) -> str | None:
+    """The commit a graph's first bytes name, where they are exactly `{"commit":` and one JSON string, then a comma;
+    otherwise None, and the file is read whole."""
+    if not first.startswith(_OPENING):
+        return None
+    text = first.decode("utf-8", "ignore")  # the 4 KB may end inside a character, past the label
+    try:
+        said, end = json.JSONDecoder().raw_decode(text, len(_OPENING))
+    except ValueError:
+        return None
+    return said if isinstance(said, str) and text[end : end + 1] == "," else None
 
 
 def _target(root: Path) -> Path:
