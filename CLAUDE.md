@@ -1,0 +1,101 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## What this is
+
+`codegraph` is a library (no CLI) that builds a deterministic graph of a Python repository from the files' text, using
+only the standard library's `ast`. Two tools sit on top of it: **adk-spec** (reads the files git lists in a working
+tree) and **adk-review** (reads git objects at a commit, and parses on several threads). The README's example is the
+whole public API.
+
+## Commands
+
+Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.9).
+
+```bash
+uv sync --locked                                       # dev deps exactly as locked
+uv run pytest -q                                       # whole suite, well under a second
+uv run pytest -q tests/test_imports.py::test_name      # one test
+uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
+```
+
+The CI gate runs on Windows, Ubuntu and macOS. Run all of it before calling a change done:
+
+```bash
+uv run ruff check . && uv run ruff format --check . \
+  && uv run pyrefly check && uv run pyrefly check --python-platform windows \
+  && uv run pytest -q
+```
+
+- pytest runs with `filterwarnings = ["error"]`: any warning fails the suite.
+- pyrefly skips `tests/`, and runs a second time against the Windows target.
+- ruff: line length 120, McCabe complexity ≤ 10. Split a function rather than raise the limit.
+- `[tool.uv] exclude-newer = "P3D"`: uv takes no release younger than three days. Keep it when bumping dev deps.
+
+## Architecture
+
+`build()` (build.py) is a two-stage pipeline over the files sorted by path:
+
+1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, imports and bases as written, a
+   literal `__all__`). It depends on nothing but the path and text, so a caller may cache it by content. It does
+   **not** decide whether a file is a test; that is kept out of the facts on purpose.
+2. **`link(facts, commit, tests)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves each
+   import to a file and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases, and
+   derives `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`).
+
+model.py holds the result: frozen, sorted dataclasses inside `Graph`, whose lookups build their indexes once, lazily,
+with `cached_property`. words.py splits identifiers on case and underscores for `Graph.matching`. store.py keeps a
+graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`, `path_of`; agreed with adk-review, amb
+#721-#725): a folder that ignores itself, written whole or not at all, never through a link, read only up to a cap and
+only as this version wrote it, every failure a `StoreError`.
+
+### Import resolution
+
+The rules are in link.py's module docstring, ported from adk-review's `core/blast.py`. **`tests/golden/resolution.json`
+is a contract shared with adk-review**: both tools run it, and a difference is a finding for both. When resolution
+changes, add or adjust a golden case, not only a unit test. Each case has `files` (path → text), `importers` (each
+file's direct importers, tests included) and `symbols` (per file, the definition ids its imports reach, in order).
+
+## Invariants
+
+- **No network or runtime dependency** (`dependencies = []`), **and no I/O but `store`'s.** `build` reads no file;
+  callers pass text. `store` imports `tempfile` inside `save`, so a caller that never saves does not pay for it.
+  Paths are as git lists them (relative, `/`-separated); any other path is listed unparsed, never read.
+- **No source text in the graph** beyond identifiers, paths and 1-based line numbers. That includes `File.why`: it
+  is in the library's own words, because the parser's message can quote a character of the file.
+- **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in. Keep every
+  record tuple sorted.
+- **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways binds
+  nothing; an unparsed file stops re-export following. Files that could not be read go in `unparsed()` with why, so
+  every answer means "at least", never "none".
+- **Ranking belongs to the caller**: PageRank, word weights and hubs were removed by the owner's decision (8c26f0e).
+  `matching` is a plain count of shared words.
+- **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename
+  `<codegraph>`, not by `catch_warnings`, which changes state for the whole process. The filter is put first at every
+  parse: one installed once is missing from a caller's own filters under `-X context_aware_warnings`.
+- **No recursion over input**: extract.py walks statements with an explicit stack and does not walk expressions.
+  `RecursionError` or `MemoryError` from `ast.parse` makes the file unparsed. The limits (`PARTS_READ`, the timed
+  tests in test_golden.py) come from adk-review's measurements.
+
+## Versioning
+
+- `SCHEMA` (model.py): bump it when the JSON shape changes; `from_json` refuses any other schema.
+- `VERSION` (model.py): bump it when extraction gives different facts under the same schema, since callers key caches
+  by it. `pyproject.toml`'s `version` holds the same string, so change both together.
+- `from_json` reads a record only with exactly its fields, each of its annotated type, and turns a JSON list back
+  into a tuple by the annotation (`_record`, `_typed`): a new field's type must be one `_typed` knows. A field that
+  names a file goes in `_NAMING`, so a graph naming no file of its own is refused. It also refuses another
+  `generator`, as a file on disk may come from another hand or another version.
+
+## Conventions
+
+- The code uses Python 3.14 syntax, such as the unparenthesized `except RecursionError, MemoryError:` (PEP 758). It is
+  valid; don't "fix" it.
+- Tests build graphs from inline `{path: text}` dicts through `graph()` in tests/conftest.py (imported as
+  `from conftest import graph`). There are no fixture trees on disk.
+- Docstrings and comments say *why*, and cite where a rule or limit was measured or which review found it.
+- Commit subjects start with `codegraph:` or `ci:`. The body gives the rationale and where it came from (a review
+  round, a messageboard thread such as `amb #715`).
+- CI actions are pinned by commit SHA with the tag in a comment, under `permissions: contents: read` and
+  `persist-credentials: false`.
