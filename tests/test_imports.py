@@ -47,9 +47,14 @@ def test_an_import_inside_a_function_is_lazy_and_one_under_type_checking_is_mark
     assert held["TYPE_CHECKING"].status == "external"
 
 
-def test_a_standard_library_name_is_never_read_as_a_local_file() -> None:
-    g = graph({"typing.py": "", "a.py": "import typing\nimport json.decoder\n"})
-    assert [(one.status, one.target) for one in _imports(g, "a.py")] == [("external", ""), ("external", "")]
+def test_a_standard_library_name_lands_only_on_a_file_at_the_top() -> None:
+    """adk-review's measured rule: a namespace package's `typing.py` was read as imported by 81 files where 7 import it.
+    Only a file at the top of the tree stands in for the standard library's module."""
+    g = graph(
+        {"typing.py": "", "ns/json.py": "", "a.py": "import typing\nimport json.decoder\n", "ns/b.py": "import json\n"}
+    )
+    assert [(one.status, one.target) for one in _imports(g, "a.py")] == [("local", "typing.py"), ("external", "")]
+    assert [(one.status, one.target) for one in _imports(g, "ns/b.py")] == [("external", "")]
 
 
 def test_a_src_layout_resolves_by_the_paths_suffix() -> None:
@@ -100,3 +105,56 @@ def test_a_star_import_re_exports_a_literal_all() -> None:
 def test_a_module_that_matches_nothing_here_is_external() -> None:
     (held,) = _imports(graph({"a.py": "import requests\n"}), "a.py")
     assert (held.status, held.target) == ("external", "")
+
+
+def test_a_relative_import_in_a_root_package_resolves_beside_it() -> None:
+    """Found by the code review of v1: an ADK agent folder, `__init__.py` at the top, resolved its imports to itself."""
+    g = graph({"__init__.py": "from . import agent\n", "agent.py": "from . import tools\n", "tools.py": ""})
+    assert _imports(g, "__init__.py")[0].target == "agent.py" and _imports(g, "agent.py")[0].target == "tools.py"
+
+
+def test_import_a_b_binds_a_the_package_as_python_does() -> None:
+    """Found by the code review of v1: `a.Thing` after `import a.b` was read in `a/b.py`."""
+    files = {"a/__init__.py": "class Thing: pass\n", "a/b.py": "class Thing: pass\n"}
+    g = graph({**files, "m.py": "import a.b\nclass X(a.Thing): pass\n"})
+    assert g.parents("m.py::X") == ("a/__init__.py::Thing",)
+
+
+def test_a_star_without_all_passes_on_every_public_name() -> None:
+    """Found by the code review of v1: `from .impl import *` in an `__init__.py`, the common shape, passed nothing."""
+    files = {"lib/__init__.py": "from .impl import *\n", "lib/impl.py": "def run(): pass\ndef _hidden(): pass\n"}
+    held = {
+        one.name: one.symbol
+        for one in _imports(graph({**files, "main.py": "from lib import run, _hidden\n"}), "main.py")
+    }
+    assert held == {"run": "lib/impl.py::run", "_hidden": ""}
+
+
+def test_the_package_wins_over_a_module_of_the_same_name() -> None:
+    """Found by the code review of v1: three spellings of one import gave three answers; Python imports the package."""
+    files = {"pkg/__init__.py": "", "pkg/mod.py": "", "pkg/mod/__init__.py": "x = 1\n"}
+    g = graph({**files, "pkg/u.py": "from . import mod\nfrom .mod import x\nimport pkg.mod\n"})
+    assert {one.target for one in _imports(g, "pkg/u.py")} == {"pkg/mod/__init__.py"}
+
+
+def test_an_import_names_its_module_and_the_definition_apart() -> None:
+    """Found by the code review of v1: through a re-export the target became the defining file, and the package's
+    `__init__.py` lost the import, so a change to the re-export found no test."""
+    files = {"app/__init__.py": "from app.core import Engine\n", "app/core.py": "class Engine: pass\n"}
+    g = graph({**files, "tests/test_e.py": "from app import Engine\n"})
+    (held,) = _imports(g, "tests/test_e.py")
+    assert (held.target, held.symbol) == ("app/__init__.py", "app/core.py::Engine")
+    assert g.tests_for("app/__init__.py") == ("tests/test_e.py",)
+
+
+def test_an_import_runs_every_package_on_the_way() -> None:
+    g = graph({"pkg/__init__.py": "", "pkg/sub/__init__.py": "", "pkg/sub/x.py": "", "m.py": "import pkg.sub.x\n"})
+    (held,) = _imports(g, "m.py")
+    assert (held.target, held.packages) == ("pkg/sub/x.py", ("pkg/__init__.py", "pkg/sub/__init__.py"))
+
+
+def test_a_name_bound_two_ways_binds_nothing() -> None:
+    """adk-review's rule: unknown, never a guess (Python keeps the last; a conditional import often binds two)."""
+    files = {"a.py": "class B: pass\n", "b.py": "class B: pass\n"}
+    g = graph({**files, "m.py": "from a import B\nfrom b import B\nclass X(B): pass\n"})
+    assert g.parents("m.py::X") == ("B",)

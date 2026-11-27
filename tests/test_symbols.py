@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import pytest
 from conftest import graph
 
-from codegraph import build, looks_like_test
+from codegraph import build
 
 SOURCE = '''\
 """A module docstring that must never reach the graph."""
@@ -86,7 +85,18 @@ def test_a_main_module_is_marked() -> None:
     assert {file.path for file in g.files if file.main} == {"tool/__main__.py", "run.py"}
 
 
-def test_a_path_a_caller_did_not_list_as_git_does_is_refused() -> None:
-    for path in ("/abs/a.py", "C:/a.py", "a\\b.py", "a/../b.py", "./a.py", ""):
-        with pytest.raises(ValueError, match="path"):
-            build({path: "x = 1\n"}, commit="c", tests=looks_like_test)
+def test_a_path_git_would_not_list_is_listed_unparsed_never_read() -> None:
+    """adk-review's call: listed with why, never raised; a backslash is a letter of a POSIX file's name."""
+    g = build(dict.fromkeys(("/abs/a.py", "C:/a.py", "a/../b.py", "./a.py", "a\\b.py"), "x = 1\n"), commit="c")
+    assert {file.path: file.why for file in g.unparsed()} == dict.fromkeys(
+        ("/abs/a.py", "C:/a.py", "a/../b.py", "./a.py"), "not a path git lists"
+    )
+    assert [symbol.path for symbol in g.symbols] == ["a\\b.py"]
+
+
+def test_the_head_is_the_signatures_colon_whatever_stands_around_the_body() -> None:
+    """Found by the code review of v1: a comment or a blank line above the body was taken into the signature, and a
+    body on the signature's last line cut it short."""
+    source = "def f(x):\n    # a comment\n\n    return x\n\ndef h(\n    a): return a\n\ndef g(\n    a,\n):\n    pass\n"
+    heads = {symbol.qualname: symbol.head for symbol in build({"m.py": source}, commit="c").symbols}
+    assert heads == {"f": 1, "h": 7, "g": 11}

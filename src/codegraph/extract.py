@@ -1,20 +1,27 @@
-"""What one file holds, read alone: its symbols, its imports as written, its classes' bases, a literal `__all__`.
-The step a cache would keep by the file's content; `link` joins the files after it.
+"""What one file holds, read alone from its path and text: its symbols, its imports as written, its classes' bases,
+a literal `__all__`. Nothing in it depends on another file or on the caller's rules, so a cache may keep it by the
+file's content; `link` joins the files after it.
 
 Statements are walked with an explicit stack, never by recursion, so no input the parser accepts can stop a walk;
-expressions are not walked at all, past a base's dotted name and a literal `__all__`."""
+expressions are not walked at all, past a signature's parts, a base's dotted name and a literal `__all__`."""
 
 from __future__ import annotations
 
 import ast
+import re
 import warnings
 from dataclasses import dataclass, field
 from typing import Literal
 
-from .model import File, Kind, Symbol
+from .model import File, Kind, Symbol, stem_of
 
 PYTHON = (".py", ".pyi")
 Scope = Literal["module", "class", "function"]
+#: The name every file is parsed under, so that one warnings filter silences the parser's own warnings (an invalid
+#: escape) for these parses alone. `warnings.catch_warnings` would do it, but it changes process-wide state and is
+#: not safe where a caller parses on several threads, as adk-review does.
+_PARSED_AS = "<codegraph>"
+_DRIVE = re.compile(r"[A-Za-z]:")
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,44 +56,54 @@ class FileFacts:
     exports: tuple[str, ...] | None = None
 
 
-def extract(path: str, text: str, *, test: bool) -> FileFacts:
-    """The facts of the file at `path`: unparsed, with why, where it is no Python or does not parse."""
+def extract(path: str, text: str) -> FileFacts:
+    """The facts of the file at `path`: unparsed, with why, where its path is none git lists, it is no Python, or it
+    does not parse. Whether it is a test is the caller's rule, which `link` applies."""
+    if not _listable(path):
+        return FileFacts(File(path, test=False, parsed=False, why="not a path git lists"))
     if not path.endswith(PYTHON):
-        return FileFacts(File(path, test, parsed=False, why="not Python"))
-    tree, why = _parsed(path, text)
+        return FileFacts(File(path, test=False, parsed=False, why="not Python"))
+    text = text.removeprefix("﻿")  # a byte-order mark, as Windows editors save it: Python's import takes it
+    tree, why = _parsed(text)
     if tree is None:
-        return FileFacts(File(path, test, parsed=False, why=why))
-    walker = _Walker(path)
+        return FileFacts(File(path, test=False, parsed=False, why=why))
+    walker = _Walker(path, text.split("\n"))
     walker.walk(tree)
-    main = walker.main or path.endswith(("__main__.py", "__main__.pyi"))
-    held = (tuple(walker.symbols), tuple(walker.imports), tuple(walker.bases), walker.exports)
-    return FileFacts(File(path, test, parsed=True, main=main), *held)
+    main = walker.main or stem_of(path) == "__main__"
+    held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
+    return FileFacts(File(path, test=False, parsed=True, main=main), *held)
 
 
-def _parsed(path: str, text: str) -> tuple[ast.Module | None, str]:
-    """The file's tree, or why there is none. The parser's warnings (an invalid escape) are silenced: the caller's
-    output is no place for them."""
+def _listable(path: str) -> bool:
+    """Whether `path` is one git lists: relative, `/`-separated, with no empty, `.` or `..` part. A backslash is a
+    letter of a file's name on a POSIX system, and is kept."""
+    parts = set(path.split("/"))
+    return bool(path) and not path.startswith("/") and not _DRIVE.match(path) and not {"", ".", ".."} & parts
+
+
+def _parsed(text: str) -> tuple[ast.Module | None, str]:
+    """The file's tree, or why there is none, in the library's own words: the parser's message may hold a character
+    of the file."""
+    warnings.filterwarnings("ignore", category=SyntaxWarning, module=re.escape(_PARSED_AS))
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore")
-            return ast.parse(text, filename=path), ""
+        return ast.parse(text, filename=_PARSED_AS), ""
     except SyntaxError as exc:  # newer syntax than the running Python's among them
-        return None, f"syntax error at line {exc.lineno}: {exc.msg}"
+        return None, f"syntax error at line {exc.lineno}"
     except RecursionError, MemoryError:  # checked on 3.14.10: a 200,000-term expression
         return None, "too deeply nested to parse"
-    except ValueError as exc:
-        return None, f"not parsed: {exc}"
+    except ValueError:
+        return None, "not parsed: the parser refused the text"
 
 
 @dataclass
 class _Walker:
     path: str
-    symbols: list[Symbol] = field(default_factory=list)
+    lines: list[str]
+    symbols: dict[str, Symbol] = field(default_factory=dict)  # by qualified name: a redefinition keeps the first
     imports: list[RawImport] = field(default_factory=list)
     bases: list[RawBase] = field(default_factory=list)
     exports: tuple[str, ...] | None = None
     main: bool = False
-    _seen: set[str] = field(default_factory=set)
 
     def walk(self, tree: ast.Module) -> None:
         stack: list[tuple[ast.stmt, tuple[str, ...], Scope, bool]] = [(one, (), "module", False) for one in tree.body]
@@ -134,9 +151,22 @@ class _Walker:
     def _define(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, prefix: tuple, kind: Kind) -> str:
         qualname = ".".join((*prefix, node.name))
         first = min([node.lineno, *(one.lineno for one in node.decorator_list)])
-        head = max(node.lineno, node.body[0].lineno - 1)
-        self._add(Symbol(self.path, qualname, kind, first, head, node.end_lineno or node.lineno))
+        self._add(Symbol(self.path, qualname, kind, first, self._head(node), node.end_lineno or node.lineno))
         return qualname
+
+    def _head(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> int:
+        """The line the signature ends on, its colon's: past its last part (an argument, a default, the return's
+        annotation, a base), never into a comment or a blank line above the body."""
+        if isinstance(node, ast.ClassDef):
+            parts: list[ast.AST] = [*node.bases, *node.keywords, *node.type_params]
+        else:
+            parts = [node.args, *node.type_params, *([node.returns] if node.returns else [])]
+        end = max([node.lineno, *(_last_line(one) for one in parts)])
+        body = node.body[0].lineno
+        for line in range(end, min(body, len(self.lines)) + 1):  # the colon: the last part's line, a bracket's, or on
+            if self.lines[line - 1].split("#", 1)[0].rstrip().endswith(":"):
+                return line
+        return end
 
     def _assigned(self, node: ast.Assign | ast.AnnAssign, prefix: tuple[str, ...], scope: Scope) -> None:
         if scope == "function":
@@ -145,17 +175,9 @@ class _Walker:
         names = [one.id for target in targets for one in _names(target)]
         if scope == "module" and names == ["__all__"] and (listed := _literal_names(node.value)) is not None:
             self.exports = listed
+        last = node.end_lineno or node.lineno
         for name in names:  # a name, never its value
-            self._add(
-                Symbol(
-                    self.path,
-                    ".".join((*prefix, name)),
-                    "variable",
-                    node.lineno,
-                    node.lineno,
-                    node.end_lineno or node.lineno,
-                )
-            )
+            self._add(Symbol(self.path, ".".join((*prefix, name)), "variable", node.lineno, node.lineno, last))
 
     def _imported(self, node: ast.Import | ast.ImportFrom, *, lazy: bool, typing: bool) -> None:
         for alias in node.names:
@@ -166,9 +188,7 @@ class _Walker:
             self.imports.append(RawImport(node.lineno, *held, lazy=lazy, type_checking=typing))
 
     def _add(self, symbol: Symbol) -> None:
-        if symbol.qualname not in self._seen:  # redefined, as a property's setter: its first definition is kept
-            self._seen.add(symbol.qualname)
-            self.symbols.append(symbol)
+        self.symbols.setdefault(symbol.qualname, symbol)  # redefined, as a property's setter: the first is kept
 
 
 def _blocks(node: ast.stmt) -> list[ast.stmt]:
@@ -201,11 +221,20 @@ def _dotted(node: ast.expr | None) -> str:
 
 
 def _literal_names(node: ast.expr | None) -> tuple[str, ...] | None:
-    if isinstance(node, ast.List | ast.Tuple) and all(
-        isinstance(one, ast.Constant) and isinstance(one.value, str) for one in node.elts
-    ):
-        return tuple(one.value for one in node.elts if isinstance(one, ast.Constant) and isinstance(one.value, str))
-    return None
+    """A literal `__all__`'s names, a list or tuple of strings; None for any other value, which is not read."""
+    if not isinstance(node, ast.List | ast.Tuple):
+        return None
+    names = tuple(one.value for one in node.elts if isinstance(one, ast.Constant) and isinstance(one.value, str))
+    return names if len(names) == len(node.elts) else None
+
+
+def _last_line(node: ast.AST) -> int:
+    """The last line of a part of a signature: `ast.arguments` has none of its own, so its parts are asked."""
+    if isinstance(node, ast.arguments):
+        held: list[ast.AST | None] = [*node.posonlyargs, *node.args, *node.kwonlyargs, node.vararg, node.kwarg]
+        held += [*node.defaults, *node.kw_defaults]
+        return max((getattr(one, "end_lineno", 0) or 0 for one in held if one is not None), default=0)
+    return getattr(node, "end_lineno", 0) or 0
 
 
 def _is_main(test: ast.expr) -> bool:

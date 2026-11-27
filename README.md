@@ -1,18 +1,28 @@
 # codegraph
 
 A small, deterministic graph of a Python repository's code, built from the files' text with the standard library's
-`ast`: no I/O, no network, no dependency. It holds no source text beyond identifiers, paths and line numbers.
+`ast`: no I/O, no network, no dependency. It holds no source text beyond identifiers, paths and line numbers (1-based).
 
 ```python
-from codegraph import build, looks_like_test
+from codegraph import build
 
-graph = build({"pkg/core.py": "class Engine: ...\n"}, commit="abc123", tests=looks_like_test)
-graph.definition("Engine")  # every definition a name could be
-graph.importers("pkg/core.py")  # who imports a file; transitive=True follows on
-graph.tests_for("pkg/core.py")  # the test files that reach it
-graph.ranked({"pkg/core.py": 1.0}, limit=20)  # files ranked for a request
-graph.unparsed()  # what every answer is "at least" of
+graph = build({"pkg/__init__.py": "", "pkg/core.py": "class Engine: ...\n"}, commit="abc123")
+graph.definition("Engine")                 # every definition a name could be
+graph.importers("pkg/core.py")             # who imports a file (tests=True, transitive=True)
+graph.tests_for("pkg/core.py")             # the tests that import or name it (transitive=True follows on)
+graph.parents("pkg/core.py::Engine")       # a class's bases
+graph.matching("start the engine")         # definitions sharing words with a request, with how many
+graph.unparsed()                           # what every answer is "at least" of
 ```
 
 Each caller reads files its own way and passes their text: adk-spec from the files git lists in a working tree,
-adk-review from git objects at a commit. Python 3.14 only; files of other languages are listed as unparsed.
+adk-review from git objects at a commit. Ranking, weighing and what to read are each caller's own policy.
+
+Resolution follows adk-review's measured rules: relative imports by the file's own folder; absolute ones by the last
+parts of a path, only from an import root (never from inside a package); a standard-library name only on a file at
+the top; the importing file's own folder for a script outside any package and for a test; the file at the top of the
+tree where several answer; a package over a module of the same name; every package's `__init__.py` on the way. The
+cases both tools run are in `tests/golden/resolution.json`.
+
+Python 3.14 only. A file of another language, one that does not parse, or one whose path git would not list is
+listed unparsed, with why.

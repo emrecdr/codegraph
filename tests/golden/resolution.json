@@ -1,0 +1,200 @@
+{
+  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py): each tree's direct importers of a file, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both.",
+  "cases": [
+    {
+      "name": "a relative import and a src layout both reach the file",
+      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_relative_and_src_layout_imports_both_reach_the_changed_file",
+      "files": {
+        "src/payments/__init__.py": "",
+        "src/payments/charge.py": "from dataclasses import dataclass\n",
+        "src/payments/refund.py": "from .charge import Charge\n",
+        "src/payments/report.py": "",
+        "tests/test_charge.py": "from payments.charge import charge\n"
+      },
+      "importers": {
+        "src/payments/charge.py": [
+          "src/payments/refund.py",
+          "tests/test_charge.py"
+        ],
+        "src/payments/report.py": []
+      }
+    },
+    {
+      "name": "an import reaches what it names and every package on the way",
+      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_an_import_reaches_what_it_names_and_every_package_on_the_way",
+      "files": {
+        "pkg/__init__.py": "thing = 1\n",
+        "pkg/x.py": "",
+        "pkg/y.py": "from . import x\n",
+        "user.py": "from pkg import x\n",
+        "other.py": "from pkg import thing\n"
+      },
+      "importers": {
+        "pkg/x.py": [
+          "pkg/y.py",
+          "user.py"
+        ],
+        "pkg/__init__.py": [
+          "other.py",
+          "pkg/y.py",
+          "user.py"
+        ]
+      }
+    },
+    {
+      "name": "a short name reaches a nested module only from an import root",
+      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_a_short_name_reaches_a_nested_module_only_from_an_import_root",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/types.py": "",
+        "pkg/user.py": "from types import SimpleNamespace\nimport openai\n",
+        "pkg/files/types.py": "",
+        "pkg/llms/openai.py": "",
+        "pkg/client.py": "from pkg.files.types import Kind\n",
+        "pkg/tests/helpers.py": "",
+        "pkg/tests/test_x.py": "import helpers\n",
+        "tests/conftest.py": "",
+        "tests/test_user.py": "from conftest import helper\n"
+      },
+      "importers": {
+        "pkg/types.py": [],
+        "pkg/files/types.py": [
+          "pkg/client.py"
+        ],
+        "pkg/llms/openai.py": [],
+        "pkg/tests/helpers.py": [
+          "pkg/tests/test_x.py"
+        ],
+        "tests/conftest.py": [
+          "tests/test_user.py"
+        ]
+      }
+    },
+    {
+      "name": "a standard library name lands only on a file at the top",
+      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_a_standard_library_name_lands_only_on_a_file_at_the_top",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/a.py": "import types\nimport json\n",
+        "src/domain/types.py": "",
+        "ns/typing.py": "",
+        "ns/b.py": "from typing import Any\n",
+        "ns/c.py": "from ns.typing import Alias\n",
+        "json.py": ""
+      },
+      "importers": {
+        "src/domain/types.py": [],
+        "ns/typing.py": [
+          "ns/c.py"
+        ],
+        "json.py": [
+          "pkg/a.py"
+        ]
+      }
+    },
+    {
+      "name": "a module inside a package never imports from its own folder; a test and a script do",
+      "from": "adk-review tests/test_rules.py::test_a_module_inside_a_package_never_imports_from_its_own_folder",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/ns/tok.py": "from tokenizers import Tokenizer\n",
+        "pkg/ns/test_tok.py": "from tokenizers import Tokenizer\n",
+        "pkg/ns/tokenizers/__init__.py": "",
+        "tools/run.py": "from helpers import gone\n",
+        "tools/helpers.py": ""
+      },
+      "importers": {
+        "pkg/ns/tokenizers/__init__.py": [
+          "pkg/ns/test_tok.py"
+        ],
+        "tools/helpers.py": [
+          "tools/run.py"
+        ]
+      }
+    },
+    {
+      "name": "a module made a package of the same name is the one an import names",
+      "from": "adk-review tests/test_rules.py::test_a_module_made_a_package_of_the_same_name_is_the_one_an_import_names",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/helpers.py": "",
+        "pkg/repo.py": "",
+        "pkg/repo/__init__.py": "",
+        "pkg/u.py": "from pkg import repo\nfrom . import repo as r\nimport pkg.repo\n"
+      },
+      "importers": {
+        "pkg/repo/__init__.py": [
+          "pkg/u.py"
+        ],
+        "pkg/repo.py": []
+      }
+    },
+    {
+      "name": "a class a package passes on reaches the file that defines it",
+      "from": "adk-review tests/test_rules.py::test_a_class_a_package_passes_on_reaches_the_file_that_defines_it",
+      "files": {
+        "shop/__init__.py": "from shop.repo import Repo\n",
+        "shop/repo.py": "class Repo:\n    pass\n",
+        "shop/service.py": "from shop import Repo\n"
+      },
+      "symbols": {
+        "shop/service.py": [
+          "shop/repo.py::Repo"
+        ]
+      }
+    },
+    {
+      "name": "a package in a folder Python cannot name is read from its root",
+      "from": "adk-review tests/test_rules.py::test_a_package_in_a_folder_python_cannot_name_is_read_from_its_root",
+      "files": {
+        "my-app/pkg/__init__.py": "",
+        "my-app/pkg/repo.py": "def get_user(uid):\n    return uid\n",
+        "my-app/pkg/user.py": "from pkg.repo import get_user\n"
+      },
+      "importers": {
+        "my-app/pkg/repo.py": [
+          "my-app/pkg/user.py"
+        ]
+      },
+      "symbols": {
+        "my-app/pkg/user.py": [
+          "my-app/pkg/repo.py::get_user"
+        ]
+      }
+    },
+    {
+      "name": "a name passed on through a file not read is followed no further",
+      "from": "adk-review tests/test_rules.py::test_a_name_passed_on_through_a_file_no_one_read_is_followed_no_further",
+      "files": {
+        "repo.py": "def get(uid):\n    return uid\n",
+        "use.py": "from repo import get\n",
+        "pkg/__init__.py": "def (\n",
+        "far.py": "from pkg import get\n"
+      },
+      "symbols": {
+        "use.py": [
+          "repo.py::get"
+        ],
+        "far.py": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "a copy of a package in another folder hides nothing: the top of the tree wins",
+      "from": "adk-review tests/test_rules.py::test_a_copy_of_a_package_in_another_folder_hides_nothing (codegraph's rule: the file at the top wins among several)",
+      "files": {
+        "shop/repo.py": "def get_user(uid):\n    return uid\n",
+        "shop/service.py": "from shop.repo import get_user\n",
+        "examples/shop/__init__.py": "",
+        "examples/shop/repo.py": "def get_user(uid):\n    return uid\n"
+      },
+      "importers": {
+        "shop/repo.py": [
+          "shop/service.py"
+        ],
+        "examples/shop/repo.py": []
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+"""adk-review's resolution cases, kept as data both tools run (tests/golden/resolution.json), and its two measured
+limits on time, made here: a long cycle of imports and a path a thousand folders deep."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import pytest
+
+from codegraph import build
+
+CASES = json.loads((Path(__file__).parent / "golden" / "resolution.json").read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
+def test_a_golden_case_resolves_as_both_tools_agree(case: dict) -> None:
+    g = build(case["files"], commit="golden")
+    for path, importers in case.get("importers", {}).items():
+        assert list(g.importers(path, tests=True)) == importers, path
+    for path, symbols in case.get("symbols", {}).items():
+        reached = sorted((one.line, one.name, one.symbol) for one in g.imports if one.path == path)
+        assert [symbol for _line, _name, symbol in reached] == symbols, path
+
+
+def test_a_cycle_of_three_thousand_imports_builds_in_time() -> None:
+    """adk-review measured a cycle of 4,000 modules read again from each file: 9.3 s."""
+    n = 3_000
+    started = time.perf_counter()
+    g = build({f"m{i}.py": f"import m{(i + 1) % n}\n" for i in range(n)}, commit="c")
+    assert g.importers("m0.py") == ("m2999.py",) and len(g.importers("m0.py", transitive=True)) == n - 1
+    assert time.perf_counter() - started < 5.0
+
+
+def test_a_deep_path_is_found_by_its_last_parts_and_indexed_by_no_more() -> None:
+    """adk-review measured 100 files 1,000 folders deep: 20 s and 432 MB with every tail of every path a key."""
+    deep = "/".join(["a"] * 1_000)
+    started = time.perf_counter()
+    g = build({f"{deep}/f{i}.py": "x = 1\n" for i in range(100)} | {"app.py": "import f7\n"}, commit="c")
+    assert g.importers(f"{deep}/f7.py") == ("app.py",)
+    assert time.perf_counter() - started < 5.0

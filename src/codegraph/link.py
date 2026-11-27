@@ -1,158 +1,225 @@
-"""The files joined: each import resolved to a file, and to a definition through re-exports; each base to its class;
-each test file to what it reaches.
+"""The files joined: each import resolved to the file it names and, through re-exports, to a definition; each base
+to its class; each test file to what it names.
 
-Resolution needs no configuration. A module is found by its dotted name exactly, else by the paths that end with it
-(`pkg.mod` is `src/pkg/mod.py` in a src layout); one found twice is ambiguous, never guessed between; a name of the
-standard library is never a local file; a relative import resolves by the importing file's own package."""
+Resolution follows the rules adk-review measured (its `core/blast.py`, ported with its tests as shared golden cases):
+
+- a relative import resolves by the importing file's own folder, exactly;
+- an absolute one by the last parts of a file's path, and only where the folder above those parts is a root: a
+  folder holding `__init__.py` is a package, never a root, nor is any folder inside one, so `from types import` lands
+  on no `rules/types.py`. The importing file's own folder is searched too where Python searches it: a script's
+  outside any package, and a test's, which pytest puts on the path;
+- a name of the standard library lands only on a file at the top of the tree, which stands in for it;
+- where two files answer, the one at the top of the tree wins, as the root Python searches first; otherwise the
+  import is ambiguous, never guessed;
+- one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
+- an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`."""
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Iterable, Mapping, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from pathlib import PurePosixPath
 
 from .extract import PYTHON, FileFacts, RawBase, RawImport
-from .model import Covers, File, Graph, Import, Inherit, Status, module_of
+from .model import Covers, File, Graph, Import, Inherit, Status, module_parts, stem_of, tested_name
 
-#: How many modules a name is looked for in, through re-exports, before an import stops at the file it names: the
-#: depth adk-review measured.
+#: How many modules a name is looked for in, through re-exports, before an import stops at the file it names.
 PASSED_ON = 4
+#: A dotted name is read to its first parts, and a path indexed by its last, this many: measured by adk-review, 100
+#: files 1,000 folders deep took 20 s and 432 MB to index with every tail of every path a key.
+PARTS_READ = 32
+_STDLIB = frozenset(sys.stdlib_module_names)
 
-_Found = tuple[str, str]  # a file, and the id of the definition in it, empty for the module itself
+_Parts = tuple[str, ...]
+_Bound = tuple[str, str | None]  # a file, and the name taken from it; None for the module itself
+_Found = tuple[str, str]  # a file, and a definition's id in it
 
 
-def link(facts: Sequence[FileFacts], *, commit: str) -> Graph:
-    index = _Index(facts)
-    imports = sorted(index.resolve(one.file.path, raw) for one in facts for raw in one.imports)
-    bound: dict[tuple[str, str], Import] = {}
-    for one in imports:
-        if not one.lazy:
-            bound.setdefault((one.path, one.bound), one)
-    inherits = sorted(index.inherit(one.file.path, base, bound) for one in facts for base in one.bases)
-    files = tuple(sorted(one.file for one in facts))
+def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool]) -> Graph:
+    files = tuple(sorted(replace(one.file, test=tests(one.file.path)) for one in facts))
+    index = _Index(facts, {one.path for one in files if one.test})
+    imports = tuple(sorted(index.resolve(one.file.path, raw) for one in facts for raw in one.imports))
+    inherits = tuple(sorted(index.inherit(one.file.path, base) for one in facts for base in one.bases))
     symbols = tuple(sorted(symbol for one in facts for symbol in one.symbols))
-    return Graph(commit, files, symbols, tuple(imports), tuple(inherits), _covers(files, imports))
+    return Graph(commit, files, symbols, imports, inherits, _covers(files, imports))
 
 
 class _Index:
-    def __init__(self, facts: Sequence[FileFacts]) -> None:
+    def __init__(self, facts: Sequence[FileFacts], tests: set[str]) -> None:
         self.facts = {one.file.path: one for one in facts}
-        self.modules: dict[str, list[str]] = {}
-        self.by_last: dict[str, set[str]] = {}
-        for path in self.facts:
-            if path.endswith(PYTHON):
-                name = module_of(path)
-                self.modules.setdefault(name, []).append(path)
-                self.by_last.setdefault(name.rsplit(".", 1)[-1], set()).add(name)
+        self.tests = tests
+        python = sorted((path for path in self.facts if path.endswith(PYTHON)), key=_precedence)
+        self.packages = {PurePosixPath(path).parent.parts for path in python if stem_of(path) == "__init__"}
+        self.exact: dict[_Parts, str] = {module_parts(path): path for path in python}  # the last, by precedence
+        self.by_tail: dict[_Parts, set[str]] = defaultdict(set)
+        trie = _trie(self.packages)
+        for parts, path in self.exact.items():
+            for start in range(max(0, len(parts) - PARTS_READ), _first_package(trie, parts)):
+                self.by_tail[parts[start:]].add(path)
         self.defined = {
-            path: {symbol.qualname: symbol.id for symbol in one.symbols if "." not in symbol.qualname}
-            for path, one in self.facts.items()
+            path: {symbol.qualname: symbol.id for symbol in one.symbols} for path, one in self.facts.items()
         }
-        self.bindings: dict[str, dict[str, RawImport]] = {}
-        self.stars: dict[str, list[RawImport]] = {}
-        for path, one in self.facts.items():
-            for raw in one.imports:
-                if not raw.lazy and raw.name == "*":
-                    self.stars.setdefault(path, []).append(raw)
-                elif not raw.lazy:
-                    self.bindings.setdefault(path, {}).setdefault(raw.bound, raw)
+        self._bound: dict[str, dict[str, _Bound]] = {}
 
     def resolve(self, path: str, raw: RawImport) -> Import:
-        status, target, dotted = self._module(path, raw)
+        named = _dotted(raw.module)
+        status, target = self.one(path, raw.level, named)
         symbol = ""
         if raw.name and raw.name != "*":
-            status, target, symbol = self._member(status, target, dotted, raw)
+            sub_status, sub = self.one(path, raw.level, (*named, raw.name))
+            if sub_status == "local":  # `from pkg import mod`: the submodule, where the tree holds one
+                status, target, named = "local", sub, (*named, raw.name)
+            elif status == "local" and (found := self._follow(target, raw.name, 1)):
+                symbol = found[1]
+        packages = self._packages(path, raw.level, named, target) if status == "local" else ()
         written = "." * raw.level + raw.module
-        return Import(path, raw.line, written, raw.name, raw.bound, status, target, symbol, raw.lazy, raw.type_checking)
+        return Import(
+            path, raw.line, written, raw.name, raw.bound, status, target, symbol, packages, raw.lazy, raw.type_checking
+        )
 
-    def inherit(self, path: str, base: RawBase, bound: Mapping[tuple[str, str], Import]) -> Inherit:
-        head, _, rest = base.base.partition(".")
-        return Inherit(f"{path}::{base.qualname}", base.line, base.base, self._base(path, head, rest, bound))
+    def inherit(self, path: str, base: RawBase) -> Inherit:
+        return Inherit(f"{path}::{base.qualname}", base.line, base.base, self._base(path, base.base))
 
-    def _base(self, path: str, head: str, rest: str, bound: Mapping[tuple[str, str], Import]) -> str:
-        if not rest and (symbol := self.defined.get(path, {}).get(head)):
-            return symbol
-        one = bound.get((path, head))
-        if one is None or one.status != "local" or (rest and (one.symbol or "." in rest)):
-            return ""
-        if not rest:
-            return one.symbol
-        found = self._follow(one.target, rest, 1)
-        return found[1] if found else ""
+    def one(self, importer: str, level: int, parts: _Parts) -> tuple[Status, str]:
+        """The one file a module's dotted parts name from `importer`, `level` dots before them."""
+        if level:
+            folder = PurePosixPath(importer).parent.parts
+            if level - 1 > len(folder):
+                return "unresolved", ""
+            key = folder[: len(folder) - (level - 1)] + parts
+            return ("local", self.exact[key]) if key in self.exact else ("unresolved", "")
+        if not parts:
+            return "external", ""
+        if parts[0] in _STDLIB:  # the standard library's, unless a file at the top stands in for it
+            return ("local", self.exact[parts]) if parts in self.exact else ("external", "")
+        found = set(self.by_tail.get(parts, ()))
+        folder = PurePosixPath(importer).parent
+        below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
+        if not (folder.parts in self.packages or below) and (own := folder.parts + parts) in self.exact:
+            found.add(self.exact[own])
+        if len(found) == 1:
+            return "local", found.pop()
+        if not found:
+            return "external", ""
+        top = self.exact.get(parts)
+        return ("local", top) if top in found else ("ambiguous", "")
 
-    def _module(self, path: str, raw: RawImport) -> tuple[Status, str, str]:
-        """Where the module an import names is: its status, its file, and its dotted name."""
-        if not raw.level:
-            return (*self._find(raw.module), raw.module)
-        dotted = _absolute(path, raw.level, raw.module)
-        status, target = _one(self.modules.get(dotted, ())) if dotted is not None else ("external", "")
-        return ("local", target, dotted or "") if status == "local" else ("unresolved", "", dotted or "")
-
-    def _member(self, status: Status, target: str, dotted: str, raw: RawImport) -> tuple[Status, str, str]:
-        """A name imported from a module: a definition, through re-exports, or a submodule of it; else the module."""
-        if status == "local" and (found := self._follow(target, raw.name, 1)):
-            return "local", *found
-        if dotted and (sub := self._submodule(dotted, raw.name, relative=raw.level > 0)):
-            return "local", sub, ""
-        return status, target, ""
+    def _packages(self, importer: str, level: int, named: _Parts, target: str) -> tuple[str, ...]:
+        """The packages' `__init__.py` an import runs on the way to `target`: each above what it names."""
+        if level:
+            folder = PurePosixPath(importer).parent.parts
+            whole, root = folder[: len(folder) - (level - 1)] + named, ()
+        else:
+            held = module_parts(target)
+            whole, root = named, held[: len(held) - len(named)]
+        found = (self.exact.get(root + whole[:depth], "") for depth in range(1, len(whole)))
+        return tuple(dict.fromkeys(one for one in found if one and one != target and stem_of(one) == "__init__"))
 
     def _follow(self, path: str, name: str, depth: int) -> _Found | None:
-        """Where `name`, as the module at `path` holds it, is defined: in it, or on through what it imports."""
-        if depth > PASSED_ON:
+        """Where `name`, as the module at `path` holds it, is defined: in it, or on through what it imports. A file
+        not parsed stops the following: a floor, never a guess."""
+        held = self.facts.get(path)
+        if depth > PASSED_ON or held is None or not held.file.parsed:
             return None
-        if symbol := self.defined.get(path, {}).get(name):
+        if "." not in name and (symbol := self.defined[path].get(name)):
             return path, symbol
-        if (raw := self.bindings.get(path, {}).get(name)) is not None:
-            return self._passed(path, raw, depth)
-        for star in self.stars.get(path, ()):
-            status, target, _dotted = self._module(path, star)
-            if status == "local" and name in (self.facts[target].exports or ()):
-                return self._follow(target, name, depth + 1)
+        if (bound := self._bindings(path).get(name)) is not None:
+            target, inner = bound
+            return (target, "") if inner is None else self._follow(target, inner, depth + 1)
+        for raw in held.imports:  # `from x import *`: a literal `__all__`, else every public name
+            if raw.name == "*" and not raw.lazy and (found := self._starred(path, raw, name, depth)):
+                return found
         return None
 
-    def _passed(self, path: str, raw: RawImport, depth: int) -> _Found | None:
-        status, target, dotted = self._module(path, raw)
-        if not raw.name:  # `import x as name`: the name is a module
-            return (target, "") if status == "local" else None
-        if status == "local" and (found := self._follow(target, raw.name, depth + 1)):
-            return found
-        if dotted and (sub := self._submodule(dotted, raw.name, relative=raw.level > 0)):
-            return sub, ""
-        return None
+    def _starred(self, path: str, raw: RawImport, name: str, depth: int) -> _Found | None:
+        status, target = self.one(path, raw.level, _dotted(raw.module))
+        if status != "local":
+            return None
+        exports = self.facts[target].exports
+        passed = name in exports if exports is not None else not name.startswith("_")
+        return self._follow(target, name, depth + 1) if passed else None
 
-    def _submodule(self, dotted: str, name: str, *, relative: bool) -> str:
-        whole = f"{dotted}.{name}"
-        status, target = _one(self.modules.get(whole, ())) if relative else self._find(whole)
-        return target if status == "local" else ""
+    def _base(self, path: str, dotted: str) -> str:
+        """A base's definition: in its own module, or through a name an import binds there (`m.Base`, `a.b.Base`)."""
+        if symbol := self.defined.get(path, {}).get(dotted):
+            return symbol
+        parts, bound = dotted.split("."), self._bindings(path)
+        for cut in range(len(parts), 0, -1):
+            hit = bound.get(".".join(parts[:cut]))
+            if hit is None:
+                continue
+            target, inner = hit
+            rest = parts[cut:]
+            if inner is not None and not rest:
+                found = self._follow(target, inner, 1)
+            elif inner is None and len(rest) == 1:
+                found = self._follow(target, rest[0], 1)
+            else:
+                return ""
+            return found[1] if found else ""
+        return ""
 
-    def _find(self, dotted: str) -> tuple[Status, str]:
-        if not dotted or dotted.split(".")[0] in sys.stdlib_module_names:
-            return "external", ""
-        if dotted in self.modules:
-            return _one(self.modules[dotted])
-        last = dotted.rsplit(".", 1)[-1]
-        near = [
-            path for name in self.by_last.get(last, ()) if name.endswith(f".{dotted}") for path in self.modules[name]
-        ]
-        return _one(near)
+    def _bindings(self, path: str) -> dict[str, _Bound]:
+        """What each name a module's imports bind at its top refers to: `import a.b` binds `a.b` and `a`, as Python
+        binds `a`; `from a import b` binds `b` to `a/b.py` where the tree holds it, else to `b` in `a`'s file. A name
+        bound two different ways, or to nothing here, binds nothing: unknown, never a guess."""
+        if path not in self._bound:
+            bound: dict[str, _Bound | None] = {}
+            for raw in self.facts[path].imports:
+                if not raw.lazy and raw.name != "*":
+                    for name, target in self._binds(path, raw):
+                        bound[name] = target if bound.get(name, target) == target else None
+            self._bound[path] = {name: target for name, target in bound.items() if target is not None}
+        return self._bound[path]
+
+    def _binds(self, path: str, raw: RawImport) -> list[tuple[str, _Bound | None]]:
+        named = _dotted(raw.module)
+        if not raw.name:
+            if raw.bound != (named[0] if named else ""):  # `import a.b as c`
+                return [(raw.bound, self._module(path, 0, named))]
+            return [
+                (".".join(named[:depth]), self._module(path, 0, named[:depth])) for depth in range(1, len(named) + 1)
+            ]
+        if (sub := self._module(path, raw.level, (*named, raw.name))) is not None:
+            return [(raw.bound, sub)]
+        status, base = self.one(path, raw.level, named)
+        return [(raw.bound, (base, raw.name) if status == "local" else None)]
+
+    def _module(self, path: str, level: int, parts: _Parts) -> _Bound | None:
+        status, target = self.one(path, level, parts)
+        return (target, None) if status == "local" else None
 
 
-def _one(paths: Iterable[str]) -> tuple[Status, str]:
-    """The one file of a module, a `.pyi` stub giving way to its `.py`; ambiguous where two remain."""
-    held = sorted(set(paths))
-    plain = [path for path in held if not (path.endswith(".pyi") and path[:-1] in held)]
-    if len(plain) == 1:
-        return "local", plain[0]
-    return ("ambiguous", "") if plain else ("external", "")
+def _dotted(module: str) -> _Parts:
+    return tuple(module.split("."))[:PARTS_READ] if module else ()
 
 
-def _absolute(path: str, level: int, module: str) -> str | None:
-    """A relative import's dotted name, from the importing file's own package; None above the top."""
-    package = [part for part in module_of(path).split(".") if part]
-    if not path.endswith(("__init__.py", "__init__.pyi")):
-        package = package[:-1]
-    if level - 1 > len(package):
-        return None
-    return ".".join([*package[: len(package) - (level - 1)], *([module] if module else [])])
+def _precedence(path: str) -> tuple[int, str]:
+    """Which of two files naming one module wins, the last of this order: a stub, the module, the package."""
+    name = PurePosixPath(path).name
+    return ({"__init__.py": 3, "__init__.pyi": 1}.get(name, 0 if path.endswith(".pyi") else 2), path)
+
+
+def _trie(packages: set[_Parts]) -> dict:
+    trie: dict = {}
+    for folder in packages:
+        node = trie
+        for part in folder:
+            node = node.setdefault(part, {})
+        node[None] = True
+    return trie
+
+
+def _first_package(trie: dict, parts: _Parts) -> int:
+    """Where the first package on a file's path starts: a short name is looked up only from a root above it."""
+    node = trie
+    for start, part in enumerate(parts):
+        if None in node:
+            return start
+        node = node.get(part, {})
+    return len(parts)
 
 
 def _covers(files: Sequence[File], imports: Sequence[Import]) -> tuple[Covers, ...]:
@@ -160,27 +227,14 @@ def _covers(files: Sequence[File], imports: Sequence[Import]) -> tuple[Covers, .
     found = {
         Covers(one.path, one.target, "imports")
         for one in imports
-        if one.path in tests and one.status == "local" and one.target and one.target not in tests
+        if one.path in tests and one.local and one.target not in tests
     }
-    reached = {(one.test, one.target) for one in found}
     stems: dict[str, list[str]] = {}
     for one in files:
         if not one.test and one.path.endswith(".py"):
-            stems.setdefault(_stem(one.path), []).append(one.path)
-    for test in sorted(tests):
-        named = stems.get(_tested(test), [])
-        if len(named) == 1 and (test, named[0]) not in reached:
-            found.add(Covers(test, named[0], "name"))
+            stems.setdefault(stem_of(one.path), []).append(one.path)
+    for one in files:  # by its name alone: a Python test that parsed, never a fixture or data file
+        named = stems.get(tested_name(one.path), []) if one.path in tests and one.parsed else []
+        if len(named) == 1 and Covers(one.path, named[0], "imports") not in found:
+            found.add(Covers(one.path, named[0], "name"))
     return tuple(sorted(found))
-
-
-def _stem(path: str) -> str:
-    return path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
-
-
-def _tested(path: str) -> str:
-    """The name a test file's own name gives what it tests: `x` for `test_x.py` or `x_test.py`."""
-    stem = _stem(path)
-    if stem.startswith("test_"):
-        return stem.removeprefix("test_")
-    return stem.removesuffix("_test") if stem.endswith("_test") else ""

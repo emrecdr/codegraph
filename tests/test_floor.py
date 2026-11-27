@@ -18,13 +18,23 @@ def test_a_file_of_another_language_is_listed_unparsed() -> None:
 
 
 def test_a_syntax_error_is_listed_with_its_line() -> None:
-    assert _why(graph({"bad.py": "def f(:\n"}), "bad.py").startswith("syntax error at line 1")
+    assert _why(graph({"bad.py": "def f(:\n"}), "bad.py") == "syntax error at line 1"
 
 
 def test_an_expression_too_deep_for_the_parser_is_listed_not_raised() -> None:
     """Checked on Python 3.14.10: a 200,000-term expression raises RecursionError from ast.parse."""
     deep = "x = " + "+".join(["1"] * 200_000) + "\n"
     assert _why(graph({"deep.py": deep}), "deep.py") == "too deeply nested to parse"
+
+
+def test_a_byte_order_mark_is_read_as_python_reads_it() -> None:
+    """Found by the code review of v1: a file saved with a BOM, as Windows editors save it, was listed unparsed."""
+    assert graph({"bom.py": "\ufeffimport os\n"}).files[0].parsed
+
+
+def test_why_a_file_did_not_parse_holds_none_of_its_text() -> None:
+    """The parser's message may quote a character of the file; the graph holds no source text."""
+    assert _why(graph({"q.py": "x = \u201ca\u201d\n"}), "q.py") == "syntax error at line 1"
 
 
 def test_a_warning_the_parser_gives_is_silenced() -> None:

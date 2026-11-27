@@ -58,21 +58,19 @@ def test_a_test_file_is_no_bridge_to_what_it_imports() -> None:
     assert "tests/conftest.py" in reached and "tests/test_other.py" not in reached
 
 
-def test_hubs_count_the_files_that_import_a_file_tests_and_re_exports_aside() -> None:
-    hubs = graph(FILES).hubs(2)
-    assert hubs[0] == ("app/core.py", 3), "app/__init__.py's re-export is not counted"
+def test_words_find_the_names_that_share_them_most_first() -> None:
+    found = [(symbol.id, shared) for symbol, shared in graph(FILES).matching("Run the engine's saver")]
+    assert found == [("app/core.py::Engine.run", 2), ("app/core.py::Engine", 1), ("app/store.py::Saver", 1)]
 
 
-def test_words_find_the_names_that_share_them_a_rare_word_weighing_more() -> None:
-    found = [symbol.id for symbol, _score in graph(FILES).matching("Run the engine's saver")]
-    assert found == ["app/core.py::Engine.run", "app/store.py::Saver", "app/core.py::Engine"], (
-        "`engine` is in two names"
-    )
-
-
-def test_matching_leaves_tests_out_unless_asked_and_counts_the_files_own_name() -> None:
-    """Measured on adk-spec: test names are sentences, and they outweighed the code in every seed list."""
+def test_matching_is_a_plain_lookup_that_counts_the_files_own_name() -> None:
+    """Weighing words, and leaving tests out, are the caller's policy (the owner's call, 27 November 2026)."""
     g = graph({**FILES, "tests/test_engine_runs.py": "def test_the_engine_runs(): pass\n"})
-    assert all(not symbol.path.startswith("tests/") for symbol, _score in g.matching("the engine runs"))
-    assert any(symbol.path.startswith("tests/") for symbol, _score in g.matching("the engine runs", tests=True))
-    assert "app/store.py::Saver" in {symbol.id for symbol, _score in g.matching("the store")}
+    assert any(symbol.path.startswith("tests/") for symbol, _shared in g.matching("the engine runs"))
+    assert "app/store.py::Saver" in {symbol.id for symbol, _shared in g.matching("the store")}
+
+
+def test_a_name_link_comes_only_from_a_python_test_never_a_fixture() -> None:
+    """Found by the code review of v1: `tests/test_data.json` "tested" `data.py`."""
+    g = graph({"app/data.py": "x = 1\n", "tests/test_data.json": "{}", "tests/fixtures/test_data.txt": ""})
+    assert g.covers == () and g.tests_for("app/data.py") == ()
