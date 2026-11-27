@@ -145,7 +145,7 @@ def test_a_graph_of_another_commit_is_none_and_one_of_this_commit_is_itself(tmp_
 
 
 def test_another_commit_is_told_by_the_first_bytes_alone(tmp_path) -> None:
-    """A stale 70 MB graph costs 0.1 ms, not 1.45 s (measured): `commit` is the first key `to_json` writes."""
+    """The rest of the file is never read: here it is no JSON at all."""
     save(graph(FILES), tmp_path)
     path_of(tmp_path).write_bytes(b'{"commit":"other","covers":' + b"x" * 10_000)
     assert load(tmp_path, commit="abc123") is None
@@ -154,14 +154,42 @@ def test_another_commit_is_told_by_the_first_bytes_alone(tmp_path) -> None:
 
 
 @pytest.mark.parametrize(
-    "opening",
-    [lambda held: json.dumps(held, indent=1, sort_keys=True), lambda held: json.dumps(held, sort_keys=False)],
-    ids=["spaced", "another key first"],
+    "written", [{"indent": 1, "sort_keys": True}, {"sort_keys": False}], ids=["spaced", "another key first"]
 )
-def test_first_bytes_of_another_shape_are_read_whole_before_the_commit_is_compared(tmp_path, opening) -> None:
+def test_first_bytes_of_another_shape_are_read_whole_before_the_commit_is_compared(tmp_path, written) -> None:
     held = graph(FILES, commit="abc123")
     save(held, tmp_path)
     data = json.loads(path_of(tmp_path).read_bytes())
-    path_of(tmp_path).write_text(opening({"schema": data.pop("schema"), **data}), encoding="utf-8")
+    path_of(tmp_path).write_text(json.dumps({"schema": data.pop("schema"), **data}, **written), encoding="utf-8")
     assert load(tmp_path, commit="abc123") == held
+    assert load(tmp_path, commit="def456") is None
+
+
+def test_a_saved_graph_opens_with_its_commit(tmp_path) -> None:
+    """What the fast path rests on: `commit` sorts first among `to_json`'s keys (the efficiency review of load)."""
+    save(graph(FILES, commit="abc123"), tmp_path)
+    assert path_of(tmp_path).read_bytes().startswith(b'{"commit":"abc123",')
+
+
+def test_first_bytes_that_open_no_string_are_read_whole_and_refused(tmp_path, monkeypatch) -> None:
+    """The code review of load: nested lists after `{"commit":` could raise RecursionError where the stack is small,
+    as on Windows; only a string is read from the first bytes, and the full read says StoreError."""
+
+    def deep(*_args, **_kwargs):
+        raise RecursionError("maximum recursion depth exceeded")
+
+    save(graph(FILES), tmp_path)
+    path_of(tmp_path).write_bytes(b'{"commit":' + b"[" * 4_000)
+    monkeypatch.setattr(json.JSONDecoder, "raw_decode", deep)
+    with pytest.raises(StoreError, match="does not read"):
+        load(tmp_path, commit="abc123")
+
+
+def test_a_label_that_is_no_utf8_is_read_whole_and_refused_but_a_cut_character_is_not(tmp_path) -> None:
+    save(graph(FILES), tmp_path)
+    path_of(tmp_path).write_bytes(b'{"commit":"abc\xff","covers":[]}')
+    with pytest.raises(StoreError, match="does not read"):
+        load(tmp_path, commit="def456")
+    opening = b'{"commit":"other","covers":"'
+    path_of(tmp_path).write_bytes(opening + b"x" * (4095 - len(opening)) + "é".encode() + b'"}')
     assert load(tmp_path, commit="def456") is None

@@ -7,6 +7,7 @@ any reason `StoreError` gives, builds the graph again."""
 
 from __future__ import annotations
 
+import codecs
 import json
 import os
 import time
@@ -63,12 +64,10 @@ def save(graph: Graph, root: Path) -> Path:
 
 
 def load(root: Path, *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYTES) -> Graph | None:
-    """The graph kept under the project at `root`, or None where there is none, or, given `commit`, where the graph
-    was built from another: its label compared whole, so one of unsaved work (`abc123+dirty`) never stands for
-    `abc123`. Where the file opens exactly as `to_json` writes it, `{"commit":"…",`, another commit is told from its
-    first bytes alone, the rest unread; otherwise after reading it whole (adk-review's three conditions, amb #731).
-    `StoreError` where the folder or the file is a link, the file is past `max_bytes`, cannot be read, or is no graph
-    this version of the library wrote."""
+    """The graph kept under the project at `root`, or None where there is none, or, given `commit`, where it was built
+    from another: the label compared whole, so a graph of unsaved work (`abc123+dirty`) never stands for `abc123`
+    (adk-review's conditions, amb #731). `StoreError` where the folder or the file is a link, the file is past
+    `max_bytes`, cannot be read, or is no graph this version of the library wrote."""
     target = _target(root)
     try:
         with target.open("rb") as held:
@@ -93,13 +92,14 @@ def load(root: Path, *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYT
 
 def _said(first: bytes) -> str | None:
     """The commit a graph's first bytes name, where they are exactly `{"commit":` and one JSON string, then a comma;
-    otherwise None, and the file is read whole."""
-    if not first.startswith(_OPENING):
+    otherwise None, and the file is read whole. Only a string is parsed, never a nest of lists deep enough to raise
+    RecursionError; the bytes are UTF-8 but for a character the 4 KB cut, which is held back (the code review)."""
+    if not first.startswith(_OPENING + b'"'):
         return None
-    text = first.decode("utf-8", "ignore")  # the 4 KB may end inside a character, past the label
     try:
+        text = codecs.getincrementaldecoder("utf-8")().decode(first)
         said, end = json.JSONDecoder().raw_decode(text, len(_OPENING))
-    except ValueError:
+    except ValueError:  # a byte no UTF-8 holds, or an unfinished string: read whole, and refused there if broken
         return None
     return said if isinstance(said, str) and text[end : end + 1] == "," else None
 
