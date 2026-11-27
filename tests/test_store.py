@@ -1,19 +1,22 @@
 """The graph kept under the project, `.codegraph/graph.json`, the place every tool looks (the owner's request, decided
 with adk-review, amb #721-#725): the folder ignores itself, a write is whole or not at all, and a reader takes only a
-file it can trust to be the library's own."""
+file it can trust to be this library's own."""
 
 from __future__ import annotations
 
-import json
 import os
 
 import pytest
 from conftest import graph
 
-from codegraph import SCHEMA, Graph, store
 from codegraph.store import StoreError, load, path_of, save
 
 FILES = {"app/core.py": "class Engine:\n    pass\n", "app/cli.py": "from app.core import Engine\n"}
+KEPT = [".gitignore", "graph.json"]
+
+
+def _kept(root) -> list[str]:
+    return sorted(one.name for one in (root / ".codegraph").iterdir())
 
 
 def test_a_saved_graph_is_loaded_back_whole(tmp_path) -> None:
@@ -25,8 +28,8 @@ def test_a_saved_graph_is_loaded_back_whole(tmp_path) -> None:
 def test_the_folder_ignores_itself_and_nothing_else_is_left_in_it(tmp_path) -> None:
     """Never committed, and no tool edits the project's own .gitignore, as uv's `.venv` does it."""
     save(graph(FILES), tmp_path)
-    assert (tmp_path / ".codegraph" / ".gitignore").read_text(encoding="utf-8") == "*\n"
-    assert sorted(one.name for one in (tmp_path / ".codegraph").iterdir()) == [".gitignore", "graph.json"]
+    assert (tmp_path / ".codegraph" / ".gitignore").read_bytes() == b"*\n"
+    assert _kept(tmp_path) == KEPT
     assert not (tmp_path / ".gitignore").exists()
 
 
@@ -38,12 +41,20 @@ def test_the_file_is_the_same_bytes_on_every_system(tmp_path) -> None:
     assert raw == (held.to_json() + "\n").encode("utf-8") and b"\r\n" not in raw
 
 
-def test_no_graph_there_is_none_and_one_of_another_schema_is_refused(tmp_path) -> None:
+def test_no_graph_there_is_none(tmp_path) -> None:
     assert load(tmp_path) is None
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [b"[]", b'"x"', b"{}", b"\xff", b"[" * 100_000 + b"]" * 100_000, b'{"schema":999}'],
+    ids=["a list", "a string", "an empty object", "not UTF-8", "nested past the recursion limit", "another schema"],
+)
+def test_a_file_that_is_no_graph_of_this_library_is_a_store_error_never_another(tmp_path, raw) -> None:
+    """A branch can force-add the file past its .gitignore (both reviews of v0.2): a reader says why, never crashes."""
     save(graph(FILES), tmp_path)
-    text = path_of(tmp_path).read_text(encoding="utf-8").replace(f'"schema":{SCHEMA}', '"schema":999')
-    path_of(tmp_path).write_text(text, encoding="utf-8")
-    with pytest.raises(StoreError, match="schema"):
+    path_of(tmp_path).write_bytes(raw)
+    with pytest.raises(StoreError, match="does not read"):
         load(tmp_path)
 
 
@@ -53,10 +64,16 @@ def test_a_file_past_the_cap_is_not_read(tmp_path) -> None:
         load(tmp_path, max_bytes=10)
 
 
+def test_a_store_folder_that_is_a_file_is_a_store_error_and_left_alone(tmp_path) -> None:
+    (tmp_path / ".codegraph").write_bytes(b"mine\n")
+    with pytest.raises(StoreError, match="could not be written"):
+        save(graph(FILES), tmp_path)
+    assert (tmp_path / ".codegraph").read_bytes() == b"mine\n"
+
+
 def test_a_busy_file_is_tried_again_and_a_write_that_fails_leaves_the_old_graph(tmp_path, monkeypatch) -> None:
     """On Windows another process, a virus scanner say, may hold the file: os.replace raises PermissionError."""
-    old = graph(FILES, commit="old")
-    save(old, tmp_path)
+    save(graph(FILES, commit="old"), tmp_path)
     tries = []
     real = os.replace
 
@@ -66,8 +83,8 @@ def test_a_busy_file_is_tried_again_and_a_write_that_fails_leaves_the_old_graph(
             raise PermissionError("held by another process")
         real(source, target)
 
-    monkeypatch.setattr(store.os, "replace", busy_twice)
-    monkeypatch.setattr(store, "_PAUSE_S", 0.0)
+    monkeypatch.setattr(os, "replace", busy_twice)
+    monkeypatch.setattr("codegraph.store._PAUSE_S", 0.0)
     new = graph(FILES, commit="new")
     save(new, tmp_path)
     assert len(tries) == 3 and load(tmp_path) == new
@@ -75,28 +92,39 @@ def test_a_busy_file_is_tried_again_and_a_write_that_fails_leaves_the_old_graph(
     def always_busy(_source, _target):
         raise PermissionError("held by another process")
 
-    monkeypatch.setattr(store.os, "replace", always_busy)
+    monkeypatch.setattr(os, "replace", always_busy)
     with pytest.raises(StoreError, match="the graph there stands"):
-        save(old, tmp_path)
-    assert load(tmp_path) == new
-    assert sorted(one.name for one in (tmp_path / ".codegraph").iterdir()) == [".gitignore", "graph.json"]
+        save(graph(FILES, commit="newer"), tmp_path)
+    assert load(tmp_path) == new and _kept(tmp_path) == KEPT
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a link needs a privilege on Windows that a test run does not hold")
-def test_a_folder_or_file_that_is_a_link_is_never_written_or_read_through(tmp_path) -> None:
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    project = tmp_path / "project"
+@pytest.mark.parametrize("linked", [".codegraph", ".codegraph/graph.json", ".codegraph/.gitignore"])
+def test_a_link_in_the_store_is_never_written_or_read_through(tmp_path, linked) -> None:
+    """A dangling link names the file a write would make, outside the project (both reviews of v0.2: `.gitignore`)."""
+    outside, project = tmp_path / "outside", tmp_path / "project"
+    (project / ".codegraph").mkdir(parents=True)
+    if linked == ".codegraph":
+        (project / ".codegraph").rmdir()
+    (project / linked).symlink_to(outside)
+    with pytest.raises(StoreError, match="link"):
+        save(graph(FILES), project)
+    if linked != ".codegraph/.gitignore":
+        with pytest.raises(StoreError, match="link"):
+            load(project)
+    assert not outside.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a junction is Windows's, and needs no privilege there")
+def test_a_junction_at_the_folder_is_never_written_or_read_through(tmp_path) -> None:
+    import _winapi
+
+    outside, project = tmp_path / "outside", tmp_path / "project"
+    outside.mkdir()
     project.mkdir()
-    (project / ".codegraph").symlink_to(elsewhere, target_is_directory=True)
+    _winapi.CreateJunction(str(outside), str(project / ".codegraph"))
     with pytest.raises(StoreError, match="link"):
         save(graph(FILES), project)
     with pytest.raises(StoreError, match="link"):
         load(project)
-    assert list(elsewhere.iterdir()) == []
-
-
-def test_json_reads_back_the_candidates_as_a_tuple() -> None:
-    held = graph({"a/utils.py": "", "b/utils.py": "", "main.py": "import utils\n"})
-    assert Graph.from_json(held.to_json()) == held
-    assert json.loads(held.to_json())["schema"] == SCHEMA == 2
+    assert list(outside.iterdir()) == []

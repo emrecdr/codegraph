@@ -1,17 +1,13 @@
 """The graph kept under a project, where every tool looks for it: `<root>/.codegraph/graph.json`.
 
 The owner asked for one place, so that each tool uses the same generated graph; adk-review and adk-spec agreed how
-(amb #721-#725). This module is the library's only I/O: `build` stays pure. The folder ignores itself, so the graph
-is never committed and no tool edits the project's own `.gitignore`; a write is whole or not at all; a reader takes
-only a file of this schema, under its size cap, through no link. A graph's `commit` says what it was built from (a
-commit, with a mark where the work was not committed): a reader uses it only for that commit, and only as leads it
-confirms by its own reading, as adk-review does for a repository under review."""
+(amb #721-#725). This module is the library's only I/O: `build` reads nothing. The folder ignores itself, so the graph
+is never committed and no tool edits the project's own `.gitignore`. It is a cache: a reader that cannot use it, for
+any reason `StoreError` gives, builds the graph again."""
 
 from __future__ import annotations
 
-import contextlib
 import os
-import tempfile
 import time
 from pathlib import Path
 
@@ -19,11 +15,15 @@ from .model import Graph
 
 GRAPH_DIR = ".codegraph"
 GRAPH_FILE = "graph.json"
-#: What a reader reads at most: measured, 8,585 files' graph is 68 MB.
+#: What a reader reads at most: measured, 8,585 files' graph is 70 MB.
 LOAD_MAX_BYTES = 256_000_000
-#: How often, and how long apart, a write tries again where Windows says another process holds the file a moment.
+#: How often, and how long apart, a write tries again where Windows says another process holds the file: a reader
+#: holds it only while it reads its bytes, as `load` parses after closing it.
 _TRIES = 5
 _PAUSE_S = 0.05
+#: Creates the file or fails, never following a link to a file it would create (both reviews of v0.2); binary on
+#: Windows, where an fd is text and would write CRLF.
+_NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
 
 
 class StoreError(Exception):
@@ -37,45 +37,50 @@ def path_of(root: Path) -> Path:
 
 def save(graph: Graph, root: Path) -> Path:
     """`graph` written under the project at `root`, whole or not at all: a temporary file in the same folder, then put
-    in the graph's place. The same bytes on every system, UTF-8 with LF. `StoreError` where the folder or the file is
-    a link, or the file could not be replaced; the graph there before stands then."""
-    folder = _folder(root)
-    folder.mkdir(exist_ok=True)
-    ignore = folder / ".gitignore"
-    if not ignore.is_file():
-        ignore.write_bytes(b"*\n")
-    target = folder / GRAPH_FILE
-    _refuse_link(target)
-    handle, temporary = tempfile.mkstemp(dir=folder, prefix=".graph.", suffix=".tmp")
+    in the graph's place, so a reader never sees half of one. The same bytes on every system, UTF-8 with LF. It is
+    not flushed to the disk first: a power cut may leave the file short, which a reader refuses and builds again
+    (adk-review's view: a cache is not worth the cost). `StoreError` where it could not be written; the graph there
+    before stands then."""
+    import tempfile  # a writer's alone: 6 ms of every caller's import otherwise (measured)
+
+    target = _target(root)
+    data = (graph.to_json() + "\n").encode("utf-8")
     try:
-        with os.fdopen(handle, "wb") as out:
-            out.write((graph.to_json() + "\n").encode("utf-8"))
-        _replaced(temporary, target)
-    finally:
-        with contextlib.suppress(OSError):
-            os.remove(temporary)
+        target.parent.mkdir(exist_ok=True)
+        _ignored(target.parent)
+        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".graph.", delete_on_close=False) as out:
+            out.write(data)
+            out.close()
+            _replaced(out.name, target)
+    except OSError as exc:  # also where Windows says another process holds it past every try
+        raise StoreError(f"{target} could not be written ({exc}); the graph there stands") from exc
     return target
 
 
 def load(root: Path, *, max_bytes: int = LOAD_MAX_BYTES) -> Graph | None:
     """The graph kept under the project at `root`, or None where there is none. `StoreError` where the folder or the
-    file is a link, the file is past `max_bytes`, does not read, or holds another schema."""
-    target = _folder(root) / GRAPH_FILE
-    _refuse_link(target)
-    if not target.is_file():
-        return None
-    if (size := target.stat().st_size) > max_bytes:
-        raise StoreError(f"{target} holds {size:,} bytes, past the {max_bytes:,} a reader takes")
+    file is a link, the file is past `max_bytes`, cannot be read, or is no graph this version of the library wrote."""
+    target = _target(root)
     try:
-        return Graph.from_json(target.read_bytes().decode("utf-8"))
-    except (ValueError, KeyError, TypeError) as exc:  # another schema, or not a graph this library wrote
-        raise StoreError(f"{target} does not read as a graph of this library: {exc}") from exc
+        with target.open("rb") as held:
+            data = held.read(max_bytes + 1)  # one open: the file a size check saw is the one read
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise StoreError(f"{target} could not be read ({exc})") from exc
+    if len(data) > max_bytes:
+        raise StoreError(f"{target} holds more than the {max_bytes:,} bytes a reader takes")
+    try:
+        return Graph.from_json(data.decode("utf-8"))
+    except (ValueError, RecursionError, MemoryError) as exc:  # nested too deep, or too big, for the JSON parser
+        raise StoreError(f"{target} does not read as a graph of this library ({exc}): build it again") from exc
 
 
-def _folder(root: Path) -> Path:
-    folder = root / GRAPH_DIR
-    _refuse_link(folder)
-    return folder
+def _target(root: Path) -> Path:
+    target = path_of(root)
+    _refuse_link(target.parent)
+    _refuse_link(target)
+    return target
 
 
 def _refuse_link(path: Path) -> None:
@@ -84,16 +89,26 @@ def _refuse_link(path: Path) -> None:
         raise StoreError(f"{path} is a link, which could lead out of the project; replace it with a real one")
 
 
+def _ignored(folder: Path) -> None:
+    """The folder's own `.gitignore`, `*`, made where there is none."""
+    ignore = folder / ".gitignore"
+    _refuse_link(ignore)
+    try:
+        handle = os.open(ignore, _NEW)
+    except FileExistsError:
+        return
+    with os.fdopen(handle, "wb") as out:
+        out.write(b"*\n")
+
+
 def _replaced(temporary: str, target: Path) -> None:
     """The temporary file put in the target's place, tried again a moment later where Windows says another process,
     a virus scanner say, holds the target."""
     for attempt in range(_TRIES):
         try:
             os.replace(temporary, target)
+            return
         except PermissionError:
             if attempt == _TRIES - 1:
-                break
+                raise
             time.sleep(_PAUSE_S * 2**attempt)
-        else:
-            return
-    raise StoreError(f"{target} could not be replaced: another process holds it, and the graph there stands")

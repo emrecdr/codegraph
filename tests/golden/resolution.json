@@ -193,6 +193,100 @@
         "shop/repo.py": [],
         "examples/shop/repo.py": []
       }
+    },
+    {
+      "name": "a script reaches a dotted module under the nearest folder above it that holds its whole path",
+      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_a_script_or_test_reaches_a_dotted_module_under_the_nearest_folder_above_it",
+      "files": {
+        "archive/v1/__init__.py": "",
+        "archive/v1/src/__init__.py": "",
+        "archive/v1/src/hardware/__init__.py": "",
+        "archive/v1/src/hardware/csi.py": "def read():\n    pass\n",
+        "archive/v1/data/proof/verify.py": "from src.hardware.csi import read\n",
+        "apps/__init__.py": "",
+        "apps/app_07/release/__init__.py": "",
+        "apps/app_07/release/agent.py": "",
+        "apps/app_07/demo.py": "import app_07.release.agent\n"
+      },
+      "importers": {
+        "archive/v1/src/hardware/csi.py": [
+          "archive/v1/data/proof/verify.py"
+        ],
+        "archive/v1/src/__init__.py": [
+          "archive/v1/data/proof/verify.py"
+        ],
+        "archive/v1/__init__.py": [],
+        "apps/app_07/release/agent.py": [
+          "apps/app_07/demo.py"
+        ],
+        "apps/app_07/release/__init__.py": [
+          "apps/app_07/demo.py"
+        ],
+        "apps/__init__.py": []
+      },
+      "symbols": {
+        "archive/v1/data/proof/verify.py": [
+          "archive/v1/src/hardware/csi.py::read"
+        ]
+      }
+    },
+    {
+      "name": "a test reaches a dotted module one file alone holds anywhere",
+      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_a_test_reaches_a_dotted_module_one_file_alone_holds_anywhere",
+      "files": {
+        "apps/__init__.py": "",
+        "apps/app_01/support/__init__.py": "",
+        "apps/app_01/support/lookup.py": "x = 1\n",
+        "tests/test_app_01.py": "from app_01.support.lookup import x\n"
+      },
+      "importers": {
+        "apps/app_01/support/lookup.py": [
+          "tests/test_app_01.py"
+        ],
+        "apps/app_01/support/__init__.py": [
+          "tests/test_app_01.py"
+        ]
+      },
+      "symbols": {
+        "tests/test_app_01.py": [
+          "apps/app_01/support/lookup.py::x"
+        ]
+      }
+    },
+    {
+      "name": "a dotted module two files hold elsewhere is reached by neither",
+      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_a_test_reaches_a_dotted_module_one_file_alone_holds_anywhere (its second half)",
+      "files": {
+        "apps/__init__.py": "",
+        "apps/app_01/support/__init__.py": "",
+        "apps/app_01/support/lookup.py": "x = 1\n",
+        "old/__init__.py": "",
+        "old/app_01/support/lookup.py": "x = 1\n",
+        "tests/test_app_01.py": "from app_01.support.lookup import x\n"
+      },
+      "importers": {
+        "apps/app_01/support/lookup.py": [],
+        "old/app_01/support/lookup.py": []
+      }
+    },
+    {
+      "name": "library code never reaches a folder above it, nor a lone file by an absolute name, nor a single name above",
+      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_library_code_never_reaches_a_folder_above_it_nor_a_lone_file_by_an_absolute_name",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/llms/__init__.py": "",
+        "pkg/llms/openai/__init__.py": "",
+        "pkg/llms/openai/types.py": "X = 1\n",
+        "pkg/llms/xyz/__init__.py": "",
+        "pkg/llms/xyz/handler.py": "from openai.types import X\n",
+        "lib/__init__.py": "",
+        "lib/office.py": "",
+        "lib/tools/run/script.py": "import office\n"
+      },
+      "importers": {
+        "pkg/llms/openai/types.py": [],
+        "lib/office.py": []
+      }
     }
   ]
 }

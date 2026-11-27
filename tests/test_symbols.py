@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from conftest import graph
 
 from codegraph import build
@@ -102,12 +103,12 @@ def test_the_head_is_the_signatures_colon_whatever_stands_around_the_body() -> N
     assert heads == {"f": 1, "h": 7, "g": 11}
 
 
-def test_windows_line_endings_are_read_as_python_reads_them() -> None:
+@pytest.mark.parametrize("end", ["\n", "\r\n", "\r"], ids=["LF", "CRLF", "CR"])
+def test_windows_line_endings_are_read_as_python_reads_them(end: str) -> None:
     """codegraph runs mostly on Windows, where git checks files out with CRLF: lines, heads and imports hold as with
     LF, and an old lone CR ends a line too, as Python's tokenizer reads it."""
-    lf = "import os\n\ndef f(\n    a,\n):\n    # note\n    return a\n"
-    for text in (lf, lf.replace("\n", "\r\n"), lf.replace("\n", "\r")):
-        g = build({"m.py": text, "os2.py": ""}, commit="c")
-        (symbol,) = g.symbols
-        assert (symbol.first, symbol.head, symbol.last) == (3, 5, 7), repr(text[:12])
-        assert [one.module for one in g.imports] == ["os"]
+    text = "import os\n\ndef f(\n    a,\n):\n    # note\n    return a\n".replace("\n", end)
+    g = build({"m.py": text, "os2.py": ""}, commit="c")
+    (symbol,) = g.symbols
+    assert (symbol.first, symbol.head, symbol.last) == (3, 5, 7)
+    assert [one.module for one in g.imports] == ["os"]

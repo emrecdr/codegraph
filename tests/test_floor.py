@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
+
 from conftest import graph
 
 
@@ -41,3 +44,18 @@ def test_a_warning_the_parser_gives_is_silenced() -> None:
     """An invalid escape gives SyntaxWarning; the test run raises every warning as an error."""
     g = graph({"esc.py": 'PATTERN = "\\d+"\n'})
     assert g.files[0].parsed
+
+
+def test_a_warning_the_parser_gives_is_silenced_where_warnings_are_kept_per_context() -> None:
+    """Under `-X context_aware_warnings`, a free-threaded 3.14's default, a caller's `catch_warnings` keeps its own
+    filters (the code review of v0.2: a file with an invalid escape was listed unparsed there)."""
+    code = r"""
+import warnings
+from codegraph import build
+build({"first.py": ""}, commit="c")
+with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    print(build({"m.py": 'x = "\\d"\n'}, commit="c").files[0].parsed)
+"""
+    run = [sys.executable, "-X", "context_aware_warnings=1", "-c", code]
+    assert subprocess.run(run, capture_output=True, text=True, check=True).stdout.strip() == "True"

@@ -8,6 +8,10 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   folder holding `__init__.py` is a package, never a root, nor is any folder inside one, so `from types import` lands
   on no `rules/types.py`. The importing file's own folder is searched first where Python searches it: a script's
   outside any package, and a test's, which pytest puts on the path;
+- a dotted name of two parts or more that no root answers, from a script or a test, is read from the nearest folder
+  above the file that holds its whole path, else from the one file that alone answers it (adk-review's rule, its
+  d68ea53: a script importing `src.hardware.csi` from a folder above it read as importing nothing). A single name is
+  never looked for above, and library code inside a package keeps its roots;
 - a name of the standard library lands only on a file at the top of the tree, which stands in for it;
 - where two files answer, the import is ambiguous, each file listed as a candidate, and never picked among;
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
@@ -53,10 +57,14 @@ class _Index:
         self.packages = {PurePosixPath(path).parent.parts for path in python if stem_of(path) == "__init__"}
         self.exact: dict[_Parts, str] = {module_parts(path): path for path in python}  # the last, by precedence
         self.by_tail: dict[_Parts, set[str]] = defaultdict(set)
+        self.tails: dict[_Parts, set[str]] = defaultdict(set)  # every dotted tail, packages or not: for `_above`
         trie = _trie(self.packages)
         for parts, path in self.exact.items():
-            for start in range(max(0, len(parts) - PARTS_READ), _first_package(trie, parts)):
+            low = max(0, len(parts) - PARTS_READ)
+            for start in range(low, _first_package(trie, parts)):
                 self.by_tail[parts[start:]].add(path)
+            for start in range(low, len(parts) - 1):
+                self.tails[parts[start:]].add(path)
         self.defined = {
             path: {symbol.qualname: symbol.id for symbol in one.symbols} for path, one in self.facts.items()
         }
@@ -72,6 +80,8 @@ class _Index:
                 status, target, named = "local", sub, (*named, raw.name)
             elif status == "local" and (found := self._follow(target, raw.name, 1)):
                 symbol = found[1]
+            elif sub_status == "ambiguous":  # two folders hold the submodule, and no package names it otherwise
+                status, target, named = "ambiguous", "", (*named, raw.name)
         packages = self._packages(path, raw.level, named, target) if status == "local" else ()
         candidates = tuple(sorted(self.found(path, named))) if status == "ambiguous" else ()
         written = "." * raw.level + raw.module
@@ -108,8 +118,7 @@ class _Index:
 
     def found(self, importer: str, parts: _Parts) -> set[str]:
         """Every file an absolute import's dotted parts could name from `importer`: one where it resolves, several where
-        it is ambiguous, which is never picked among (agreed with adk-review: run from `examples/`, Python takes
-        `examples/shop`, so "the top wins" was a guess)."""
+        it is ambiguous (run from `examples/`, Python takes `examples/shop`: "the top wins" was a guess)."""
         if not parts:
             return set()
         if parts[0] in _STDLIB:  # the standard library's, unless a file at the top stands in for it
@@ -118,7 +127,27 @@ class _Index:
         below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
         if not (folder.parts in self.packages or below) and (own := folder.parts + parts) in self.exact:
             return {self.exact[own]}  # first on the path: a script's folder, or a test's (adk-review measured)
-        return set(self.by_tail.get(parts, ()))
+        found = set(self.by_tail.get(parts, ()))
+        if not found and (above := self._above(importer, folder, parts)) is not None:
+            return {self.exact[above + parts]}
+        return found
+
+    def _above(self, importer: str, folder: PurePosixPath, parts: _Parts) -> _Parts | None:
+        """The folder a dotted name no root answers is read from, for a file Python may run with a folder above it on
+        its path, one whose own folder is no package, or a test: the nearest folder above that holds the name's whole
+        path, else the one whose file alone answers it. adk-review's rule (amb #720, #726), measured on six
+        repositories; a single name is never looked for above, as inside a package it is nearly always an installed
+        package's (measured on LiteLLM)."""
+        if len(parts) < 2 or (folder.parts in self.packages and importer not in self.tests):
+            return None
+        for parent in (folder, *folder.parents):
+            if parent.parts + parts in self.exact:
+                return parent.parts
+        alone = self.tails.get(parts, set())
+        if len(alone) == 1:
+            whole = module_parts(next(iter(alone)))
+            return whole[: len(whole) - len(parts)]
+        return None
 
     def _packages(self, importer: str, level: int, named: _Parts, target: str) -> tuple[str, ...]:
         """The packages' `__init__.py` an import runs on the way to `target`: each above what it names."""

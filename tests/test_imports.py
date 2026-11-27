@@ -169,3 +169,11 @@ def test_a_scripts_own_folder_comes_before_every_root() -> None:
         ("2022/ab/main.py", "2022/ab/gui.py"),
         ("tests/test_a.py", "tests/gui.py"),
     ]
+
+
+def test_from_a_package_two_folders_hold_a_submodule_is_ambiguous_with_both() -> None:
+    """The code review of v0.2: `from shop import repo` read as outside the repository where two folders hold
+    `shop/repo.py`, though `from shop.repo import f` was ambiguous."""
+    g = graph({"shop/repo.py": "", "examples/shop/repo.py": "", "app/main.py": "from shop import repo\n"})
+    (held,) = _imports(g, "app/main.py")
+    assert (held.status, held.candidates) == ("ambiguous", ("examples/shop/repo.py", "shop/repo.py"))

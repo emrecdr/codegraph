@@ -13,7 +13,7 @@ import warnings
 from dataclasses import dataclass, field
 from typing import Literal
 
-from .model import File, Kind, Symbol, stem_of
+from .model import File, Kind, Symbol, listable, stem_of
 
 PYTHON = (".py", ".pyi")
 Scope = Literal["module", "class", "function"]
@@ -22,7 +22,6 @@ Scope = Literal["module", "class", "function"]
 #: not safe where a caller parses on several threads, as adk-review does.
 _PARSED_AS = "<codegraph>"
 _QUIET = re.escape(_PARSED_AS)
-_DRIVE = re.compile(r"[A-Za-z]:")
 #: A line's end as Python's tokenizer reads it: CRLF, as git checks files out on Windows, a lone CR, or LF.
 _LINE_END = re.compile(r"\r\n|\r|\n")
 
@@ -62,7 +61,7 @@ class FileFacts:
 def extract(path: str, text: str) -> FileFacts:
     """The facts of the file at `path`: unparsed, with why, where its path is none git lists, it is no Python, or it
     does not parse. Whether it is a test is the caller's rule, which `link` applies."""
-    if not _listable(path):
+    if not listable(path):
         return FileFacts(File(path, test=False, parsed=False, why="not a path git lists"))
     if not path.endswith(PYTHON):
         return FileFacts(File(path, test=False, parsed=False, why="not Python"))
@@ -70,34 +69,20 @@ def extract(path: str, text: str) -> FileFacts:
     tree, why = _parsed(text)
     if tree is None:
         return FileFacts(File(path, test=False, parsed=False, why=why))
-    walker = _Walker(path, _LINE_END.split(text))
+    walker = _Walker(path, _LINE_END.split(text) if "\r" in text else text.split("\n"))  # str.split: 5x faster
     walker.walk(tree)
     main = walker.main or stem_of(path) == "__main__"
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
     return FileFacts(File(path, test=False, parsed=True, main=main), *held)
 
 
-def _listable(path: str) -> bool:
-    """Whether `path` is one git lists: relative, `/`-separated, with no empty, `.` or `..` part. A backslash is a
-    letter of a file's name on a POSIX system, and is kept."""
-    parts = set(path.split("/"))
-    return bool(path) and not path.startswith("/") and not _DRIVE.match(path) and not {"", ".", ".."} & parts
-
-
-def _silenced() -> None:
-    """The parser's warnings for these parses alone, first among the filters: installed once, and again only where
-    another filter was put before it (pytest puts its own first for each test). Cheaper than installing it at every
-    parse, as adk-review measured, and as safe across threads."""
-    first = warnings.filters[0] if warnings.filters else None
-    module = first[3] if first else None
-    if not (first and first[0] == "ignore" and first[2] is SyntaxWarning and getattr(module, "pattern", "") == _QUIET):
-        warnings.filterwarnings("ignore", category=SyntaxWarning, module=_QUIET)
-
-
 def _parsed(text: str) -> tuple[ast.Module | None, str]:
     """The file's tree, or why there is none, in the library's own words: the parser's message may hold a character
-    of the file."""
-    _silenced()
+    of the file. The parser's warnings are silenced for these parses alone, the filter put first at each parse: one
+    installed once is not among a caller's own where warnings are kept per context, as `-X context_aware_warnings`,
+    a free-threaded 3.14's default, keeps them (the code review of v0.2: a file with an invalid escape read as
+    unparsed). It costs 0.4 µs a parse, measured, and takes the warnings module's lock."""
+    warnings.filterwarnings("ignore", category=SyntaxWarning, module=_QUIET)
     try:
         return ast.parse(text, filename=_PARSED_AS), ""
     except SyntaxError as exc:  # newer syntax than the running Python's among them

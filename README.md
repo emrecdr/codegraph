@@ -1,7 +1,8 @@
 # codegraph
 
 A small, deterministic graph of a Python repository's code, built from the files' text with the standard library's
-`ast`: no I/O, no network, no dependency. It holds no source text beyond identifiers, paths and line numbers (1-based).
+`ast`: no network, no dependency, and no I/O but `store`'s. It holds no source text beyond identifiers, paths and
+line numbers (1-based).
 
 ```python
 from codegraph import build
@@ -33,9 +34,10 @@ adk-review from git objects at a commit. Ranking, weighing and what to read are 
 
 Resolution follows adk-review's measured rules: relative imports by the file's own folder; absolute ones by the last
 parts of a path, only from an import root (never from inside a package); a standard-library name only on a file at
-the top; the importing file's own folder for a script outside any package and for a test; the file at the top of the
-tree where several answer; a package over a module of the same name; every package's `__init__.py` on the way. The
-cases both tools run are in `tests/golden/resolution.json`.
+the top; the importing file's own folder for a script outside any package and for a test; for those two, a dotted
+name no root answers from the nearest folder above that holds it, or the one file that alone does; never a pick where
+several answer, each listed in `candidates`; a package over a module of the same name; every package's
+`__init__.py` on the way. The cases both tools run are in `tests/golden/resolution.json`.
 
 Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
 Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a

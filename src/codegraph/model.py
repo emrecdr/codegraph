@@ -4,10 +4,12 @@ numbers (1-based); and the plain lookups a tool asks of it. Ranking is each tool
 from __future__ import annotations
 
 import json
+import re
+from collections.abc import Iterator
 from dataclasses import dataclass, fields
-from functools import cached_property
+from functools import cache, cached_property
 from pathlib import PurePosixPath
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from .words import words_of
 
@@ -67,7 +69,7 @@ class Import:
     target: str = ""
     symbol: str = ""
     packages: tuple[str, ...] = ()
-    #: Where two or more files answer: each of them, never a pick among them (agreed with adk-review, amb #720).
+    #: Where two or more files answer, each of them (agreed with adk-review, amb #720).
     candidates: tuple[str, ...] = ()
     lazy: bool = False
     type_checking: bool = False
@@ -156,7 +158,7 @@ class Graph:
 
     def to_json(self) -> str:
         """The graph as JSON, its keys and records sorted: the same text for the same code."""
-        held: dict[str, Any] = {"schema": SCHEMA, "generator": f"codegraph {VERSION}", "commit": self.commit}
+        held: dict[str, Any] = {"schema": SCHEMA, "generator": _GENERATOR, "commit": self.commit}
         for name in _RECORDS:
             held[name] = [
                 {field.name: getattr(one, field.name) for field in fields(one)} for one in getattr(self, name)
@@ -165,18 +167,25 @@ class Graph:
 
     @classmethod
     def from_json(cls, text: str) -> Graph:
-        """A graph read back from `to_json`. `ValueError` for another schema."""
+        """A graph read back from `to_json`. `ValueError` for another schema or version, or for anything this library
+        never wrote: a graph may come from a file another hand wrote (the code review of v0.2), so each record must
+        hold exactly the fields this library writes, each of its type, and name only the graph's own files."""
         held = json.loads(text)
+        if not isinstance(held, dict):
+            raise ValueError("a graph is a JSON object")
         if held.get("schema") != SCHEMA:
             raise ValueError(f"the graph's schema is {held.get('schema')!r}, and this library reads {SCHEMA}")
-        return cls(
-            held["commit"],
-            tuple(File(**one) for one in held["files"]),
-            tuple(Symbol(**one) for one in held["symbols"]),
-            tuple(_import(one) for one in held["imports"]),
-            tuple(Inherit(**one) for one in held["inherits"]),
-            tuple(Covers(**one) for one in held["covers"]),
-        )
+        if held.get("generator") != _GENERATOR:
+            raise ValueError(f"{held.get('generator')!r} wrote the graph, and this is {_GENERATOR}: build it again")
+        if not isinstance(commit := held.get("commit"), str):
+            raise ValueError("a graph's commit is a string")
+        graph = cls(commit, **{name: _records(kind, held.get(name)) for name, kind in _RECORDS.items()})
+        known = {one.path for one in graph.files}
+        if not all(listable(one.path) for one in graph.files if one.parsed):
+            raise ValueError("a file the graph parsed is at a path git never lists")
+        if stray := next((one for one in _named(graph) if one and one.partition("::")[0] not in known), None):
+            raise ValueError(f"the graph names {stray!r}, none of its files")
+        return graph
 
     @cached_property
     def _tests(self) -> set[str]:
@@ -203,12 +212,71 @@ class Graph:
         ]
 
 
-_RECORDS = ("files", "symbols", "imports", "inherits", "covers")
+_GENERATOR = f"codegraph {VERSION}"
+_RECORDS: dict[str, Any] = {"files": File, "symbols": Symbol, "imports": Import, "inherits": Inherit, "covers": Covers}
+#: The fields of each record that name one of the graph's files: a path, or a definition's id, `path::qualname`.
+_NAMING = {
+    "symbols": ("path",),
+    "imports": ("path", "target", "symbol", "packages", "candidates"),
+    "inherits": ("symbol", "target"),
+    "covers": ("test", "target"),
+}
+_PLAIN = {"str": str, "int": int, "bool": bool}
+_CHOICES = {name: frozenset(get_args(held)) for name, held in (("Kind", Kind), ("Status", Status), ("Via", Via))}
+_DRIVE = re.compile(r"[A-Za-z]:")
 
 
-def _import(held: dict[str, Any]) -> Import:
-    """An import read back from JSON, its packages and candidates tuples again, as JSON has no tuple."""
-    return Import(**(held | {"packages": tuple(held["packages"]), "candidates": tuple(held["candidates"])}))
+def listable(path: str) -> bool:
+    """Whether `path` is one git lists: relative, `/`-separated, with no empty, `.` or `..` part. A backslash is a
+    letter of a file's name on a POSIX system, and is kept."""
+    parts = set(path.split("/"))
+    return bool(path) and not path.startswith("/") and not _DRIVE.match(path) and not {"", ".", ".."} & parts
+
+
+def _records(kind: Any, held: object) -> tuple[Any, ...]:
+    if not isinstance(held, list):
+        raise ValueError(f"a graph's {kind.__name__} records are a list")
+    return tuple(_record(kind, one) for one in held)
+
+
+def _record(kind: Any, held: object) -> Any:
+    """One record as this library writes it: exactly its fields, each of its type; a list a tuple again, as JSON has
+    no tuple."""
+    names, typed, tuples = _shape(kind)
+    if not isinstance(held, dict) or held.keys() != names:
+        raise ValueError(f"a {kind.__name__} record is not as this library writes it")
+    for name, annotation in typed:
+        if not _typed(annotation, held[name]):
+            raise ValueError(f"a {kind.__name__}'s {name} is not as this library writes it")
+    return kind(**(held | {name: tuple(held[name]) for name in tuples})) if tuples else kind(**held)
+
+
+@cache
+def _shape(kind: Any) -> tuple[set[str], tuple[tuple[str, str], ...], tuple[str, ...]]:
+    """A record's field names, each one's annotation, and those JSON gives as a list: read once a kind."""
+    typed = tuple((field.name, str(field.type)) for field in fields(kind))
+    return (
+        {name for name, _ in typed},
+        typed,
+        tuple(name for name, annotation in typed if annotation.startswith("tuple")),
+    )
+
+
+def _typed(annotation: str, value: object) -> bool:
+    if annotation == "tuple[str, ...]":
+        return isinstance(value, list) and all(type(one) is str for one in value)
+    if annotation in _CHOICES:
+        return type(value) is str and value in _CHOICES[annotation]
+    return type(value) is _PLAIN[annotation]  # never a bool for an int
+
+
+def _named(graph: Graph) -> Iterator[str]:
+    """Every path or definition's id the graph's records name."""
+    for name, naming in _NAMING.items():
+        for one in getattr(graph, name):
+            for field in naming:
+                value = getattr(one, field)
+                yield from value if isinstance(value, tuple) else (value,)
 
 
 def module_parts(path: str) -> tuple[str, ...]:
