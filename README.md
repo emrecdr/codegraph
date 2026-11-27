@@ -24,5 +24,8 @@ the top; the importing file's own folder for a script outside any package and fo
 tree where several answer; a package over a module of the same name; every package's `__init__.py` on the way. The
 cases both tools run are in `tests/golden/resolution.json`.
 
-Python 3.14 only. A file of another language, one that does not parse, or one whose path git would not list is
-listed unparsed, with why.
+Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
+Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a
+separator. Line endings (LF, CRLF as git checks files out on Windows, a lone CR) and a byte-order mark are read as
+Python reads them. A file of another language, one that does not parse, or one whose path git would not list is listed
+unparsed, with why.

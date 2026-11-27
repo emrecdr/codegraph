@@ -22,6 +22,8 @@ Scope = Literal["module", "class", "function"]
 #: not safe where a caller parses on several threads, as adk-review does.
 _PARSED_AS = "<codegraph>"
 _DRIVE = re.compile(r"[A-Za-z]:")
+#: A line's end as Python's tokenizer reads it: CRLF, as git checks files out on Windows, a lone CR, or LF.
+_LINE_END = re.compile(r"\r\n|\r|\n")
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +69,7 @@ def extract(path: str, text: str) -> FileFacts:
     tree, why = _parsed(text)
     if tree is None:
         return FileFacts(File(path, test=False, parsed=False, why=why))
-    walker = _Walker(path, text.split("\n"))
+    walker = _Walker(path, _LINE_END.split(text))
     walker.walk(tree)
     main = walker.main or stem_of(path) == "__main__"
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
