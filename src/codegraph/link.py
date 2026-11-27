@@ -6,7 +6,7 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
 - a relative import resolves by the importing file's own folder, exactly;
 - an absolute one by the last parts of a file's path, and only where the folder above those parts is a root: a
   folder holding `__init__.py` is a package, never a root, nor is any folder inside one, so `from types import` lands
-  on no `rules/types.py`. The importing file's own folder is searched too where Python searches it: a script's
+  on no `rules/types.py`. The importing file's own folder is searched first where Python searches it: a script's
   outside any package, and a test's, which pytest puts on the path;
 - a name of the standard library lands only on a file at the top of the tree, which stands in for it;
 - where two files answer, the one at the top of the tree wins, as the root Python searches first; otherwise the
@@ -94,11 +94,11 @@ class _Index:
             return "external", ""
         if parts[0] in _STDLIB:  # the standard library's, unless a file at the top stands in for it
             return ("local", self.exact[parts]) if parts in self.exact else ("external", "")
-        found = set(self.by_tail.get(parts, ()))
         folder = PurePosixPath(importer).parent
         below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
         if not (folder.parts in self.packages or below) and (own := folder.parts + parts) in self.exact:
-            found.add(self.exact[own])
+            return "local", self.exact[own]  # first on the path: a script's folder, or a test's (adk-review measured)
+        found = set(self.by_tail.get(parts, ()))
         if len(found) == 1:
             return "local", found.pop()
         if not found:

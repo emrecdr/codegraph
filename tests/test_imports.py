@@ -158,3 +158,14 @@ def test_a_name_bound_two_ways_binds_nothing() -> None:
     files = {"a.py": "class B: pass\n", "b.py": "class B: pass\n"}
     g = graph({**files, "m.py": "from a import B\nfrom b import B\nclass X(B): pass\n"})
     assert g.parents("m.py::X") == ("B",)
+
+
+def test_a_scripts_own_folder_comes_before_every_root() -> None:
+    """adk-review measured 479 imports of a module beside the script read as ambiguous (arjancodes-examples):
+    Python puts a script's folder first on its path, and pytest a test's."""
+    files = {"2022/ab/main.py": "import gui\n", "2022/ab/gui.py": "", "2022/other/gui.py": ""}
+    g = graph({**files, "tests/conftest.py": "", "tests/test_a.py": "import gui\n", "tests/gui.py": ""})
+    assert [(one.path, one.target) for one in g.imports] == [
+        ("2022/ab/main.py", "2022/ab/gui.py"),
+        ("tests/test_a.py", "tests/gui.py"),
+    ]
