@@ -68,7 +68,7 @@ def test_a_src_layout_resolves_by_the_paths_suffix() -> None:
 def test_a_name_two_files_could_be_is_ambiguous_never_guessed() -> None:
     g = graph({"a/utils.py": "", "b/utils.py": "", "main.py": "import utils\n"})
     (held,) = _imports(g, "main.py")
-    assert (held.status, held.target) == ("ambiguous", "")
+    assert (held.status, held.target, held.candidates) == ("ambiguous", "", ("a/utils.py", "b/utils.py"))
 
 
 def test_a_name_imported_from_a_package_may_be_its_submodule() -> None:

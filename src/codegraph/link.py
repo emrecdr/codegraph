@@ -9,8 +9,7 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   on no `rules/types.py`. The importing file's own folder is searched first where Python searches it: a script's
   outside any package, and a test's, which pytest puts on the path;
 - a name of the standard library lands only on a file at the top of the tree, which stands in for it;
-- where two files answer, the one at the top of the tree wins, as the root Python searches first; otherwise the
-  import is ambiguous, never guessed;
+- where two files answer, the import is ambiguous, each file listed as a candidate, and never picked among;
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
 - an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`."""
 
@@ -74,9 +73,21 @@ class _Index:
             elif status == "local" and (found := self._follow(target, raw.name, 1)):
                 symbol = found[1]
         packages = self._packages(path, raw.level, named, target) if status == "local" else ()
+        candidates = tuple(sorted(self.found(path, named))) if status == "ambiguous" else ()
         written = "." * raw.level + raw.module
         return Import(
-            path, raw.line, written, raw.name, raw.bound, status, target, symbol, packages, raw.lazy, raw.type_checking
+            path,
+            raw.line,
+            written,
+            raw.name,
+            raw.bound,
+            status,
+            target,
+            symbol,
+            packages,
+            candidates,
+            raw.lazy,
+            raw.type_checking,
         )
 
     def inherit(self, path: str, base: RawBase) -> Inherit:
@@ -90,21 +101,24 @@ class _Index:
                 return "unresolved", ""
             key = folder[: len(folder) - (level - 1)] + parts
             return ("local", self.exact[key]) if key in self.exact else ("unresolved", "")
+        found = self.found(importer, parts)
+        if len(found) == 1:
+            return "local", next(iter(found))
+        return ("ambiguous", "") if found else ("external", "")
+
+    def found(self, importer: str, parts: _Parts) -> set[str]:
+        """Every file an absolute import's dotted parts could name from `importer`: one where it resolves, several where
+        it is ambiguous, which is never picked among (agreed with adk-review: run from `examples/`, Python takes
+        `examples/shop`, so "the top wins" was a guess)."""
         if not parts:
-            return "external", ""
+            return set()
         if parts[0] in _STDLIB:  # the standard library's, unless a file at the top stands in for it
-            return ("local", self.exact[parts]) if parts in self.exact else ("external", "")
+            return {self.exact[parts]} if parts in self.exact else set()
         folder = PurePosixPath(importer).parent
         below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
         if not (folder.parts in self.packages or below) and (own := folder.parts + parts) in self.exact:
-            return "local", self.exact[own]  # first on the path: a script's folder, or a test's (adk-review measured)
-        found = set(self.by_tail.get(parts, ()))
-        if len(found) == 1:
-            return "local", found.pop()
-        if not found:
-            return "external", ""
-        top = self.exact.get(parts)
-        return ("local", top) if top in found else ("ambiguous", "")
+            return {self.exact[own]}  # first on the path: a script's folder, or a test's (adk-review measured)
+        return set(self.by_tail.get(parts, ()))
 
     def _packages(self, importer: str, level: int, named: _Parts, target: str) -> tuple[str, ...]:
         """The packages' `__init__.py` an import runs on the way to `target`: each above what it names."""

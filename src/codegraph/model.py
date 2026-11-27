@@ -12,10 +12,10 @@ from typing import Any, Literal
 from .words import words_of
 
 #: The version of the JSON a graph is written as; one of another version is refused, never half read.
-SCHEMA = 1
+SCHEMA = 2
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
@@ -67,6 +67,8 @@ class Import:
     target: str = ""
     symbol: str = ""
     packages: tuple[str, ...] = ()
+    #: Where two or more files answer: each of them, never a pick among them (agreed with adk-review, amb #720).
+    candidates: tuple[str, ...] = ()
     lazy: bool = False
     type_checking: bool = False
 
@@ -205,8 +207,8 @@ _RECORDS = ("files", "symbols", "imports", "inherits", "covers")
 
 
 def _import(held: dict[str, Any]) -> Import:
-    """An import read back from JSON, its packages a tuple again, as JSON has no tuple."""
-    return Import(**(held | {"packages": tuple(held["packages"])}))
+    """An import read back from JSON, its packages and candidates tuples again, as JSON has no tuple."""
+    return Import(**(held | {"packages": tuple(held["packages"]), "candidates": tuple(held["candidates"])}))
 
 
 def module_parts(path: str) -> tuple[str, ...]:

@@ -1,5 +1,5 @@
 {
-  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py): each tree's direct importers of a file, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both.",
+  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py). They are binding semantics, adk-review's `_Tree.one`, not its blast radius `absolute`: an import resolves to the one file it names, and to none where several could be meant. Each tree gives a file's direct importers, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both.",
   "cases": [
     {
       "name": "a relative import and a src layout both reach the file",
@@ -181,8 +181,8 @@
       }
     },
     {
-      "name": "a copy of a package in another folder hides nothing: the top of the tree wins",
-      "from": "adk-review tests/test_rules.py::test_a_copy_of_a_package_in_another_folder_hides_nothing (codegraph's rule: the file at the top wins among several)",
+      "name": "a copy of a package in another folder hides nothing: two answer, so none is picked",
+      "from": "adk-review tests/test_rules.py::test_a_copy_of_a_package_in_another_folder_hides_nothing (as adk-review's `one`: ambiguous, never picked)",
       "files": {
         "shop/repo.py": "def get_user(uid):\n    return uid\n",
         "shop/service.py": "from shop.repo import get_user\n",
@@ -190,9 +190,7 @@
         "examples/shop/repo.py": "def get_user(uid):\n    return uid\n"
       },
       "importers": {
-        "shop/repo.py": [
-          "shop/service.py"
-        ],
+        "shop/repo.py": [],
         "examples/shop/repo.py": []
       }
     }

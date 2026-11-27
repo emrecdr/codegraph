@@ -15,6 +15,19 @@ graph.matching("start the engine")  # definitions sharing words with a request, 
 graph.unparsed()  # what every answer is "at least" of
 ```
 
+The graph may be kept where every tool looks for it, `.codegraph/graph.json` under the project, a folder that
+ignores itself (`store` is the library's only I/O; `build` reads nothing):
+
+```python
+from codegraph import store
+
+store.save(graph, project_root)  # whole or not at all; LF and UTF-8 on every system
+store.load(project_root)  # None where none; StoreError for another schema, a link, or past the cap
+```
+
+A graph's `commit` says what it was built from. A reader uses a kept graph only for that commit, and only as leads it
+confirms by its own reading.
+
 Each caller reads files its own way and passes their text: adk-spec from the files git lists in a working tree,
 adk-review from git objects at a commit. Ranking, weighing and what to read are each caller's own policy.
 

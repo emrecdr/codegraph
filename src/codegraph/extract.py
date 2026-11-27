@@ -21,6 +21,7 @@ Scope = Literal["module", "class", "function"]
 #: escape) for these parses alone. `warnings.catch_warnings` would do it, but it changes process-wide state and is
 #: not safe where a caller parses on several threads, as adk-review does.
 _PARSED_AS = "<codegraph>"
+_QUIET = re.escape(_PARSED_AS)
 _DRIVE = re.compile(r"[A-Za-z]:")
 #: A line's end as Python's tokenizer reads it: CRLF, as git checks files out on Windows, a lone CR, or LF.
 _LINE_END = re.compile(r"\r\n|\r|\n")
@@ -83,10 +84,20 @@ def _listable(path: str) -> bool:
     return bool(path) and not path.startswith("/") and not _DRIVE.match(path) and not {"", ".", ".."} & parts
 
 
+def _silenced() -> None:
+    """The parser's warnings for these parses alone, first among the filters: installed once, and again only where
+    another filter was put before it (pytest puts its own first for each test). Cheaper than installing it at every
+    parse, as adk-review measured, and as safe across threads."""
+    first = warnings.filters[0] if warnings.filters else None
+    module = first[3] if first else None
+    if not (first and first[0] == "ignore" and first[2] is SyntaxWarning and getattr(module, "pattern", "") == _QUIET):
+        warnings.filterwarnings("ignore", category=SyntaxWarning, module=_QUIET)
+
+
 def _parsed(text: str) -> tuple[ast.Module | None, str]:
     """The file's tree, or why there is none, in the library's own words: the parser's message may hold a character
     of the file."""
-    warnings.filterwarnings("ignore", category=SyntaxWarning, module=re.escape(_PARSED_AS))
+    _silenced()
     try:
         return ast.parse(text, filename=_PARSED_AS), ""
     except SyntaxError as exc:  # newer syntax than the running Python's among them
