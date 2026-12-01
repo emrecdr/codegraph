@@ -12,7 +12,7 @@ public API; adk-spec also imports `extract.PYTHON`, `model.stem_of` and `words.w
 
 ## Commands
 
-Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.10).
+Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.9).
 
 ```bash
 uv sync --locked                                       # dev deps exactly as locked
@@ -116,7 +116,9 @@ single pick in a diamond is a known difference, amb #764).
 - Commit subjects start with `codegraph:` or `ci:`. The body gives the rationale and where it came from (a review
   round, a messageboard thread such as `amb #715`).
 - CI actions are pinned by commit SHA with the tag in a comment, under `permissions: contents: read` and
-  `persist-credentials: false`.
+  `persist-credentials: false`; uv at a release the pinned setup-uv holds a checksum for. Python, uv, the cooldown and
+  every tool or package the three share stay at one version in codegraph, adk-spec and adk-review (the owner's rule):
+  a move is agreed on amb and made in all three. Dependabot proposes moves weekly, three days after a release.
 - GitHub Copilot is supported beside Claude Code: `.github/copilot-instructions.md` states this file's rules (change
   the two together), `.github/instructions/` holds path-specific rules (source, tests, the golden file, workflows),
   `.github/agents/` a developer and a reviewer, `.github/skills/` the procedures (validate-change, with its

@@ -29,8 +29,11 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        # A uv whose checksum this setup-uv holds: it checks one it does not know, 0.13.10 past the cooldown among
+        # them, only against the checksum the release server gives beside it (adk-spec, amb #785). It moves when a
+        # setup-uv release knows the next, in the three repositories together.
         with:
-          version: "0.13.10" # pinned: read as a floor, `required-version` took the newest uv every run
+          version: "0.13.9" # pinned: read as a floor, `required-version` took the newest uv every run
       - run: uv sync --locked
       - run: uv run ruff check .
       - run: uv run ruff format --check .

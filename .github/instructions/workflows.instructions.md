@@ -6,7 +6,11 @@ applyTo: ".github/workflows/**"
 
 - Pin every action by its full commit SHA, the tag it was beside it in a comment: `uses: owner/action@<sha> # vX.Y.Z`.
 - `permissions: contents: read` at the top; `actions/checkout` with `persist-credentials: false`.
-- uv is pinned (`version:` on `astral-sh/setup-uv`), as `required-version` alone takes the newest uv each run.
+- uv is pinned (`version:` on `astral-sh/setup-uv`), as `required-version` alone takes the newest uv each run, to a
+  release the pinned setup-uv holds a checksum for: one it does not know is checked only against the checksum its
+  server gives. adk-spec and adk-review pin the same uv; the three move together.
+- `.github/dependabot.yml` proposes the actions' and the packages' moves weekly, each release three days old at least,
+  as `[tool.uv]`'s `exclude-newer = "P3D"` does for the lock, and as adk-spec and adk-review keep theirs.
 - The gate is `ci.yml`: `uv sync --locked`, `ruff check`, `ruff format --check`, `pyrefly check` for the host and for
   `--python-platform windows`, then `pytest -q`, on Windows, Ubuntu and macOS. A new step keeps that order.
 - `copilot-setup-steps.yml` prepares Copilot's cloud agent: it must keep a single job named `copilot-setup-steps`,

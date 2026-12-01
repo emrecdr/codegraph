@@ -1,0 +1,23 @@
+# Each week: one pull request for the workflows' actions, one for the Python packages `pyproject.toml` names, as
+# adk-spec and adk-review keep theirs (the owner's request: one setup for the three, every release past the same
+# three-day wait `[tool.uv]` gives the lock). A package only the lock names moves by `uv lock --upgrade`, by hand.
+version: 2
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      python:
+        patterns: ["*"]
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        patterns: ["*"]

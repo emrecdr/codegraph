@@ -70,5 +70,7 @@ after, and every changed record is explained. The skills in `.github/skills/` ho
 
 Docstrings and comments say *why*, and cite the review or the measurement behind a rule. Commit subjects start
 `codegraph:` or `ci:`; the body gives the rationale and where it came from. Actions in workflows are pinned by commit
-SHA with the tag in a comment, under `permissions: contents: read` and `persist-credentials: false`. The code uses
+SHA with the tag in a comment, under `permissions: contents: read` and `persist-credentials: false`; uv at a release
+the pinned setup-uv holds a checksum for. Python, uv, the cooldown and every shared tool or package stay at one
+version in codegraph, adk-spec and adk-review, moved in all three together. The code uses
 Python 3.14 syntax such as `except A, B:` (PEP 758): it is valid.
