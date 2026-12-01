@@ -41,6 +41,18 @@ def test_json_another_version_wrote_is_refused() -> None:
         Graph.from_json(text.replace(f'"codegraph {VERSION}"', '"codegraph 0.1.0"'))
 
 
+def test_json_naming_a_file_at_a_path_git_never_lists_is_refused_though_the_file_is_listed() -> None:
+    """The audit of v0.2: a crafted graph listed `/etc/passwd`, unparsed, as this library lists such a path, and gave
+    it a definition, whose lines a tool would have read. A graph this library wrote, listing one, reads back."""
+    held = graph({"/abs/a.py": "x = 1\n", "m.py": "import a\n"})
+    assert Graph.from_json(held.to_json()) == held
+    crafted = json.loads(graph(FILES).to_json())
+    crafted["files"].append({"main": False, "parsed": False, "path": "/etc/passwd", "test": False, "why": "not Python"})
+    crafted["symbols"][0]["path"] = "/etc/passwd"
+    with pytest.raises(ValueError, match="none of its files at a path git lists"):
+        Graph.from_json(json.dumps(crafted))
+
+
 @pytest.mark.parametrize(
     ("files", "record", "field", "value"),
     [

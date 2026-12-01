@@ -3,7 +3,8 @@ a literal `__all__`. Nothing in it depends on another file or on the caller's ru
 file's content; `link` joins the files after it.
 
 Statements are walked with an explicit stack, never by recursion, so no input the parser accepts can stop a walk;
-expressions are not walked at all, past a signature's parts, a base's dotted name and a literal `__all__`."""
+expressions are not walked at all, past a signature's parts, a base's or a decorator's dotted name and a literal
+`__all__`."""
 
 from __future__ import annotations
 
@@ -97,7 +98,8 @@ def _parsed(text: str) -> tuple[ast.Module | None, str]:
 class _Walker:
     path: str
     lines: list[str]
-    symbols: dict[str, Symbol] = field(default_factory=dict)  # by qualified name: a redefinition keeps the first
+    symbols: dict[str, Symbol] = field(default_factory=dict)  # by qualified name: the first kept, but as `_add` says
+    stubs: set[str] = field(default_factory=set)  # the qualified names whose kept definition is an `@overload`
     imports: list[RawImport] = field(default_factory=list)
     bases: list[RawBase] = field(default_factory=list)
     exports: tuple[str, ...] | None = None
@@ -121,6 +123,10 @@ class _Walker:
                 return self._class(node, prefix, scope, typing)
             case ast.Assign() | ast.AnnAssign():
                 self._assigned(node, prefix, scope)
+                return []
+            case ast.TypeAlias():  # `type Vector = list[float]` (PEP 695): a name, as `Vector: TypeAlias = ...` is
+                if scope != "function":
+                    self._variable(prefix, node.name.id, node)
                 return []
             case ast.Import() | ast.ImportFrom():
                 self._imported(node, lazy=scope == "function", typing=typing)
@@ -149,22 +155,28 @@ class _Walker:
     def _define(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, prefix: tuple, kind: Kind) -> str:
         qualname = ".".join((*prefix, node.name))
         first = min([node.lineno, *(one.lineno for one in node.decorator_list)])
-        self._add(Symbol(self.path, qualname, kind, first, self._head(node), node.end_lineno or node.lineno))
+        stub = any(_dotted(one).rsplit(".", 1)[-1] == "overload" for one in node.decorator_list)
+        symbol = Symbol(self.path, qualname, kind, first, self._head(node), node.end_lineno or node.lineno)
+        self._add(symbol, stub=stub)
         return qualname
 
     def _head(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> int:
-        """The line the signature ends on, its colon's: past its last part (an argument, a default, the return's
-        annotation, a base), never into a comment or a blank line above the body."""
+        """The line the signature ends on, its colon's: the first colon after its last part (an argument, a default,
+        the return's annotation, a base), never one in a comment, in a string a part holds, or in a body on the
+        colon's own line (the audit of v0.2: `"a:#b"` as a default, and `): return a`, each ended it a line early).
+        `ast` gives columns in UTF-8 bytes, so a line is cut as bytes."""
         if isinstance(node, ast.ClassDef):
             parts: list[ast.AST] = [*node.bases, *node.keywords, *node.type_params]
         else:
             parts = [node.args, *node.type_params, *([node.returns] if node.returns else [])]
-        end = max([node.lineno, *(_last_line(one) for one in parts)])
-        body = node.body[0].lineno
-        for line in range(end, min(body, len(self.lines)) + 1):  # the colon: the last part's line, a bracket's, or on
-            if self.lines[line - 1].split("#", 1)[0].rstrip().endswith(":"):
-                return line
-        return end
+        line, column = max([(node.lineno, node.col_offset), *(_end(one) for one in parts)])
+        body = node.body[0]
+        for number in range(line, min(body.lineno, len(self.lines)) + 1):
+            held = self.lines[number - 1].encode()
+            held = held[column if number == line else 0 : body.col_offset if number == body.lineno else len(held)]
+            if b":" in held.split(b"#", 1)[0]:
+                return number
+        return line
 
     def _assigned(self, node: ast.Assign | ast.AnnAssign, prefix: tuple[str, ...], scope: Scope) -> None:
         if scope == "function":
@@ -173,9 +185,12 @@ class _Walker:
         names = [one.id for target in targets for one in _names(target)]
         if scope == "module" and names == ["__all__"] and (listed := _literal_names(node.value)) is not None:
             self.exports = listed
-        last = node.end_lineno or node.lineno
         for name in names:  # a name, never its value
-            self._add(Symbol(self.path, ".".join((*prefix, name)), "variable", node.lineno, node.lineno, last))
+            self._variable(prefix, name, node)
+
+    def _variable(self, prefix: tuple[str, ...], name: str, node: ast.stmt) -> None:
+        last = node.end_lineno or node.lineno
+        self._add(Symbol(self.path, ".".join((*prefix, name)), "variable", node.lineno, node.lineno, last))
 
     def _imported(self, node: ast.Import | ast.ImportFrom, *, lazy: bool, typing: bool) -> None:
         for alias in node.names:
@@ -185,8 +200,17 @@ class _Walker:
                 held = (node.level, node.module or "", alias.name, alias.asname or alias.name)
             self.imports.append(RawImport(node.lineno, *held, lazy=lazy, type_checking=typing))
 
-    def _add(self, symbol: Symbol) -> None:
-        self.symbols.setdefault(symbol.qualname, symbol)  # redefined, as a property's setter: the first is kept
+    def _add(self, symbol: Symbol, *, stub: bool = False) -> None:
+        """A name defined again, as a property's setter, keeps its first definition; but an `@overload` stub gives way
+        to the next definition that is no stub, the one Python runs (the audit of v0.2: the first stub was kept)."""
+        name = symbol.qualname
+        if name not in self.symbols:
+            self.symbols[name] = symbol
+            if stub:
+                self.stubs.add(name)
+        elif name in self.stubs and not stub:
+            self.symbols[name] = symbol
+            self.stubs.discard(name)
 
 
 def _blocks(node: ast.stmt) -> list[ast.stmt]:
@@ -226,13 +250,14 @@ def _literal_names(node: ast.expr | None) -> tuple[str, ...] | None:
     return names if len(names) == len(node.elts) else None
 
 
-def _last_line(node: ast.AST) -> int:
-    """The last line of a part of a signature: `ast.arguments` has none of its own, so its parts are asked."""
+def _end(node: ast.AST) -> tuple[int, int]:
+    """Where a part of a signature ends, its line and its column in UTF-8 bytes: `ast.arguments` has no place of its
+    own, so its parts are asked."""
     if isinstance(node, ast.arguments):
         held: list[ast.AST | None] = [*node.posonlyargs, *node.args, *node.kwonlyargs, node.vararg, node.kwarg]
         held += [*node.defaults, *node.kw_defaults]
-        return max((getattr(one, "end_lineno", 0) or 0 for one in held if one is not None), default=0)
-    return getattr(node, "end_lineno", 0) or 0
+        return max((_end(one) for one in held if one is not None), default=(0, 0))
+    return getattr(node, "end_lineno", 0) or 0, getattr(node, "end_col_offset", 0) or 0
 
 
 def _is_main(test: ast.expr) -> bool:

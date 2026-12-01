@@ -6,8 +6,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 `codegraph` is a library (no CLI) that builds a deterministic graph of a Python repository from the files' text, using
 only the standard library's `ast`. Two tools sit on top of it: **adk-spec** (reads the files git lists in a working
-tree) and **adk-review** (reads git objects at a commit, and parses on several threads). The README's example is the
-whole public API.
+tree) and **adk-review** (reads git objects at a commit, and parses on several threads). The README's examples are the
+public API; adk-spec also imports `extract.PYTHON`, `model.stem_of` and `words.words_of` directly
+(`adk_spec/workspace/graph.py`), so keep those three as they are or tell adk-spec.
 
 ## Commands
 
@@ -61,14 +62,16 @@ file's direct importers, tests included) and `symbols` (per file, the definition
 
 - **No network or runtime dependency** (`dependencies = []`), **and no I/O but `store`'s.** `build` reads no file;
   callers pass text. `store` imports `tempfile` inside `save`, so a caller that never saves does not pay for it.
-  Paths are as git lists them (relative, `/`-separated); any other path is listed unparsed, never read.
+  Paths are as git lists them (relative, `/`-separated); any other path is listed unparsed, never read, and never an
+  import's or a test's target (link indexes listable paths alone).
 - **No source text in the graph** beyond identifiers, paths and 1-based line numbers. That includes `File.why`: it
   is in the library's own words, because the parser's message can quote a character of the file.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in. Keep every
   record tuple sorted.
-- **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways binds
-  nothing; an unparsed file stops re-export following. Files that could not be read go in `unparsed()` with why, so
-  every answer means "at least", never "none".
+- **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways, or
+  passed on differently by two imports (two star imports, or an import and a star), binds nothing, as which runs last
+  is not followed; an unparsed file stops re-export following. Files that could not be read go in `unparsed()` with
+  why, so every answer means "at least", never "none".
 - **Ranking belongs to the caller**: PageRank, word weights and hubs were removed by the owner's decision (8c26f0e).
   `matching` is a plain count of shared words.
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename
@@ -76,17 +79,19 @@ file's direct importers, tests included) and `symbols` (per file, the definition
   parse: one installed once is missing from a caller's own filters under `-X context_aware_warnings`.
 - **No recursion over input**: extract.py walks statements with an explicit stack and does not walk expressions.
   `RecursionError` or `MemoryError` from `ast.parse` makes the file unparsed. The limits (`PARTS_READ`, the timed
-  tests in test_golden.py) come from adk-review's measurements.
+  tests in test_golden.py) come from adk-review's measurements, and the star imports' from the audit of v0.2:
+  `_follow` keeps each answer by module, name and depth, so names passed on star to star are looked for once each.
 
 ## Versioning
 
 - `SCHEMA` (model.py): bump it when the JSON shape changes; `from_json` refuses any other schema.
 - `VERSION` (model.py): bump it when extraction gives different facts under the same schema, since callers key caches
-  by it. `pyproject.toml`'s `version` holds the same string, so change both together.
+  by it. `pyproject.toml`'s `version` holds the same string, and `uv.lock` records it: change both, then run
+  `uv lock`, or CI's `uv sync --locked` fails.
 - `from_json` reads a record only with exactly its fields, each of its annotated type, and turns a JSON list back
   into a tuple by the annotation (`_record`, `_typed`): a new field's type must be one `_typed` knows. A field that
-  names a file goes in `_NAMING`, so a graph naming no file of its own is refused. It also refuses another
-  `generator`, as a file on disk may come from another hand or another version.
+  names a file goes in `_NAMING`, so a graph naming anything but its own files at paths git lists is refused. It
+  also refuses another `generator`, as a file on disk may come from another hand or another version.
 
 ## Conventions
 

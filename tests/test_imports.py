@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from conftest import graph
 
 
@@ -169,6 +170,43 @@ def test_a_scripts_own_folder_comes_before_every_root() -> None:
         ("2022/ab/main.py", "2022/ab/gui.py"),
         ("tests/test_a.py", "tests/gui.py"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("init", "symbol"),
+    [
+        ("from .a import *\nfrom .b import *\n", ""),
+        ("from .a import B\nfrom .c import *\n", ""),
+        ("from .c import *\nfrom .a import B\nfrom .b import B\n", ""),
+        ("from .a import B\nfrom .b import B\nfrom .c import *\n", ""),
+        ("from .a import B\nfrom .a import *\n", "pkg/a.py::B"),
+        ("from .a import *\nfrom .other import *\n", "pkg/a.py::B"),
+        ("from .a import *\nclass B: pass\n", "pkg/__init__.py::B"),
+    ],
+    ids=[
+        "two stars",
+        "an import, then a star",
+        "a star, then a name bound two ways",
+        "a name bound two ways, then a star",
+        "an import and a star that agree",
+        "one star of two passes it",
+        "the module's own definition",
+    ],
+)
+def test_a_name_two_imports_pass_on_differently_reaches_no_definition(init: str, symbol: str) -> None:
+    """The audit of v0.2: the first star's definition was taken where Python binds the second's, and a star answered
+    for a name two imports bind. Python keeps the last, but which runs last is not followed: unknown, never a guess."""
+    files = {"pkg/a.py": "class B: pass\n", "pkg/b.py": "class B: pass\n", "pkg/c.py": "class B: pass\n"}
+    g = graph({**files, "pkg/other.py": "def f(): pass\n", "pkg/__init__.py": init, "m.py": "from pkg import B\n"})
+    assert _imports(g, "m.py")[0].symbol == symbol
+
+
+def test_a_file_at_a_path_git_never_lists_answers_no_import_and_no_test_names_it() -> None:
+    """The audit of v0.2: listed unparsed, such a file still answered `import a` and `tests/test_b.py`, and a tool
+    reading a target would have read outside the project."""
+    g = graph({"/abs/a.py": "x = 1\n", "a/../b.py": "", "m.py": "import a\nimport b\n", "tests/test_b.py": ""})
+    assert [(one.status, one.target) for one in _imports(g, "m.py")] == [("external", ""), ("external", "")]
+    assert g.covers == ()
 
 
 def test_from_a_package_two_folders_hold_a_submodule_is_ambiguous_with_both() -> None:

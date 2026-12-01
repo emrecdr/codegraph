@@ -287,6 +287,25 @@
         "pkg/llms/openai/types.py": [],
         "lib/office.py": []
       }
+    },
+    {
+      "name": "a name two imports pass on differently reaches no definition",
+      "from": "codegraph tests/test_imports.py::test_a_name_two_imports_pass_on_differently_reaches_no_definition",
+      "files": {
+        "one/__init__.py": "from one.a import *\nfrom one.b import *\n",
+        "one/a.py": "class B:\n    pass\n",
+        "one/b.py": "class B:\n    pass\n",
+        "two/__init__.py": "from one.a import B\nfrom one.b import *\n",
+        "same/__init__.py": "from one.a import B\nfrom one.a import *\n",
+        "use.py": "from one import B\nfrom two import B as C\nfrom same import B as D\n"
+      },
+      "symbols": {
+        "use.py": [
+          "",
+          "",
+          "one/a.py::B"
+        ]
+      }
     }
   ]
 }

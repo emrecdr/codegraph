@@ -103,6 +103,47 @@ def test_the_head_is_the_signatures_colon_whatever_stands_around_the_body() -> N
     assert heads == {"f": 1, "h": 7, "g": 11}
 
 
+def test_the_head_is_the_first_colon_after_the_signatures_last_part() -> None:
+    """The audit of v0.2: a body on the colon's line after a signature of several lines, and a colon before a `#` in
+    a default's string, each ended the head a line early. Columns are UTF-8 bytes, so a wide letter moves nothing."""
+    source = (
+        "def f(\n    a: int,\n): return a\n"  # 1-3
+        "class C(\n    object,\n): pass\n"  # 4-6
+        'def g(\n    x: str = "a:#b",\n):\n    pass\n'  # 7-10
+        'def h(\n    x: str = "ééé",  # see: below\n):\n    pass\n'  # 11-14
+        'def k[T: int](\n    x: T,\n) -> "r:t":\n    return {1: x}\n'  # 15-18
+    )
+    heads = {symbol.qualname: symbol.head for symbol in build({"m.py": source}, commit="c").symbols}
+    assert heads == {"f": 3, "C": 6, "g": 9, "h": 13, "k": 17}
+
+
+def test_an_overload_gives_way_to_the_definition_python_runs_and_a_setter_to_its_getter() -> None:
+    """The audit of v0.2: the first `@overload` stub was kept, and a tool rendering it showed no implementation."""
+    source = (
+        "import typing\n"
+        "@typing.overload\ndef f(x: int) -> int: ...\n"  # 2-3
+        "@typing.overload\ndef f(x: str) -> str: ...\n"  # 4-5
+        "def f(x):\n    return x\n"  # 6-7
+        "class P:\n    @property\n    def v(self): return 1\n    @v.setter\n    def v(self, value): pass\n"  # 8-12
+    )
+    symbols = {symbol.qualname: symbol for symbol in build({"m.py": source}, commit="c").symbols}
+    assert (symbols["f"].first, symbols["f"].last) == (6, 7)
+    assert (symbols["P.v"].first, symbols["P.v"].last) == (9, 10)
+
+
+def test_a_type_statement_names_a_variable_as_a_type_alias_does() -> None:
+    """The audit of v0.2: `type Vector = list[float]` (PEP 695) named nothing, and an import of it reached nothing."""
+    source = "type Vector = list[float]\nclass C:\n    type Row = list[int]\ndef f():\n    type Local = int\n"
+    g = build({"m.py": source, "use.py": "from m import Vector\n"}, commit="c")
+    assert {s.qualname: s.kind for s in g.symbols} == {
+        "Vector": "variable",
+        "C": "class",
+        "C.Row": "variable",
+        "f": "function",
+    }
+    assert [one.symbol for one in g.imports] == ["m.py::Vector"]
+
+
 @pytest.mark.parametrize("end", ["\n", "\r\n", "\r"], ids=["LF", "CRLF", "CR"])
 def test_windows_line_endings_are_read_as_python_reads_them(end: str) -> None:
     """codegraph runs mostly on Windows, where git checks files out with CRLF: lines, heads and imports hold as with

@@ -33,6 +33,25 @@ def test_a_cycle_of_three_thousand_imports_builds_in_time() -> None:
     assert time.perf_counter() - started < 5.0
 
 
+def test_star_imports_that_pass_names_on_to_each_other_build_in_time() -> None:
+    """The audit of v0.2: a name no module defines was looked for once for every path through star imports, so 30 a
+    module, 4 deep, took 26.6 s for 20 such names; each module is now asked once at each depth (0.11 s)."""
+    n = 30
+    files = {
+        f"p/l{level}_{k}.py": "".join(f"from .l{level + 1}_{j} import *\n" for j in range(n))
+        if level < 3
+        else "x = 1\n"
+        for level in range(4)
+        for k in range(n)
+    }
+    files["p/__init__.py"] = "".join(f"from .l0_{j} import *\n" for j in range(n))
+    files["m.py"] = "".join(f"from p import missing{i}\n" for i in range(20))
+    started = time.perf_counter()
+    g = build(files, commit="c")
+    assert {one.symbol for one in g.imports if one.path == "m.py"} == {""}
+    assert time.perf_counter() - started < 5.0
+
+
 def test_a_deep_path_is_found_by_its_last_parts_and_indexed_by_no_more() -> None:
     """adk-review measured 100 files 1,000 folders deep: 20 s and 432 MB with every tail of every path a key."""
     deep = "/".join(["a"] * 1_000)

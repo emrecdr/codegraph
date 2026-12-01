@@ -17,7 +17,7 @@ from .words import words_of
 SCHEMA = 2
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.2.0"
+VERSION = "0.2.1"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
@@ -169,7 +169,9 @@ class Graph:
     def from_json(cls, text: str) -> Graph:
         """A graph read back from `to_json`. `ValueError` for another schema or version, or for anything this library
         never wrote: a graph may come from a file another hand wrote (the code review of v0.2), so each record must
-        hold exactly the fields this library writes, each of its type, and name only the graph's own files."""
+        hold exactly the fields this library writes, each of its type, and name only the graph's own files at paths
+        git lists. A file at another path is listed, never read, and named by no record (the audit of v0.2: a crafted
+        graph listed `/etc/passwd` and gave it a definition, whose lines a tool would have read)."""
         held = json.loads(text)
         if not isinstance(held, dict):
             raise ValueError("a graph is a JSON object")
@@ -180,11 +182,11 @@ class Graph:
         if not isinstance(commit := held.get("commit"), str):
             raise ValueError("a graph's commit is a string")
         graph = cls(commit, **{name: _records(kind, held.get(name)) for name, kind in _RECORDS.items()})
-        known = {one.path for one in graph.files}
+        known = {one.path for one in graph.files if listable(one.path)}
         if not all(listable(one.path) for one in graph.files if one.parsed):
             raise ValueError("a file the graph parsed is at a path git never lists")
         if stray := next((one for one in _named(graph) if one and one.partition("::")[0] not in known), None):
-            raise ValueError(f"the graph names {stray!r}, none of its files")
+            raise ValueError(f"the graph names {stray!r}, none of its files at a path git lists")
         return graph
 
     @cached_property

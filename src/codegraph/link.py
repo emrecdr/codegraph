@@ -15,7 +15,11 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
 - a name of the standard library lands only on a file at the top of the tree, which stands in for it;
 - where two files answer, the import is ambiguous, each file listed as a candidate, and never picked among;
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
-- an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`."""
+- an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`;
+- a file at a path git never lists is no import's answer, nor a test's by its name: listed, never read;
+- a name taken from a module is followed to its definition through what that module imports, `PASSED_ON` modules
+  deep, and to none where two of its imports pass it on differently (two star imports, or an import and a star), as
+  for a name two imports bind: Python keeps the last, but which runs last is not followed."""
 
 from __future__ import annotations
 
@@ -26,7 +30,7 @@ from dataclasses import replace
 from pathlib import PurePosixPath
 
 from .extract import PYTHON, FileFacts, RawBase, RawImport
-from .model import Covers, File, Graph, Import, Inherit, Status, module_parts, stem_of, tested_name
+from .model import Covers, File, Graph, Import, Inherit, Status, listable, module_parts, stem_of, tested_name
 
 #: How many modules a name is looked for in, through re-exports, before an import stops at the file it names.
 PASSED_ON = 4
@@ -53,7 +57,9 @@ class _Index:
     def __init__(self, facts: Sequence[FileFacts], tests: set[str]) -> None:
         self.facts = {one.file.path: one for one in facts}
         self.tests = tests
-        python = sorted((path for path in self.facts if path.endswith(PYTHON)), key=_precedence)
+        # A file at a path git never lists is listed, never read, and no import's answer: `/abs/a.py` answered
+        # `import a` (the audit of v0.2), and a tool reading a target would have read outside the project.
+        python = sorted((path for path in self.facts if path.endswith(PYTHON) and listable(path)), key=_precedence)
         self.packages = {PurePosixPath(path).parent.parts for path in python if stem_of(path) == "__init__"}
         self.exact: dict[_Parts, str] = {module_parts(path): path for path in python}  # the last, by precedence
         self.by_tail: dict[_Parts, set[str]] = defaultdict(set)
@@ -68,7 +74,8 @@ class _Index:
         self.defined = {
             path: {symbol.qualname: symbol.id for symbol in one.symbols} for path, one in self.facts.items()
         }
-        self._bound: dict[str, dict[str, _Bound]] = {}
+        self._bound: dict[str, dict[str, _Bound | None]] = {}
+        self._followed: dict[tuple[str, str, int], _Found | None] = {}
 
     def resolve(self, path: str, raw: RawImport) -> Import:
         named = _dotted(raw.module)
@@ -162,19 +169,40 @@ class _Index:
 
     def _follow(self, path: str, name: str, depth: int) -> _Found | None:
         """Where `name`, as the module at `path` holds it, is defined: in it, or on through what it imports. A file
-        not parsed stops the following: a floor, never a guess."""
+        not parsed stops the following: a floor, never a guess. Each answer is kept by its depth too, as a name too
+        deep to follow from one place may be found from a nearer one: unkept, star imports that pass names on to each
+        other were followed once for every path through them (the audit of v0.2: 20 a module, 4 deep, 0.27 s for one
+        name no module defines)."""
+        key = (path, name, depth)
+        if key not in self._followed:
+            self._followed[key] = self._find(path, name, depth)
+        return self._followed[key]
+
+    def _find(self, path: str, name: str, depth: int) -> _Found | None:
+        """`_follow`'s answer, unkept. A name the module defines is its own. Otherwise every import that may bind it is
+        asked, its own import's and each star's (`from x import *`: a literal `__all__`, else every public name), and
+        where two answer differently it is unknown, as a name two imports bind: Python keeps the last, but which runs
+        last is not followed (the audit of v0.2: the first star's was taken, where Python binds the second's)."""
         held = self.facts.get(path)
         if depth > PASSED_ON or held is None or not held.file.parsed:
             return None
         if "." not in name and (symbol := self.defined[path].get(name)):
             return path, symbol
-        if (bound := self._bindings(path).get(name)) is not None:
-            target, inner = bound
-            return (target, "") if inner is None else self._follow(target, inner, depth + 1)
-        for raw in held.imports:  # `from x import *`: a literal `__all__`, else every public name
-            if raw.name == "*" and not raw.lazy and (found := self._starred(path, raw, name, depth)):
-                return found
-        return None
+        answers: set[_Found | None] = {
+            found
+            for raw in held.imports
+            if raw.name == "*" and not raw.lazy and (found := self._starred(path, raw, name, depth))
+        }
+        if name in (bound := self._bindings(path)):
+            answers.add(self._bound_to(bound[name], depth))
+        return answers.pop() if len(answers) == 1 else None
+
+    def _bound_to(self, bound: _Bound | None, depth: int) -> _Found | None:
+        """Where a name an import binds leads: the module itself, or the name in it, followed on."""
+        if bound is None:
+            return None
+        target, inner = bound
+        return (target, "") if inner is None else self._follow(target, inner, depth + 1)
 
     def _starred(self, path: str, raw: RawImport, name: str, depth: int) -> _Found | None:
         status, target = self.one(path, raw.level, _dotted(raw.module))
@@ -204,17 +232,18 @@ class _Index:
             return found[1] if found else ""
         return ""
 
-    def _bindings(self, path: str) -> dict[str, _Bound]:
+    def _bindings(self, path: str) -> dict[str, _Bound | None]:
         """What each name a module's imports bind at its top refers to: `import a.b` binds `a.b` and `a`, as Python
         binds `a`; `from a import b` binds `b` to `a/b.py` where the tree holds it, else to `b` in `a`'s file. A name
-        bound two different ways, or to nothing here, binds nothing: unknown, never a guess."""
+        bound two different ways, or to nothing here, is None: unknown, never a guess, and kept, so that no star
+        import answers for it."""
         if path not in self._bound:
             bound: dict[str, _Bound | None] = {}
             for raw in self.facts[path].imports:
                 if not raw.lazy and raw.name != "*":
                     for name, target in self._binds(path, raw):
                         bound[name] = target if bound.get(name, target) == target else None
-            self._bound[path] = {name: target for name, target in bound.items() if target is not None}
+            self._bound[path] = bound
         return self._bound[path]
 
     def _binds(self, path: str, raw: RawImport) -> list[tuple[str, _Bound | None]]:
@@ -274,7 +303,7 @@ def _covers(files: Sequence[File], imports: Sequence[Import]) -> tuple[Covers, .
     }
     stems: dict[str, list[str]] = {}
     for one in files:
-        if not one.test and one.path.endswith(".py"):
+        if not one.test and one.path.endswith(".py") and listable(one.path):
             stems.setdefault(stem_of(one.path), []).append(one.path)
     for one in files:  # by its name alone: a Python test that parsed, never a fixture or data file
         named = stems.get(tested_name(one.path), []) if one.path in tests and one.parsed else []
