@@ -70,7 +70,8 @@ single pick in a diamond is a known difference, amb #764).
   {path: why})`, is listed unparsed with the caller's words and never read, so an import of it still resolves to it.
 - **No source text in the graph** beyond identifiers, paths and 1-based line numbers. That includes `File.why`: it
   is in the library's own words, because the parser's message can quote a character of the file, or, for a file the
-  caller withholds, the caller's words, never the file's text.
+  caller withholds, the caller's words, never the file's text. A base that is no name is written by its callee,
+  `namedtuple()`, or as `<expression>` (`extract.EXPRESSION`), never with its arguments, and is never resolved.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
   the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
 - **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways (two

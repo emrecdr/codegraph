@@ -14,7 +14,7 @@ graph.users("pkg/core.py")  # its importers, and who takes its definitions throu
 graph.tests_for("pkg/core.py")  # the tests that import or name it (transitive=True follows on)
 graph.parents("pkg/core.py::Engine")  # a class's bases
 graph.lookup("pkg/core.py::Engine", "run")  # where a member is defined: its own, else the nearest up each base
-graph.open_bases("pkg/core.py::Engine")  # the bases no class here answers, which may define any member
+graph.open_bases("pkg/core.py::Engine")  # bases no class here answers, by their import's full name where one binds them
 graph.matching("start the engine")  # definitions sharing words with a request, with how many
 graph.unparsed()  # what every answer is "at least" of
 ```

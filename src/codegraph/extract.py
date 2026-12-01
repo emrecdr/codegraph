@@ -163,8 +163,8 @@ class _Walker:
         qualname = self._define(node, prefix, "class")
         self.class_block.setdefault(qualname, block)
         for base in node.bases:
-            if dotted := _dotted(base.value if isinstance(base, ast.Subscript) else base):
-                self.bases.append(RawBase(qualname, base.lineno, dotted, shadowed=again and dotted == qualname))
+            written = _base_written(base)
+            self.bases.append(RawBase(qualname, base.lineno, written, shadowed=again and written == qualname))
         return [(one, (*prefix, node.name), "class", typing) for one in node.body]
 
     def _blocks_of(self, tree: ast.Module) -> None:
@@ -270,6 +270,25 @@ def _blocks(node: ast.stmt) -> list[ast.stmt]:
         for one in getattr(node, name, None) or ():
             held.extend(one.body if isinstance(one, ast.ExceptHandler | ast.match_case) else [one])
     return held
+
+
+#: How a base that is no name is written: a call by its callee's name, `namedtuple()`; anything else by this.
+EXPRESSION = "<expression>"
+
+
+def _base_written(base: ast.expr) -> str:
+    """A base as the graph writes it: its dotted name, past any subscripts (`Base[int][str]`, `Generic[T]`); a call by
+    its callee's dotted name and `()` (`namedtuple('P', 'x y')` is `namedtuple()`, `six.with_metaclass(...)`
+    `six.with_metaclass()`), never its arguments, as the graph holds no source text; anything else `EXPRESSION`.
+    Every base is written, so one the graph cannot name is still a base no class here answers (adk-spec, amb #766:
+    `class Point(namedtuple(...))` gave no base, and open_bases said none)."""
+    while isinstance(base, ast.Subscript):
+        base = base.value
+    if dotted := _dotted(base):
+        return dotted
+    if isinstance(base, ast.Call) and (callee := _dotted(base.func)):
+        return f"{callee}()"
+    return EXPRESSION
 
 
 def _set_on(method: ast.FunctionDef | ast.AsyncFunctionDef, prefix: tuple[str, ...]) -> list[tuple[str, int, int]]:

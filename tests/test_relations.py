@@ -126,9 +126,35 @@ def test_the_open_bases_of_a_class_are_those_no_class_here_answers() -> None:
     }
     g = graph(files)
     assert g.open_bases("app.py::Admin") == ("Exception", "models.py::Base")
-    assert g.open_bases("app.py::Form") == ("BaseModel",)
+    assert g.open_bases("app.py::Form") == ("pydantic.BaseModel",)
     assert g.open_bases("app.py::Plain") == ()
     assert g.lookup("app.py::Admin", "query") == ()
+
+
+def test_an_open_base_is_named_by_its_import_and_one_no_name_writes_is_still_a_base() -> None:
+    """adk-spec (amb #766): `from requests.exceptions import ConnectionError` gave `ConnectionError`, read as Python's
+    own; and `class Point(namedtuple(...))` recorded no base, so open_bases said none. A call is written by its
+    callee, never its arguments; a name two imports bind differently stays as written."""
+    source = (
+        "from collections import namedtuple\nfrom requests.exceptions import ConnectionError\n"
+        "import requests.exceptions as rex\nfrom pydantic import BaseModel as BM\nfrom a import X\nfrom b import X\n"
+        "class Down(ConnectionError): pass\nclass H(rex.HTTPError): pass\nclass M(BM): pass\n"
+        "class E(Exception): pass\nclass Two(X): pass\nclass P(namedtuple('P', 'x y')): pass\n"
+        "class S(*mixins): pass\nclass D(Base[int][str]): pass\n"
+    )
+    g = graph({"m.py": source})
+    found = {name: g.open_bases(f"m.py::{name}") for name in ("Down", "H", "M", "E", "Two", "P", "S", "D")}
+    assert found == {
+        "Down": ("requests.exceptions.ConnectionError",),
+        "H": ("requests.exceptions.HTTPError",),
+        "M": ("pydantic.BaseModel",),
+        "E": ("Exception",),
+        "Two": ("X",),
+        "P": ("namedtuple()",),
+        "S": ("<expression>",),
+        "D": ("Base",),
+    }
+    assert g.parents("m.py::P") == ("namedtuple()",) and "x y" not in g.to_json()
 
 
 def test_a_name_gives_every_definition_it_could_be() -> None:

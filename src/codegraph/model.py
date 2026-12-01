@@ -17,7 +17,7 @@ from .words import words_of
 SCHEMA = 2
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.2.7"
+VERSION = "0.2.8"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
@@ -171,10 +171,12 @@ class Graph:
         return tuple(sorted(found))
 
     def open_bases(self, cls: str) -> tuple[str, ...]:
-        """The bases up the walk from the class `cls` that are no class here, any of which may define any member: as
-        written where unresolved (an installed package's, Python's own), by its id where another kind of definition
-        stands there (`Base = declarative_base()`). With `lookup`, adk-spec's whether a member is defined: found, or
-        open, or neither (amb #752, #756)."""
+        """The bases up the walk from the class `cls` that are no class here, any of which may define any member: one
+        unresolved by the full dotted name of the import that binds it, `requests.exceptions.ConnectionError` for
+        `from requests.exceptions import ConnectionError`, else as written (Python's own, `Exception`; a call,
+        `namedtuple()`); by its id where another kind of definition stands there (`Base = declarative_base()`). With
+        `lookup`, adk-spec's whether a member is defined: found, or open, or neither (amb #752, #756, #766: a base
+        written `ConnectionError` read as Python's own)."""
         found: set[str] = set()
         seen: set[str] = set()
         todo = [cls]
@@ -184,7 +186,7 @@ class Graph:
             seen.add(here)
             for target, written in self._bases.get(here, ()):
                 if not target:
-                    found.add(written)
+                    found.add(self._imported_as(here.partition("::")[0], written))
                 elif self._kinds.get(target) == "class":
                     todo.append(target)
                 else:
@@ -269,6 +271,30 @@ class Graph:
         for one in self.inherits:
             bases.setdefault(one.symbol, []).append((one.target, one.base))
         return bases
+
+    def _imported_as(self, path: str, written: str) -> str:
+        """`written`, a name in `path`, by the full dotted name of the import that binds its first part: `from m import
+        N as B` makes `B.x` `m.N.x`, `import a.b as c` makes `c.x` `a.b.x`, `import a.b` binds `a` as itself. As written
+        where no import that runs at the top binds it, or two bind it differently."""
+        head, _dot, rest = written.partition(".")
+        spelled = set()
+        for one in self._binders.get((path, head), ()):
+            if one.name:
+                prefix = f"{one.module}.{one.name}"
+            else:
+                prefix = one.module if one.bound != one.module.split(".")[0] else one.bound
+            spelled.add(f"{prefix}.{rest}" if rest else prefix)
+        return spelled.pop() if len(spelled) == 1 else written
+
+    @cached_property
+    def _binders(self) -> dict[tuple[str, str], list[Import]]:
+        """Each file's absolute imports that run at its top, by the name each binds: never a function's, one under
+        `TYPE_CHECKING`, a star's or a relative one's."""
+        binders: dict[tuple[str, str], list[Import]] = {}
+        for one in self.imports:
+            if not (one.lazy or one.type_checking or one.name == "*" or one.module.startswith(".") or not one.module):
+                binders.setdefault((one.path, one.bound), []).append(one)
+        return binders
 
     @cached_property
     def _takes(self) -> dict[str, set[str]]:

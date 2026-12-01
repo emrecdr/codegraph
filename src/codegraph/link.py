@@ -117,7 +117,8 @@ class _Index:
         `class Request(Request)` takes the name as it stood, an import's (the Graphify audit: CPython's own tests hold
         one, read as its own parent)."""
         own = f"{path}::{base.qualname}"
-        target = "" if base.shadowed else self._base(path, base.base, base.qualname, base.line)
+        named = all(part.isidentifier() for part in base.base.split("."))  # a call's result is never its callee
+        target = "" if base.shadowed or not named else self._base(path, base.base, base.qualname, base.line)
         return Inherit(own, base.line, base.base, "" if target == own else target)
 
     def one(self, importer: str, level: int, parts: _Parts) -> tuple[Status, str]:
