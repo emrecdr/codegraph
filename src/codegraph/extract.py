@@ -295,9 +295,10 @@ def _base_written(base: ast.expr) -> str:
 
 def _set_on(method: ast.FunctionDef | ast.AsyncFunctionDef, prefix: tuple[str, ...]) -> list[tuple[str, int, int]]:
     """Each attribute `method` sets on its object through its first parameter, `self.x = ...` or a class method's
-    `cls.x = ...`, an annotated one's, `+=`, a loop's or a `with`'s, unpacked from a tuple or a starred name too:
-    never a static method's, nor in a function nested in it, whose `self` may be another's. adk-spec's question (amb
-    #740) and Graphify's `_python_self_attr_bindings`: a member a class sets in `__init__` read as defined nowhere."""
+    `cls.x = ...`, an annotated one's with a value, `+=`, a loop's or a `with`'s, unpacked from a tuple or a starred
+    name too: never a static method's, nor in a function nested in it, whose `self` may be another's. adk-spec's
+    question (amb #740) and Graphify's `_python_self_attr_bindings`: a member a class sets in `__init__` read as
+    defined nowhere."""
     me = _receiver(method)
     found: list[tuple[str, int, int]] = []
     stack: list[ast.stmt] = list(method.body) if me else []
@@ -312,13 +313,15 @@ def _set_on(method: ast.FunctionDef | ast.AsyncFunctionDef, prefix: tuple[str, .
 
 
 def _set_by(node: ast.stmt) -> tuple[list[ast.expr], int]:
-    """What a statement sets, and the line its setting ends on: an assignment's targets, `+=` among them, to its end; a
-    loop's target or a `with`'s names, to the end of its header's last part, the iterable's or the last context
-    manager's, never the block's (the code review of 0.2.5: `for self.i in` and `with ... as self.fh` named nothing;
-    adk-review, amb #776: a header over several lines ended at the target's)."""
+    """What a statement sets, and the line its setting ends on: an assignment's targets, `+=` and an annotated one with
+    a value among them, to its end; a loop's target or a `with`'s names, to the end of its header's last part, the
+    iterable's or the last context manager's, never the block's (the code review of 0.2.5: `for self.i in` and `with
+    ... as self.fh` named nothing; adk-review, amb #776: a header over several lines ended at the target's)."""
     match node:
         case ast.Assign():
             return list(node.targets), node.end_lineno or node.lineno
+        case ast.AnnAssign(value=None):  # `self.x: int` declares, and sets nothing (the code review of 0.2.10)
+            return [], node.lineno
         case ast.AnnAssign() | ast.AugAssign():
             return [node.target], node.end_lineno or node.lineno
         case ast.For() | ast.AsyncFor():

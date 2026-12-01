@@ -51,8 +51,9 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
 - No source text in the graph beyond identifiers, paths and 1-based line numbers: `File.why` is the library's or the
   caller's words, a base that is no name is written `callee()` or `<expression>`.
 - Deterministic: the same code gives byte-identical `to_json()`, whatever the files' order or the hash seed.
-- Never guess: ambiguous imports list `candidates`; a name bound two ways, or passed on differently, or by a file not
-  read, is unknown; unparsed files go in `unparsed()`, so every answer means "at least".
+- Never guess: ambiguous imports list `candidates`; a name bound two ways (a star after a definition among them), or
+  passed on differently, or by a file not read or a star from outside, is unknown, and is never a package's
+  submodule; unparsed files go in `unparsed()`, so every answer means "at least".
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements are walked with explicit stacks.
 

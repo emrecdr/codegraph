@@ -64,20 +64,23 @@ parts of a path, only from an import root (never from inside a package); a stand
 the top; the importing file's own folder for a script outside any package and for a test; a dotted name no root
 answers from the nearest folder above that holds it, for a file whose own folder is no package, or else from the one
 file that alone does, for a file no package holds and a test; never a pick where several answer, each listed in
-`candidates`, nor another folder's submodule for a module the tree holds once; a package over a module of the same
-name; a name a package binds itself (a definition, or a name it imports) over its submodule of that name, as
-`from unittest import main` is the function; every package's `__init__.py` on the way, never the importing file's
-own.
+`candidates`, nor another folder's submodule for a module the tree holds once, nor any for a module that is no
+package (`a.py` beside a folder `a/`); a package over a module of the same name; a name a package binds itself (a
+definition, a name it imports, another module it imports under that name, or one a star import may pass on) over its
+submodule of that name, as `from unittest import main` is the function, and never the submodule where the package
+was not read; every package's `__init__.py` on the way, never the importing file's own.
 
 A name an import takes is followed to its definition through what its module imports, four modules deep; to none
-where the module both defines and imports it (an optional dependency's `try:`/`except ImportError:` fallback), or two
-imports there pass it on differently (two star imports, or an import and a star), or one that may pass it on cannot
+where the module both defines and imports it (an optional dependency's `try:`/`except ImportError:` fallback), or a
+star import run after the definition may pass it on (`operator`'s `from _operator import *`), or two imports there
+pass it on differently (two star imports, or an import and a star), or one that may pass it on cannot
 be read (a file not read, a star from outside the repository): Python keeps the last, but which runs last is not
 followed. `users` takes no definition through a star import, which imports the package alone. A class's base is read
 where Python reads it, a nested class's in the body around it first; its members are looked up as Python's own
 (`lookup`), every nearest definition up its bases where a diamond gives several, a private `__x` the class's own
 alone, as Python mangles it, and none of `object`'s, never an open base. A member defined under a condition
 (`if TYPE_CHECKING:`, a platform's `if`) is taken as the class's own, where Python takes a base's when it is false.
+A method's bare annotation, `self.x: int`, sets nothing.
 The cases both tools run are in `tests/golden/resolution.json`: imports, the definitions they reach, and members,
 each checked against CPython.
 

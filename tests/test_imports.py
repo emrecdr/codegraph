@@ -364,3 +364,129 @@ def test_a_name_a_package_binds_itself_comes_before_its_submodule() -> None:
         ("n.py", "nd"): ("db/nd.py", ""),
         ("db/__init__.py", "nd"): ("db/nd.py", ""),
     }
+
+
+@pytest.mark.parametrize(
+    ("init", "extra", "found"),
+    [
+        ("from .cli import *\n", {"pkg/cli.py": "def cli(): pass\n"}, ("pkg/__init__.py", "pkg/cli.py::cli")),
+        (
+            "from .commands import *\n",
+            {"pkg/commands.py": "def cli(): pass\n"},
+            ("pkg/__init__.py", "pkg/commands.py::cli"),
+        ),
+        (
+            "from .commands import *\n",
+            {"pkg/commands.py": "from .impl import *\n", "pkg/impl.py": "def cli(): pass\n"},
+            ("pkg/__init__.py", "pkg/impl.py::cli"),
+        ),
+        ("from numpy import *\n", {}, ("pkg/__init__.py", "")),
+        ("from .cli import *\n", {"pkg/cli.py": "def other(): pass\n"}, ("pkg/cli.py", "")),
+        (
+            "from .cli import *\n",
+            {"pkg/cli.py": "__all__ = ['other']\ndef cli(): pass\ndef other(): pass\n"},
+            ("pkg/cli.py", ""),
+        ),
+        (
+            "from .commands import *\n",
+            {"pkg/commands.py": "from .impl import *\n", "pkg/impl.py": "def other(): pass\n"},
+            ("pkg/cli.py", ""),
+        ),
+    ],
+    ids=[
+        "its own module's star passes it",
+        "another module's star passes it",
+        "a star of a star passes it",
+        "a star from outside may pass it",
+        "a star passing no such name",
+        "a star whose __all__ leaves it out",
+        "a star of a star passing no such name",
+    ],
+)
+def test_a_name_a_package_s_star_import_passes_on_comes_before_its_submodule(
+    init: str, extra: dict, found: tuple
+) -> None:
+    """The code review of 0.2.10, each against CPython: `from .cli import *` in `pkg/__init__.py`, `pkg/cli.py`
+    defining a function `cli`, made `from pkg import cli` the submodule, where Python takes the function the star
+    binds, and with `from .commands import *` named a file the import never runs. A star from outside the repository
+    may bind it too, so the submodule is no answer then either: the package the import runs stands."""
+    files = {"pkg/__init__.py": init, "pkg/cli.py": "X = 1\n", **extra, "main.py": "from pkg import cli\n"}
+    (held,) = _imports(graph(files), "main.py")
+    assert (held.target, held.symbol) == found
+
+
+@pytest.mark.parametrize(
+    ("init", "found"),
+    [
+        ("from other import thing as mod\n", "pkg/__init__.py"),
+        ("import json as mod\n", "pkg/__init__.py"),
+        ("import other.thing as mod\n", "pkg/__init__.py"),
+        ("from . import mod\n", "pkg/mod.py"),
+        ("import pkg.mod as mod\n", "pkg/mod.py"),
+    ],
+    ids=[
+        "a module of another package",
+        "a module from outside",
+        "another module, imported whole",
+        "the submodule itself",
+        "the submodule itself, imported whole",
+    ],
+)
+def test_a_module_a_package_imports_under_a_submodule_s_name_is_the_package_s(init: str, found: str) -> None:
+    """The code review of 0.2.10, each against CPython: `from other import thing as mod` or `import json as mod` in
+    `pkg/__init__.py` made `from pkg import mod` the submodule `pkg/mod.py`, where Python takes `other.thing` or `json`:
+    only an import of the submodule itself leaves it standing."""
+    files = {"pkg/__init__.py": init, "pkg/mod.py": "", "other/__init__.py": "", "other/thing.py": ""}
+    (held,) = _imports(graph({**files, "main.py": "from pkg import mod\n"}), "main.py")
+    assert (held.target, held.symbol) == (found, "")
+
+
+def test_a_plain_module_beside_a_folder_of_its_name_holds_no_submodule() -> None:
+    """The code review of 0.2.10, against CPython: `from a import b` beside `a.py` and a folder `a/` holding `b.py`
+    read the folder's file, where Python imports `a.py`, a module and no package, and raises ImportError; a folder
+    alone, a namespace package, still holds its submodule."""
+    files = {
+        "a.py": "x = 1\n",
+        "a/b.py": "X = 1\n",
+        "n/c.py": "",
+        "main.py": "from a import b\n",
+        "use.py": "from n import c\n",
+    }
+    g = graph(files)
+    assert {one.path: (one.target, one.symbol) for one in g.imports} == {
+        "main.py": ("a.py", ""),
+        "use.py": ("n/c.py", ""),
+    }
+
+
+@pytest.mark.parametrize(
+    ("text", "symbol"),
+    [
+        ("def f(): pass\nfrom x import *\n", ""),
+        ("from x import *\ndef f(): pass\n", "m.py::f"),
+        ("def f(): pass\nfrom y import *\n", "m.py::f"),
+    ],
+    ids=["a star after the definition", "a star before it", "a later star passing no such name"],
+)
+def test_a_star_after_a_definition_binds_its_name_two_ways(text: str, symbol: str) -> None:
+    """The code review of 0.2.10, against CPython: `def f` and then `from x import *`, `x` defining `f`, reached the
+    module's own `f`, where Python binds the star's, run after it. A name bound two ways reaches no definition; a star
+    before the definition is what the module defines over, and one passing no such name binds none."""
+    files = {"m.py": text, "x.py": "def f(): pass\n", "y.py": "def g(): pass\n", "u.py": "from m import f\n"}
+    (held,) = _imports(graph(files), "u.py")
+    assert held.symbol == symbol
+
+
+@pytest.mark.parametrize(
+    ("extra", "unread"),
+    [({}, {"pkg/__init__.py": "withheld"}), ({"pkg/__init__.py": "def (\n"}, {})],
+    ids=["a withheld package", "an unparsed package"],
+)
+def test_a_package_not_read_never_gives_way_to_its_submodule(extra: dict, unread: dict) -> None:
+    """The code review of 0.2.10: as a package's own name comes before its submodule, what a package not read binds
+    decides `from pkg import mod`, and it read as the submodule, a guess (read, `from .impl import mod` makes it
+    `impl`'s). The package the import runs stands, the name unknown, and the submodule is none of its importers'."""
+    files = {"pkg/__init__.py": "from .impl import mod\n", "pkg/impl.py": "mod = 1\n", "pkg/mod.py": "", **extra}
+    g = build({**files, "main.py": "from pkg import mod\n"}, commit="c", unread=unread)
+    (held,) = _imports(g, "main.py")
+    assert (held.target, held.symbol, g.importers("pkg/mod.py")) == ("pkg/__init__.py", "", ())

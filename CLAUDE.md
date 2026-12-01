@@ -75,11 +75,13 @@ single pick in a diamond is a known difference, amb #764).
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
   the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
 - **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways (two
-  imports, or a definition and an import that runs, as a `try:`/`except ImportError:` fallback binds it), or passed
-  on differently by two imports (two star imports, or an import and a star), binds nothing, as which runs last
-  is not followed; an unparsed or withheld file stops re-export following, and a star from it, or from outside the
-  repository, makes unknown any name it may pass on (`link._UNKNOWN`). Files that could not be read go in
-  `unparsed()` with why, so every answer means "at least", never "none".
+  imports, or a definition and an import that runs, as a `try:`/`except ImportError:` fallback binds it, or a star
+  run after the definition that may pass it on), or passed on differently by two imports (two star imports, or an
+  import and a star), binds nothing, as which runs last is not followed; an unparsed or withheld file stops
+  re-export following, and a star from it, or from outside the repository, makes unknown any name it may pass on
+  (`link._UNKNOWN`), so `from pkg import mod` reads no submodule where such a package may bind `mod` itself. Files
+  that could not be read go in `unparsed()` with why, so every answer means "at least", never "none". Whether a
+  name is bound two ways is asked of the imports that run alone (`_runs`); where it leads is followed through all.
 - **Ranking belongs to the caller**: PageRank, word weights and hubs were removed by the owner's decision (8c26f0e).
   `matching` is a plain count of shared words.
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename

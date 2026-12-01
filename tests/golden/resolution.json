@@ -627,6 +627,123 @@
           ""
         ]
       }
+    },
+    {
+      "name": "a name a package's star import passes on before its submodule",
+      "from": "the code review of 0.2.10, against CPython: `from pkg import cli` is the function the star binds",
+      "files": {
+        "pkg/__init__.py": "from .commands import *\n",
+        "pkg/commands.py": "def cli():\n    return 1\n",
+        "pkg/cli.py": "x = 1\n",
+        "m.py": "from pkg import cli\n"
+      },
+      "importers": {
+        "pkg/__init__.py": [
+          "m.py"
+        ],
+        "pkg/commands.py": [
+          "pkg/__init__.py"
+        ],
+        "pkg/cli.py": []
+      },
+      "symbols": {
+        "m.py": [
+          "pkg/commands.py::cli"
+        ]
+      }
+    },
+    {
+      "name": "a module a package imports under its submodule's name",
+      "from": "the code review of 0.2.10, against CPython: `from pkg import mod` is `other.thing`",
+      "files": {
+        "pkg/__init__.py": "from other import thing as mod\n",
+        "pkg/mod.py": "x = 1\n",
+        "other/__init__.py": "",
+        "other/thing.py": "y = 1\n",
+        "m.py": "from pkg import mod\n"
+      },
+      "importers": {
+        "pkg/__init__.py": [
+          "m.py"
+        ],
+        "pkg/mod.py": [],
+        "other/thing.py": [
+          "pkg/__init__.py"
+        ]
+      },
+      "symbols": {
+        "m.py": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "a module that is no package holds no submodule",
+      "from": "the code review of 0.2.10, against CPython: ImportError, `a` is `a.py` and no package",
+      "files": {
+        "a.py": "x = 1\n",
+        "a/b.py": "y = 1\n",
+        "m.py": "from a import b\n"
+      },
+      "importers": {
+        "a.py": [
+          "m.py"
+        ],
+        "a/b.py": []
+      },
+      "symbols": {
+        "m.py": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "a star run after a definition binds its name two ways",
+      "from": "the code review of 0.2.10, against CPython: `from m import f` is `x.f`, the star's, run last",
+      "files": {
+        "m.py": "def f():\n    return 1\n\n\nfrom x import *\n",
+        "x.py": "def f():\n    return 2\n",
+        "u.py": "from m import f\n"
+      },
+      "symbols": {
+        "u.py": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "a package not read gives no way to its submodule",
+      "from": "the code review of 0.2.10: what it binds decides the answer, and a submodule read from none was a guess",
+      "files": {
+        "pkg/__init__.py": "def (\n",
+        "pkg/mod.py": "x = 1\n",
+        "m.py": "from pkg import mod\n"
+      },
+      "importers": {
+        "pkg/__init__.py": [
+          "m.py"
+        ],
+        "pkg/mod.py": []
+      },
+      "symbols": {
+        "m.py": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "a method's bare annotation sets nothing",
+      "from": "the code review of 0.2.10, against CPython: `C().x` is the base's, `vars(C())` empty",
+      "files": {
+        "m.py": "class B:\n    x = 1\n\n\nclass C(B):\n    def __init__(self):\n        self.x: int\n"
+      },
+      "members": {
+        "m.py::C": {
+          "x": [
+            "m.py::B.x"
+          ]
+        }
+      }
     }
   ]
 }

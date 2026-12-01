@@ -238,6 +238,15 @@ def test_a_loop_s_or_a_with_s_attribute_runs_to_its_header_s_last_line() -> None
     }
 
 
+def test_a_method_s_bare_annotation_sets_nothing() -> None:
+    """The code review of 0.2.10, against CPython: `self.x: int` with no value in a method read as the class setting
+    `x`, and `lookup` stopped there, where Python sets nothing and `C().x` is the base's; with a value it sets it."""
+    source = "class B:\n    x = 1\nclass C(B):\n    def __init__(self):\n        self.x: int\n        self.y: int = 2\n"
+    g = build({"m.py": source}, commit="c")
+    assert [one.qualname for one in g.symbols] == ["B", "B.x", "C", "C.__init__", "C.y"]
+    assert g.lookup("m.py::C", "x") == ("m.py::B.x",)
+
+
 def test_a_name_unpacked_from_a_nested_or_starred_target_is_defined() -> None:
     """The audit of v0.2.5: `(a, (b, *c)) = ...` defined `a` alone, and a star import's `b` could then answer for the
     module's own."""
