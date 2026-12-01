@@ -93,8 +93,8 @@ class _Index:
         symbol = ""
         if raw.name and raw.name != "*":
             sub_status, sub = self.one(path, raw.level, (*named, raw.name))
-            own = status == "local" and target != path and self._binds_itself(target, raw.name)
-            if sub_status == "local" and not own:  # `from pkg import mod`: the submodule, where the tree holds one
+            # `from pkg import mod`: the submodule, where the tree holds one and the package binds no `mod` itself
+            if sub_status == "local" and not self._binds_itself(path, status, target, raw.name):
                 status, target, named = "local", sub, (*named, raw.name)
             elif status == "local" and (found := self._follow(target, raw.name, 1)) and found != _UNKNOWN:
                 symbol = found[1]
@@ -192,8 +192,7 @@ class _Index:
         found = (self.exact.get(root + whole[:depth], "") for depth in range(1, len(whole)))
         # Never the importer: a package's `__init__.py` importing its own module runs no other, and read as its own
         # package a test package's `__init__.py` was among its own tests (the audit of v0.2.5).
-        held = (one for one in found if one and one not in (target, importer) and stem_of(one) == "__init__")
-        return tuple(dict.fromkeys(held))
+        return tuple(one for one in found if one and one not in (target, importer) and stem_of(one) == "__init__")
 
     def _follow(self, path: str, name: str, depth: int) -> _Found | None:
         """Where `name`, as the module at `path` holds it, is defined: in it, or on through what it imports. A file
@@ -285,10 +284,7 @@ class _Index:
         review of 0.2.5, the Graphify audit). A star's name stays the definition's, as a module defines over what it
         star-imports."""
         if path not in self._imported:
-            held = self.facts[path].imports
-            self._imported[path] = frozenset(
-                raw.bound for raw in held if not raw.lazy and not raw.type_checking and raw.name != "*"
-            )
+            self._imported[path] = frozenset(raw.bound for raw in self.facts[path].imports if _runs(raw))
         return self._imported[path]
 
     def _bindings(self, path: str) -> dict[str, _Bound | None]:
@@ -314,28 +310,31 @@ class _Index:
                 (".".join(named[:depth]), self._module(path, 0, named[:depth])) for depth in range(1, len(named) + 1)
             ]
         status, base = self.one(path, raw.level, named)
-        own = status == "local" and base != path and self._binds_itself(base, raw.name)
-        if not own and (sub := self._module(path, raw.level, (*named, raw.name))) is not None:
+        sub = self._module(path, raw.level, (*named, raw.name))
+        if sub is not None and not self._binds_itself(path, status, base, raw.name):
             return [(raw.bound, sub)]
         return [(raw.bound, (base, raw.name) if status == "local" else None)]
 
-    def _binds_itself(self, module: str, name: str) -> bool:
-        """Whether `module` binds `name` at its top to what no submodule of that name is: a definition, or a name an
-        import that runs takes from another module. `from pkg import name` takes the package's own before a submodule:
-        `unittest/__init__.py` runs `from .main import main`, and `from unittest import main` is the function, the
-        submodule never (the audit of v0.2.5, against CPython; 56 standard-library imports read the submodule). Where
-        the module imports a module under the name itself, `from . import mod` or `dbm`'s `from dbm import ndbm` with
-        `ndbm = None` as its fallback, that module is what Python runs, and the submodule stands; nor does a module
-        importing from its own package read it so, its names not yet bound (the corpus diff of 0.2.10). One level only,
-        never following: this is asked while a module's bindings are made, which following would ask again."""
-        held = [
-            raw
-            for raw in self.facts[module].imports
-            if raw.bound == name and raw.name != "*" and not (raw.lazy or raw.type_checking)
-        ]
-        if any(not raw.name or self._module(module, raw.level, (*_dotted(raw.module), raw.name)) for raw in held):
+    def _binds_itself(self, importer: str, status: Status, module: str, name: str) -> bool:
+        """Whether `from module import name` in `importer` takes what `module`, where it resolved here, binds `name` to
+        at its top, a definition or a name an import that runs takes from another module, before the submodule of that
+        name the tree holds. Python takes the package's own: `unittest/__init__.py` runs `from .main import main`, and
+        `from unittest import main` is the function, the submodule never (the audit of v0.2.5, against CPython; 56
+        standard-library imports read the submodule). Where the module imports a module under the name itself, `from .
+        import mod` or `dbm`'s `from dbm import ndbm` with `ndbm = None` as its fallback, that module is what Python
+        runs, and the submodule stands; nor does a module importing from its own package read it so, its names not yet
+        bound (the corpus diff of 0.2.10). One level only, never following: this is asked while a module's bindings are
+        made, which following would ask again. Asked only where the submodule exists: asked of every such import, it
+        scanned a module's imports 44,884 times over sympy's 1,532 files, not 364, and `link` took 6% longer (the
+        review of 0.2.10)."""
+        if status != "local" or module == importer:
             return False
-        return bool(held) or name in self.defined[module]
+        if name not in self._names_imported(module):
+            return name in self.defined[module]
+        held = (raw for raw in self.facts[module].imports if raw.bound == name and _runs(raw))
+        return not any(
+            not raw.name or self._module(module, raw.level, (*_dotted(raw.module), raw.name)) for raw in held
+        )
 
     def _module(self, path: str, level: int, parts: _Parts) -> _Bound | None:
         status, target = self.one(path, level, parts)
@@ -344,6 +343,12 @@ class _Index:
 
 def _dotted(module: str) -> _Parts:
     return tuple(module.split("."))[:PARTS_READ] if module else ()
+
+
+def _runs(raw: RawImport) -> bool:
+    """Whether an import binds its own name as the module's top runs: never a function's, one under `TYPE_CHECKING`,
+    or a star's, which binds no one name."""
+    return not (raw.lazy or raw.type_checking) and raw.name != "*"
 
 
 def _enclosed(defined: dict[str, Symbol], dotted: str, qualname: str, line: int) -> str | None:

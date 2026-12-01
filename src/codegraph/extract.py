@@ -322,11 +322,11 @@ def _set_by(node: ast.stmt) -> tuple[list[ast.expr], int]:
         case ast.AnnAssign() | ast.AugAssign():
             return [node.target], node.end_lineno or node.lineno
         case ast.For() | ast.AsyncFor():
-            return [node.target], max(_end(node.target)[0], _end(node.iter)[0], node.lineno)
+            return [node.target], _end(node.iter)[0]
         case ast.With() | ast.AsyncWith():
             names = [item.optional_vars for item in node.items if item.optional_vars is not None]
-            parts = [*(item.context_expr for item in node.items), *names]
-            return names, max([node.lineno, *(_end(one)[0] for one in parts)])
+            last = node.items[-1]
+            return names, _end(last.optional_vars or last.context_expr)[0]
     return [], node.lineno
 
 

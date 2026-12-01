@@ -425,9 +425,10 @@ def _as_written(graph: Graph) -> None:
     for name in _RECORDS:
         if any(one > after for one, after in pairwise(getattr(graph, name))):
             raise ValueError(f"a graph's {name} are not in the order this library writes them")
-    if len({one.path for one in graph.files}) < len(graph.files) or len(_ids(graph)) < len(graph.symbols):
+    ids = {one.id for one in graph.symbols}
+    if len({one.path for one in graph.files}) < len(graph.files) or len(ids) < len(graph.symbols):
         raise ValueError("a graph lists a file or a definition twice")
-    _on_read_files(graph)
+    _on_read_files(graph, ids)
     if any(not 1 <= one.first <= one.head <= one.last for one in graph.symbols):
         raise ValueError("a definition's lines are not in order, each from 1")
     if any(one.line < 1 for one in chain(graph.imports, graph.inherits)):
@@ -436,12 +437,10 @@ def _as_written(graph: Graph) -> None:
         raise ValueError(f"an import's status, {stray.status!r}, disagrees with what it names")
 
 
-def _ids(graph: Graph) -> set[str]:
-    return {one.id for one in graph.symbols}
-
-
-def _on_read_files(graph: Graph) -> None:
-    """Every definition, import, base and test reached on a file the graph read, and every id a definition's."""
+def _on_read_files(graph: Graph, ids: set[str]) -> None:
+    """Every definition, import, base and test reached on a file the graph read, and every id among `ids`, the
+    definitions'. The ids are a set made for the check and let go: kept as the graph's `_kinds`, a graph a caller
+    reads only for its importers would hold one string a definition it never asks for (the code review of 0.2.10)."""
     read = {one.path for one in graph.files if one.parsed}
     owners = chain(
         (one.path for one in graph.symbols),
@@ -451,21 +450,23 @@ def _on_read_files(graph: Graph) -> None:
     )
     if stray := next((one for one in owners if one not in read), None):
         raise ValueError(f"the graph holds a record of {stray!r}, a file it did not read")
-    ids = _ids(graph)
     named = chain((one.symbol for one in graph.imports), *((one.symbol, one.target) for one in graph.inherits))
     if stray := next((one for one in named if one and one not in ids), None):
         raise ValueError(f"the graph names {stray!r}, none of its definitions")
-    tests = {one.path for one in graph.files if one.test}
-    if any(one.test not in tests or one.target in tests for one in graph.covers):
+    if any(one.test not in graph._tests or one.target in graph._tests for one in graph.covers):
         raise ValueError("a graph's Covers is not from a test to a file that is none")
 
 
 def _agrees(one: Import) -> bool:
     """An import's status as `link` gives it: a file it names exactly where local, with the packages it runs and the
     definition it reaches; two candidates or more exactly where ambiguous."""
-    local, ambiguous = one.status == "local", one.status == "ambiguous"
-    named = len(one.candidates) >= 2 if ambiguous else not one.candidates
-    return local == bool(one.target) and named and (local or not (one.symbol or one.packages))
+    match one.status:
+        case "local":
+            return bool(one.target) and not one.candidates
+        case "ambiguous":
+            return len(one.candidates) >= 2 and not (one.target or one.symbol or one.packages)
+        case _:
+            return not (one.candidates or one.target or one.symbol or one.packages)
 
 
 def _named(graph: Graph) -> Iterator[str]:

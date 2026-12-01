@@ -78,9 +78,7 @@ def load(root: Path, *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYT
     `max_bytes`, cannot be read, or is no graph this version of the library wrote."""
     target = _target(root)
     try:
-        with _opened(target) as held:
-            if os.fstat(held.fileno()).st_size > max_bytes:
-                raise StoreError(f"{target} holds more than the {max_bytes:,} bytes a reader takes")
+        with _opened(target, max_bytes) as held:
             if commit is not None and _said(held.read(_FIRST_BYTES)) not in (None, commit):
                 return None
             held.seek(0)
@@ -98,13 +96,16 @@ def load(root: Path, *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYT
     return None if commit is not None and graph.commit != commit else graph
 
 
-def _opened(target: Path) -> BinaryIO:
-    """The graph's file, opened to be read, where it is a regular file: a pipe or a device would never end, or give
-    no size to check against the cap."""
+def _opened(target: Path, max_bytes: int) -> BinaryIO:
+    """The graph's file, opened to be read, where it is a regular file of no more than `max_bytes`: a pipe or a device
+    would never end, or give no size to check against the cap."""
     handle = os.open(target, _READ)
     try:
-        if not stat.S_ISREG(os.fstat(handle).st_mode):
+        held = os.fstat(handle)
+        if not stat.S_ISREG(held.st_mode):
             raise StoreError(f"{target} is no regular file; remove it, and a graph is built again")
+        if held.st_size > max_bytes:
+            raise StoreError(f"{target} holds more than the {max_bytes:,} bytes a reader takes")
         return os.fdopen(handle, "rb")
     except BaseException:
         os.close(handle)
