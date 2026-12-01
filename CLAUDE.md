@@ -16,7 +16,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.9).
 
 ```bash
 uv sync --locked                                       # dev deps exactly as locked
-uv run pytest -q                                       # whole suite, well under a second
+uv run pytest -q                                       # whole suite, a second or so
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -39,8 +39,9 @@ uv run ruff check . && uv run ruff format --check . \
 `build()` (build.py) is a two-stage pipeline over the files sorted by path:
 
 1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, imports and bases as written, a
-   literal `__all__`). It depends on nothing but the path and text, so a caller may cache it by content. It does
-   **not** decide whether a file is a test; that is kept out of the facts on purpose.
+   literal `__all__`). It depends on nothing but the path and text, so a caller may cache it by path, text and
+   `VERSION`, never by text alone: each definition's id holds its path. It does **not** decide whether a file is a
+   test; that is kept out of the facts on purpose.
 2. **`link(facts, commit, tests)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves each
    import to a file and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases, and
    derives `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`).
@@ -66,8 +67,8 @@ file's direct importers, tests included) and `symbols` (per file, the definition
   import's or a test's target (link indexes listable paths alone).
 - **No source text in the graph** beyond identifiers, paths and 1-based line numbers. That includes `File.why`: it
   is in the library's own words, because the parser's message can quote a character of the file.
-- **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in. Keep every
-  record tuple sorted.
+- **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
+  the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
 - **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways, or
   passed on differently by two imports (two star imports, or an import and a star), binds nothing, as which runs last
   is not followed; an unparsed file stops re-export following. Files that could not be read go in `unparsed()` with
@@ -98,7 +99,9 @@ file's direct importers, tests included) and `symbols` (per file, the definition
 - The code uses Python 3.14 syntax, such as the unparenthesized `except RecursionError, MemoryError:` (PEP 758). It is
   valid; don't "fix" it.
 - Tests build graphs from inline `{path: text}` dicts through `graph()` in tests/conftest.py (imported as
-  `from conftest import graph`). There are no fixture trees on disk.
+  `from conftest import graph`). There are no fixture trees on disk. tests/test_invariants.py checks what every graph
+  holds over 150 seeded random trees of colliding names; a change must keep those properties, and a new rule may add
+  one there.
 - Docstrings and comments say *why*, and cite where a rule or limit was measured or which review found it.
 - Commit subjects start with `codegraph:` or `ci:`. The body gives the rationale and where it came from (a review
   round, a messageboard thread such as `amb #715`).

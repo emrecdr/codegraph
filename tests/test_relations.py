@@ -27,6 +27,20 @@ def test_a_class_names_its_parents_resolved_through_its_imports() -> None:
     assert g.parents("app/cli.py::Tool") == ("app/store.py::Saver",)
 
 
+def test_a_class_named_as_its_base_inherits_the_name_as_it_stood_never_itself() -> None:
+    """The Graphify audit: `class Request(Request)` read as its own parent, as CPython's own tests hold one. A base is
+    read before the class's name is bound: the import's, and as written where that is no file here."""
+    g = graph(
+        {
+            "base.py": "class Request:\n    pass\n",
+            "wrappers.py": "from base import Request\nclass Request(Request):\n    pass\n",
+            "outside.py": "from werkzeug.wrappers import Request\nclass Request(Request):\n    pass\n",
+        }
+    )
+    assert g.parents("wrappers.py::Request") == ("base.py::Request",)
+    assert g.parents("outside.py::Request") == ("Request",)
+
+
 def test_a_name_gives_every_definition_it_could_be() -> None:
     g = graph({**FILES, "other/core.py": "class Engine: pass\n"})
     assert [one.id for one in g.definition("Engine")] == ["app/core.py::Engine", "other/core.py::Engine"]

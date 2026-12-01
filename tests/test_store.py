@@ -59,6 +59,14 @@ def test_a_file_that_is_no_graph_of_this_library_is_a_store_error_never_another(
         load(tmp_path)
 
 
+def test_a_graph_no_utf8_can_hold_is_a_store_error_and_nothing_is_made(tmp_path) -> None:
+    """The Graphify audit: a label or a path decoded with `surrogateescape` holds a lone surrogate, which no UTF-8
+    holds, and UnicodeEncodeError escaped the StoreError promised."""
+    with pytest.raises(StoreError, match="could not be written"):
+        save(graph(FILES, commit="abc\udcff"), tmp_path)
+    assert not (tmp_path / ".codegraph").exists()
+
+
 def test_a_file_past_the_cap_is_not_read(tmp_path) -> None:
     save(graph(FILES), tmp_path)
     with pytest.raises(StoreError, match="bytes"):

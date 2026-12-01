@@ -1,0 +1,110 @@
+"""What every graph holds, over trees made at random from a few names that collide on purpose: folders, modules and
+classes of the same names, imports of each other, star imports, a class named as its base. Seeded, so each run makes
+the same trees. The Graphify audit: such a test found a class read as its own parent, where every example passed."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import random
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from codegraph import Graph, build, looks_like_test
+from codegraph.extract import extract
+from codegraph.link import link
+
+FOLDERS = ("", "pkg/", "pkg/sub/", "app/", "src/pkg/", "tests/", "lib/")
+MODULES = ("core", "util", "base", "types", "test_core", "__init__")
+NAMES = ("A", "B", "Base", "core", "util")
+DOTTED = ("core", "util", "pkg", "pkg.core", "pkg.sub", "pkg.sub.util", "app.base", "lib.core", "types", "base")
+SEEDS = 150
+
+
+def tree(seed: int) -> dict[str, str]:
+    """A small tree of Python files, the same for the same seed."""
+    pick = random.Random(seed)
+    files = {}
+    for _ in range(pick.randint(2, 8)):
+        lines = [_statement(pick) for _ in range(pick.randint(1, 5))]
+        files[f"{pick.choice(FOLDERS)}{pick.choice(MODULES)}.py"] = "\n".join(lines) + "\n"
+    return files
+
+
+def _statement(pick: random.Random) -> str:
+    name, other, module = pick.choice(NAMES), pick.choice(NAMES), pick.choice(DOTTED)
+    return pick.choice(
+        (
+            f"from {module} import {name}",
+            f"import {module}",
+            f"from .{pick.choice(MODULES[:4])} import {name}",
+            f"from . import {pick.choice(MODULES[:4])}",
+            f"from .{pick.choice(MODULES[:4])} import *",
+            f"class {name}({name}):\n    pass",
+            f"class {name}({other}):\n    pass",
+            f"class {name}({module}.{other}):\n    pass",
+            f"def {name}():\n    pass",
+            f"{name} = 1",
+            f"__all__ = [{name!r}]",
+            f"try:\n    from {module} import {name}\nexcept ImportError:\n    {name} = None",
+        )
+    )
+
+
+def _holds(files: dict[str, str], seed: int) -> None:
+    g = build(files, commit="c")
+    assert Graph.from_json(g.to_json()) == g, seed
+    ids = {one.id for one in g.symbols}
+    assert {one.symbol for one in g.imports if one.symbol} <= ids, seed
+    assert {one.target for one in g.inherits if one.target} <= ids, seed
+    assert all(one.target != one.symbol for one in g.inherits), seed
+    assert all((one.status == "ambiguous") == (len(one.candidates) >= 2) for one in g.imports), seed
+    assert all(one.path in g.importers(one.target, tests=True) for one in g.imports if one.local), seed
+    facts = [extract(path, text) for path, text in files.items()]
+    random.Random(seed).shuffle(facts)
+    assert link(facts, commit="c", tests=looks_like_test).to_json() == g.to_json(), seed
+    beside = build({**files, "notes.md": "# x\n", "/abs/core.py": "A = 1\n", "a/../util.py": "B = 1\n"}, commit="c")
+    assert (beside.symbols, beside.imports, beside.inherits, beside.covers) == (
+        g.symbols,
+        g.imports,
+        g.inherits,
+        g.covers,
+    ), seed
+
+
+@pytest.mark.parametrize("first", range(0, SEEDS, 25))
+def test_a_tree_made_at_random_holds_what_every_graph_holds(first: int) -> None:
+    """It reads back whole; each id an import or a base names is a definition's; no class is its own base; an import
+    is ambiguous exactly where two files or more answer it; each local import makes an importer; the facts' order
+    changes nothing; nor does a file of another language or at a path git never lists."""
+    for seed in range(first, first + 25):
+        _holds(tree(seed), seed)
+
+
+def test_the_same_trees_give_the_same_bytes_under_every_hash_seed() -> None:
+    """A set's order changes with each process's hash seed, so a graph that let one through would differ from run to
+    run while every test in one process passed (the Graphify audit)."""
+    golden = json.loads((Path(__file__).parent / "golden" / "resolution.json").read_text(encoding="utf-8"))
+    trees = [case["files"] for case in golden["cases"]] + [tree(seed) for seed in range(30)]
+    code = (
+        "import hashlib, json, sys\nfrom codegraph import build\n"
+        "text = ''.join(build(f, commit='c').to_json() for f in json.load(sys.stdin))\n"
+        "print(hashlib.sha256(text.encode()).hexdigest())"
+    )
+    said = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            input=json.dumps(trees),
+            env=os.environ | {"PYTHONHASHSEED": seed},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in ("0", "1", "2")
+    }
+    here = hashlib.sha256("".join(build(files, commit="c").to_json() for files in trees).encode()).hexdigest()
+    assert said == {f"{here}\n"}

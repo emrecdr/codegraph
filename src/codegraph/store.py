@@ -50,15 +50,17 @@ def save(graph: Graph, root: Path) -> Path:
     import tempfile  # a writer's alone: 6 ms of every caller's import otherwise (measured)
 
     target = _target(root)
-    data = (graph.to_json() + "\n").encode("utf-8")
     try:
+        # A lone surrogate, as a path or a label decoded with `surrogateescape` holds, is no UTF-8: refused before
+        # anything is made (the Graphify audit: UnicodeEncodeError escaped the StoreError promised).
+        data = (graph.to_json() + "\n").encode("utf-8")
         target.parent.mkdir(exist_ok=True)
         _ignored(target.parent)
         with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".graph.", delete_on_close=False) as out:
             out.write(data)
             out.close()
             _replaced(out.name, target)
-    except OSError as exc:  # also where Windows says another process holds it past every try
+    except (OSError, UnicodeError) as exc:  # OSError also where Windows says another process holds it past every try
         raise StoreError(f"{target} could not be written ({exc}); the graph there stands") from exc
     return target
 

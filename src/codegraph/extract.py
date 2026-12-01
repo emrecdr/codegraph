@@ -1,6 +1,7 @@
 """What one file holds, read alone from its path and text: its symbols, its imports as written, its classes' bases,
 a literal `__all__`. Nothing in it depends on another file or on the caller's rules, so a cache may keep it by the
-file's content; `link` joins the files after it.
+file's path, its text and `VERSION`, never by its text alone, as each definition's id holds its path (the Graphify
+audit); `link` joins the files after it.
 
 Statements are walked with an explicit stack, never by recursion, so no input the parser accepts can stop a walk;
 expressions are not walked at all, past a signature's parts, a base's or a decorator's dotted name and a literal

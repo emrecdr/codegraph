@@ -17,7 +17,7 @@ from .words import words_of
 SCHEMA = 2
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.2.2"
+VERSION = "0.2.3"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
@@ -185,7 +185,7 @@ class Graph:
         known = {one.path for one in graph.files if listable(one.path)}
         if not all(listable(one.path) for one in graph.files if one.parsed):
             raise ValueError("a file the graph parsed is at a path git never lists")
-        if stray := next((one for one in _named(graph) if one and one.partition("::")[0] not in known), None):
+        if stray := next((one for one in _named(graph) if one and one not in known), None):
             raise ValueError(f"the graph names {stray!r}, none of its files at a path git lists")
         return graph
 
@@ -223,6 +223,9 @@ _NAMING = {
     "inherits": ("symbol", "target"),
     "covers": ("test", "target"),
 }
+#: Those of them that hold a definition's id, whose path is all before its last `::`: a qualified name holds none, and
+#: a path may, as git lists `d/a::b.py` on POSIX (the Graphify audit: such a graph was refused as none of its own).
+_IDS = {("imports", "symbol"), ("inherits", "symbol"), ("inherits", "target")}
 _PLAIN = {"str": str, "int": int, "bool": bool}
 _CHOICES = {name: frozenset(get_args(held)) for name, held in (("Kind", Kind), ("Status", Status), ("Via", Via))}
 _DRIVE = re.compile(r"[A-Za-z]:")
@@ -273,12 +276,13 @@ def _typed(annotation: str, value: object) -> bool:
 
 
 def _named(graph: Graph) -> Iterator[str]:
-    """Every path or definition's id the graph's records name."""
+    """Every path the graph's records name, a definition's id by its own."""
     for name, naming in _NAMING.items():
         for one in getattr(graph, name):
             for field in naming:
                 value = getattr(one, field)
-                yield from value if isinstance(value, tuple) else (value,)
+                for held in value if isinstance(value, tuple) else (value,):
+                    yield (held.rpartition("::")[0] or held) if (name, field) in _IDS else held
 
 
 def module_parts(path: str) -> tuple[str, ...]:

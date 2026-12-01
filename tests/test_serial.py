@@ -41,6 +41,14 @@ def test_json_another_version_wrote_is_refused() -> None:
         Graph.from_json(text.replace(f'"codegraph {VERSION}"', '"codegraph 0.1.0"'))
 
 
+def test_json_naming_a_path_that_holds_two_colons_reads_back() -> None:
+    """The Graphify audit: git lists `d/a::b.py` on POSIX, and a graph naming it in a definition's id was refused as
+    naming none of its own files: the id was cut at its first `::`."""
+    held = graph({"d/a::b.py": "class A: pass\nclass B(A): pass\n"})
+    assert held.parents("d/a::b.py::B") == ("d/a::b.py::A",)
+    assert Graph.from_json(held.to_json()) == held
+
+
 def test_json_naming_a_file_at_a_path_git_never_lists_is_refused_though_the_file_is_listed() -> None:
     """The audit of v0.2: a crafted graph listed `/etc/passwd`, unparsed, as this library lists such a path, and gave
     it a definition, whose lines a tool would have read. A graph this library wrote, listing one, reads back."""

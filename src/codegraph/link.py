@@ -109,7 +109,12 @@ class _Index:
         )
 
     def inherit(self, path: str, base: RawBase) -> Inherit:
-        return Inherit(f"{path}::{base.qualname}", base.line, base.base, self._base(path, base.base))
+        """A class's base, never the class itself: a base is read before the class's name is bound, so
+        `class Request(Request)` takes the name as it stood, an import's (the Graphify audit: CPython's own tests hold
+        one, read as its own parent)."""
+        own = f"{path}::{base.qualname}"
+        target = self._base(path, base.base, base.qualname)
+        return Inherit(own, base.line, base.base, "" if target == own else target)
 
     def one(self, importer: str, level: int, parts: _Parts) -> tuple[Status, str]:
         """The one file a module's dotted parts name from `importer`, `level` dots before them."""
@@ -216,9 +221,10 @@ class _Index:
         passed = name in exports if exports is not None else not name.startswith("_")
         return self._follow(target, name, depth + 1) if passed else None
 
-    def _base(self, path: str, dotted: str) -> str:
-        """A base's definition: in its own module, or through a name an import binds there (`m.Base`, `a.b.Base`)."""
-        if symbol := self.defined.get(path, {}).get(dotted):
+    def _base(self, path: str, dotted: str, qualname: str) -> str:
+        """A base's definition: in its own module, or through a name an import binds there (`m.Base`, `a.b.Base`); the
+        module's own definition of the class's own name is the class, not yet bound as its base is read."""
+        if dotted != qualname and (symbol := self.defined.get(path, {}).get(dotted)):
             return symbol
         parts, bound = dotted.split("."), self._bindings(path)
         for cut in range(len(parts), 0, -1):
