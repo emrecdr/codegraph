@@ -60,6 +60,21 @@ def test_a_base_a_module_both_defines_and_imports_is_left_as_written() -> None:
     assert g.parents("m.py::X") == ("B",)
 
 
+def test_a_class_defined_again_holds_only_what_the_later_definition_holds() -> None:
+    """adk-review's member cases (amb #764), against CPython: `class A: def run` then `class A: def go` gave `A.run`,
+    where Python binds the later class, which has no `run`. Its bases and its methods' attributes go with it."""
+    twice = "class A:\n    def run(self):\n        return 1\n\n\nclass A:\n    def go(self):\n        return 2\n"
+    g = graph({"m.py": twice})
+    assert (g.lookup("m.py::A", "run"), g.lookup("m.py::A", "go")) == ((), ("m.py::A.go",))
+    based = "class B: pass\nclass C: pass\nclass A(B):\n    def __init__(self):\n        self.x = 1\n"
+    based += "class A(C):\n    pass\n"
+    g = graph({"n.py": based})
+    assert (g.parents("n.py::A"), g.lookup("n.py::A", "x")) == (("n.py::C",), ())
+    branches = "import sys\nif sys.platform == 'win32':\n    class A:\n        def win(self): pass\nelse:\n"
+    g = graph({"o.py": branches + "    class A:\n        def posix(self): pass\n"})
+    assert (g.lookup("o.py::A", "win"), g.lookup("o.py::A", "posix")) == (("o.py::A.win",), ("o.py::A.posix",))
+
+
 def test_a_member_is_looked_up_through_the_bases_to_each_nearest_definition() -> None:
     """adk-spec's `_member_of` and Graphify's `_overridden_members` walk the bases by hand. The class's own, else the
     nearest up each base, every one where a diamond gives two (Python's order picks `Mid.stop`, never guessed here);

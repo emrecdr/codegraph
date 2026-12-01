@@ -44,11 +44,13 @@ class RawImport:
 
 @dataclass(frozen=True, slots=True)
 class RawBase:
-    """A class's base as written, a dotted name, by the class's qualified name."""
+    """A class's base as written, a dotted name, by the class's qualified name. `shadowed` where it names the class's
+    own name on a class that defines it again: the earlier class, bound as the base is read and forgotten since."""
 
     qualname: str
     line: int
     base: str
+    shadowed: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,12 +106,17 @@ class _Walker:
     #: Each attribute a method sets on its object, `(qualname, first, last)`: added after the walk, where no method or
     #: variable of the class holds the name, so an attribute never takes a definition's id.
     attributes: list[tuple[str, int, int]] = field(default_factory=list)
+    #: Each statement's list, by identity, and the list each kept class stands in: a class is defined again only by
+    #: one in the same list, never by one in another branch of an `if` or a `try`, which is an alternative to it.
+    block_of: dict[int, int] = field(default_factory=dict)
+    class_block: dict[str, int] = field(default_factory=dict)
     imports: list[RawImport] = field(default_factory=list)
     bases: list[RawBase] = field(default_factory=list)
     exports: tuple[str, ...] | None = None
     main: bool = False
 
     def walk(self, tree: ast.Module) -> None:
+        self._blocks_of(tree)
         stack: list[tuple[ast.stmt, tuple[str, ...], Scope, bool]] = [(one, (), "module", False) for one in tree.body]
         stack.reverse()
         while stack:
@@ -148,11 +155,43 @@ class _Walker:
     def _class(self, node: ast.ClassDef, prefix: tuple[str, ...], scope: Scope, typing: bool) -> list:
         if scope == "function":  # a class made inside a function is none of the module's
             return [(one, prefix, "function", typing) for one in node.body]
+        named = ".".join((*prefix, node.name))
+        kept, block = self.symbols.get(named), self.block_of.get(id(node), 0)
+        again = kept is not None and kept.kind == "class" and self.class_block.get(named) == block
+        if kept is not None and again:
+            self._forget(kept.qualname)
         qualname = self._define(node, prefix, "class")
+        self.class_block.setdefault(qualname, block)
         for base in node.bases:
             if dotted := _dotted(base.value if isinstance(base, ast.Subscript) else base):
-                self.bases.append(RawBase(qualname, base.lineno, dotted))
+                self.bases.append(RawBase(qualname, base.lineno, dotted, shadowed=again and dotted == qualname))
         return [(one, (*prefix, node.name), "class", typing) for one in node.body]
+
+    def _blocks_of(self, tree: ast.Module) -> None:
+        """Each statement's list, a module's, a class's, or a branch's of an `if`, a `try`, a loop, a `with` or a
+        `match`, walked with an explicit stack; a function's are none of the module's."""
+        stack: list[list[ast.stmt]] = [tree.body]
+        while stack:
+            block = stack.pop()
+            for node in block:
+                self.block_of[id(node)] = id(block)
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                    continue
+                stack += [held for name in ("body", "orelse", "finalbody") if (held := getattr(node, name, None))]
+                stack += [one.body for name in ("handlers", "cases") for one in getattr(node, name, None) or ()]
+
+    def _forget(self, qualname: str) -> None:
+        """A class defined again in the same list of statements, and all it held: its members, its bases and the
+        attributes its methods set. Python binds the later class there, so the earlier one's members are none of it
+        (adk-review's member cases, amb #764: `class A: def run` then `class A: def go` gave `A.run`, where CPython's A
+        has no `run`). One in another branch of an `if` or a `try` is an alternative, and both are kept: the stdlib
+        holds 15, a platform's or a version's, and 10 defined again in one list, all in its tests."""
+        inside = f"{qualname}."
+        for name in [one for one in self.symbols if one == qualname or one.startswith(inside)]:
+            del self.symbols[name]
+            self.stubs.discard(name)
+        self.bases = [one for one in self.bases if one.qualname != qualname and not one.qualname.startswith(inside)]
+        self.attributes = [one for one in self.attributes if not one[0].startswith(inside)]
 
     def _if(self, node: ast.If, prefix: tuple[str, ...], scope: Scope, typing: bool) -> list:
         if scope == "module" and _is_main(node.test):
