@@ -58,8 +58,9 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
 ## Versioning
 
 `SCHEMA` (model.py) changes with the JSON's shape. `VERSION` (model.py) changes whenever extraction or linking gives
-different facts; `pyproject.toml`'s `version` holds the same string; run `uv lock` after changing it, or CI's
-`uv sync --locked` fails.
+different facts; `pyproject.toml`'s `version` holds the same string (a test checks the two agree); run `uv lock`
+after changing it, or CI's `uv sync --locked` fails. `Graph.from_json` refuses a graph whose records do not hold
+together as `link` makes them (`_as_written`): a new rule a record follows goes there too.
 
 ## How a change is made here
 

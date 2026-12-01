@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import tomllib
+from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from conftest import graph
 
-from codegraph import SCHEMA, VERSION, Graph
+from codegraph import SCHEMA, VERSION, Graph, Symbol, build
 
 FILES = {"b.py": "from a import f\n", "a.py": "def f(): pass\nclass C: pass\n", "c.ts": "x"}
 
@@ -89,3 +92,62 @@ def test_json_no_version_of_this_library_wrote_is_refused(files, record, field, 
     held[record][0][field] = value
     with pytest.raises(ValueError, match=r"as this library writes|never lists|none of its files"):
         Graph.from_json(json.dumps(held))
+
+
+WITHHELD = {
+    "app/core.py": "class Engine: pass\n",
+    "app/main.py": "from app.core import Engine\nclass Car(Engine): pass\n",
+    "tests/test_main.py": "from app.main import Car\n",
+}
+SECRET = Symbol("app/keys.py", "SECRET", "variable", 1, 1, 9)
+
+
+def _first(records: tuple, **changes) -> tuple:
+    return (replace(records[0], **changes), *records[1:])
+
+
+@pytest.mark.parametrize(
+    ("crafted", "said"),
+    [
+        (lambda g: replace(g, symbols=tuple(sorted((*g.symbols, SECRET)))), "a file it did not read"),
+        (lambda g: replace(g, imports=_first(g.imports, symbol="app/core.py::Nope")), "none of its definitions"),
+        (lambda g: replace(g, imports=_first(g.imports, symbol="app/core.py")), "none of its definitions"),
+        (lambda g: replace(g, symbols=_first(g.symbols, first=10, head=5, last=1)), "lines are not in order"),
+        (lambda g: replace(g, files=tuple(sorted((*g.files, g.files[0])))), "twice"),
+        (lambda g: replace(g, files=g.files[::-1]), "not in the order"),
+        (lambda g: replace(g, imports=_first(g.imports, status="external")), "status"),
+        (
+            lambda g: replace(
+                g, imports=_first(g.imports, status="ambiguous", target="", symbol="", candidates=("app/core.py",))
+            ),
+            "status",
+        ),
+        (lambda g: replace(g, covers=_first(g.covers, test="app/main.py", target="app/core.py")), "Covers"),
+    ],
+    ids=[
+        "a definition on a file the caller withheld",
+        "an import reaching no definition there is",
+        "an import reaching a file as its definition",
+        "a definition's lines backwards",
+        "a file twice",
+        "files out of order",
+        "an import outside the repository naming a file",
+        "an ambiguous import with one candidate",
+        "a test reaching a file from no test",
+    ],
+)
+def test_json_whose_records_do_not_hold_together_as_this_library_writes_them_is_refused(crafted, said) -> None:
+    """The audit of v0.2.5: each record of these was as this library writes one, and the graph was read back,
+    whatever its records said of each other: a definition on a file the caller withheld above all, whose lines a tool
+    would read. None of the library's own graphs breaks these (measured on the standard library and site-packages)."""
+    g = build(WITHHELD, commit="c", unread={"app/keys.py": "holds a private key"})
+    assert Graph.from_json(g.to_json()) == g
+    with pytest.raises(ValueError, match=said):
+        Graph.from_json(crafted(g).to_json())
+
+
+def test_the_version_is_the_project_s_own() -> None:
+    """The audit of v0.2.5: `VERSION` and pyproject.toml's version are moved by hand together, and a cache keyed by
+    one would miss the other's change."""
+    project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
+    assert project["project"]["version"] == VERSION

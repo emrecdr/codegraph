@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass, fields
 from functools import cache, cached_property
+from itertools import chain, pairwise
 from pathlib import PurePosixPath
 from typing import Any, Literal, get_args
 
@@ -17,7 +18,7 @@ from .words import words_of
 SCHEMA = 2
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.2.8"
+VERSION = "0.2.9"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
@@ -119,7 +120,8 @@ class Graph:
     def definition(self, name: str) -> tuple[Symbol, ...]:
         """Every definition `name` could be, by its qualified name (`Engine.run`), its last parts, or its module's
         dotted name before it (`app.core.Engine`): an ambiguous name gives each, never a pick."""
-        return tuple(symbol for symbol in self.symbols if _names(self._modules[symbol.path], symbol, name))
+        held = self._by_last.get(name.rpartition(".")[2], ())
+        return tuple(symbol for symbol in held if _names(self._modules[symbol.path], symbol, name))
 
     def importers(self, path: str, *, transitive: bool = False, tests: bool = False) -> tuple[str, ...]:
         """The files that import `path`, or run it as a package on the way to what they import; tests left apart
@@ -137,26 +139,34 @@ class Graph:
         return tuple(sorted(found))
 
     def tests_for(self, path: str, *, transitive: bool = False) -> tuple[str, ...]:
-        """The test files that import `path` or name it (`test_x.py` for `x.py`); with `transitive`, those that reach
-        it through other files too, never through a test file: measured on adk-spec, every test imports
-        `conftest.py`, which imports the command line, and through it every test reached every file."""
-        reached = {one.test for one in self.covers if one.target == path}
+        """The test files that import `path`, name it (`test_x.py` for `x.py`), or take a definition it holds through
+        a re-export, as `users` reads them (the Graphify reading: adk-spec took them from `users` by hand, and 13 were
+        missed across adk-spec, adk-review and codegraph); with `transitive`, those that reach it through other files
+        too, never through a test file: measured on adk-spec, every test imports `conftest.py`, which imports the
+        command line, and through it every test reached every file."""
+        reached = set(self._covered.get(path, ()))
         for one in {path, *(self.importers(path, transitive=True) if transitive else ())}:
-            reached |= self._into.get(one, set()) & self._tests
+            reached |= (self._into.get(one, set()) | self._takes.get(one, set())) & self._tests
         return tuple(sorted(reached))
 
     def parents(self, symbol: str) -> tuple[str, ...]:
         """A class's bases, by its id: each base's id where resolved, otherwise as written."""
-        return tuple(one.target or one.base for one in self.inherits if one.symbol == symbol)
+        return tuple(target or written for target, written in self._bases.get(symbol, ()))
 
     def lookup(self, cls: str, name: str) -> tuple[str, ...]:
         """Where `name` is defined for the class `cls`, by their ids: the class's own, else the nearest definition up
         each base it resolves, every one, never a pick where several are, as Python's method order picks one. A base
         that is no class here stops its line, so the answer is "at least". Checked against CPython over 300 random
-        hierarchies of three modules: its answer was always among these, alone where no diamond gave two (adk-spec's
-        `_member_of` and Graphify's `_overridden_members` walk the bases by hand). Not here, as no line defines them:
-        the members every class has from `object` (`__init__`, `__eq__`), and those a class decorator makes
-        (`@dataclass`'s `__init__`); a caller asks those itself (the code review of 0.2.5)."""
+        hierarchies of three modules, each member defined unconditionally: its answer was always among these, alone
+        where no diamond gave two (adk-spec's `_member_of` and Graphify's `_overridden_members` walk the bases by
+        hand). A private name, `__x`, is the class's own alone: Python mangles it by the class that writes it,
+        `_Base__x`, so a subclass's `self.__x` never reaches a base's (adk-review, amb #776). Not here, as no line
+        defines them: the members every class has from `object` (`__init__`, `__eq__`), and those a class decorator
+        makes (`@dataclass`'s `__init__`); a caller asks those itself (the code review of 0.2.5). A member defined
+        under a condition, `if TYPE_CHECKING:`, a platform's `if`, a `try`, is taken as the class's own: where it is
+        false as the code runs, Python takes a base's, which is then not among these (adk-review, amb #776: 8 in the
+        standard library; telling them apart needs a field on `Symbol`, a schema of its own)."""
+        private = name.startswith("__") and not name.endswith("__")
         found: set[str] = set()
         seen: set[str] = set()
         todo = [cls]
@@ -166,7 +176,7 @@ class Graph:
             seen.add(here)
             if (member := f"{here}.{name}") in self._kinds:
                 found.add(member)
-            else:
+            elif not private:
                 todo += [target for target, _written in self._bases.get(here, ()) if target]
         return tuple(sorted(found))
 
@@ -176,7 +186,8 @@ class Graph:
         `from requests.exceptions import ConnectionError`, else as written (Python's own, `Exception`; a call,
         `namedtuple()`); by its id where another kind of definition stands there (`Base = declarative_base()`). With
         `lookup`, adk-spec's whether a member is defined: found, or open, or neither (amb #752, #756, #766: a base
-        written `ConnectionError` read as Python's own)."""
+        written `ConnectionError` read as Python's own). Never `object`, every class's base and none `lookup` reads,
+        so `class A(object)` is `class A:` (adk-review, amb #776: 4,631 standard-library classes had it open)."""
         found: set[str] = set()
         seen: set[str] = set()
         todo = [cls]
@@ -186,7 +197,8 @@ class Graph:
             seen.add(here)
             for target, written in self._bases.get(here, ()):
                 if not target:
-                    found.add(self._imported_as(here.partition("::")[0], written))
+                    if (named := self._imported_as(here.partition("::")[0], written)) not in _EVERY_CLASS:
+                        found.add(named)
                 elif self._kinds.get(target) == "class":
                     todo.append(target)
                 else:
@@ -198,16 +210,19 @@ class Graph:
         another file's re-export: `from pkg import Engine`, Engine defined in pkg/core.py, uses pkg/core.py. Tests
         left apart unless `tests`. adk-spec's reach (amb #749, #755); `importers` keeps its binding semantics, as
         adk-review asked. A module a re-export passes on under a name (`from . import core as engine`) is no
-        definition, and the graph keeps none of it: such a user is not among these (the code review of 0.2.5)."""
+        definition, and the graph keeps none of it: such a user is not among these (the code review of 0.2.5), nor one
+        taking it through a star import, `from pkg import *`, which takes no one definition: it imports the package
+        (adk-review, amb #776)."""
         leave = set() if tests else self._tests
         found = set(self.importers(path, tests=tests)) | (self._takes.get(path, set()) - leave)
         found.discard(path)
         return tuple(sorted(found))
 
     def matching(self, text: str) -> tuple[tuple[Symbol, int], ...]:
-        """The definitions whose names, or their file's name, share words with `text` (split on case and
-        underscores), with how many: most first, then by id. A plain lookup: weighing, and leaving tests out, are the
-        caller's."""
+        """The definitions whose names, or their module's own name, share words with `text` (split on case and
+        underscores), with how many: most first, then by id. A package's module is its folder's name, `pkg` for
+        `pkg/__init__.py`, never `init`, which matched every package's definitions (the Graphify reading: 38 in
+        adk-spec). A plain lookup: weighing, and leaving tests out, are the caller's."""
         wanted = set(words_of(text))
         found = [(symbol, len(wanted & words)) for symbol, words in self._words if wanted & words]
         return tuple(sorted(found, key=lambda one: (-one[1], one[0].id)))
@@ -227,7 +242,8 @@ class Graph:
         never wrote: a graph may come from a file another hand wrote (the code review of v0.2), so each record must
         hold exactly the fields this library writes, each of its type, and name only the graph's own files at paths
         git lists. A file at another path is listed, never read, and named by no record (the audit of v0.2: a crafted
-        graph listed `/etc/passwd` and gave it a definition, whose lines a tool would have read)."""
+        graph listed `/etc/passwd` and gave it a definition, whose lines a tool would have read). And the records must
+        hold together as `link` makes them, `_as_written`."""
         held = json.loads(text)
         if not isinstance(held, dict):
             raise ValueError("a graph is a JSON object")
@@ -243,6 +259,7 @@ class Graph:
             raise ValueError("a file the graph parsed is at a path git never lists")
         if stray := next((one for one in _named(graph) if one and one not in known), None):
             raise ValueError(f"the graph names {stray!r}, none of its files at a path git lists")
+        _as_written(graph)
         return graph
 
     @cached_property
@@ -306,13 +323,30 @@ class Graph:
         return takes
 
     @cached_property
+    def _covered(self) -> dict[str, set[str]]:
+        """Each file, and the tests its `Covers` name."""
+        covered: dict[str, set[str]] = {}
+        for one in self.covers:
+            covered.setdefault(one.target, set()).add(one.test)
+        return covered
+
+    @cached_property
+    def _by_last(self) -> dict[str, list[Symbol]]:
+        """Each definition by the last part of its qualified name, which any name `definition` takes for it ends in."""
+        held: dict[str, list[Symbol]] = {}
+        for one in self.symbols:
+            held.setdefault(one.qualname.rpartition(".")[2], []).append(one)
+        return held
+
+    @cached_property
     def _modules(self) -> dict[str, str]:
         return {file.path: ".".join(module_parts(file.path)) for file in self.files}
 
     @cached_property
     def _words(self) -> list[tuple[Symbol, set[str]]]:
         return [
-            (symbol, set(words_of(symbol.qualname)) | set(words_of(stem_of(symbol.path)))) for symbol in self.symbols
+            (symbol, set(words_of(symbol.qualname)) | set(words_of(" ".join(module_parts(symbol.path)[-1:]))))
+            for symbol in self.symbols
         ]
 
 
@@ -331,13 +365,17 @@ _IDS = {("imports", "symbol"), ("inherits", "symbol"), ("inherits", "target")}
 _PLAIN = {"str": str, "int": int, "bool": bool}
 _CHOICES = {name: frozenset(get_args(held)) for name, held in (("Kind", Kind), ("Status", Status), ("Via", Via))}
 _DRIVE = re.compile(r"[A-Za-z]:")
+#: `object`, as written or by the module's import, which open_bases never names.
+_EVERY_CLASS = frozenset({"object", "builtins.object"})
 
 
 def listable(path: str) -> bool:
-    """Whether `path` is one git lists: relative, `/`-separated, with no empty, `.` or `..` part. A backslash is a
-    letter of a file's name on a POSIX system, and is kept."""
+    """Whether `path` is one git lists: relative, `/`-separated, with no empty, `.` or `..` part, and no NUL, which
+    no path git lists holds and none a tool could open (the audit of v0.2.5). A backslash is a letter of a file's
+    name on a POSIX system, and is kept."""
     parts = set(path.split("/"))
-    return bool(path) and not path.startswith("/") and not _DRIVE.match(path) and not {"", ".", ".."} & parts
+    whole = bool(path) and "\0" not in path
+    return whole and not path.startswith("/") and not _DRIVE.match(path) and not {"", ".", ".."} & parts
 
 
 def _records(kind: Any, held: object) -> tuple[Any, ...]:
@@ -377,6 +415,59 @@ def _typed(annotation: str, value: object) -> bool:
     return type(value) is _PLAIN[annotation]  # never a bool for an int
 
 
+def _as_written(graph: Graph) -> None:
+    """What every graph this library writes holds across its records, so that one another hand wrote is refused before
+    a tool trusts it (the audit of v0.2.5): each record list in order, no file or definition twice, every record on a
+    file the graph read, every id a definition's, lines in order, each import's status agreeing with what it names,
+    each `Covers` from a test to a file that is none. A definition on a file the caller withheld is the one that
+    matters most: a tool would read its lines. None of the library's own graphs of the standard library and
+    site-packages breaks one (measured)."""
+    for name in _RECORDS:
+        if any(one > after for one, after in pairwise(getattr(graph, name))):
+            raise ValueError(f"a graph's {name} are not in the order this library writes them")
+    if len({one.path for one in graph.files}) < len(graph.files) or len(_ids(graph)) < len(graph.symbols):
+        raise ValueError("a graph lists a file or a definition twice")
+    _on_read_files(graph)
+    if any(not 1 <= one.first <= one.head <= one.last for one in graph.symbols):
+        raise ValueError("a definition's lines are not in order, each from 1")
+    if any(one.line < 1 for one in chain(graph.imports, graph.inherits)):
+        raise ValueError("an import's or a base's line is not from 1")
+    if stray := next((one for one in graph.imports if not _agrees(one)), None):
+        raise ValueError(f"an import's status, {stray.status!r}, disagrees with what it names")
+
+
+def _ids(graph: Graph) -> set[str]:
+    return {one.id for one in graph.symbols}
+
+
+def _on_read_files(graph: Graph) -> None:
+    """Every definition, import, base and test reached on a file the graph read, and every id a definition's."""
+    read = {one.path for one in graph.files if one.parsed}
+    owners = chain(
+        (one.path for one in graph.symbols),
+        (one.path for one in graph.imports),
+        (one.symbol.rpartition("::")[0] for one in graph.inherits),
+        (one.test for one in graph.covers),
+    )
+    if stray := next((one for one in owners if one not in read), None):
+        raise ValueError(f"the graph holds a record of {stray!r}, a file it did not read")
+    ids = _ids(graph)
+    named = chain((one.symbol for one in graph.imports), *((one.symbol, one.target) for one in graph.inherits))
+    if stray := next((one for one in named if one and one not in ids), None):
+        raise ValueError(f"the graph names {stray!r}, none of its definitions")
+    tests = {one.path for one in graph.files if one.test}
+    if any(one.test not in tests or one.target in tests for one in graph.covers):
+        raise ValueError("a graph's Covers is not from a test to a file that is none")
+
+
+def _agrees(one: Import) -> bool:
+    """An import's status as `link` gives it: a file it names exactly where local, with the packages it runs and the
+    definition it reaches; two candidates or more exactly where ambiguous."""
+    local, ambiguous = one.status == "local", one.status == "ambiguous"
+    named = len(one.candidates) >= 2 if ambiguous else not one.candidates
+    return local == bool(one.target) and named and (local or not (one.symbol or one.packages))
+
+
 def _named(graph: Graph) -> Iterator[str]:
     """Every path the graph's records name, a definition's id by its own."""
     for name, naming in _NAMING.items():
@@ -413,4 +504,7 @@ def looks_like_test(path: str) -> bool:
 
 
 def _names(module: str, symbol: Symbol, name: str) -> bool:
-    return any(one == name or one.endswith(f".{name}") for one in (symbol.qualname, f"{module}.{symbol.qualname}"))
+    """Whether `name` spells the definition: its qualified name, its last parts, or its module's dotted name before it;
+    a module at the top of the tree, the root's `__init__.py`, has no name to put before it (`.Thing` named one)."""
+    spelled = (symbol.qualname, f"{module}.{symbol.qualname}") if module else (symbol.qualname,)
+    return any(one == name or one.endswith(f".{name}") for one in spelled)

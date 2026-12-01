@@ -16,7 +16,10 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
 - a name of the standard library lands only on a file at the top of the tree, which stands in for it;
 - where two files answer, the import is ambiguous, each file listed as a candidate, and never picked among;
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
-- an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`;
+- a module the tree holds once is the one Python imports, so a submodule it lacks is none of another folder's, though
+  two hold one: `from shop import repo` beside `shop/__init__.py` alone is no `other/shop/repo.py`;
+- an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`, the
+  importing file's own package aside;
 - a file at a path git never lists is no import's answer, nor a test's by its name: listed, never read;
 - a name taken from a module is followed to its definition through what that module imports, `PASSED_ON` modules
   deep, and to none where two of its imports pass it on differently (two star imports, or an import and a star), as
@@ -31,7 +34,7 @@ from dataclasses import replace
 from pathlib import PurePosixPath
 
 from .extract import PYTHON, FileFacts, RawBase, RawImport
-from .model import Covers, File, Graph, Import, Inherit, Status, listable, module_parts, stem_of, tested_name
+from .model import Covers, File, Graph, Import, Inherit, Status, Symbol, listable, module_parts, stem_of, tested_name
 
 #: How many modules a name is looked for in, through re-exports, before an import stops at the file it names.
 PASSED_ON = 4
@@ -75,8 +78,8 @@ class _Index:
                 self.by_tail[parts[start:]].add(path)
             for start in range(low, len(parts) - 1):
                 self.tails[parts[start:]].add(path)
-        self.defined = {
-            path: {symbol.qualname: symbol.id for symbol in one.symbols} for path, one in self.facts.items()
+        self.defined: dict[str, dict[str, Symbol]] = {
+            path: {symbol.qualname: symbol for symbol in one.symbols} for path, one in self.facts.items()
         }
         self._bound: dict[str, dict[str, _Bound | None]] = {}
         self._followed: dict[tuple[str, str, int], _Found | None] = {}
@@ -92,7 +95,10 @@ class _Index:
                 status, target, named = "local", sub, (*named, raw.name)
             elif status == "local" and (found := self._follow(target, raw.name, 1)) and found != _UNKNOWN:
                 symbol = found[1]
-            elif sub_status == "ambiguous":  # two folders hold the submodule, and no package names it otherwise
+            elif sub_status == "ambiguous" and status != "local":  # two folders hold it, and no module names it
+                # A module the tree holds once is the one Python imports, and a submodule it lacks is none of another
+                # folder's: `from shop import repo` beside `shop/__init__.py` is no `other/shop/repo.py` (the audit of
+                # v0.2.5; CPython raises ImportError).
                 status, target, named = "ambiguous", "", (*named, raw.name)
         packages = self._packages(path, raw.level, named, target) if status == "local" else ()
         candidates = tuple(sorted(self.found(path, named))) if status == "ambiguous" else ()
@@ -181,7 +187,10 @@ class _Index:
             held = module_parts(target)
             whole, root = named, held[: len(held) - len(named)]
         found = (self.exact.get(root + whole[:depth], "") for depth in range(1, len(whole)))
-        return tuple(dict.fromkeys(one for one in found if one and one != target and stem_of(one) == "__init__"))
+        # Never the importer: a package's `__init__.py` importing its own module runs no other, and read as its own
+        # package a test package's `__init__.py` was among its own tests (the audit of v0.2.5).
+        held = (one for one in found if one and one not in (target, importer) and stem_of(one) == "__init__")
+        return tuple(dict.fromkeys(held))
 
     def _follow(self, path: str, name: str, depth: int) -> _Found | None:
         """Where `name`, as the module at `path` holds it, is defined: in it, or on through what it imports. A file
@@ -208,7 +217,7 @@ class _Index:
         if not held.file.parsed:
             return _UNKNOWN
         if "." not in name and (symbol := self.defined[path].get(name)):
-            return _UNKNOWN if name in self._names_imported(path) else (path, symbol)
+            return _UNKNOWN if name in self._names_imported(path) else (path, symbol.id)
         answers = {self._starred(path, raw, name, depth) for raw in held.imports if raw.name == "*" and not raw.lazy}
         if name in (bound := self._bindings(path)):
             answers.add(self._bound_to(bound[name], depth))
@@ -226,9 +235,11 @@ class _Index:
         return (target, "") if inner is None else self._follow(target, inner, depth + 1)
 
     def _starred(self, path: str, raw: RawImport, name: str, depth: int) -> _Found | None:
-        """What a star import passes on as `name`: unknown from a module that is no file here, which may hold it."""
+        """What a star import passes on as `name`: unknown from a module that is no file here, or one not read, which
+        may pass on any name, a private one its `__all__` lists among them (adk-review, amb #776: `_token` from a
+        withheld file was passed over, and another import's taken)."""
         status, target = self.one(path, raw.level, _dotted(raw.module))
-        if status != "local":
+        if status != "local" or not self.facts[target].file.parsed:
             return _UNKNOWN
         exports = self.facts[target].exports
         passed = name in exports if exports is not None else not name.startswith("_")
@@ -238,12 +249,16 @@ class _Index:
         """A base's definition: in its own module, or through a name an import binds there (`m.Base`, `a.b.Base`); the
         module's own definition of the class's own name is the class, not yet bound as its base is read. Where the
         module defined that name before the class, the base is unknown: the earlier one shares the class's id, and an
-        import of the name is no longer what it binds (the code review of 0.2.5)."""
+        import of the name is no longer what it binds (the code review of 0.2.5). Each is a lookup: a scan of the
+        file's definitions for each base took 6.3 s for 20,000 classes named as their bases (adk-review, amb #776)."""
+        defined = self.defined.get(path, {})
+        if (enclosed := _enclosed(defined, dotted, qualname, line)) is not None:
+            return enclosed
         if dotted == qualname:
-            if any(one.qualname == dotted and one.last < line for one in self.facts[path].symbols):
+            if (earlier := defined.get(dotted)) is not None and earlier.last < line:
                 return ""
-        elif symbol := self.defined.get(path, {}).get(dotted):
-            return "" if dotted in self._names_imported(path) else symbol
+        elif symbol := defined.get(dotted):
+            return "" if dotted in self._names_imported(path) else symbol.id
         parts, bound = dotted.split("."), self._bindings(path)
         for cut in range(len(parts), 0, -1):
             hit = bound.get(".".join(parts[:cut]))
@@ -307,6 +322,20 @@ class _Index:
 
 def _dotted(module: str) -> _Parts:
     return tuple(module.split("."))[:PARTS_READ] if module else ()
+
+
+def _enclosed(defined: dict[str, Symbol], dotted: str, qualname: str, line: int) -> str | None:
+    """A nested class's base as the body of the class around it binds it, where that body defined the base's first
+    name before the class: the definition the whole name is there, by its id, else unknown; None where it did not,
+    and the module's binding is read. Python reads a base in the body the class statement stands in, and a class
+    body sees no other class's around it (adk-review, amb #776: `Outer.B(A)` took the module's `A`, CPython's
+    `Outer.A`)."""
+    owner = qualname.rpartition(".")[0]
+    bound = defined.get(f"{owner}.{dotted.partition('.')[0]}") if owner else None
+    if bound is None or bound.last >= line:
+        return None
+    found = defined.get(f"{owner}.{dotted}")
+    return found.id if found is not None else ""
 
 
 def _precedence(path: str) -> tuple[int, str]:

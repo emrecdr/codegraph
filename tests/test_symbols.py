@@ -88,10 +88,9 @@ def test_a_main_module_is_marked() -> None:
 
 def test_a_path_git_would_not_list_is_listed_unparsed_never_read() -> None:
     """adk-review's call: listed with why, never raised; a backslash is a letter of a POSIX file's name."""
-    g = build(dict.fromkeys(("/abs/a.py", "C:/a.py", "a/../b.py", "./a.py", "a\\b.py"), "x = 1\n"), commit="c")
-    assert {file.path: file.why for file in g.unparsed()} == dict.fromkeys(
-        ("/abs/a.py", "C:/a.py", "a/../b.py", "./a.py"), "not a path git lists"
-    )
+    unlisted = ("/abs/a.py", "C:/a.py", "a/../b.py", "./a.py", "a\0b.py")  # NUL: the audit of v0.2.5
+    g = build(dict.fromkeys((*unlisted, "a\\b.py"), "x = 1\n"), commit="c")
+    assert {file.path: file.why for file in g.unparsed()} == dict.fromkeys(unlisted, "not a path git lists")
     assert [symbol.path for symbol in g.symbols] == ["a\\b.py"]
 
 
@@ -217,3 +216,30 @@ def test_windows_line_endings_are_read_as_python_reads_them(end: str) -> None:
     (symbol,) = g.symbols
     assert (symbol.first, symbol.head, symbol.last) == (3, 5, 7)
     assert [one.module for one in g.imports] == ["os"]
+
+
+def test_a_loop_s_or_a_with_s_attribute_runs_to_its_header_s_last_line() -> None:
+    """adk-review (amb #776): a header over several lines ended at its target's line, short of the iterable's or the
+    last context manager's."""
+    source = (
+        "class A:\n"
+        "    def m(self, ctx):\n"
+        "        for self.i in (\n"
+        "            1, 2):\n"
+        "            pass\n"
+        "        with ctx as self.fh, open(\n"
+        "            'x'):\n"
+        "            pass\n"
+    )
+    found = build({"m.py": source}, commit="c").symbols
+    assert {one.qualname: (one.first, one.last) for one in found if one.kind == "variable"} == {
+        "A.i": (3, 4),
+        "A.fh": (6, 7),
+    }
+
+
+def test_a_name_unpacked_from_a_nested_or_starred_target_is_defined() -> None:
+    """The audit of v0.2.5: `(a, (b, *c)) = ...` defined `a` alone, and a star import's `b` could then answer for the
+    module's own."""
+    g = build({"m.py": "(a, (b, *c)) = (1, (2, 3, 4))\nclass K:\n    x, *y = 1, 2\n"}, commit="c")
+    assert sorted(one.qualname for one in g.symbols) == ["K", "K.x", "K.y", "a", "b", "c"]

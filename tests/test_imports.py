@@ -291,3 +291,35 @@ def test_from_a_package_two_folders_hold_a_submodule_is_ambiguous_with_both() ->
     g = graph({"shop/repo.py": "", "examples/shop/repo.py": "", "app/main.py": "from shop import repo\n"})
     (held,) = _imports(g, "app/main.py")
     assert (held.status, held.candidates) == ("ambiguous", ("examples/shop/repo.py", "shop/repo.py"))
+
+
+def test_a_package_s_init_runs_no_package_of_its_own_on_the_way() -> None:
+    """The audit of v0.2.5: `from .core import X` in `pkg/__init__.py` listed pkg/__init__.py among the packages it
+    runs, and a test package's `__init__.py` was among its own tests."""
+    files = {
+        "pkg/__init__.py": "from .core import X\nfrom pkg.core import Y\n",
+        "pkg/core.py": "X = Y = 1\n",
+        "tests/unit/__init__.py": "from .helpers import f\n",
+        "tests/unit/helpers.py": "def f(): pass\n",
+    }
+    g = graph(files)
+    assert [one.packages for one in g.imports] == [(), (), ()]
+    assert g.tests_for("tests/unit/__init__.py") == ()
+
+
+@pytest.mark.parametrize(
+    ("extra", "unread"),
+    [({}, {"pkg/keys.py": "holds a private key"}), ({"pkg/keys.py": "def (\n"}, {})],
+    ids=["a withheld file's star", "an unparsed file's star"],
+)
+def test_a_star_that_cannot_be_read_may_pass_on_a_private_name_too(extra: dict, unread: dict) -> None:
+    """adk-review (amb #776), against CPython: a star passes on a private name its module's `__all__` lists, and
+    `_token` from a withheld file's star was passed over, the other import's taken."""
+    files = {
+        "pkg/__init__.py": "from .impl import _token\nfrom .keys import *\n",
+        "pkg/impl.py": "_token = 1\n",
+        "m.py": "from pkg import _token\n",
+        **extra,
+    }
+    g = build(files, commit="c", unread=unread)
+    assert _imports(g, "m.py")[0].symbol == ""

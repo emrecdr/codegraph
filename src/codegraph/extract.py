@@ -164,7 +164,9 @@ class _Walker:
         self.class_block.setdefault(qualname, block)
         for base in node.bases:
             written = _base_written(base)
-            self.bases.append(RawBase(qualname, base.lineno, written, shadowed=again and written == qualname))
+            # The name the class statement binds, its own body's: `class R(R)` defining a nested `R` again reads the
+            # earlier `Outer.R`, as a module's does its earlier `R`.
+            self.bases.append(RawBase(qualname, base.lineno, written, shadowed=again and written == node.name))
         return [(one, (*prefix, node.name), "class", typing) for one in node.body]
 
     def _blocks_of(self, tree: ast.Module) -> None:
@@ -311,34 +313,45 @@ def _set_on(method: ast.FunctionDef | ast.AsyncFunctionDef, prefix: tuple[str, .
 
 def _set_by(node: ast.stmt) -> tuple[list[ast.expr], int]:
     """What a statement sets, and the line its setting ends on: an assignment's targets, `+=` among them, to its end; a
-    loop's target or a `with`'s names, to its header's last line, never the block's (the code review of 0.2.5: `for
-    self.i in` and `with ... as self.fh` named nothing)."""
+    loop's target or a `with`'s names, to the end of its header's last part, the iterable's or the last context
+    manager's, never the block's (the code review of 0.2.5: `for self.i in` and `with ... as self.fh` named nothing;
+    adk-review, amb #776: a header over several lines ended at the target's)."""
     match node:
         case ast.Assign():
             return list(node.targets), node.end_lineno or node.lineno
         case ast.AnnAssign() | ast.AugAssign():
             return [node.target], node.end_lineno or node.lineno
         case ast.For() | ast.AsyncFor():
-            return [node.target], node.target.end_lineno or node.lineno
+            return [node.target], max(_end(node.target)[0], _end(node.iter)[0], node.lineno)
         case ast.With() | ast.AsyncWith():
             names = [item.optional_vars for item in node.items if item.optional_vars is not None]
-            return names, max([node.lineno, *(one.end_lineno or one.lineno for one in names)])
+            parts = [*(item.context_expr for item in node.items), *names]
+            return names, max([node.lineno, *(_end(one)[0] for one in parts)])
     return [], node.lineno
 
 
 def _attributes(targets: list[ast.expr], me: str) -> list[str]:
-    """The attributes of `me` among `targets`, unpacked through tuples, lists and starred names by an explicit stack:
-    `self.a, *self.rest = ...` and `(self.p, (self.q, self.r)) = ...` set each."""
-    found: list[str] = []
-    stack = list(targets)
+    """The attributes of `me` among `targets`: `self.a, *self.rest = ...` and `(self.p, (self.q, self.r)) = ...` set
+    each."""
+    return [
+        one.attr
+        for one in _leaves(targets)
+        if isinstance(one, ast.Attribute) and isinstance(one.value, ast.Name) and one.value.id == me
+    ]
+
+
+def _leaves(targets: list[ast.expr]) -> list[ast.expr]:
+    """What `targets` set, in order, unpacked through tuples, lists and starred names by an explicit stack."""
+    found: list[ast.expr] = []
+    stack = list(reversed(targets))
     while stack:
         one = stack.pop()
         if isinstance(one, ast.Tuple | ast.List):
-            stack.extend(one.elts)
+            stack.extend(reversed(one.elts))
         elif isinstance(one, ast.Starred):
             stack.append(one.value)
-        elif isinstance(one, ast.Attribute) and isinstance(one.value, ast.Name) and one.value.id == me:
-            found.append(one.attr)
+        else:
+            found.append(one)
     return found
 
 
@@ -351,11 +364,9 @@ def _receiver(method: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
 
 
 def _names(target: ast.expr) -> list[ast.Name]:
-    if isinstance(target, ast.Name):
-        return [target]
-    if isinstance(target, ast.Tuple | ast.List):
-        return [one for one in target.elts if isinstance(one, ast.Name)]
-    return []
+    """The names an assignment's target binds, nested or starred among them: `(a, (b, *c)) = ...` binds each (the
+    audit of v0.2.5: only `a` was read, and a star import's `b` could answer for the module's own)."""
+    return [one for one in _leaves([target]) if isinstance(one, ast.Name)]
 
 
 def _dotted(node: ast.expr | None) -> str:

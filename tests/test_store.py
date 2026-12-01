@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 
 import pytest
 from conftest import graph
@@ -201,3 +202,28 @@ def test_a_label_that_is_no_utf8_is_read_whole_and_refused_but_a_cut_character_i
     opening = b'{"commit":"other","covers":"'
     path_of(tmp_path).write_bytes(opening + b"x" * (4095 - len(opening)) + "é".encode() + b'"}')
     assert load(tmp_path, commit="def456") is None
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="a named pipe is POSIX's")
+def test_a_file_that_is_no_regular_one_is_a_store_error_never_waited_on(tmp_path) -> None:
+    """The audit of v0.2.5: a named pipe at graph.json held `load` for good, waiting for a writer, before its size was
+    checked."""
+    save(graph(FILES), tmp_path)
+    path_of(tmp_path).unlink()
+    os.mkfifo(path_of(tmp_path))
+    raised: list[StoreError] = []
+
+    def read() -> None:
+        try:
+            load(tmp_path)
+        except StoreError as exc:
+            raised.append(exc)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(timeout=5)
+    waited = reader.is_alive()
+    if waited:  # a writer's open frees the reader
+        os.close(os.open(path_of(tmp_path), os.O_WRONLY | os.O_NONBLOCK))
+        reader.join(timeout=5)
+    assert not waited and "no regular file" in str(raised[0])

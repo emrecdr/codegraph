@@ -204,3 +204,97 @@ def test_a_name_link_comes_only_from_a_python_test_never_a_fixture() -> None:
     """Found by the code review of v1: `tests/test_data.json` "tested" `data.py`."""
     g = graph({"app/data.py": "x = 1\n", "tests/test_data.json": "{}", "tests/fixtures/test_data.txt": ""})
     assert g.covers == () and g.tests_for("app/data.py") == ()
+
+
+NESTED = """\
+class A:
+    def m(self): pass
+class R:
+    def m(self): pass
+class Outer:
+    class A:
+        def m(self): pass
+    class B(A): pass
+class Later:
+    class B(A): pass
+    class A:
+        def m(self): pass
+class Deep:
+    class A:
+        def m(self): pass
+    class Mid:
+        class C(A): pass
+class Dotted:
+    class Inner:
+        class X:
+            def m(self): pass
+    class Sub(Inner.X): pass
+class Again:
+    class R:
+        def m(self): pass
+    class R(R): pass
+"""
+
+
+def test_a_nested_class_s_base_is_read_in_the_body_around_it_first() -> None:
+    """adk-review (amb #776), each against CPython: `Outer.B(A)` took the module's `A`, where Python reads a base in
+    the body the class statement stands in. A name that body defines only later, or one another class's body around
+    it defines, is the module's, as Python reads it; a nested class named as its own base is the earlier one, which
+    shares its id, so unknown, never the module's."""
+    g = graph({"m.py": NESTED})
+    found = {name: g.parents(f"m.py::{name}") for name in ("Outer.B", "Later.B", "Deep.Mid.C", "Dotted.Sub", "Again.R")}
+    assert found == {
+        "Outer.B": ("m.py::Outer.A",),
+        "Later.B": ("m.py::A",),
+        "Deep.Mid.C": ("m.py::A",),
+        "Dotted.Sub": ("m.py::Dotted.Inner.X",),
+        "Again.R": ("R",),
+    }
+    assert g.lookup("m.py::Outer.B", "m") == ("m.py::Outer.A.m",)
+
+
+def test_a_private_name_is_the_class_s_own_alone_as_python_mangles_it() -> None:
+    """adk-review (amb #776), against CPython: `lookup(Sub, "__secret")` gave the base's, where Python reads
+    `self.__secret` in Sub as `_Sub__secret`, which no class defines. A dunder name is no private one."""
+    source = "class Base:\n    def __init__(self): pass\n    def __secret(self): pass\nclass Sub(Base):\n    pass\n"
+    g = graph({"m.py": source})
+    assert g.lookup("m.py::Sub", "__secret") == ()
+    assert g.lookup("m.py::Base", "__secret") == ("m.py::Base.__secret",)
+    assert g.lookup("m.py::Sub", "__init__") == ("m.py::Base.__init__",)
+
+
+def test_object_is_no_open_base_as_every_class_has_it() -> None:
+    """adk-review (amb #776): `class A(object)` read as open where `class A:` is closed, 4,631 standard-library
+    classes among them. A base an import binds is another module's, whatever its name, and stays."""
+    source = (
+        "import builtins\nfrom compat import object as legacy\n"
+        "class A(object): pass\nclass B(builtins.object): pass\nclass C(A): pass\nclass D(legacy): pass\n"
+    )
+    g = graph({"m.py": source})
+    assert [g.open_bases(f"m.py::{name}") for name in "ABCD"] == [(), (), (), ("compat.object",)]
+
+
+def test_the_tests_for_a_file_take_its_definitions_through_a_re_export_too() -> None:
+    """The Graphify reading: `from pkg import Engine`, Engine defined in pkg/core.py, reaches pkg/core.py, as `users`
+    reads it; adk-spec took such tests from `users` by hand, and 13 were missed across the three repositories."""
+    files = {
+        "pkg/__init__.py": "from .core import Engine\n",
+        "pkg/core.py": "class Engine: pass\n",
+        "tests/test_app.py": "from pkg import Engine\n",
+    }
+    assert graph(files).tests_for("pkg/core.py") == ("tests/test_app.py",)
+
+
+def test_a_package_s_definitions_match_by_its_name_never_by_init() -> None:
+    """The Graphify reading: every definition in an `__init__.py` shared the word `init` with a request, 38 in
+    adk-spec; a package's module is its folder."""
+    g = graph({"payments/__init__.py": "def refund(): pass\n", "app/core.py": "def start(): pass\n"})
+    assert g.matching("init the engine") == ()
+    found = [(symbol.id, shared) for symbol, shared in g.matching("payments refund")]
+    assert found == [("payments/__init__.py::refund", 2)]
+
+
+def test_a_definition_at_the_top_of_the_tree_has_no_module_name_before_it() -> None:
+    """The audit of v0.2.5: `.Thing` named the root `__init__.py`'s `Thing`, its module's name being empty."""
+    g = graph({"__init__.py": "class Thing: pass\n"})
+    assert ([one.id for one in g.definition("Thing")], g.definition(".Thing")) == (["__init__.py::Thing"], ())

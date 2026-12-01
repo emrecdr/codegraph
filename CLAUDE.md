@@ -49,8 +49,8 @@ uv run ruff check . && uv run ruff format --check . \
 model.py holds the result: frozen, sorted dataclasses inside `Graph`, whose lookups build their indexes once, lazily,
 with `cached_property`. words.py splits identifiers on case and underscores for `Graph.matching`. store.py keeps a
 graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`, `path_of`; agreed with adk-review, amb
-#721-#725): a folder that ignores itself, written whole or not at all, never through a link, read only up to a cap and
-only as this version wrote it, every failure a `StoreError`.
+#721-#725): a folder that ignores itself, written whole or not at all, never through a link, read only from a
+regular file, up to a cap and only as this version wrote it, every failure a `StoreError`.
 
 ### Import resolution
 
@@ -94,12 +94,15 @@ single pick in a diamond is a known difference, amb #764).
 
 - `SCHEMA` (model.py): bump it when the JSON shape changes; `from_json` refuses any other schema.
 - `VERSION` (model.py): bump it when extraction gives different facts under the same schema, since callers key caches
-  by it. `pyproject.toml`'s `version` holds the same string, and `uv.lock` records it: change both, then run
-  `uv lock`, or CI's `uv sync --locked` fails.
+  by it. `pyproject.toml`'s `version` holds the same string (test_serial.py checks the two agree), and `uv.lock`
+  records it: change both, then run `uv lock`, or CI's `uv sync --locked` fails.
 - `from_json` reads a record only with exactly its fields, each of its annotated type, and turns a JSON list back
   into a tuple by the annotation (`_record`, `_typed`): a new field's type must be one `_typed` knows. A field that
   names a file goes in `_NAMING`, so a graph naming anything but its own files at paths git lists is refused. It
-  also refuses another `generator`, as a file on disk may come from another hand or another version.
+  also refuses another `generator`, as a file on disk may come from another hand or another version, and records
+  that do not hold together as `link` makes them (`_as_written`): each list in order, no file or definition twice,
+  every record on a file the graph read, every id a definition's, lines in order, each import's status agreeing with
+  its target, candidates and packages. A new rule a record must follow goes there too, measured first on real code.
 
 ## Conventions
 

@@ -11,11 +11,11 @@ graph = build({"pkg/__init__.py": "", "pkg/core.py": "class Engine: ...\n"}, com
 graph.definition("Engine")  # every definition a name could be
 graph.importers("pkg/core.py")  # who imports a file (tests=True, transitive=True)
 graph.users("pkg/core.py")  # its importers, and who takes its definitions through a re-export (tests=True)
-graph.tests_for("pkg/core.py")  # the tests that import or name it (transitive=True follows on)
+graph.tests_for("pkg/core.py")  # the tests that import it, name it or take its definitions (transitive=True too)
 graph.parents("pkg/core.py::Engine")  # a class's bases
 graph.lookup("pkg/core.py::Engine", "run")  # where a member is defined: its own, else the nearest up each base
 graph.open_bases("pkg/core.py::Engine")  # bases no class here answers, by their import's full name where one binds them
-graph.matching("start the engine")  # definitions sharing words with a request, with how many
+graph.matching("start the engine")  # definitions whose names or module share words with a request, how many
 graph.unparsed()  # what every answer is "at least" of
 ```
 
@@ -35,7 +35,8 @@ A graph holds five kinds of record, each a frozen dataclass, every tuple sorted:
 - `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
 
 `graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
-reads back only what this version wrote (`SCHEMA`, `VERSION`), `ValueError` otherwise.
+reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in
+order, each on a file the graph read, each id a definition's), `ValueError` otherwise.
 
 A file the caller lists but will not give, as one holding a private key, is passed by its path and the caller's words,
 `build(sources, commit=sha, unread={"app/keys.py": "holds a private key"})`: listed unparsed with them, never read, its
@@ -48,7 +49,7 @@ ignores itself (`store` is the library's only I/O; `build` reads nothing):
 from codegraph import store
 
 store.save(graph, project_root)  # whole or not at all; LF and UTF-8 on every system
-store.load(project_root)  # None where none; StoreError for another schema, a link, or past the cap
+store.load(project_root)  # None where none; StoreError: another schema, a link, no regular file, past the cap
 store.load(project_root, commit=sha)  # None too where it was built from another commit, or from unsaved work
 ```
 
@@ -63,15 +64,20 @@ parts of a path, only from an import root (never from inside a package); a stand
 the top; the importing file's own folder for a script outside any package and for a test; a dotted name no root
 answers from the nearest folder above that holds it, for a file whose own folder is no package, or else from the one
 file that alone does, for a file no package holds and a test; never a pick where several answer, each listed in
-`candidates`; a package over a module of the same name; every package's `__init__.py` on the way.
+`candidates`, nor another folder's submodule for a module the tree holds once; a package over a module of the same
+name; every package's `__init__.py` on the way, never the importing file's own.
 
 A name an import takes is followed to its definition through what its module imports, four modules deep; to none
 where the module both defines and imports it (an optional dependency's `try:`/`except ImportError:` fallback), or two
 imports there pass it on differently (two star imports, or an import and a star), or one that may pass it on cannot
 be read (a file not read, a star from outside the repository): Python keeps the last, but which runs last is not
-followed. A class's members are looked up as Python's own (`lookup`), every nearest definition up its bases where a
-diamond gives several. The cases both tools run are in `tests/golden/resolution.json`: imports, the definitions they
-reach, and members, each checked against CPython.
+followed. `users` takes no definition through a star import, which imports the package alone. A class's base is read
+where Python reads it, a nested class's in the body around it first; its members are looked up as Python's own
+(`lookup`), every nearest definition up its bases where a diamond gives several, a private `__x` the class's own
+alone, as Python mangles it, and none of `object`'s, never an open base. A member defined under a condition
+(`if TYPE_CHECKING:`, a platform's `if`) is taken as the class's own, where Python takes a base's when it is false.
+The cases both tools run are in `tests/golden/resolution.json`: imports, the definitions they reach, and members,
+each checked against CPython.
 
 Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
 Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a

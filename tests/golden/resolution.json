@@ -563,6 +563,42 @@
           ]
         }
       }
+    },
+    {
+      "name": "a regular package's submodule no folder of it holds",
+      "from": "the audit of v0.2.5, against CPython: ImportError, never another folder's file",
+      "files": {
+        "shop/__init__.py": "x = 1\n",
+        "other/shop/repo.py": "",
+        "alt/shop/repo.py": "",
+        "m.py": "from shop import repo\n"
+      },
+      "importers": {
+        "shop/__init__.py": [
+          "m.py"
+        ],
+        "other/shop/repo.py": [],
+        "alt/shop/repo.py": []
+      },
+      "symbols": {
+        "m.py": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "a nested class's base in the body around it",
+      "from": "adk-review's review of 0.2.3-0.2.6 (amb #776), against CPython",
+      "files": {
+        "m.py": "class A:\n    def m(self):\n        return 'top'\n\n\nclass Outer:\n    class A:\n        def m(self):\n            return 'inner'\n\n    class B(A):\n        pass\n"
+      },
+      "members": {
+        "m.py::Outer.B": {
+          "m": [
+            "m.py::Outer.A.m"
+          ]
+        }
+      }
     }
   ]
 }

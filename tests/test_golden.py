@@ -62,3 +62,12 @@ def test_a_deep_path_is_found_by_its_last_parts_and_indexed_by_no_more() -> None
     g = build({f"{deep}/f{i}.py": "x = 1\n" for i in range(100)} | {"app.py": "import f7\n"}, commit="c")
     assert g.importers(f"{deep}/f7.py") == ("app.py",)
     assert time.perf_counter() - started < 5.0
+
+
+def test_classes_named_as_their_bases_build_in_time() -> None:
+    """adk-review (amb #776): each base named as its own class scanned the file's every definition, 6.3 s for
+    20,000."""
+    many = "".join(f"class C{i}(C{i}): pass\n" for i in range(30_000))
+    started = time.perf_counter()
+    build({"m.py": many}, commit="c")
+    assert time.perf_counter() - started < 5.0

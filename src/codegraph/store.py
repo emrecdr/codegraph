@@ -10,8 +10,10 @@ from __future__ import annotations
 import codecs
 import json
 import os
+import stat
 import time
 from pathlib import Path
+from typing import BinaryIO
 
 from .model import Graph
 
@@ -26,6 +28,10 @@ _PAUSE_S = 0.05
 #: Creates the file or fails, never following a link to a file it would create (both reviews of v0.2); binary on
 #: Windows, where an fd is text and would write CRLF.
 _NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+#: How the graph is opened to be read: never through a link, which a file swapped for one after the check would be,
+#: and never waiting, which opening a named pipe for reading does, until something writes to it (the audit of v0.2.5:
+#: `load` hung there for good). POSIX's alone; Windows refuses a link by `_refuse_link` and has no such pipe.
+_READ = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
 #: How a graph `to_json` wrote opens, its keys sorted: the commit first. Read from the first bytes alone, another
 #: commit costs 0.1 ms, not the 1.45 s of a 70 MB graph read whole (measured).
 _OPENING = b'{"commit":'
@@ -72,7 +78,7 @@ def load(root: Path, *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYT
     `max_bytes`, cannot be read, or is no graph this version of the library wrote."""
     target = _target(root)
     try:
-        with target.open("rb") as held:
+        with _opened(target) as held:
             if os.fstat(held.fileno()).st_size > max_bytes:
                 raise StoreError(f"{target} holds more than the {max_bytes:,} bytes a reader takes")
             if commit is not None and _said(held.read(_FIRST_BYTES)) not in (None, commit):
@@ -90,6 +96,19 @@ def load(root: Path, *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYT
     except (ValueError, RecursionError, MemoryError) as exc:  # nested too deep, or too big, for the JSON parser
         raise StoreError(f"{target} does not read as a graph of this library ({exc}): build it again") from exc
     return None if commit is not None and graph.commit != commit else graph
+
+
+def _opened(target: Path) -> BinaryIO:
+    """The graph's file, opened to be read, where it is a regular file: a pipe or a device would never end, or give
+    no size to check against the cap."""
+    handle = os.open(target, _READ)
+    try:
+        if not stat.S_ISREG(os.fstat(handle).st_mode):
+            raise StoreError(f"{target} is no regular file; remove it, and a graph is built again")
+        return os.fdopen(handle, "rb")
+    except BaseException:
+        os.close(handle)
+        raise
 
 
 def _said(first: bytes) -> str | None:
