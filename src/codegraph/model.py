@@ -17,7 +17,7 @@ from .words import words_of
 SCHEMA = 2
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.2.5"
+VERSION = "0.2.6"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
@@ -154,7 +154,9 @@ class Graph:
         each base it resolves, every one, never a pick where several are, as Python's method order picks one. A base
         that is no class here stops its line, so the answer is "at least". Checked against CPython over 300 random
         hierarchies of three modules: its answer was always among these, alone where no diamond gave two (adk-spec's
-        `_member_of` and Graphify's `_overridden_members` walk the bases by hand)."""
+        `_member_of` and Graphify's `_overridden_members` walk the bases by hand). Not here, as no line defines them:
+        the members every class has from `object` (`__init__`, `__eq__`), and those a class decorator makes
+        (`@dataclass`'s `__init__`); a caller asks those itself (the code review of 0.2.5)."""
         found: set[str] = set()
         seen: set[str] = set()
         todo = [cls]
@@ -193,7 +195,8 @@ class Graph:
         """The files that import `path`, as `importers` reads them, and those that take a definition it holds through
         another file's re-export: `from pkg import Engine`, Engine defined in pkg/core.py, uses pkg/core.py. Tests
         left apart unless `tests`. adk-spec's reach (amb #749, #755); `importers` keeps its binding semantics, as
-        adk-review asked."""
+        adk-review asked. A module a re-export passes on under a name (`from . import core as engine`) is no
+        definition, and the graph keeps none of it: such a user is not among these (the code review of 0.2.5)."""
         leave = set() if tests else self._tests
         found = set(self.importers(path, tests=tests)) | (self._takes.get(path, set()) - leave)
         found.discard(path)

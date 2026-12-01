@@ -168,6 +168,33 @@ def test_an_attribute_a_method_sets_on_its_object_is_a_variable_of_its_class() -
     }
 
 
+def test_an_attribute_set_by_unpacking_a_loop_or_a_with_is_a_variable_too() -> None:
+    """The code review of 0.2.5: `*self.rest`, a nested tuple, `for self.i in`, `with ... as self.fh` and `+=` named
+    nothing. A loop's and a `with`'s run to their header's line, never their block's end."""
+    source = (
+        "class A:\n"
+        "    def m(self, xs, ctx):\n"
+        "        self.a, *self.rest = xs\n"
+        "        (self.p, (self.q, self.r)) = xs\n"
+        "        for self.i in xs:\n"
+        "            pass\n"
+        "        with ctx as self.fh:\n"
+        "            pass\n"
+        "        self.n += 1\n"
+    )
+    found = build({"m.py": source}, commit="c").symbols
+    assert {one.qualname: (one.first, one.last) for one in found if one.kind == "variable"} == {
+        "A.a": (3, 3),
+        "A.rest": (3, 3),
+        "A.p": (4, 4),
+        "A.q": (4, 4),
+        "A.r": (4, 4),
+        "A.i": (5, 5),
+        "A.fh": (7, 7),
+        "A.n": (9, 9),
+    }
+
+
 def test_a_type_statement_names_a_variable_as_a_type_alias_does() -> None:
     """The audit of v0.2: `type Vector = list[float]` (PEP 695) named nothing, and an import of it reached nothing."""
     source = "type Vector = list[float]\nclass C:\n    type Row = list[int]\ndef f():\n    type Local = int\n"

@@ -322,6 +322,19 @@
           "scripts/run.py"
         ]
       }
+    },
+    {
+      "name": "a file at a path git never lists answers no import",
+      "from": "codegraph tests/test_imports.py::test_a_file_at_a_path_git_never_lists_answers_no_import_and_no_test_names_it",
+      "files": {
+        "/abs/a.py": "x = 1\n",
+        "a/../b.py": "",
+        "m.py": "import a\nimport b\n"
+      },
+      "importers": {
+        "/abs/a.py": [],
+        "a/../b.py": []
+      }
     }
   ]
 }

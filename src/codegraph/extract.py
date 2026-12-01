@@ -235,9 +235,9 @@ def _blocks(node: ast.stmt) -> list[ast.stmt]:
 
 def _set_on(method: ast.FunctionDef | ast.AsyncFunctionDef, prefix: tuple[str, ...]) -> list[tuple[str, int, int]]:
     """Each attribute `method` sets on its object through its first parameter, `self.x = ...` or a class method's
-    `cls.x = ...`, a tuple's or an annotated one's too: never a static method's, nor in a function nested in it, whose
-    `self` may be another's. adk-spec's question (amb #740) and Graphify's `_python_self_attr_bindings`: a member a
-    class sets in `__init__` read as defined nowhere."""
+    `cls.x = ...`, an annotated one's, `+=`, a loop's or a `with`'s, unpacked from a tuple or a starred name too:
+    never a static method's, nor in a function nested in it, whose `self` may be another's. adk-spec's question (amb
+    #740) and Graphify's `_python_self_attr_bindings`: a member a class sets in `__init__` read as defined nowhere."""
     me = _receiver(method)
     found: list[tuple[str, int, int]] = []
     stack: list[ast.stmt] = list(method.body) if me else []
@@ -245,15 +245,42 @@ def _set_on(method: ast.FunctionDef | ast.AsyncFunctionDef, prefix: tuple[str, .
         node = stack.pop()
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             continue
-        if isinstance(node, ast.Assign | ast.AnnAssign):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            found += [
-                (".".join((*prefix, one.attr)), node.lineno, node.end_lineno or node.lineno)
-                for target in targets
-                for one in (target.elts if isinstance(target, ast.Tuple | ast.List) else [target])
-                if isinstance(one, ast.Attribute) and isinstance(one.value, ast.Name) and one.value.id == me
-            ]
+        targets, last = _set_by(node)
+        found += [(".".join((*prefix, name)), node.lineno, last) for name in _attributes(targets, me)]
         stack.extend(_blocks(node))
+    return found
+
+
+def _set_by(node: ast.stmt) -> tuple[list[ast.expr], int]:
+    """What a statement sets, and the line its setting ends on: an assignment's targets, `+=` among them, to its end; a
+    loop's target or a `with`'s names, to its header's last line, never the block's (the code review of 0.2.5: `for
+    self.i in` and `with ... as self.fh` named nothing)."""
+    match node:
+        case ast.Assign():
+            return list(node.targets), node.end_lineno or node.lineno
+        case ast.AnnAssign() | ast.AugAssign():
+            return [node.target], node.end_lineno or node.lineno
+        case ast.For() | ast.AsyncFor():
+            return [node.target], node.target.end_lineno or node.lineno
+        case ast.With() | ast.AsyncWith():
+            names = [item.optional_vars for item in node.items if item.optional_vars is not None]
+            return names, max([node.lineno, *(one.end_lineno or one.lineno for one in names)])
+    return [], node.lineno
+
+
+def _attributes(targets: list[ast.expr], me: str) -> list[str]:
+    """The attributes of `me` among `targets`, unpacked through tuples, lists and starred names by an explicit stack:
+    `self.a, *self.rest = ...` and `(self.p, (self.q, self.r)) = ...` set each."""
+    found: list[str] = []
+    stack = list(targets)
+    while stack:
+        one = stack.pop()
+        if isinstance(one, ast.Tuple | ast.List):
+            stack.extend(one.elts)
+        elif isinstance(one, ast.Starred):
+            stack.append(one.value)
+        elif isinstance(one, ast.Attribute) and isinstance(one.value, ast.Name) and one.value.id == me:
+            found.append(one.attr)
     return found
 
 

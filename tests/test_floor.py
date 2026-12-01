@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 
+import pytest
 from conftest import graph
 
 from codegraph import Graph, build
@@ -27,6 +28,13 @@ def test_a_file_the_caller_withholds_is_listed_unread_and_its_importers_stand() 
     }
     assert not [one for one in g.symbols if one.path == "app/keys.py"] and "SECRET" not in g.to_json()
     assert Graph.from_json(g.to_json()) == g
+
+
+def test_why_a_file_is_withheld_is_a_string() -> None:
+    """The code review of 0.2.5: any other value was written into the graph as it was, which then read back as no
+    graph of this library."""
+    with pytest.raises(TypeError, match="string"):
+        build({"a.py": "import keys\n"}, commit="c", unread={"keys.py": 5})  # pyrefly: ignore
 
 
 def _why(g, path: str) -> str:

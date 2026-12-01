@@ -35,7 +35,11 @@ def build(
 
 
 def _withheld(path: str, why: str) -> FileFacts:
-    """A file the caller withheld, listed and never read: by the caller's words, but where git would not list it."""
+    """A file the caller withheld, listed and never read: by the caller's words, but where git would not list it. The
+    words are a string: anything else would be written into the graph as it is, which then could not be read back (the
+    code review of 0.2.5)."""
+    if not isinstance(why, str):
+        raise TypeError(f"why {path!r} is withheld is a string, not {type(why).__name__}")
     if not listable(path):
         return FileFacts(File(path, test=False, parsed=False, why="not a path git lists"))
     return FileFacts(File(path, test=False, parsed=False, why=why or WITHHELD))

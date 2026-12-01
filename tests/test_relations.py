@@ -41,6 +41,17 @@ def test_a_class_named_as_its_base_inherits_the_name_as_it_stood_never_itself() 
     assert g.parents("outside.py::Request") == ("Request",)
 
 
+def test_a_class_named_as_an_earlier_one_of_its_module_has_an_unknown_base() -> None:
+    """The code review of 0.2.5: `class Request(Request)` after a local `class Request` took the import the local class
+    had shadowed, where Python's base is the local one, which shares the class's id."""
+    files = {"base.py": "class Request:\n    a = 1\n"}
+    g = graph(
+        {**files, "m.py": "from base import Request\nclass Request:\n    pass\nclass Request(Request):\n    pass\n"}
+    )
+    assert [one.target for one in g.inherits if one.symbol == "m.py::Request"] == [""]
+    assert g.lookup("m.py::Request", "a") == ()
+
+
 def test_a_member_is_looked_up_through_the_bases_to_each_nearest_definition() -> None:
     """adk-spec's `_member_of` and Graphify's `_overridden_members` walk the bases by hand. The class's own, else the
     nearest up each base, every one where a diamond gives two (Python's order picks `Mid.stop`, never guessed here);

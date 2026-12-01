@@ -43,6 +43,9 @@ _STDLIB = frozenset(sys.stdlib_module_names)
 _Parts = tuple[str, ...]
 _Bound = tuple[str, str | None]  # a file, and the name taken from it; None for the module itself
 _Found = tuple[str, str]  # a file, and a definition's id in it
+#: What a re-export's following gives where it cannot know, beside a definition found and None, which no import
+#: passes on: a file not read, a star from outside the repository, a name bound two ways (the code review of 0.2.5).
+_UNKNOWN: _Found = ("", "")
 
 
 def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool]) -> Graph:
@@ -86,7 +89,7 @@ class _Index:
             sub_status, sub = self.one(path, raw.level, (*named, raw.name))
             if sub_status == "local":  # `from pkg import mod`: the submodule, where the tree holds one
                 status, target, named = "local", sub, (*named, raw.name)
-            elif status == "local" and (found := self._follow(target, raw.name, 1)):
+            elif status == "local" and (found := self._follow(target, raw.name, 1)) and found != _UNKNOWN:
                 symbol = found[1]
             elif sub_status == "ambiguous":  # two folders hold the submodule, and no package names it otherwise
                 status, target, named = "ambiguous", "", (*named, raw.name)
@@ -113,7 +116,7 @@ class _Index:
         `class Request(Request)` takes the name as it stood, an import's (the Graphify audit: CPython's own tests hold
         one, read as its own parent)."""
         own = f"{path}::{base.qualname}"
-        target = self._base(path, base.base, base.qualname)
+        target = self._base(path, base.base, base.qualname, base.line)
         return Inherit(own, base.line, base.base, "" if target == own else target)
 
     def one(self, importer: str, level: int, parts: _Parts) -> tuple[Status, str]:
@@ -153,7 +156,9 @@ class _Index:
         package's (measured on LiteLLM). That one file is never looked for from a file `below` a package, as library
         code in a package's plain folder is (the audit of adk-review: `import openai.types` in `pkg/sub/client.py`
         read as importing `tests/fixtures/openai/types.py`); the nearest folder above still is, as a script there
-        reads it (the golden case `archive/v1/data/proof/verify.py`)."""
+        reads it (the golden case `archive/v1/data/proof/verify.py`). A top-level `__init__.py` makes the top a
+        package, as an ADK agent's folder is, so every file below is library code and none reads that one file (the
+        code review of 0.2.5 asked; `vendor/openai/types.py` for an installed `openai` was a guess)."""
         if len(parts) < 2 or (folder.parts in self.packages and importer not in self.tests):
             return None
         for parent in (folder, *folder.parents):
@@ -191,40 +196,51 @@ class _Index:
         """`_follow`'s answer, unkept. A name the module defines is its own. Otherwise every import that may bind it is
         asked, its own import's and each star's (`from x import *`: a literal `__all__`, else every public name), and
         where two answer differently it is unknown, as a name two imports bind: Python keeps the last, but which runs
-        last is not followed (the audit of v0.2: the first star's was taken, where Python binds the second's)."""
+        last is not followed (the audit of v0.2: the first star's was taken, where Python binds the second's). One that
+        cannot know, a file not read or a star from outside the repository, makes it unknown too, `_UNKNOWN`: it may
+        pass the name on (the code review of 0.2.5: a withheld file's star was passed over, another's answer taken).
+        Past `PASSED_ON` modules a name is not passed on, None, so star imports of each other stay answerable."""
         held = self.facts.get(path)
-        if depth > PASSED_ON or held is None or not held.file.parsed:
+        if depth > PASSED_ON or held is None:
             return None
+        if not held.file.parsed:
+            return _UNKNOWN
         if "." not in name and (symbol := self.defined[path].get(name)):
             return path, symbol
-        answers: set[_Found | None] = {
-            found
-            for raw in held.imports
-            if raw.name == "*" and not raw.lazy and (found := self._starred(path, raw, name, depth))
-        }
+        answers = {self._starred(path, raw, name, depth) for raw in held.imports if raw.name == "*" and not raw.lazy}
         if name in (bound := self._bindings(path)):
             answers.add(self._bound_to(bound[name], depth))
-        return answers.pop() if len(answers) == 1 else None
+        answers.discard(None)
+        if len(answers) == 1:
+            return answers.pop()
+        return _UNKNOWN if answers else None
 
     def _bound_to(self, bound: _Bound | None, depth: int) -> _Found | None:
-        """Where a name an import binds leads: the module itself, or the name in it, followed on."""
+        """Where a name an import binds leads: the module itself, or the name in it, followed on; unknown where it binds
+        to nothing here or two ways."""
         if bound is None:
-            return None
+            return _UNKNOWN
         target, inner = bound
         return (target, "") if inner is None else self._follow(target, inner, depth + 1)
 
     def _starred(self, path: str, raw: RawImport, name: str, depth: int) -> _Found | None:
+        """What a star import passes on as `name`: unknown from a module that is no file here, which may hold it."""
         status, target = self.one(path, raw.level, _dotted(raw.module))
         if status != "local":
-            return None
+            return _UNKNOWN
         exports = self.facts[target].exports
         passed = name in exports if exports is not None else not name.startswith("_")
         return self._follow(target, name, depth + 1) if passed else None
 
-    def _base(self, path: str, dotted: str, qualname: str) -> str:
+    def _base(self, path: str, dotted: str, qualname: str, line: int) -> str:
         """A base's definition: in its own module, or through a name an import binds there (`m.Base`, `a.b.Base`); the
-        module's own definition of the class's own name is the class, not yet bound as its base is read."""
-        if dotted != qualname and (symbol := self.defined.get(path, {}).get(dotted)):
+        module's own definition of the class's own name is the class, not yet bound as its base is read. Where the
+        module defined that name before the class, the base is unknown: the earlier one shares the class's id, and an
+        import of the name is no longer what it binds (the code review of 0.2.5)."""
+        if dotted == qualname:
+            if any(one.qualname == dotted and one.last < line for one in self.facts[path].symbols):
+                return ""
+        elif symbol := self.defined.get(path, {}).get(dotted):
             return symbol
         parts, bound = dotted.split("."), self._bindings(path)
         for cut in range(len(parts), 0, -1):

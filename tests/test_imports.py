@@ -5,6 +5,8 @@ from __future__ import annotations
 import pytest
 from conftest import graph
 
+from codegraph import build
+
 
 def _imports(g, path: str):
     return [held for held in g.imports if held.path == path]
@@ -199,6 +201,36 @@ def test_a_name_two_imports_pass_on_differently_reaches_no_definition(init: str,
     files = {"pkg/a.py": "class B: pass\n", "pkg/b.py": "class B: pass\n", "pkg/c.py": "class B: pass\n"}
     g = graph({**files, "pkg/other.py": "def f(): pass\n", "pkg/__init__.py": init, "m.py": "from pkg import B\n"})
     assert _imports(g, "m.py")[0].symbol == symbol
+
+
+@pytest.mark.parametrize(
+    ("init", "extra", "unread"),
+    [
+        ("from .a import *\nfrom .keys import *\n", {}, {"pkg/keys.py": "holds a private key"}),
+        ("from .a import *\nfrom .broken import *\n", {"pkg/broken.py": "def (\n"}, {}),
+        ("from .a import *\nfrom numpy import *\n", {}, {}),
+        ("from .a import B\nfrom numpy import *\n", {}, {}),
+    ],
+    ids=[
+        "a withheld file's star",
+        "an unparsed file's star",
+        "a star from outside",
+        "an import, and a star from outside",
+    ],
+)
+def test_a_star_that_cannot_be_read_leaves_a_name_unknown(init: str, extra: dict, unread: dict) -> None:
+    """The code review of 0.2.5: a star from a file not read, or from outside the repository, may pass the name on as
+    well; it was passed over, and the other import's answer taken, where an unparsed file stops the following."""
+    files = {"pkg/a.py": "class B: pass\n", "pkg/__init__.py": init, "m.py": "from pkg import B\n", **extra}
+    g = build(files, commit="c", unread=unread)
+    assert _imports(g, "m.py")[0].symbol == ""
+
+
+def test_files_below_a_top_level_init_are_library_code_and_read_no_file_alone() -> None:
+    """The code review of 0.2.5 asked: a top-level `__init__.py` makes the top a package, as an ADK agent's folder is,
+    so no file below reads the one file that alone answers a name anywhere; an installed `openai` is outside."""
+    g = graph({"__init__.py": "", "scripts/run.py": "import openai.types\n", "vendor/openai/types.py": ""})
+    assert [(one.status, one.target) for one in g.imports] == [("external", "")]
 
 
 def test_a_file_at_a_path_git_never_lists_answers_no_import_and_no_test_names_it() -> None:
