@@ -10,12 +10,18 @@ from codegraph import build
 graph = build({"pkg/__init__.py": "", "pkg/core.py": "class Engine: ...\n"}, commit="abc123")
 graph.definition("Engine")  # every definition a name could be
 graph.importers("pkg/core.py")  # who imports a file (tests=True, transitive=True)
+graph.users("pkg/core.py")  # its importers, and who takes its definitions through a re-export (tests=True)
 graph.tests_for("pkg/core.py")  # the tests that import or name it (transitive=True follows on)
 graph.parents("pkg/core.py::Engine")  # a class's bases
 graph.lookup("pkg/core.py::Engine", "run")  # where a member is defined: its own, else the nearest up each base
+graph.open_bases("pkg/core.py::Engine")  # the bases no class here answers, which may define any member
 graph.matching("start the engine")  # definitions sharing words with a request, with how many
 graph.unparsed()  # what every answer is "at least" of
 ```
+
+A file the caller lists but will not give, as one holding a private key, is passed by its path and the caller's words,
+`build(sources, commit=sha, unread={"app/keys.py": "holds a private key"})`: listed unparsed with them, never read, its
+text ignored where `sources` holds it too, so an import of it still resolves to it.
 
 The graph may be kept where every tool looks for it, `.codegraph/graph.json` under the project, a folder that
 ignores itself (`store` is the library's only I/O; `build` reads nothing):

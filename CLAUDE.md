@@ -64,9 +64,11 @@ file's direct importers, tests included) and `symbols` (per file, the definition
 - **No network or runtime dependency** (`dependencies = []`), **and no I/O but `store`'s.** `build` reads no file;
   callers pass text. `store` imports `tempfile` inside `save`, so a caller that never saves does not pay for it.
   Paths are as git lists them (relative, `/`-separated); any other path is listed unparsed, never read, and never an
-  import's or a test's target (link indexes listable paths alone).
+  import's or a test's target (link indexes listable paths alone). A file the caller withholds, `build(..., unread=
+  {path: why})`, is listed unparsed with the caller's words and never read, so an import of it still resolves to it.
 - **No source text in the graph** beyond identifiers, paths and 1-based line numbers. That includes `File.why`: it
-  is in the library's own words, because the parser's message can quote a character of the file.
+  is in the library's own words, because the parser's message can quote a character of the file, or, for a file the
+  caller withholds, the caller's words, never the file's text.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
   the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
 - **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways, or

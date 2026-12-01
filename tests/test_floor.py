@@ -7,6 +7,27 @@ import sys
 
 from conftest import graph
 
+from codegraph import Graph, build
+
+
+def test_a_file_the_caller_withholds_is_listed_unread_and_its_importers_stand() -> None:
+    """adk-spec (amb #755, #756): a file the reading will not give, a key's, was left out of the sources, so it read as
+    no file at all and an import of it as outside the repository. Listed unread with the caller's words and never read,
+    even where its text is passed too; one at a path git never lists is that, and no words give the library's own."""
+    files = {"app/__init__.py": "", "app/main.py": "from app.keys import load\n", "app/keys.py": "SECRET = 'x'\n"}
+    unread = {"app/keys.py": "holds a private key, which is never shown", "/abs/k.py": "", "app/blank.py": ""}
+    g = build(files, commit="c", unread=unread)
+    (held,) = [one for one in g.imports if one.path == "app/main.py"]
+    assert (held.status, held.target) == ("local", "app/keys.py")
+    assert g.importers("app/keys.py") == ("app/main.py",)
+    assert {one.path: one.why for one in g.unparsed()} == {
+        "/abs/k.py": "not a path git lists",
+        "app/blank.py": "withheld by the caller",
+        "app/keys.py": "holds a private key, which is never shown",
+    }
+    assert not [one for one in g.symbols if one.path == "app/keys.py"] and "SECRET" not in g.to_json()
+    assert Graph.from_json(g.to_json()) == g
+
 
 def _why(g, path: str) -> str:
     (file,) = [file for file in g.files if file.path == path]

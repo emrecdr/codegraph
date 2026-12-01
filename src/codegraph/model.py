@@ -17,7 +17,7 @@ from .words import words_of
 SCHEMA = 2
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.2.4"
+VERSION = "0.2.5"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
@@ -162,10 +162,41 @@ class Graph:
             if (here := todo.pop()) in seen:
                 continue
             seen.add(here)
-            if (member := f"{here}.{name}") in self._ids:
+            if (member := f"{here}.{name}") in self._kinds:
                 found.add(member)
             else:
-                todo += [base for base in self._bases.get(here, ()) if base]
+                todo += [target for target, _written in self._bases.get(here, ()) if target]
+        return tuple(sorted(found))
+
+    def open_bases(self, cls: str) -> tuple[str, ...]:
+        """The bases up the walk from the class `cls` that are no class here, any of which may define any member: as
+        written where unresolved (an installed package's, Python's own), by its id where another kind of definition
+        stands there (`Base = declarative_base()`). With `lookup`, adk-spec's whether a member is defined: found, or
+        open, or neither (amb #752, #756)."""
+        found: set[str] = set()
+        seen: set[str] = set()
+        todo = [cls]
+        while todo:
+            if (here := todo.pop()) in seen:
+                continue
+            seen.add(here)
+            for target, written in self._bases.get(here, ()):
+                if not target:
+                    found.add(written)
+                elif self._kinds.get(target) == "class":
+                    todo.append(target)
+                else:
+                    found.add(target)
+        return tuple(sorted(found))
+
+    def users(self, path: str, *, tests: bool = False) -> tuple[str, ...]:
+        """The files that import `path`, as `importers` reads them, and those that take a definition it holds through
+        another file's re-export: `from pkg import Engine`, Engine defined in pkg/core.py, uses pkg/core.py. Tests
+        left apart unless `tests`. adk-spec's reach (amb #749, #755); `importers` keeps its binding semantics, as
+        adk-review asked."""
+        leave = set() if tests else self._tests
+        found = set(self.importers(path, tests=tests)) | (self._takes.get(path, set()) - leave)
+        found.discard(path)
         return tuple(sorted(found))
 
     def matching(self, text: str) -> tuple[tuple[Symbol, int], ...]:
@@ -224,16 +255,26 @@ class Graph:
         return into
 
     @cached_property
-    def _ids(self) -> frozenset[str]:
-        return frozenset(one.id for one in self.symbols)
+    def _kinds(self) -> dict[str, str]:
+        """Each definition's id, and its kind."""
+        return {one.id: one.kind for one in self.symbols}
 
     @cached_property
-    def _bases(self) -> dict[str, list[str]]:
-        """Each class, and the ids of its bases resolved here."""
-        bases: dict[str, list[str]] = {}
+    def _bases(self) -> dict[str, list[tuple[str, str]]]:
+        """Each class, and each of its bases: its id where resolved here, empty otherwise, and as written."""
+        bases: dict[str, list[tuple[str, str]]] = {}
         for one in self.inherits:
-            bases.setdefault(one.symbol, []).append(one.target)
+            bases.setdefault(one.symbol, []).append((one.target, one.base))
         return bases
+
+    @cached_property
+    def _takes(self) -> dict[str, set[str]]:
+        """Each file, and the files whose imports take a definition it holds, whichever file they name."""
+        takes: dict[str, set[str]] = {}
+        for one in self.imports:
+            if one.symbol:
+                takes.setdefault(one.symbol.rpartition("::")[0], set()).add(one.path)
+        return takes
 
     @cached_property
     def _modules(self) -> dict[str, str]:

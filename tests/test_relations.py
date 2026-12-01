@@ -64,6 +64,39 @@ def test_a_member_is_looked_up_through_the_bases_to_each_nearest_definition() ->
     assert g.lookup("a.py::A", "anything") == ()
 
 
+def test_the_users_of_a_file_take_its_definitions_through_a_re_export_too() -> None:
+    """adk-spec (amb #749, #755): `from pkg import Engine`, Engine in pkg/core.py, is no importer of pkg/core.py, so a
+    reading's reach missed every caller behind a package's re-export. `importers` keeps its binding semantics."""
+    files = {
+        "pkg/__init__.py": "from .core import Engine\n",
+        "pkg/core.py": "class Engine: pass\n",
+        "app/cli.py": "from pkg import Engine\n",
+        "app/direct.py": "from pkg.core import Engine\n",
+        "tests/test_cli.py": "from pkg import Engine\n",
+    }
+    g = graph(files)
+    assert g.importers("pkg/core.py") == ("app/direct.py", "pkg/__init__.py")
+    assert g.users("pkg/core.py") == ("app/cli.py", "app/direct.py", "pkg/__init__.py")
+    assert g.users("pkg/core.py", tests=True)[-1] == "tests/test_cli.py"
+
+
+def test_the_open_bases_of_a_class_are_those_no_class_here_answers() -> None:
+    """adk-spec (amb #752, #756): lookup gave nothing for a member a base outside the repository may define, or one
+    the repository makes otherwise than as a class, `Base = declarative_base()`, and did not say so."""
+    files = {
+        "models.py": "from sqlalchemy.orm import declarative_base\nBase = declarative_base()\n"
+        "class User(Base):\n    pass\n",
+        "errors.py": "class AppError(Exception):\n    pass\n",
+        "app.py": "from models import User\nfrom errors import AppError\nfrom pydantic import BaseModel\n"
+        "class Admin(User, AppError):\n    pass\nclass Form(BaseModel):\n    pass\nclass Plain:\n    pass\n",
+    }
+    g = graph(files)
+    assert g.open_bases("app.py::Admin") == ("Exception", "models.py::Base")
+    assert g.open_bases("app.py::Form") == ("BaseModel",)
+    assert g.open_bases("app.py::Plain") == ()
+    assert g.lookup("app.py::Admin", "query") == ()
+
+
 def test_a_name_gives_every_definition_it_could_be() -> None:
     g = graph({**FILES, "other/core.py": "class Engine: pass\n"})
     assert [one.id for one in g.definition("Engine")] == ["app/core.py::Engine", "other/core.py::Engine"]

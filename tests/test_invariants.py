@@ -64,6 +64,9 @@ def _holds(files: dict[str, str], seed: int) -> None:
     assert all(one.target != one.symbol for one in g.inherits), seed
     classes = [one.id for one in g.symbols if one.kind == "class"]
     assert all(set(g.lookup(cls, name)) <= ids for cls in classes for name in NAMES), seed
+    kinds = {one.id: one.kind for one in g.symbols}
+    assert all(kinds.get(base) != "class" for cls in classes for base in g.open_bases(cls)), seed
+    assert all(set(g.importers(one.path, tests=True)) <= set(g.users(one.path, tests=True)) for one in g.files), seed
     assert all((one.status == "ambiguous") == (len(one.candidates) >= 2) for one in g.imports), seed
     assert all(one.path in g.importers(one.target, tests=True) for one in g.imports if one.local), seed
     facts = [extract(path, text) for path, text in files.items()]
