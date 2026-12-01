@@ -131,6 +131,43 @@ def test_an_overload_gives_way_to_the_definition_python_runs_and_a_setter_to_its
     assert (symbols["P.v"].first, symbols["P.v"].last) == (9, 10)
 
 
+def test_an_attribute_a_method_sets_on_its_object_is_a_variable_of_its_class() -> None:
+    """adk-spec's question (amb #740) and Graphify's `_python_self_attr_bindings`: `self.names = ...` named nothing,
+    and a member a class sets read as defined nowhere. Through the method's first parameter alone, never a static
+    method's or a nested function's; a method or a class variable of the same name keeps its own id."""
+    source = (
+        "class Source:\n"
+        "    kind = 'a'\n"
+        "    def __init__(self, names):\n"
+        "        self.names, self.size = names, 0\n"
+        "        self.kind = 'b'\n"
+        "        self.run = None\n"
+        "        def inner(other):\n"
+        "            other.deep = 1\n"
+        "            self.closure = 1\n"
+        "    @classmethod\n"
+        "    def make(cls):\n"
+        "        cls.made: int = 1\n"
+        "    @staticmethod\n"
+        "    def helper(x):\n"
+        "        x.static = 1\n"
+        "    def run(self):\n"
+        "        pass\n"
+    )
+    symbols = {one.qualname: (one.kind, one.first) for one in build({"m.py": source}, commit="c").symbols}
+    assert symbols == {
+        "Source": ("class", 1),
+        "Source.kind": ("variable", 2),
+        "Source.__init__": ("method", 3),
+        "Source.names": ("variable", 4),
+        "Source.size": ("variable", 4),
+        "Source.make": ("method", 10),
+        "Source.made": ("variable", 12),
+        "Source.helper": ("method", 13),
+        "Source.run": ("method", 16),
+    }
+
+
 def test_a_type_statement_names_a_variable_as_a_type_alias_does() -> None:
     """The audit of v0.2: `type Vector = list[float]` (PEP 695) named nothing, and an import of it reached nothing."""
     source = "type Vector = list[float]\nclass C:\n    type Row = list[int]\ndef f():\n    type Local = int\n"

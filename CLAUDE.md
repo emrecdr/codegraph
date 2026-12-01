@@ -38,10 +38,10 @@ uv run ruff check . && uv run ruff format --check . \
 
 `build()` (build.py) is a two-stage pipeline over the files sorted by path:
 
-1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, imports and bases as written, a
-   literal `__all__`). It depends on nothing but the path and text, so a caller may cache it by path, text and
-   `VERSION`, never by text alone: each definition's id holds its path. It does **not** decide whether a file is a
-   test; that is kept out of the facts on purpose.
+1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, an attribute a method sets on its
+   object among them, imports and bases as written, a literal `__all__`). It depends on nothing but the path and
+   text, so a caller may cache it by path, text and `VERSION`, never by text alone: each definition's id holds its
+   path. It does **not** decide whether a file is a test; that is kept out of the facts on purpose.
 2. **`link(facts, commit, tests)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves each
    import to a file and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases, and
    derives `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`).

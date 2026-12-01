@@ -4,8 +4,8 @@ file's path, its text and `VERSION`, never by its text alone, as each definition
 audit); `link` joins the files after it.
 
 Statements are walked with an explicit stack, never by recursion, so no input the parser accepts can stop a walk;
-expressions are not walked at all, past a signature's parts, a base's or a decorator's dotted name and a literal
-`__all__`."""
+expressions are not walked at all, past a signature's parts, a base's or a decorator's dotted name, a literal
+`__all__`, and the attributes a method's assignments set on its object (`self.x = ...`)."""
 
 from __future__ import annotations
 
@@ -101,6 +101,9 @@ class _Walker:
     lines: list[str]
     symbols: dict[str, Symbol] = field(default_factory=dict)  # by qualified name: the first kept, but as `_add` says
     stubs: set[str] = field(default_factory=set)  # the qualified names whose kept definition is an `@overload`
+    #: Each attribute a method sets on its object, `(qualname, first, last)`: added after the walk, where no method or
+    #: variable of the class holds the name, so an attribute never takes a definition's id.
+    attributes: list[tuple[str, int, int]] = field(default_factory=list)
     imports: list[RawImport] = field(default_factory=list)
     bases: list[RawBase] = field(default_factory=list)
     exports: tuple[str, ...] | None = None
@@ -112,6 +115,10 @@ class _Walker:
         while stack:
             node, prefix, scope, typing = stack.pop()
             stack.extend(reversed(self._visit(node, prefix, scope, typing)))
+        # An attribute set at several places is where the first line sets it.
+        for qualname, first, last in sorted(self.attributes, key=lambda one: (one[1], one[0])):
+            if qualname not in self.symbols:
+                self.symbols[qualname] = Symbol(self.path, qualname, "variable", first, first, last)
 
     def _visit(self, node: ast.stmt, prefix: tuple[str, ...], scope: Scope, typing: bool) -> list:
         """The statements under `node` still to walk, each with its context, after taking what `node` says."""
@@ -119,6 +126,8 @@ class _Walker:
             case ast.FunctionDef() | ast.AsyncFunctionDef():
                 if scope != "function":
                     self._define(node, prefix, "function" if scope == "module" else "method")
+                if scope == "class":
+                    self.attributes += _set_on(node, prefix)
                 return [(one, prefix, "function", typing) for one in node.body]
             case ast.ClassDef():
                 return self._class(node, prefix, scope, typing)
@@ -222,6 +231,38 @@ def _blocks(node: ast.stmt) -> list[ast.stmt]:
         for one in getattr(node, name, None) or ():
             held.extend(one.body if isinstance(one, ast.ExceptHandler | ast.match_case) else [one])
     return held
+
+
+def _set_on(method: ast.FunctionDef | ast.AsyncFunctionDef, prefix: tuple[str, ...]) -> list[tuple[str, int, int]]:
+    """Each attribute `method` sets on its object through its first parameter, `self.x = ...` or a class method's
+    `cls.x = ...`, a tuple's or an annotated one's too: never a static method's, nor in a function nested in it, whose
+    `self` may be another's. adk-spec's question (amb #740) and Graphify's `_python_self_attr_bindings`: a member a
+    class sets in `__init__` read as defined nowhere."""
+    me = _receiver(method)
+    found: list[tuple[str, int, int]] = []
+    stack: list[ast.stmt] = list(method.body) if me else []
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            continue
+        if isinstance(node, ast.Assign | ast.AnnAssign):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            found += [
+                (".".join((*prefix, one.attr)), node.lineno, node.end_lineno or node.lineno)
+                for target in targets
+                for one in (target.elts if isinstance(target, ast.Tuple | ast.List) else [target])
+                if isinstance(one, ast.Attribute) and isinstance(one.value, ast.Name) and one.value.id == me
+            ]
+        stack.extend(_blocks(node))
+    return found
+
+
+def _receiver(method: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
+    """The name a method's object goes by, its first parameter; none for a static method or one with no parameter."""
+    if any(_dotted(one).rsplit(".", 1)[-1] == "staticmethod" for one in method.decorator_list):
+        return ""
+    held = [*method.args.posonlyargs, *method.args.args]
+    return held[0].arg if held else ""
 
 
 def _names(target: ast.expr) -> list[ast.Name]:

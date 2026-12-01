@@ -41,6 +41,29 @@ def test_a_class_named_as_its_base_inherits_the_name_as_it_stood_never_itself() 
     assert g.parents("outside.py::Request") == ("Request",)
 
 
+def test_a_member_is_looked_up_through_the_bases_to_each_nearest_definition() -> None:
+    """adk-spec's `_member_of` and Graphify's `_overridden_members` walk the bases by hand. The class's own, else the
+    nearest up each base, every one where a diamond gives two (Python's order picks `Mid.stop`, never guessed here);
+    an attribute a base's method sets counts; a base outside the repository stops its line; a cycle ends."""
+    files = {
+        "pkg/base.py": "class Base:\n    def run(self): pass\n    def stop(self): pass\n",
+        "pkg/mid.py": "from pkg.base import Base\nclass Mid(Base):\n    def stop(self): pass\n",
+        "pkg/left.py": "from pkg.base import Base\nclass Left(Base):\n"
+        "    def __init__(self):\n        self.state = 1\n",
+        "app.py": "from pkg.mid import Mid\nfrom pkg.left import Left\nfrom outside import Mixin\n"
+        "class Sub(Mid, Left, Mixin):\n    def own(self): pass\n",
+        "a.py": "from b import B\nclass A(B):\n    pass\n",
+        "b.py": "from a import A\nclass B(A):\n    pass\n",
+    }
+    g = graph(files)
+    assert g.lookup("app.py::Sub", "own") == ("app.py::Sub.own",)
+    assert g.lookup("app.py::Sub", "run") == ("pkg/base.py::Base.run",)
+    assert g.lookup("app.py::Sub", "stop") == ("pkg/base.py::Base.stop", "pkg/mid.py::Mid.stop")
+    assert g.lookup("app.py::Sub", "state") == ("pkg/left.py::Left.state",)
+    assert g.lookup("app.py::Sub", "missing") == ()
+    assert g.lookup("a.py::A", "anything") == ()
+
+
 def test_a_name_gives_every_definition_it_could_be() -> None:
     g = graph({**FILES, "other/core.py": "class Engine: pass\n"})
     assert [one.id for one in g.definition("Engine")] == ["app/core.py::Engine", "other/core.py::Engine"]

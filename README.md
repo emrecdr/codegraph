@@ -12,6 +12,7 @@ graph.definition("Engine")  # every definition a name could be
 graph.importers("pkg/core.py")  # who imports a file (tests=True, transitive=True)
 graph.tests_for("pkg/core.py")  # the tests that import or name it (transitive=True follows on)
 graph.parents("pkg/core.py::Engine")  # a class's bases
+graph.lookup("pkg/core.py::Engine", "run")  # where a member is defined: its own, else the nearest up each base
 graph.matching("start the engine")  # definitions sharing words with a request, with how many
 graph.unparsed()  # what every answer is "at least" of
 ```

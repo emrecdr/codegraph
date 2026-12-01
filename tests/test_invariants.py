@@ -62,6 +62,8 @@ def _holds(files: dict[str, str], seed: int) -> None:
     assert {one.symbol for one in g.imports if one.symbol} <= ids, seed
     assert {one.target for one in g.inherits if one.target} <= ids, seed
     assert all(one.target != one.symbol for one in g.inherits), seed
+    classes = [one.id for one in g.symbols if one.kind == "class"]
+    assert all(set(g.lookup(cls, name)) <= ids for cls in classes for name in NAMES), seed
     assert all((one.status == "ambiguous") == (len(one.candidates) >= 2) for one in g.imports), seed
     assert all(one.path in g.importers(one.target, tests=True) for one in g.imports if one.local), seed
     facts = [extract(path, text) for path, text in files.items()]
