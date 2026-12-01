@@ -306,6 +306,22 @@
           "one/a.py::B"
         ]
       }
+    },
+    {
+      "name": "library code in a package's plain folder reads no file that alone answers anywhere",
+      "from": "codegraph tests/test_imports.py::test_library_code_in_a_packages_plain_folder_reads_no_file_that_alone_answers_anywhere",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/sub/client.py": "import openai.types\n",
+        "scripts/run.py": "import openai.types\n",
+        "tests/__init__.py": "",
+        "tests/fixtures/openai/types.py": ""
+      },
+      "importers": {
+        "tests/fixtures/openai/types.py": [
+          "scripts/run.py"
+        ]
+      }
     }
   ]
 }

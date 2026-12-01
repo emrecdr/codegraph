@@ -209,6 +209,20 @@ def test_a_file_at_a_path_git_never_lists_answers_no_import_and_no_test_names_it
     assert g.covers == ()
 
 
+def test_library_code_in_a_packages_plain_folder_reads_no_file_that_alone_answers_anywhere() -> None:
+    """The audit of adk-review: `import openai.types` in `pkg/sub/client.py`, `sub/` no package, read as importing a
+    test fixture, the one file that alone answers it, where Python imports the installed package; a script outside
+    any package, and a test, still read it, as adk-review measured."""
+    files = {"pkg/__init__.py": "", "tests/__init__.py": "", "tests/fixtures/openai/types.py": ""}
+    used = {"pkg/sub/client.py": "import openai.types\n", "scripts/run.py": "import openai.types\n"}
+    g = graph({**files, **used, "tests/test_x.py": "import openai.types\n"})
+    assert {one.path: (one.status, one.target) for one in g.imports} == {
+        "pkg/sub/client.py": ("external", ""),
+        "scripts/run.py": ("local", "tests/fixtures/openai/types.py"),
+        "tests/test_x.py": ("local", "tests/fixtures/openai/types.py"),
+    }
+
+
 def test_from_a_package_two_folders_hold_a_submodule_is_ambiguous_with_both() -> None:
     """The code review of v0.2: `from shop import repo` read as outside the repository where two folders hold
     `shop/repo.py`, though `from shop.repo import f` was ambiguous."""

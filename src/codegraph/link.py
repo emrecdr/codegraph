@@ -8,10 +8,11 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   folder holding `__init__.py` is a package, never a root, nor is any folder inside one, so `from types import` lands
   on no `rules/types.py`. The importing file's own folder is searched first where Python searches it: a script's
   outside any package, and a test's, which pytest puts on the path;
-- a dotted name of two parts or more that no root answers, from a script or a test, is read from the nearest folder
-  above the file that holds its whole path, else from the one file that alone answers it (adk-review's rule, its
-  d68ea53: a script importing `src.hardware.csi` from a folder above it read as importing nothing). A single name is
-  never looked for above, and library code inside a package keeps its roots;
+- a dotted name of two parts or more that no root answers, from a file whose own folder is no package or a test, is
+  read from the nearest folder above the file that holds its whole path, else, for a file no package holds or a test,
+  from the one file that alone answers it (adk-review's rule, its d68ea53: a script importing `src.hardware.csi` from
+  a folder above it read as importing nothing). A single name is never looked for above, and library code inside a
+  package keeps its roots: in a package's plain folder, `import openai.types` read a test fixture as the one file;
 - a name of the standard library lands only on a file at the top of the tree, which stands in for it;
 - where two files answer, the import is ambiguous, each file listed as a candidate, and never picked among;
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
@@ -135,23 +136,26 @@ class _Index:
         if not (folder.parts in self.packages or below) and (own := folder.parts + parts) in self.exact:
             return {self.exact[own]}  # first on the path: a script's folder, or a test's (adk-review measured)
         found = set(self.by_tail.get(parts, ()))
-        if not found and (above := self._above(importer, folder, parts)) is not None:
+        if not found and (above := self._above(importer, folder, parts, below)) is not None:
             return {self.exact[above + parts]}
         return found
 
-    def _above(self, importer: str, folder: PurePosixPath, parts: _Parts) -> _Parts | None:
+    def _above(self, importer: str, folder: PurePosixPath, parts: _Parts, below: bool) -> _Parts | None:
         """The folder a dotted name no root answers is read from, for a file Python may run with a folder above it on
         its path, one whose own folder is no package, or a test: the nearest folder above that holds the name's whole
         path, else the one whose file alone answers it. adk-review's rule (amb #720, #726), measured on six
         repositories; a single name is never looked for above, as inside a package it is nearly always an installed
-        package's (measured on LiteLLM)."""
+        package's (measured on LiteLLM). That one file is never looked for from a file `below` a package, as library
+        code in a package's plain folder is (the audit of adk-review: `import openai.types` in `pkg/sub/client.py`
+        read as importing `tests/fixtures/openai/types.py`); the nearest folder above still is, as a script there
+        reads it (the golden case `archive/v1/data/proof/verify.py`)."""
         if len(parts) < 2 or (folder.parts in self.packages and importer not in self.tests):
             return None
         for parent in (folder, *folder.parents):
             if parent.parts + parts in self.exact:
                 return parent.parts
         alone = self.tails.get(parts, set())
-        if len(alone) == 1:
+        if len(alone) == 1 and not below:
             whole = module_parts(next(iter(alone)))
             return whole[: len(whole) - len(parts)]
         return None
