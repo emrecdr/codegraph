@@ -18,5 +18,5 @@ applyTo: "src/codegraph/**/*.py"
 - McCabe complexity at most 10, line length 120. Python 3.14 syntax: `except A, B:` without parentheses is PEP 758.
 - Docstrings and comments say why, and cite the review, the message (`amb #NNN`) or the measurement behind a rule.
 - A change to what extraction or linking yields bumps `VERSION` in model.py and `version` in pyproject.toml, then
-  `uv lock`. A change to the JSON's shape bumps `SCHEMA`. adk-spec imports `extract.PYTHON`, `model.stem_of` and
-  `words.words_of`: keep them as they are.
+  `uv lock`. A change to the JSON's shape bumps `SCHEMA`. adk-spec imports `extract.PYTHON`, `model.stem_of`,
+  `model.module_parts` and `words.words_of`: keep them as they are.

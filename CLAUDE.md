@@ -7,8 +7,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 `codegraph` is a library (no CLI) that builds a deterministic graph of a Python repository from the files' text, using
 only the standard library's `ast`. Two tools sit on top of it: **adk-spec** (reads the files git lists in a working
 tree) and **adk-review** (reads git objects at a commit, and parses on several threads). The README's examples are the
-public API; adk-spec also imports `extract.PYTHON`, `model.stem_of` and `words.words_of` directly
-(`adk_spec/workspace/graph.py`), so keep those three as they are or tell adk-spec.
+public API; adk-spec also imports `extract.PYTHON`, `model.stem_of`, `model.module_parts` and `words.words_of`
+directly (`adk_spec/workspace/`), so keep those four as they are or tell adk-spec.
 
 ## Commands
 

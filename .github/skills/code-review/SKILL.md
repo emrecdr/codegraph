@@ -25,5 +25,6 @@ Report a finding only after reproducing it with a probe; say what was checked an
 - A resolution change has a golden case (`.github/skills/add-golden-case`), checked against CPython.
 - A change of facts bumps `VERSION` in model.py and pyproject.toml, and `uv.lock` is regenerated.
 - README.md, CLAUDE.md and `.github/copilot-instructions.md` say the change, the last two alike.
-- adk-spec imports `extract.PYTHON`, `model.stem_of` and `words.words_of`: they stay as they are.
+- adk-spec imports `extract.PYTHON`, `model.stem_of`, `model.module_parts` and `words.words_of`: they stay as they
+  are.
 - Windows: paths are git's, with `/`; CRLF and a byte-order mark are read as Python reads them.

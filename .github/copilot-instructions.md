@@ -8,7 +8,8 @@ rules for every Copilot surface. **Change both together**: a rule in one and not
 A library, no CLI, that builds a deterministic graph of a Python repository from the files' text with the standard
 library's `ast` alone. Two tools sit on top of it: **adk-spec** (reads the files git lists in a working tree) and
 **adk-review** (reads git objects at a commit, parses on several threads). The README's examples are the public API;
-adk-spec also imports `extract.PYTHON`, `model.stem_of` and `words.words_of` directly: keep those as they are.
+adk-spec also imports `extract.PYTHON`, `model.stem_of`, `model.module_parts` and `words.words_of` directly: keep
+those as they are.
 
 ## Commands
 
