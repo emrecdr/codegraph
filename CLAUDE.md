@@ -12,7 +12,7 @@ public API; adk-spec also imports `extract.PYTHON`, `model.stem_of` and `words.w
 
 ## Commands
 
-Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.9).
+Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.10).
 
 ```bash
 uv sync --locked                                       # dev deps exactly as locked
