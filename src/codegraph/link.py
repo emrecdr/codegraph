@@ -16,6 +16,8 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
 - a name of the standard library lands only on a file at the top of the tree, which stands in for it;
 - where two files answer, the import is ambiguous, each file listed as a candidate, and never picked among;
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
+- a name a package binds itself, a definition or a name it imports, is the package's before a submodule of that name,
+  as Python takes it: `from unittest import main` is `unittest/__init__.py`'s `main`, the function;
 - a module the tree holds once is the one Python imports, so a submodule it lacks is none of another folder's, though
   two hold one: `from shop import repo` beside `shop/__init__.py` alone is no `other/shop/repo.py`;
 - an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`, the
@@ -91,7 +93,8 @@ class _Index:
         symbol = ""
         if raw.name and raw.name != "*":
             sub_status, sub = self.one(path, raw.level, (*named, raw.name))
-            if sub_status == "local":  # `from pkg import mod`: the submodule, where the tree holds one
+            own = status == "local" and target != path and self._binds_itself(target, raw.name)
+            if sub_status == "local" and not own:  # `from pkg import mod`: the submodule, where the tree holds one
                 status, target, named = "local", sub, (*named, raw.name)
             elif status == "local" and (found := self._follow(target, raw.name, 1)) and found != _UNKNOWN:
                 symbol = found[1]
@@ -310,10 +313,29 @@ class _Index:
             return [
                 (".".join(named[:depth]), self._module(path, 0, named[:depth])) for depth in range(1, len(named) + 1)
             ]
-        if (sub := self._module(path, raw.level, (*named, raw.name))) is not None:
-            return [(raw.bound, sub)]
         status, base = self.one(path, raw.level, named)
+        own = status == "local" and base != path and self._binds_itself(base, raw.name)
+        if not own and (sub := self._module(path, raw.level, (*named, raw.name))) is not None:
+            return [(raw.bound, sub)]
         return [(raw.bound, (base, raw.name) if status == "local" else None)]
+
+    def _binds_itself(self, module: str, name: str) -> bool:
+        """Whether `module` binds `name` at its top to what no submodule of that name is: a definition, or a name an
+        import that runs takes from another module. `from pkg import name` takes the package's own before a submodule:
+        `unittest/__init__.py` runs `from .main import main`, and `from unittest import main` is the function, the
+        submodule never (the audit of v0.2.5, against CPython; 56 standard-library imports read the submodule). Where
+        the module imports a module under the name itself, `from . import mod` or `dbm`'s `from dbm import ndbm` with
+        `ndbm = None` as its fallback, that module is what Python runs, and the submodule stands; nor does a module
+        importing from its own package read it so, its names not yet bound (the corpus diff of 0.2.10). One level only,
+        never following: this is asked while a module's bindings are made, which following would ask again."""
+        held = [
+            raw
+            for raw in self.facts[module].imports
+            if raw.bound == name and raw.name != "*" and not (raw.lazy or raw.type_checking)
+        ]
+        if any(not raw.name or self._module(module, raw.level, (*_dotted(raw.module), raw.name)) for raw in held):
+            return False
+        return bool(held) or name in self.defined[module]
 
     def _module(self, path: str, level: int, parts: _Parts) -> _Bound | None:
         status, target = self.one(path, level, parts)

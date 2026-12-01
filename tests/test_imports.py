@@ -323,3 +323,44 @@ def test_a_star_that_cannot_be_read_may_pass_on_a_private_name_too(extra: dict, 
     }
     g = build(files, commit="c", unread=unread)
     assert _imports(g, "m.py")[0].symbol == ""
+
+
+OWN = {
+    "pkg/__init__.py": "from typing import TYPE_CHECKING\nfrom .helper import helper\nfrom . import tool\n"
+    "class Thing:\n    pass\nif TYPE_CHECKING:\n    from .other import typed\n"
+    "def later():\n    from .other import lazy\n",
+    "pkg/helper.py": "def helper():\n    return 1\n",
+    "pkg/tool.py": "x = 1\n",
+    "pkg/Thing.py": "x = 1\n",
+    "pkg/other.py": "typed = lazy = 1\n",
+    "pkg/typed.py": "x = 1\n",
+    "pkg/lazy.py": "x = 1\n",
+    "mid.py": "from pkg import helper\n",
+    "m.py": "from pkg import helper, tool, Thing, typed, lazy\nfrom mid import helper as again\n",
+    "db/__init__.py": "try:\n    from db import nd\nexcept ImportError:\n    nd = None\n",
+    "db/nd.py": "x = 1\n",
+    "n.py": "from db import nd\n",
+}
+
+
+def test_a_name_a_package_binds_itself_comes_before_its_submodule() -> None:
+    """The audit of v0.2.5, each against CPython: `from unittest import main` read the submodule, where
+    `unittest/__init__.py` runs `from .main import main` and Python takes the package's own, the function; 56 standard
+    library imports read so. A name the package imports as a module, under `TYPE_CHECKING` or in a function is no
+    binding of its own, and the submodule stands; a re-export of the name reaches the function too. Nor is a module
+    the package imports itself, a fallback beside it (`dbm`'s `ndbm = None`), nor the package's own import of it,
+    read before its names are bound (the corpus diff of 0.2.10)."""
+    g = graph(OWN)
+    paths = ("m.py", "mid.py", "n.py", "db/__init__.py")
+    found = {(one.path, one.bound): (one.target, one.symbol) for one in g.imports if one.path in paths}
+    assert found == {
+        ("m.py", "helper"): ("pkg/__init__.py", "pkg/helper.py::helper"),
+        ("m.py", "tool"): ("pkg/tool.py", ""),
+        ("m.py", "Thing"): ("pkg/__init__.py", "pkg/__init__.py::Thing"),
+        ("m.py", "typed"): ("pkg/typed.py", ""),
+        ("m.py", "lazy"): ("pkg/lazy.py", ""),
+        ("m.py", "again"): ("mid.py", "pkg/helper.py::helper"),
+        ("mid.py", "helper"): ("pkg/__init__.py", "pkg/helper.py::helper"),
+        ("n.py", "nd"): ("db/nd.py", ""),
+        ("db/__init__.py", "nd"): ("db/nd.py", ""),
+    }

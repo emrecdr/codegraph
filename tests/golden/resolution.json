@@ -599,6 +599,34 @@
           ]
         }
       }
+    },
+    {
+      "name": "a name a package binds itself before its submodule",
+      "from": "the audit of v0.2.5 (`from unittest import main`), against CPython; agreed with adk-review (amb #812)",
+      "files": {
+        "pkg/__init__.py": "from .helper import helper\nfrom . import tool\n",
+        "pkg/helper.py": "def helper():\n    return 1\n",
+        "pkg/tool.py": "x = 1\n",
+        "m.py": "from pkg import helper\nfrom pkg import tool\n"
+      },
+      "importers": {
+        "pkg/__init__.py": [
+          "m.py"
+        ],
+        "pkg/helper.py": [
+          "pkg/__init__.py"
+        ],
+        "pkg/tool.py": [
+          "m.py",
+          "pkg/__init__.py"
+        ]
+      },
+      "symbols": {
+        "m.py": [
+          "pkg/helper.py::helper",
+          ""
+        ]
+      }
     }
   ]
 }

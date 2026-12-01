@@ -1,6 +1,6 @@
 [project]
 name = "codegraph"
-version = "0.2.9"
+version = "0.2.10"
 description = "A small, deterministic graph of a Python repository's code, from its text, with the standard library's ast: no dependency, and no I/O but the graph kept in .codegraph/."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"

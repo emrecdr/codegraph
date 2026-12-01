@@ -65,7 +65,9 @@ the top; the importing file's own folder for a script outside any package and fo
 answers from the nearest folder above that holds it, for a file whose own folder is no package, or else from the one
 file that alone does, for a file no package holds and a test; never a pick where several answer, each listed in
 `candidates`, nor another folder's submodule for a module the tree holds once; a package over a module of the same
-name; every package's `__init__.py` on the way, never the importing file's own.
+name; a name a package binds itself (a definition, or a name it imports) over its submodule of that name, as
+`from unittest import main` is the function; every package's `__init__.py` on the way, never the importing file's
+own.
 
 A name an import takes is followed to its definition through what its module imports, four modules deep; to none
 where the module both defines and imports it (an optional dependency's `try:`/`except ImportError:` fallback), or two
