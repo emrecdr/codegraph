@@ -35,6 +35,17 @@ def test_the_folder_ignores_itself_and_nothing_else_is_left_in_it(tmp_path) -> N
     assert not (tmp_path / ".gitignore").exists()
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a file's mode bits are POSIX's")
+def test_the_folder_s_gitignore_is_a_plain_file_no_one_runs(tmp_path) -> None:
+    """adk-spec (amb #823): made with `os.open`'s default mode, 0o777 less the umask, it was `-rwxr-xr-x`."""
+    umask = os.umask(0o022)
+    try:
+        save(graph(FILES), tmp_path)
+    finally:
+        os.umask(umask)
+    assert (tmp_path / ".codegraph" / ".gitignore").stat().st_mode & 0o777 == 0o644
+
+
 def test_the_file_is_the_same_bytes_on_every_system(tmp_path) -> None:
     """UTF-8 with LF, as Windows would otherwise write CRLF in text mode: what one tool writes another reads alike."""
     held = graph({**FILES, "app/naïve.py": "x = 1\n"})

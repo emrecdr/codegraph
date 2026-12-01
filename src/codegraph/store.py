@@ -140,11 +140,12 @@ def _refuse_link(path: Path) -> None:
 
 
 def _ignored(folder: Path) -> None:
-    """The folder's own `.gitignore`, `*`, made where there is none."""
+    """The folder's own `.gitignore`, `*`, made where there is none: a plain file, `-rw-r--r--` under the usual umask,
+    never one to run (adk-spec, amb #823: `os.open`'s default mode, 0o777, made it `-rwxr-xr-x`)."""
     ignore = folder / ".gitignore"
     _refuse_link(ignore)
     try:
-        handle = os.open(ignore, _NEW)
+        handle = os.open(ignore, _NEW, 0o644)
     except FileExistsError:
         return
     with os.fdopen(handle, "wb") as out:
