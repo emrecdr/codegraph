@@ -106,10 +106,11 @@ class _Walker:
     #: Each attribute a method sets on its object, `(qualname, first, last)`: added after the walk, where no method or
     #: variable of the class holds the name, so an attribute never takes a definition's id.
     attributes: list[tuple[str, int, int]] = field(default_factory=list)
-    #: Each statement's list, by identity, and the list each kept class stands in: a class is defined again only by
-    #: one in the same list, never by one in another branch of an `if` or a `try`, which is an alternative to it.
+    #: Each statement's list, by identity, and the list each kept name was first defined in: a class is defined
+    #: again only by one in the same list, never by one in another branch of an `if` or a `try`, which is an
+    #: alternative to it, and so over a plain name, `A = None` or `def A`, only in the same list.
     block_of: dict[int, int] = field(default_factory=dict)
-    class_block: dict[str, int] = field(default_factory=dict)
+    defined_in: dict[str, int] = field(default_factory=dict)
     imports: list[RawImport] = field(default_factory=list)
     bases: list[RawBase] = field(default_factory=list)
     exports: tuple[str, ...] | None = None
@@ -157,11 +158,13 @@ class _Walker:
             return [(one, prefix, "function", typing) for one in node.body]
         named = ".".join((*prefix, node.name))
         kept, block = self.symbols.get(named), self.block_of.get(id(node), 0)
-        again = kept is not None and kept.kind == "class" and self.class_block.get(named) == block
+        # Defined again in the same list, over a class or a plain name: Python binds this class there, and the earlier
+        # is none of it (the audit of 0.2.11: enum.py binds `Enum = None` before `class Enum`, which was kept a
+        # variable holding the class's members, and 44 standard-library classes named `enum.Enum` an open base)
+        again = kept is not None and self.defined_in.get(named) == block
         if kept is not None and again:
             self._forget(kept.qualname)
         qualname = self._define(node, prefix, "class")
-        self.class_block.setdefault(qualname, block)
         for base in node.bases:
             written = _base_written(base)
             # The name the class statement binds, its own body's: `class R(R)` defining a nested `R` again reads the
@@ -192,6 +195,7 @@ class _Walker:
         for name in [one for one in self.symbols if one == qualname or one.startswith(inside)]:
             del self.symbols[name]
             self.stubs.discard(name)
+            self.defined_in.pop(name, None)
         self.bases = [one for one in self.bases if one.qualname != qualname and not one.qualname.startswith(inside)]
         self.attributes = [one for one in self.attributes if not one[0].startswith(inside)]
 
@@ -209,6 +213,7 @@ class _Walker:
         stub = any(_dotted(one).rsplit(".", 1)[-1] == "overload" for one in node.decorator_list)
         symbol = Symbol(self.path, qualname, kind, first, self._head(node), node.end_lineno or node.lineno)
         self._add(symbol, stub=stub)
+        self.defined_in.setdefault(qualname, self.block_of.get(id(node), 0))
         return qualname
 
     def _head(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> int:
@@ -240,8 +245,9 @@ class _Walker:
             self._variable(prefix, name, node)
 
     def _variable(self, prefix: tuple[str, ...], name: str, node: ast.stmt) -> None:
-        last = node.end_lineno or node.lineno
-        self._add(Symbol(self.path, ".".join((*prefix, name)), "variable", node.lineno, node.lineno, last))
+        last, qualname = node.end_lineno or node.lineno, ".".join((*prefix, name))
+        self._add(Symbol(self.path, qualname, "variable", node.lineno, node.lineno, last))
+        self.defined_in.setdefault(qualname, self.block_of.get(id(node), 0))
 
     def _imported(self, node: ast.Import | ast.ImportFrom, *, lazy: bool, typing: bool) -> None:
         for alias in node.names:

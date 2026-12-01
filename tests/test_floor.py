@@ -37,6 +37,12 @@ def test_why_a_file_is_withheld_is_a_string() -> None:
         build({"a.py": "import keys\n"}, commit="c", unread={"keys.py": 5})  # pyrefly: ignore
 
 
+def test_a_graph_s_commit_is_a_string() -> None:
+    """The audit of 0.2.11: `build(..., commit=123)` wrote a graph that `from_json` refuses, its commit no string."""
+    with pytest.raises(TypeError, match="string"):
+        build({"a.py": "x = 1\n"}, commit=123)  # pyrefly: ignore
+
+
 def _why(g, path: str) -> str:
     (file,) = [file for file in g.files if file.path == path]
     assert not file.parsed

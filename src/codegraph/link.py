@@ -57,6 +57,8 @@ _UNKNOWN: _Found = ("", "")
 
 
 def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool]) -> Graph:
+    if not isinstance(commit, str):  # the audit of 0.2.11: written as given, it made a graph from_json refuses
+        raise TypeError(f"a graph's commit is a string, not {type(commit).__name__}")
     files = tuple(sorted(replace(one.file, test=tests(one.file.path)) for one in facts))
     index = _Index(facts, {one.path for one in files if one.test})
     imports = tuple(sorted(index.resolve(one.file.path, raw) for one in facts for raw in one.imports))
@@ -223,11 +225,7 @@ class _Index:
         if not held.file.parsed:
             return _UNKNOWN
         if "." not in name and (symbol := self.defined[path].get(name)):
-            # A star run after the definition binds the name again where it passes it on (the code review of 0.2.10:
-            # `def f` then `from x import *` read as the module's `f`, where Python binds `x`'s)
-            later = (raw for raw in _stars(held) if raw.line >= symbol.first)
-            again = any(self._starred(path, raw, name, depth) is not None for raw in later)
-            return _UNKNOWN if again or name in self._names_imported(path) else (path, symbol.id)
+            return _UNKNOWN if self._bound_again(path, symbol, depth) else (path, symbol.id)
         answers = {self._starred(path, raw, name, depth) for raw in held.imports if raw.name == "*" and not raw.lazy}
         if name in (bound := self._bindings(path)):
             answers.add(self._bound_to(bound[name], depth))
@@ -252,6 +250,19 @@ class _Index:
             return _UNKNOWN
         return self._follow(held.file.path, name, depth + 1) if _passes(held, name) else None
 
+    def _bound_again(self, path: str, symbol: Symbol, depth: int, before: int | None = None) -> bool:
+        """Whether a name the module at `path` defines, `symbol`, is bound again at its top, so that which binds it
+        last is not followed: by an import of it that runs, or by a star run after the definition that may pass it
+        on (the code review of 0.2.10: `def f` then `from x import *` read as the module's `f`, where Python binds
+        `x`'s). A class's base asks it as the class statement reads it, of a star run `before` it alone (the audit of
+        0.2.11: `class Base`, a star, then `class Sub(Base)` read the module's Base, where Python reads the star's)."""
+        name = symbol.qualname
+        if name in self._names_imported(path):
+            return True
+        stars = _stars(self.facts[path])
+        later = (raw for raw in stars if raw.line >= symbol.first and (before is None or raw.line < before))
+        return any(self._starred(path, raw, name, depth) is not None for raw in later)
+
     def _star_source(self, path: str, raw: RawImport) -> FileFacts | None:
         """The module a star import takes its names from, where it is a file here that was read; None where it may
         pass on any name."""
@@ -271,7 +282,7 @@ class _Index:
             if (earlier := defined.get(dotted)) is not None and earlier.last < line:
                 return ""
         elif symbol := defined.get(dotted):
-            return "" if dotted in self._names_imported(path) else symbol.id
+            return "" if "." not in dotted and self._bound_again(path, symbol, 1, line) else symbol.id
         parts, bound = dotted.split("."), self._bindings(path)
         for cut in range(len(parts), 0, -1):
             hit = bound.get(".".join(parts[:cut]))
@@ -351,7 +362,11 @@ class _Index:
         . import mod` or `dbm`'s `from dbm import ndbm` with `ndbm = None` as its fallback, that is what Python runs,
         and the submodule stands. What a package not read binds is unknown, never the submodule: that was a guess.
         Never following an import's binding: this is asked while a module's bindings are made, which following would
-        ask again."""
+        ask again. A limit, measured and kept: where the package imports the submodule and also binds the name
+        otherwise, the submodule stands, though Python takes the later where both run, `from . import mod` then `def
+        mod` (the audit of 0.2.11). Telling that from a fallback in an `except`, where the import runs, needs the block
+        a definition stands in; over the standard library, site-packages, adk-spec and adk-review that shape is none,
+        and the fallback three, `dbm` and `importlib`, each right as it is read."""
         held = self.facts[module]
         if not held.file.parsed:
             return True

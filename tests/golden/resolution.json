@@ -744,6 +744,19 @@
           ]
         }
       }
+    },
+    {
+      "name": "a star run between a base's definition and its class leaves the base unknown",
+      "from": "the audit of 0.2.11, against CPython: Sub's base is other.Base, the star's, and Sub().run() is 2",
+      "files": {
+        "m.py": "class Base:\n    def run(self):\n        return 1\n\n\nfrom other import *\n\n\nclass Sub(Base):\n    pass\n",
+        "other.py": "class Base:\n    def run(self):\n        return 2\n"
+      },
+      "members": {
+        "m.py::Sub": {
+          "run": []
+        }
+      }
     }
   ]
 }

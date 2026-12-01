@@ -18,7 +18,7 @@ from .words import words_of
 SCHEMA = 2
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.2.11"
+VERSION = "0.2.12"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
@@ -197,7 +197,7 @@ class Graph:
             seen.add(here)
             for target, written in self._bases.get(here, ()):
                 if not target:
-                    if (named := self._imported_as(here.partition("::")[0], written)) not in _EVERY_CLASS:
+                    if (named := self._imported_as(here.rpartition("::")[0], written)) not in _EVERY_CLASS:
                         found.add(named)
                 elif self._kinds.get(target) == "class":
                     todo.append(target)

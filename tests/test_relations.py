@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from conftest import graph
 
 FILES = {
@@ -298,3 +299,30 @@ def test_a_definition_at_the_top_of_the_tree_has_no_module_name_before_it() -> N
     """The audit of v0.2.5: `.Thing` named the root `__init__.py`'s `Thing`, its module's name being empty."""
     g = graph({"__init__.py": "class Thing: pass\n"})
     assert ([one.id for one in g.definition("Thing")], g.definition(".Thing")) == (["__init__.py::Thing"], ())
+
+
+@pytest.mark.parametrize(
+    ("text", "parents"),
+    [
+        ("class Base:\n    pass\nfrom other import *\nclass Sub(Base):\n    pass\n", ("Base",)),
+        ("from other import *\nclass Base:\n    pass\nclass Sub(Base):\n    pass\n", ("m.py::Base",)),
+        ("class Base:\n    pass\nclass Sub(Base):\n    pass\nfrom other import *\n", ("m.py::Base",)),
+        ("class Base:\n    pass\nfrom quiet import *\nclass Sub(Base):\n    pass\n", ("m.py::Base",)),
+    ],
+    ids=["a star between", "a star before the definition", "a star after the class", "a star passing no such name"],
+)
+def test_a_star_run_between_a_base_s_definition_and_its_class_leaves_the_base_unknown(
+    text: str, parents: tuple
+) -> None:
+    """The audit of 0.2.11, against CPython: `class Base`, `from other import *` and then `class Sub(Base)` read the
+    module's own Base, where Python reads the star's, `other.Base`; `_find` already read the name as bound two ways,
+    and a base now reads it so too, up to the class statement, where Python reads it."""
+    files = {"m.py": text, "other.py": "class Base:\n    pass\n", "quiet.py": "class Other:\n    pass\n"}
+    assert graph(files).parents("m.py::Sub") == parents
+
+
+def test_an_open_base_in_a_file_whose_path_holds_a_double_colon_is_named_by_its_import() -> None:
+    """The audit of 0.2.11: open_bases split a class's id at its first `::`, so in `d/a::b.py`, a path git lists on
+    POSIX, `ConnectionError` was looked for in `d/a` and named as written, not by its import's full name."""
+    g = graph({"d/a::b.py": "from requests.exceptions import ConnectionError\nclass Sub(ConnectionError):\n    pass\n"})
+    assert g.open_bases("d/a::b.py::Sub") == ("requests.exceptions.ConnectionError",)
