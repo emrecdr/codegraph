@@ -1,0 +1,34 @@
+# The environment GitHub Copilot's cloud agent works in: uv at the version CI pins, and the locked dependencies, so the
+# agent can run the gate as CI does (.github/skills/validate-change). Copilot reads this file only from the default
+# branch, and honours only one job named copilot-setup-steps, with steps, permissions, runs-on, services, snapshot and
+# timeout-minutes. It runs here also when the file itself changes, to show it works.
+name: Copilot Setup Steps
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+  pull_request:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+
+permissions:
+  contents: read
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      # Pinned by commit, as in ci.yml; the tag it was is beside it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.9"
+      - run: uv sync --locked
+      - run: uv run python -c "import codegraph; print('codegraph', codegraph.VERSION)"

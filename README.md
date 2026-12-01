@@ -19,6 +19,24 @@ graph.matching("start the engine")  # definitions sharing words with a request, 
 graph.unparsed()  # what every answer is "at least" of
 ```
 
+A graph holds five kinds of record, each a frozen dataclass, every tuple sorted:
+
+- `File(path, test, parsed, why, main)`: each file passed; `why` says why one is unparsed, `main` marks an entry point
+  (`__main__.py`, or `if __name__ == "__main__":`).
+- `Symbol(path, qualname, kind, first, head, last)`, its `id` `path::qualname`: a function, class, method or variable
+  (a class's attribute a method sets on its object among them), from its first decorator (`first`) through its
+  signature's colon (`head`) to its last line (`last`).
+- `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`: `status`
+  is `local` (`target` the file it names), `external`, `ambiguous` (`candidates` each file that answers) or
+  `unresolved`; `symbol` the definition a name reaches through re-exports, empty where unknown; `packages` the
+  `__init__.py` files it runs on the way; `lazy` inside a function, `type_checking` under `TYPE_CHECKING`.
+- `Inherit(symbol, line, base, target)`: a class's base as written (`namedtuple()` for a call, `<expression>` for
+  anything else no name writes), `target` its definition's id where resolved.
+- `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
+
+`graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
+reads back only what this version wrote (`SCHEMA`, `VERSION`), `ValueError` otherwise.
+
 A file the caller lists but will not give, as one holding a private key, is passed by its path and the caller's words,
 `build(sources, commit=sha, unread={"app/keys.py": "holds a private key"})`: listed unparsed with them, never read, its
 text ignored where `sources` holds it too, so an import of it still resolves to it.
@@ -44,14 +62,16 @@ Resolution follows adk-review's measured rules: relative imports by the file's o
 parts of a path, only from an import root (never from inside a package); a standard-library name only on a file at
 the top; the importing file's own folder for a script outside any package and for a test; a dotted name no root
 answers from the nearest folder above that holds it, for a file whose own folder is no package, or else from the one
-file that alone does, for a file no package holds and a test; never a pick where
-several answer, each listed in `candidates`; a package over a module of the same name; every package's
-`__init__.py` on the way. A name an import takes is followed to its definition through what its module imports, four
-modules deep; to none where the module both defines and imports it (an optional dependency's `try:`/`except
-ImportError:` fallback), or two imports there pass it on differently (two star imports, or an import and a star),
-or one that may pass it on cannot be read (a file not read, a star from outside the repository): Python keeps the
-last, but which runs last is not followed. The cases both tools run are in
-`tests/golden/resolution.json`.
+file that alone does, for a file no package holds and a test; never a pick where several answer, each listed in
+`candidates`; a package over a module of the same name; every package's `__init__.py` on the way.
+
+A name an import takes is followed to its definition through what its module imports, four modules deep; to none
+where the module both defines and imports it (an optional dependency's `try:`/`except ImportError:` fallback), or two
+imports there pass it on differently (two star imports, or an import and a star), or one that may pass it on cannot
+be read (a file not read, a star from outside the repository): Python keeps the last, but which runs last is not
+followed. A class's members are looked up as Python's own (`lookup`), every nearest definition up its bases where a
+diamond gives several. The cases both tools run are in `tests/golden/resolution.json`: imports, the definitions they
+reach, and members, each checked against CPython.
 
 Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
 Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a

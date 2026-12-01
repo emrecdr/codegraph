@@ -1,0 +1,73 @@
+# codegraph: instructions for GitHub Copilot
+
+`CLAUDE.md` at the repository's root is the full guide; Copilot's cloud agent reads it too. This file states the same
+rules for every Copilot surface. **Change both together**: a rule in one and not the other is a defect.
+
+## What this is
+
+A library, no CLI, that builds a deterministic graph of a Python repository from the files' text with the standard
+library's `ast` alone. Two tools sit on top of it: **adk-spec** (reads the files git lists in a working tree) and
+**adk-review** (reads git objects at a commit, parses on several threads). The README's examples are the public API;
+adk-spec also imports `extract.PYTHON`, `model.stem_of` and `words.words_of` directly: keep those as they are.
+
+## Commands
+
+Python 3.14 only, managed with uv. The gate CI runs on Windows, Ubuntu and macOS; run all of it before calling a
+change done:
+
+```bash
+uv sync --locked
+uv run ruff check . && uv run ruff format --check . \
+  && uv run pyrefly check && uv run pyrefly check --python-platform windows \
+  && uv run pytest -q
+uv run pytest -q tests/test_imports.py::test_name    # one test
+uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
+```
+
+`ruff format --check` also checks the Python blocks in Markdown files. pytest turns every warning into an error.
+ruff: line length 120, McCabe complexity at most 10: split a function rather than raise the limit.
+
+## Architecture
+
+`build(sources, commit=, tests=, unread=)` runs two stages over the files sorted by path:
+
+1. `extract(path, text)` (extract.py): one file alone gives `FileFacts`: symbols (a method's `self.x` attributes
+   among them), imports and bases as written, a literal `__all__`. A cache keys it by path, text and `VERSION`.
+2. `link(facts, commit, tests)` (link.py): resolves each import to a file and, through re-exports, to a definition;
+   resolves bases; derives `Covers`.
+
+model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Covers`) inside `Graph`, whose queries
+(`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `unparsed`) build
+their indexes lazily. store.py keeps a graph at `<root>/.codegraph/graph.json`: the library's only I/O.
+
+`tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of resolution
+gets a golden case, not only a unit test (see `.github/instructions/golden.instructions.md`).
+
+## Invariants: never break these
+
+- No network, no runtime dependency (`dependencies = []`), no I/O but `store`'s. Paths are as git lists them:
+  relative, `/`-separated; any other path is listed unparsed and is no import's target.
+- No source text in the graph beyond identifiers, paths and 1-based line numbers: `File.why` is the library's or the
+  caller's words, a base that is no name is written `callee()` or `<expression>`.
+- Deterministic: the same code gives byte-identical `to_json()`, whatever the files' order or the hash seed.
+- Never guess: ambiguous imports list `candidates`; a name bound two ways, or passed on differently, or by a file not
+  read, is unknown; unparsed files go in `unparsed()`, so every answer means "at least".
+- Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
+- Thread-safe parsing; no recursion over input: statements are walked with explicit stacks.
+
+## Versioning
+
+`SCHEMA` (model.py) changes with the JSON's shape. `VERSION` (model.py) changes whenever extraction or linking gives
+different facts; `pyproject.toml`'s `version` holds the same string; run `uv lock` after changing it, or CI's
+`uv sync --locked` fails.
+
+## How a change is made here
+
+A finding is reproduced before it is fixed; Python's own behaviour is checked against CPython; the new test fails on
+the commit before; the graphs of real code (the stdlib, the venv, adk-spec, adk-review) are compared before and
+after, and every changed record is explained. The skills in `.github/skills/` hold each step.
+
+Docstrings and comments say *why*, and cite the review or the measurement behind a rule. Commit subjects start
+`codegraph:` or `ci:`; the body gives the rationale and where it came from. Actions in workflows are pinned by commit
+SHA with the tag in a comment, under `permissions: contents: read` and `persist-credentials: false`. The code uses
+Python 3.14 syntax such as `except A, B:` (PEP 758): it is valid.

@@ -114,3 +114,8 @@ single pick in a diamond is a known difference, amb #764).
   round, a messageboard thread such as `amb #715`).
 - CI actions are pinned by commit SHA with the tag in a comment, under `permissions: contents: read` and
   `persist-credentials: false`.
+- GitHub Copilot is supported beside Claude Code: `.github/copilot-instructions.md` states this file's rules (change
+  the two together), `.github/instructions/` holds path-specific rules (source, tests, the golden file, workflows),
+  `.github/agents/` a developer and a reviewer, `.github/skills/` the procedures (validate-change, with its
+  `corpus_diff.py`; add-golden-case; cpython-ground-truth; code-review; release), and
+  `.github/workflows/copilot-setup-steps.yml` the cloud agent's environment.
