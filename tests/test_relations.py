@@ -52,6 +52,14 @@ def test_a_class_named_as_an_earlier_one_of_its_module_has_an_unknown_base() -> 
     assert g.lookup("m.py::Request", "a") == ()
 
 
+def test_a_base_a_module_both_defines_and_imports_is_left_as_written() -> None:
+    """The code review of 0.2.5: the module's own definition won, where an import binds the name too."""
+    g = graph(
+        {"base.py": "class B:\n    pass\n", "m.py": "class B:\n    pass\nfrom base import B\nclass X(B):\n    pass\n"}
+    )
+    assert g.parents("m.py::X") == ("B",)
+
+
 def test_a_member_is_looked_up_through_the_bases_to_each_nearest_definition() -> None:
     """adk-spec's `_member_of` and Graphify's `_overridden_members` walk the bases by hand. The class's own, else the
     nearest up each base, every one where a diamond gives two (Python's order picks `Mid.stop`, never guessed here);

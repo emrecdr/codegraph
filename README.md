@@ -47,7 +47,8 @@ answers from the nearest folder above that holds it, for a file whose own folder
 file that alone does, for a file no package holds and a test; never a pick where
 several answer, each listed in `candidates`; a package over a module of the same name; every package's
 `__init__.py` on the way. A name an import takes is followed to its definition through what its module imports, four
-modules deep, and to none where two imports there pass it on differently (two star imports, or an import and a star),
+modules deep; to none where the module both defines and imports it (an optional dependency's `try:`/`except
+ImportError:` fallback), or two imports there pass it on differently (two star imports, or an import and a star),
 or one that may pass it on cannot be read (a file not read, a star from outside the repository): Python keeps the
 last, but which runs last is not followed. The cases both tools run are in
 `tests/golden/resolution.json`.

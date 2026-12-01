@@ -80,6 +80,7 @@ class _Index:
         }
         self._bound: dict[str, dict[str, _Bound | None]] = {}
         self._followed: dict[tuple[str, str, int], _Found | None] = {}
+        self._imported: dict[str, frozenset[str]] = {}
 
     def resolve(self, path: str, raw: RawImport) -> Import:
         named = _dotted(raw.module)
@@ -206,7 +207,7 @@ class _Index:
         if not held.file.parsed:
             return _UNKNOWN
         if "." not in name and (symbol := self.defined[path].get(name)):
-            return path, symbol
+            return _UNKNOWN if name in self._names_imported(path) else (path, symbol)
         answers = {self._starred(path, raw, name, depth) for raw in held.imports if raw.name == "*" and not raw.lazy}
         if name in (bound := self._bindings(path)):
             answers.add(self._bound_to(bound[name], depth))
@@ -241,7 +242,7 @@ class _Index:
             if any(one.qualname == dotted and one.last < line for one in self.facts[path].symbols):
                 return ""
         elif symbol := self.defined.get(path, {}).get(dotted):
-            return symbol
+            return "" if dotted in self._names_imported(path) else symbol
         parts, bound = dotted.split("."), self._bindings(path)
         for cut in range(len(parts), 0, -1):
             hit = bound.get(".".join(parts[:cut]))
@@ -257,6 +258,19 @@ class _Index:
                 return ""
             return found[1] if found else ""
         return ""
+
+    def _names_imported(self, path: str) -> frozenset[str]:
+        """The names an import that runs binds at the module's top: never a function's, one under `TYPE_CHECKING`, or a
+        star's. A name the module defines too is bound two ways, and which binds last is not followed: `try: from
+        ._speedups import escape` beside `except ImportError: def escape(...)` takes the import where it runs (the code
+        review of 0.2.5, the Graphify audit). A star's name stays the definition's, as a module defines over what it
+        star-imports."""
+        if path not in self._imported:
+            held = self.facts[path].imports
+            self._imported[path] = frozenset(
+                raw.bound for raw in held if not raw.lazy and not raw.type_checking and raw.name != "*"
+            )
+        return self._imported[path]
 
     def _bindings(self, path: str) -> dict[str, _Bound | None]:
         """What each name a module's imports bind at its top refers to: `import a.b` binds `a.b` and `a`, as Python

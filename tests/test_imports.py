@@ -226,6 +226,36 @@ def test_a_star_that_cannot_be_read_leaves_a_name_unknown(init: str, extra: dict
     assert _imports(g, "m.py")[0].symbol == ""
 
 
+@pytest.mark.parametrize(
+    ("text", "symbol"),
+    [
+        ("try:\n    from .fast import escape\nexcept ImportError:\n    def escape(s):\n        return s\n", ""),
+        ("def escape(s):\n    return s\nfrom .fast import escape\n", ""),
+        ("from .fast import escape\ndef escape(s):\n    return s\n", ""),
+        (
+            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from .fast import escape\ndef escape(s):\n"
+            "    return s\n",
+            "pkg/text.py::escape",
+        ),
+        ("def escape(s):\n    from .fast import escape\n    return escape(s)\n", "pkg/text.py::escape"),
+    ],
+    ids=[
+        "a try's import, an except's definition",
+        "a definition, then an import",
+        "an import, then a definition",
+        "an import under TYPE_CHECKING",
+        "an import inside a function",
+    ],
+)
+def test_a_name_a_module_both_defines_and_imports_reaches_no_definition(text: str, symbol: str) -> None:
+    """The code review of 0.2.5 and the Graphify audit: the module's own definition won, though Python takes the import
+    where it runs, as an optional dependency's `try: ... except ImportError:` fallback does. A name bound two ways
+    binds nothing; an import that never runs, under `TYPE_CHECKING` or in a function, binds none."""
+    files = {"pkg/__init__.py": "", "pkg/fast.py": "def escape(s):\n    return s\n", "pkg/text.py": text}
+    g = graph({**files, "use.py": "from pkg.text import escape\n"})
+    assert _imports(g, "use.py")[0].symbol == symbol
+
+
 def test_files_below_a_top_level_init_are_library_code_and_read_no_file_alone() -> None:
     """The code review of 0.2.5 asked: a top-level `__init__.py` makes the top a package, as an ADK agent's folder is,
     so no file below reads the one file that alone answers a name anywhere; an installed `openai` is outside."""

@@ -335,6 +335,23 @@
         "/abs/a.py": [],
         "a/../b.py": []
       }
+    },
+    {
+      "name": "a name a module both defines and imports reaches no definition",
+      "from": "codegraph tests/test_imports.py::test_a_name_a_module_both_defines_and_imports_reaches_no_definition",
+      "files": {
+        "compat/__init__.py": "",
+        "compat/_speedups.py": "def escape(s):\n    return s\n",
+        "compat/text.py": "try:\n    from ._speedups import escape\nexcept ImportError:\n    def escape(s):\n        return s\n",
+        "compat/late.py": "class Mapping:\n    pass\nfrom collections.abc import Mapping\n",
+        "use.py": "from compat.text import escape\nfrom compat.late import Mapping\n"
+      },
+      "symbols": {
+        "use.py": [
+          "",
+          ""
+        ]
+      }
     }
   ]
 }

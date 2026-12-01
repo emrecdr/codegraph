@@ -71,8 +71,9 @@ file's direct importers, tests included) and `symbols` (per file, the definition
   caller withholds, the caller's words, never the file's text.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
   the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
-- **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways, or
-  passed on differently by two imports (two star imports, or an import and a star), binds nothing, as which runs last
+- **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways (two
+  imports, or a definition and an import that runs, as a `try:`/`except ImportError:` fallback binds it), or passed
+  on differently by two imports (two star imports, or an import and a star), binds nothing, as which runs last
   is not followed; an unparsed or withheld file stops re-export following, and a star from it, or from outside the
   repository, makes unknown any name it may pass on (`link._UNKNOWN`). Files that could not be read go in
   `unparsed()` with why, so every answer means "at least", never "none".
