@@ -1,5 +1,5 @@
 {
-  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py). They are binding semantics, adk-review's `_Tree.one`, not its blast radius `absolute`: an import resolves to the one file it names, and to none where several could be meant. Each tree gives a file's direct importers, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both.",
+  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py). They are binding semantics, adk-review's `_Tree.one`, not its blast radius `absolute`: an import resolves to the one file it names, and to none where several could be meant. Each tree gives a file's direct importers, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both. Each may also give `members`: for a class by its id, where each member named is defined, as codegraph's `lookup` reads it, every nearest definition up the class's bases, several where a diamond gives several, checked against CPython (adk-review's cases, amb #764; its single pick in a diamond is a known difference).",
   "cases": [
     {
       "name": "a relative import and a src layout both reach the file",
@@ -351,6 +351,217 @@
           "",
           ""
         ]
+      }
+    },
+    {
+      "name": "own method",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "a.py": "class A:\n    def run(self):\n        return 1\n"
+      },
+      "members": {
+        "a.py::A": {
+          "run": [
+            "a.py::A.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "inherited across files",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "base.py": "class Base:\n    def run(self):\n        return 1\n",
+        "child.py": "from base import Base\n\n\nclass Child(Base):\n    pass\n"
+      },
+      "members": {
+        "child.py::Child": {
+          "run": [
+            "base.py::Base.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "two levels up",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "class C:\n    def run(self):\n        return 1\n\n\nclass B(C):\n    pass\n\n\nclass A(B):\n    pass\n"
+      },
+      "members": {
+        "m.py::A": {
+          "run": [
+            "m.py::C.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "through a package's re-export",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "pkg/__init__.py": "from pkg.core import Base\n",
+        "pkg/core.py": "class Base:\n    def run(self):\n        return 1\n",
+        "app.py": "from pkg import Base\n\n\nclass App(Base):\n    pass\n"
+      },
+      "members": {
+        "app.py::App": {
+          "run": [
+            "pkg/core.py::Base.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a dotted base",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "base.py": "class Base:\n    def run(self):\n        return 1\n",
+        "app.py": "import base\n\n\nclass App(base.Base):\n    pass\n"
+      },
+      "members": {
+        "app.py::App": {
+          "run": [
+            "base.py::Base.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a class variable hides a base's method",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "class A:\n    def run(self):\n        return 1\n\n\nclass B(A):\n    run = None\n"
+      },
+      "members": {
+        "m.py::B": {
+          "run": [
+            "m.py::B.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a staticmethod alias hides a base's method",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "def helper():\n    return 2\n\n\nclass A:\n    def run(self):\n        return 1\n\n\nclass B(A):\n    run = staticmethod(helper)\n"
+      },
+      "members": {
+        "m.py::B": {
+          "run": [
+            "m.py::B.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "an attribute set in __init__ hides a base's method",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "class A:\n    def run(self):\n        return 1\n\n\nclass B(A):\n    def __init__(self):\n        self.run = lambda: 2\n"
+      },
+      "members": {
+        "m.py::B": {
+          "run": [
+            "m.py::B.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a diamond",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "class A:\n    def run(self):\n        return 0\n\n\nclass B(A):\n    def run(self):\n        return 1\n\n\nclass C(A):\n    def run(self):\n        return 2\n\n\nclass D(B, C):\n    pass\n"
+      },
+      "members": {
+        "m.py::D": {
+          "run": [
+            "m.py::B.run",
+            "m.py::C.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "six levels deep",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "class A0:\n    def run(self):\n        return 1\n\n\nclass A1(A0):\n    pass\n\n\nclass A2(A1):\n    pass\n\n\nclass A3(A2):\n    pass\n\n\nclass A4(A3):\n    pass\n\n\nclass A5(A4):\n    pass\n\n\nclass A6(A5):\n    pass\n"
+      },
+      "members": {
+        "m.py::A6": {
+          "run": [
+            "m.py::A0.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a method under if in the class body",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "import sys\n\n\nclass A:\n    if sys.version_info >= (3, 0):\n        def run(self):\n            return 1\n"
+      },
+      "members": {
+        "m.py::A": {
+          "run": [
+            "m.py::A.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a property",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "class A:\n    @property\n    def run(self):\n        return 1\n"
+      },
+      "members": {
+        "m.py::A": {
+          "run": [
+            "m.py::A.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a class defined twice",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "class A:\n    def run(self):\n        return 1\n\n\nclass A:\n    def go(self):\n        return 2\n"
+      },
+      "members": {
+        "m.py::A": {
+          "run": []
+        }
+      }
+    },
+    {
+      "name": "a base outside the repository",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "class A(dict):\n    pass\n"
+      },
+      "members": {
+        "m.py::A": {
+          "get": []
+        }
+      }
+    },
+    {
+      "name": "an own method beside a base's",
+      "from": "adk-review's member cases, three ways against CPython (amb #764)",
+      "files": {
+        "m.py": "class A:\n    def run(self):\n        return 1\n\n\nclass B(A):\n    def run(self):\n        return 2\n"
+      },
+      "members": {
+        "m.py::B": {
+          "run": [
+            "m.py::B.run"
+          ]
+        }
       }
     }
   ]

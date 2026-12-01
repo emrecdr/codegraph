@@ -22,6 +22,9 @@ def test_a_golden_case_resolves_as_both_tools_agree(case: dict) -> None:
     for path, symbols in case.get("symbols", {}).items():
         reached = sorted((one.line, one.name, one.symbol) for one in g.imports if one.path == path)
         assert [symbol for _line, _name, symbol in reached] == symbols, path
+    for cls, members in case.get("members", {}).items():
+        for name, found in members.items():
+            assert list(g.lookup(cls, name)) == found, (cls, name)
 
 
 def test_a_cycle_of_three_thousand_imports_builds_in_time() -> None:

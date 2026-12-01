@@ -57,7 +57,9 @@ only as this version wrote it, every failure a `StoreError`.
 The rules are in link.py's module docstring, ported from adk-review's `core/blast.py`. **`tests/golden/resolution.json`
 is a contract shared with adk-review**: both tools run it, and a difference is a finding for both. When resolution
 changes, add or adjust a golden case, not only a unit test. Each case has `files` (path → text), `importers` (each
-file's direct importers, tests included) and `symbols` (per file, the definition ids its imports reach, in order).
+file's direct importers, tests included), `symbols` (per file, the definition ids its imports reach, in order) and
+`members` (per class id, each member's definitions as `lookup` gives them, checked against CPython; adk-review's
+single pick in a diamond is a known difference, amb #764).
 
 ## Invariants
 
