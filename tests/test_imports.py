@@ -392,6 +392,11 @@ def test_a_name_a_package_binds_itself_comes_before_its_submodule() -> None:
             {"pkg/commands.py": "from .impl import *\n", "pkg/impl.py": "def other(): pass\n"},
             ("pkg/cli.py", ""),
         ),
+        (
+            "from .a import *\n",
+            {"pkg/a.py": "from .b import *\n", "pkg/b.py": "from .c import *\n", "pkg/c.py": "from numpy import *\n"},
+            ("pkg/__init__.py", ""),
+        ),
     ],
     ids=[
         "its own module's star passes it",
@@ -401,6 +406,7 @@ def test_a_name_a_package_binds_itself_comes_before_its_submodule() -> None:
         "a star passing no such name",
         "a star whose __all__ leaves it out",
         "a star of a star passing no such name",
+        "a star from outside four modules down",
     ],
 )
 def test_a_name_a_package_s_star_import_passes_on_comes_before_its_submodule(
@@ -490,3 +496,48 @@ def test_a_package_not_read_never_gives_way_to_its_submodule(extra: dict, unread
     g = build({**files, "main.py": "from pkg import mod\n"}, commit="c", unread=unread)
     (held,) = _imports(g, "main.py")
     assert (held.target, held.symbol, g.importers("pkg/mod.py")) == ("pkg/__init__.py", "", ())
+
+
+@pytest.mark.parametrize(
+    ("extra", "symbol"),
+    [
+        (
+            {
+                "x.py": "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from y import f\n",
+                "y.py": "def f(): pass\n",
+            },
+            "m.py::f",
+        ),
+        (
+            {
+                "x.py": "from x2 import f\n",
+                "x2.py": "from x3 import f\n",
+                "x3.py": "from x4 import f\n",
+                "x4.py": "from x5 import f\n",
+                "x5.py": "def f(): pass\n",
+            },
+            "",
+        ),
+    ],
+    ids=["its module imports the name for the type checker alone", "a chain of imports past PASSED_ON"],
+)
+def test_a_star_after_a_definition_is_asked_of_what_runs_and_never_followed(extra: dict, symbol: str) -> None:
+    """The review of 0.2.11-0.2.12, against CPython: whether a star after `def f` binds `f` again was asked by
+    following the star. Through `x`'s `TYPE_CHECKING` import that read `f` as passed on, where Python runs `m`'s own;
+    and a chain of imports past `PASSED_ON` read as passing nothing, where Python binds `x5`'s, so `f` is two ways."""
+    files = {"m.py": "def f(): pass\nfrom x import *\n", "u.py": "from m import f\n", **extra}
+    (held,) = _imports(graph(files), "u.py")
+    assert held.symbol == symbol
+
+
+def test_a_name_is_followed_through_a_star_under_type_checking() -> None:
+    """Where a name leads is followed through every import, those under `TYPE_CHECKING` among them, as a type checker
+    reads it; whether it is bound two ways is asked of those that run alone (the review of 0.2.11-0.2.12 pinned this:
+    no test told the two star filters apart)."""
+    files = {
+        "t.py": "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from x2 import *\n",
+        "x2.py": "def g(): pass\n",
+        "v.py": "from t import g\n",
+    }
+    (held,) = _imports(graph(files), "v.py")
+    assert held.symbol == "x2.py::g"

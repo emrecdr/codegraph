@@ -43,6 +43,14 @@ def test_a_graph_s_commit_is_a_string() -> None:
         build({"a.py": "x = 1\n"}, commit=123)  # pyrefly: ignore
 
 
+def test_a_caller_s_test_rule_is_read_as_true_or_false() -> None:
+    """The review of 0.2.11-0.2.12: a rule answering `None` for no test wrote `"test": null`, a graph `from_json`
+    refuses."""
+    g = build({"a.py": "x = 1\n", "tests/t.py": "y = 1\n"}, commit="c", tests=lambda _path: None)  # pyrefly: ignore
+    assert [one.test for one in g.files] == [False, False]
+    assert Graph.from_json(g.to_json()) == g
+
+
 def _why(g, path: str) -> str:
     (file,) = [file for file in g.files if file.path == path]
     assert not file.parsed

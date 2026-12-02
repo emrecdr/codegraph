@@ -111,6 +111,9 @@ class _Walker:
     #: alternative to it, and so over a plain name, `A = None` or `def A`, only in the same list.
     block_of: dict[int, int] = field(default_factory=dict)
     defined_in: dict[str, int] = field(default_factory=dict)
+    #: Every qualified name a class statement defined, in any branch: only such a name holds members, bases or
+    #: attributes for `_forget` to drop.
+    classes: set[str] = field(default_factory=set)
     imports: list[RawImport] = field(default_factory=list)
     bases: list[RawBase] = field(default_factory=list)
     exports: tuple[str, ...] | None = None
@@ -157,13 +160,13 @@ class _Walker:
         if scope == "function":  # a class made inside a function is none of the module's
             return [(one, prefix, "function", typing) for one in node.body]
         named = ".".join((*prefix, node.name))
-        kept, block = self.symbols.get(named), self.block_of.get(id(node), 0)
         # Defined again in the same list, over a class or a plain name: Python binds this class there, and the earlier
         # is none of it (the audit of 0.2.11: enum.py binds `Enum = None` before `class Enum`, which was kept a
-        # variable holding the class's members, and 44 standard-library classes named `enum.Enum` an open base)
-        again = kept is not None and self.defined_in.get(named) == block
-        if kept is not None and again:
-            self._forget(kept.qualname)
+        # variable holding the class's members, and 44 standard-library classes named `enum.Enum` an open base).
+        # Only a class replaces: a plain name after a class of its own wraps it, `X = total_ordering(X)`, as each
+        # of the 4 in the standard library and site-packages does (the review of 0.2.11-0.2.12).
+        if again := self.defined_in.get(named) == self.block_of.get(id(node), 0):
+            self._forget(named)
         qualname = self._define(node, prefix, "class")
         for base in node.bases:
             written = _base_written(base)
@@ -190,7 +193,14 @@ class _Walker:
         attributes its methods set. Python binds the later class there, so the earlier one's members are none of it
         (adk-review's member cases, amb #764: `class A: def run` then `class A: def go` gave `A.run`, where CPython's A
         has no `run`). One in another branch of an `if` or a `try` is an alternative, and both are kept: the stdlib
-        holds 15, a platform's or a version's, and 10 defined again in one list, all in its tests."""
+        holds 15, a platform's or a version's, and 10 defined again in one list, all in its tests. A plain name no
+        class statement defined holds nothing, and goes alone: scanning every symbol for it made 20,000 `A = None`
+        each then `class A` take 10.9 s (the review of 0.2.11-0.2.12)."""
+        if qualname not in self.classes:
+            del self.symbols[qualname]
+            self.stubs.discard(qualname)
+            self.defined_in.pop(qualname, None)
+            return
         inside = f"{qualname}."
         for name in [one for one in self.symbols if one == qualname or one.startswith(inside)]:
             del self.symbols[name]
@@ -212,8 +222,9 @@ class _Walker:
         first = min([node.lineno, *(one.lineno for one in node.decorator_list)])
         stub = any(_dotted(one).rsplit(".", 1)[-1] == "overload" for one in node.decorator_list)
         symbol = Symbol(self.path, qualname, kind, first, self._head(node), node.end_lineno or node.lineno)
-        self._add(symbol, stub=stub)
-        self.defined_in.setdefault(qualname, self.block_of.get(id(node), 0))
+        self._add(symbol, node, stub=stub)
+        if kind == "class":
+            self.classes.add(qualname)
         return qualname
 
     def _head(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> int:
@@ -245,9 +256,8 @@ class _Walker:
             self._variable(prefix, name, node)
 
     def _variable(self, prefix: tuple[str, ...], name: str, node: ast.stmt) -> None:
-        last, qualname = node.end_lineno or node.lineno, ".".join((*prefix, name))
-        self._add(Symbol(self.path, qualname, "variable", node.lineno, node.lineno, last))
-        self.defined_in.setdefault(qualname, self.block_of.get(id(node), 0))
+        last = node.end_lineno or node.lineno
+        self._add(Symbol(self.path, ".".join((*prefix, name)), "variable", node.lineno, node.lineno, last), node)
 
     def _imported(self, node: ast.Import | ast.ImportFrom, *, lazy: bool, typing: bool) -> None:
         for alias in node.names:
@@ -257,10 +267,12 @@ class _Walker:
                 held = (node.level, node.module or "", alias.name, alias.asname or alias.name)
             self.imports.append(RawImport(node.lineno, *held, lazy=lazy, type_checking=typing))
 
-    def _add(self, symbol: Symbol, *, stub: bool = False) -> None:
+    def _add(self, symbol: Symbol, node: ast.stmt, *, stub: bool = False) -> None:
         """A name defined again, as a property's setter, keeps its first definition; but an `@overload` stub gives way
-        to the next definition that is no stub, the one Python runs (the audit of v0.2: the first stub was kept)."""
+        to the next definition that is no stub, the one Python runs (the audit of v0.2: the first stub was kept).
+        The list it is first defined in is kept beside it, as `_class` asks."""
         name = symbol.qualname
+        self.defined_in.setdefault(name, self.block_of.get(id(node), 0))
         if name not in self.symbols:
             self.symbols[name] = symbol
             if stub:

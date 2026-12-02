@@ -197,7 +197,7 @@ class Graph:
             seen.add(here)
             for target, written in self._bases.get(here, ()):
                 if not target:
-                    if (named := self._imported_as(here.rpartition("::")[0], written)) not in _EVERY_CLASS:
+                    if (named := self._imported_as(_file_of(here), written)) not in _EVERY_CLASS:
                         found.add(named)
                 elif self._kinds.get(target) == "class":
                     todo.append(target)
@@ -319,7 +319,7 @@ class Graph:
         takes: dict[str, set[str]] = {}
         for one in self.imports:
             if one.symbol:
-                takes.setdefault(one.symbol.rpartition("::")[0], set()).add(one.path)
+                takes.setdefault(_file_of(one.symbol), set()).add(one.path)
         return takes
 
     @cached_property
@@ -445,7 +445,7 @@ def _on_read_files(graph: Graph, ids: set[str]) -> None:
     owners = chain(
         (one.path for one in graph.symbols),
         (one.path for one in graph.imports),
-        (one.symbol.rpartition("::")[0] for one in graph.inherits),
+        (_file_of(one.symbol) for one in graph.inherits),
         (one.test for one in graph.covers),
     )
     if stray := next((one for one in owners if one not in read), None):
@@ -476,7 +476,14 @@ def _named(graph: Graph) -> Iterator[str]:
             for field in naming:
                 value = getattr(one, field)
                 for held in value if isinstance(value, tuple) else (value,):
-                    yield (held.rpartition("::")[0] or held) if (name, field) in _IDS else held
+                    yield (_file_of(held) or held) if (name, field) in _IDS else held
+
+
+def _file_of(identifier: str) -> str:
+    """The file a definition's id, `path::qualname`, names: all before its last `::`, as a qualified name holds none
+    and a path may, `d/a::b.py` on POSIX (the Graphify audit; split at its first, open_bases named a base by no
+    import, the audit of 0.2.11)."""
+    return identifier.rpartition("::")[0]
 
 
 def module_parts(path: str) -> tuple[str, ...]:

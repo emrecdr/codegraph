@@ -71,3 +71,14 @@ def test_classes_named_as_their_bases_build_in_time() -> None:
     started = time.perf_counter()
     build({"m.py": many}, commit="c")
     assert time.perf_counter() - started < 5.0
+
+
+def test_classes_defined_over_plain_names_build_in_time() -> None:
+    """The review of 0.2.11-0.2.12: a class defined over a plain name of its own, `A = None` then `class A`, forgot the
+    name by scanning every definition, and 20,000 such took 10.9 s; a name no class statement defined goes alone."""
+    names = "".join(f"A{i} = None\n" for i in range(20_000))
+    classes = "".join(f"class A{i}:\n    def m(self): pass\n" for i in range(20_000))
+    start = time.perf_counter()
+    g = build({"m.py": names + classes}, commit="c")
+    assert time.perf_counter() - start < 5.0
+    assert sum(one.kind == "class" for one in g.symbols) == 20_000

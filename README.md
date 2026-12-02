@@ -64,11 +64,11 @@ parts of a path, only from an import root (never from inside a package); a stand
 the top; the importing file's own folder for a script outside any package and for a test; a dotted name no root
 answers from the nearest folder above that holds it, for a file whose own folder is no package, or else from the one
 file that alone does, for a file no package holds and a test; never a pick where several answer, each listed in
-`candidates`, nor another folder's submodule for a module the tree holds once, nor any for a module that is no
-package (`a.py` beside a folder `a/`); a package over a module of the same name; a name a package binds itself (a
-definition, a name it imports, another module it imports under that name, or one a star import may pass on) over its
-submodule of that name, as `from unittest import main` is the function, and never the submodule where the package
-was not read; every package's `__init__.py` on the way, never the importing file's own.
+`candidates`, nor another folder's submodule for a module the tree holds once, nor, for `from a import b`, any of a
+module that is no package (`a.py` beside a folder `a/`); a package over a module of the same name; a name a package
+binds itself (a definition, a name it imports, another module it imports under that name, or one a star import may
+pass on) over its submodule of that name, as `from unittest import main` is the function, and never the submodule
+where the package was not read; every package's `__init__.py` on the way, never the importing file's own.
 
 A name an import takes is followed to its definition through what its module imports, four modules deep; to none
 where the module both defines and imports it (an optional dependency's `try:`/`except ImportError:` fallback), or a

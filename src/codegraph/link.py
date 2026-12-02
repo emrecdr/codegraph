@@ -18,8 +18,9 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
 - a name a package binds itself, a definition, a name it imports or one a star import may pass on, is the package's
   before a submodule of that name, as Python takes it: `from unittest import main` is `unittest/__init__.py`'s
-  `main`, the function; what a package not read binds is unknown, never the submodule; a module that is no package,
-  `a.py` beside a folder `a/`, holds no submodule;
+  `main`, the function; what a package not read binds is unknown, never the submodule; `from a import b` takes no
+  submodule of a module that is no package, `a.py` beside a folder `a/` (`import a.b` still reads the folder's file,
+  a limit measured at none in real code);
 - a module the tree holds once is the one Python imports, so a submodule it lacks is none of another folder's, though
   two hold one: `from shop import repo` beside `shop/__init__.py` alone is no `other/shop/repo.py`;
 - an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`, the
@@ -59,7 +60,10 @@ _UNKNOWN: _Found = ("", "")
 def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool]) -> Graph:
     if not isinstance(commit, str):  # the audit of 0.2.11: written as given, it made a graph from_json refuses
         raise TypeError(f"a graph's commit is a string, not {type(commit).__name__}")
-    files = tuple(sorted(replace(one.file, test=tests(one.file.path)) for one in facts))
+    # `bool`: a caller's rule is untyped at run time, and `None` for no test wrote a graph from_json refuses (the review
+    # of 0.2.11-0.2.12)
+    # pyrefly: ignore[unnecessary-type-conversion]
+    files = tuple(sorted(replace(one.file, test=bool(tests(one.file.path))) for one in facts))
     index = _Index(facts, {one.path for one in files if one.test})
     imports = tuple(sorted(index.resolve(one.file.path, raw) for one in facts for raw in one.imports))
     inherits = tuple(sorted(index.inherit(one.file.path, base) for one in facts for base in one.bases))
@@ -92,6 +96,7 @@ class _Index:
         self._followed: dict[tuple[str, str, int], _Found | None] = {}
         self._imported: dict[str, frozenset[str]] = {}
         self._holding: dict[tuple[str, str, int], bool] = {}
+        self._sources: dict[tuple[str, int, str], FileFacts | None] = {}
 
     def resolve(self, path: str, raw: RawImport) -> Import:
         named = _dotted(raw.module)
@@ -226,7 +231,7 @@ class _Index:
             return _UNKNOWN
         if "." not in name and (symbol := self.defined[path].get(name)):
             return _UNKNOWN if self._bound_again(path, symbol, depth) else (path, symbol.id)
-        answers = {self._starred(path, raw, name, depth) for raw in held.imports if raw.name == "*" and not raw.lazy}
+        answers = {self._starred(path, raw, name, depth) for raw in _stars(held, typing=True)}
         if name in (bound := self._bindings(path)):
             answers.add(self._bound_to(bound[name], depth))
         answers.discard(None)
@@ -250,24 +255,30 @@ class _Index:
             return _UNKNOWN
         return self._follow(held.file.path, name, depth + 1) if _passes(held, name) else None
 
-    def _bound_again(self, path: str, symbol: Symbol, depth: int, before: int | None = None) -> bool:
+    def _bound_again(self, path: str, symbol: Symbol, depth: int, before: int = sys.maxsize) -> bool:
         """Whether a name the module at `path` defines, `symbol`, is bound again at its top, so that which binds it
         last is not followed: by an import of it that runs, or by a star run after the definition that may pass it
         on (the code review of 0.2.10: `def f` then `from x import *` read as the module's `f`, where Python binds
         `x`'s). A class's base asks it as the class statement reads it, of a star run `before` it alone (the audit of
-        0.2.11: `class Base`, a star, then `class Sub(Base)` read the module's Base, where Python reads the star's)."""
+        0.2.11: `class Base`, a star, then `class Sub(Base)` read the module's Base, where Python reads the star's).
+        A star is asked as `_star_holds` asks it, of what runs alone and as deep as `_find` reads: followed, a chain
+        past `PASSED_ON` read as passing nothing, and one through a `TYPE_CHECKING` import as passing the name (the
+        review of 0.2.11-0.2.12)."""
         name = symbol.qualname
         if name in self._names_imported(path):
             return True
-        stars = _stars(self.facts[path])
-        later = (raw for raw in stars if raw.line >= symbol.first and (before is None or raw.line < before))
-        return any(self._starred(path, raw, name, depth) is not None for raw in later)
+        later = (raw for raw in _stars(self.facts[path]) if symbol.first <= raw.line < before)
+        return any(self._star_holds(path, raw, name, depth) for raw in later)
 
     def _star_source(self, path: str, raw: RawImport) -> FileFacts | None:
         """The module a star import takes its names from, where it is a file here that was read; None where it may
-        pass on any name."""
-        status, target = self.one(path, raw.level, _dotted(raw.module))
-        return self.facts[target] if status == "local" and self.facts[target].file.parsed else None
+        pass on any name. Kept by the module as written, as a star is asked of every name a module defines and every
+        base it reads: 2,000 names after 200 stars took 1.1 s (the review of 0.2.11-0.2.12)."""
+        key = (path, raw.level, raw.module)
+        if key not in self._sources:
+            status, target = self.one(path, raw.level, _dotted(raw.module))
+            self._sources[key] = self.facts[target] if status == "local" and self.facts[target].file.parsed else None
+        return self._sources[key]
 
     def _base(self, path: str, dotted: str, qualname: str, line: int) -> str:
         """A base's definition: in its own module, or through a name an import binds there (`m.Base`, `a.b.Base`); the
@@ -282,7 +293,10 @@ class _Index:
             if (earlier := defined.get(dotted)) is not None and earlier.last < line:
                 return ""
         elif symbol := defined.get(dotted):
-            return "" if "." not in dotted and self._bound_again(path, symbol, 1, line) else symbol.id
+            # A dotted base is bound again with its first name: a star rebinding `A` changes `A.B` (the review of
+            # 0.2.11-0.2.12: `class A: class B`, a star, then `class Sub(A.B)` read the module's, Python the star's)
+            head = defined.get(dotted.partition(".")[0], symbol)
+            return "" if self._bound_again(path, head, 1, line) else symbol.id
         parts, bound = dotted.split("."), self._bindings(path)
         for cut in range(len(parts), 0, -1):
             hit = bound.get(".".join(parts[:cut]))
@@ -304,7 +318,7 @@ class _Index:
         star's. A name the module defines too is bound two ways, and which binds last is not followed: `try: from
         ._speedups import escape` beside `except ImportError: def escape(...)` takes the import where it runs (the code
         review of 0.2.5, the Graphify audit). A star's name stays the definition's where the module defines it after
-        the star, over what it star-imports; a star after it binds it two ways, which `_find` asks."""
+        the star, over what it star-imports; a star after it binds it two ways, which `_bound_again` asks."""
         if path not in self._imported:
             self._imported[path] = frozenset(
                 raw.bound for raw in self.facts[path].imports if raw.name != "*" and _runs(raw)
@@ -328,7 +342,7 @@ class _Index:
     def _binds(self, path: str, raw: RawImport) -> list[tuple[str, _Bound | None]]:
         named = _dotted(raw.module)
         if not raw.name:
-            if raw.bound != (named[0] if named else ""):  # `import a.b as c`
+            if _renamed(raw, named):
                 return [(raw.bound, self._module(path, 0, named))]
             return [
                 (".".join(named[:depth]), self._module(path, 0, named[:depth])) for depth in range(1, len(named) + 1)
@@ -373,25 +387,25 @@ class _Index:
         if name in self._names_imported(module):
             named = (raw for raw in held.imports if raw.bound == name and _runs(raw))
             return all(self._imported_module(module, raw) != sub for raw in named)
-        return name in self.defined[module] or any(self._star_holds(module, raw, name, 1) for raw in _stars(held))
+        return self._holds(module, name, 1)
 
     def _star_holds(self, path: str, raw: RawImport, name: str, depth: int) -> bool:
         """Whether a star import in the module at `path`, `depth` modules from where the name is asked, may pass `name`
-        on: any name from a module that is no file here or one not read; else one its `__all__` lists, or any public
-        one, that it defines, imports, or star-imports in turn, `PASSED_ON` modules deep as `_find` follows it. Read
-        a module at a time, never an import's binding, and each answer kept by its depth, as `_follow` keeps them."""
+        on: any name from a module that is no file here or was not read; else one its `__all__` or its public names
+        pass that it binds, read no deeper than `_find` reads (`PASSED_ON`). Never through an import's binding, as
+        this is asked while bindings are made."""
         if (held := self._star_source(path, raw)) is None:
             return True
-        if not _passes(held, name):
-            return False
-        target, deeper = held.file.path, depth + 1
-        if (target, name, deeper) not in self._holding:
-            inside = name in self.defined[target] or name in self._names_imported(target)
-            stars = _stars(held) if deeper < PASSED_ON else []
-            self._holding[target, name, deeper] = inside or any(
-                self._star_holds(target, one, name, deeper) for one in stars
-            )
-        return self._holding[target, name, deeper]
+        return depth < PASSED_ON and _passes(held, name) and self._holds(held.file.path, name, depth + 1)
+
+    def _holds(self, path: str, name: str, depth: int) -> bool:
+        """Whether the module at `path` binds `name` at its top as it runs: a definition, an import, or a star that may
+        pass it on (`_star_holds`); kept by depth, as `_follow` keeps its answers."""
+        if (path, name, depth) not in self._holding:
+            inside = name in self.defined[path] or name in self._names_imported(path)
+            stars = _stars(self.facts[path])
+            self._holding[path, name, depth] = inside or any(self._star_holds(path, raw, name, depth) for raw in stars)
+        return self._holding[path, name, depth]
 
     def _imported_module(self, path: str, raw: RawImport) -> str:
         """The file an import names as a module under its name: `from . import mod`'s, `import a.b as mod`'s, and `from
@@ -400,10 +414,11 @@ class _Index:
         `from sympy import simplify` is the function, as Python gives it (the corpus diff of 0.2.11)."""
         named = _dotted(raw.module)
         if raw.name:
-            status, target = self.one(path, raw.level, (*named, raw.name))
-        else:
-            status, target = self.one(path, 0, named if raw.bound != named[0] else named[:1])
-        return target if status == "local" else ""
+            named = (*named, raw.name)
+        elif not _renamed(raw, named):  # `import a.b` binds `a`
+            named = named[:1]
+        held = self._module(path, raw.level, named)
+        return held[0] if held else ""
 
     def _module(self, path: str, level: int, parts: _Parts) -> _Bound | None:
         status, target = self.one(path, level, parts)
@@ -420,9 +435,15 @@ def _runs(raw: RawImport) -> bool:
     return not (raw.lazy or raw.type_checking)
 
 
-def _stars(held: FileFacts) -> list[RawImport]:
-    """A module's star imports that run at its top."""
-    return [raw for raw in held.imports if raw.name == "*" and _runs(raw)]
+def _stars(held: FileFacts, *, typing: bool = False) -> list[RawImport]:
+    """A module's star imports at its top that run, or with `typing` those under `TYPE_CHECKING` too: a name is
+    followed through all of them (`_find`), and asked whether it is bound two ways of those that run alone."""
+    return [raw for raw in held.imports if raw.name == "*" and not raw.lazy and (typing or not raw.type_checking)]
+
+
+def _renamed(raw: RawImport, named: _Parts) -> bool:
+    """Whether a plain import binds a name of its own to the whole module, `import a.b as c`; `import a.b` binds `a`."""
+    return raw.bound != (named[0] if named else "")
 
 
 def _passes(held: FileFacts, name: str) -> bool:

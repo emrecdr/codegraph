@@ -326,3 +326,19 @@ def test_an_open_base_in_a_file_whose_path_holds_a_double_colon_is_named_by_its_
     POSIX, `ConnectionError` was looked for in `d/a` and named as written, not by its import's full name."""
     g = graph({"d/a::b.py": "from requests.exceptions import ConnectionError\nclass Sub(ConnectionError):\n    pass\n"})
     assert g.open_bases("d/a::b.py::Sub") == ("requests.exceptions.ConnectionError",)
+
+
+@pytest.mark.parametrize(
+    ("text", "parents"),
+    [
+        ("class A:\n    class B:\n        pass\nfrom x import *\nclass Sub(A.B):\n    pass\n", ("A.B",)),
+        ("from x import *\nclass A:\n    class B:\n        pass\nclass Sub(A.B):\n    pass\n", ("m.py::A.B",)),
+    ],
+    ids=["a star between", "a star before the class it names"],
+)
+def test_a_dotted_base_is_bound_again_with_its_first_name(text: str, parents: tuple) -> None:
+    """The review of 0.2.11-0.2.12, against CPython: a star rebinding `A` changes `A.B`, but a dotted base was never
+    asked whether its first name is bound again: `class Sub(A.B)` after `from x import *` read the module's `A.B`, where
+    Python reads `x.A.B`."""
+    files = {"m.py": text, "x.py": "class A:\n    class B:\n        pass\n"}
+    assert graph(files).parents("m.py::Sub") == parents
