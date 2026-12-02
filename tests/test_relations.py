@@ -342,3 +342,33 @@ def test_a_dotted_base_is_bound_again_with_its_first_name(text: str, parents: tu
     Python reads `x.A.B`."""
     files = {"m.py": text, "x.py": "class A:\n    class B:\n        pass\n"}
     assert graph(files).parents("m.py::Sub") == parents
+
+
+@pytest.mark.parametrize(
+    ("text", "parents"),
+    [
+        ("from y import Base\nfrom x import *\nclass Sub(Base):\n    pass\n", ("Base",)),
+        ("from y import Base\nfrom y import *\nclass Sub(Base):\n    pass\n", ("y.py::Base",)),
+        ("from x import *\nclass Sub(Base):\n    pass\nclass Base:\n    pass\n", ("Base",)),
+        ("class Base:\n    pass\nfrom a import *\nclass Sub(Base):\n    pass\n", ("Base",)),
+    ],
+    ids=[
+        "an import, then a star passing another",
+        "an import, then a star passing the same",
+        "a definition after the class",
+        "a star chain four deep",
+    ],
+)
+def test_a_base_is_read_as_the_class_statement_reads_it(text: str, parents: tuple) -> None:
+    """The code review of 0.2.11-0.2.12, each against CPython: an import of the base and a star run after it read the
+    import's, where Python reads the star's (x.Base); a module's definition after the class read it, not bound yet
+    as the base is read; a star chain four deep read as passing nothing. Each is unknown now; a star passing the very
+    definition the import binds agrees with it."""
+    chain = {
+        "a.py": "from b import *\n",
+        "b.py": "from c import *\n",
+        "c.py": "from d import *\n",
+        "d.py": "class Base:\n    pass\n",
+    }
+    files = {"m.py": text, "x.py": "class Base:\n    pass\n", "y.py": "class Base:\n    pass\n", **chain}
+    assert graph(files).parents("m.py::Sub") == parents

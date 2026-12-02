@@ -82,3 +82,14 @@ def test_classes_defined_over_plain_names_build_in_time() -> None:
     g = build({"m.py": names + classes}, commit="c")
     assert time.perf_counter() - start < 5.0
     assert sum(one.kind == "class" for one in g.symbols) == 20_000
+
+
+def test_a_module_of_many_imports_and_classes_builds_in_time() -> None:
+    """The code review of 0.2.11-0.2.12: each base and each defined name a module was asked about rescanned its
+    imports for its star imports, so 40,000 imports and as many classes on one base took 10.7 s; read once a module."""
+    imports = "".join(f"import mod{i}\n" for i in range(40_000))
+    classes = "".join(f"class C{i}(Base): pass\n" for i in range(40_000))
+    start = time.perf_counter()
+    g = build({"m.py": imports + "class Base: pass\n" + classes}, commit="c")
+    assert time.perf_counter() - start < 5.0
+    assert g.parents("m.py::C0") == ("m.py::Base",)

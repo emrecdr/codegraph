@@ -76,13 +76,15 @@ star import run after the definition may pass it on (`operator`'s `from _operato
 pass it on differently (two star imports, or an import and a star), or one that may pass it on cannot
 be read (a file not read, a star from outside the repository): Python keeps the last, but which runs last is not
 followed. `users` takes no definition through a star import, which imports the package alone. A class's base is read
-where Python reads it, a nested class's in the body around it first, and none where a star import run
-between the base's definition and the class may bind it again; its members are looked up as Python's own
-(`lookup`), every nearest definition up its bases where a diamond gives several, a private `__x` the class's own
-alone, as Python mangles it, and none of `object`'s, never an open base. A member defined under a condition
-(`if TYPE_CHECKING:`, a platform's `if`) is taken as the class's own, where Python takes a base's when it is false.
-A method's bare annotation, `self.x: int`, sets nothing. A class defined in the same list of statements as a
-plain name of its own, `Enum = None` before `class Enum`, is the class; in another branch, an alternative.
+where Python reads it, a nested class's in the body around it first, never a definition the module makes after the
+class, and none where a star import run between the base's definition or import and the class may bind it again;
+its members are looked up as Python's own (`lookup`), every nearest definition up its bases where a diamond gives
+several, a private `__x` the class's own alone, as Python mangles it, and none of `object`'s, never an open base. A
+member defined under a condition (`if TYPE_CHECKING:`, a platform's `if`) is taken as the class's own, where Python
+takes a base's when it is false. A method's bare annotation, `self.x: int`, sets nothing; a class body's, `x: int`,
+is a member, as a dataclass, a NamedTuple or a pydantic model declares one. A class defined in the same list of
+statements as a plain name of its own, `Enum = None` before `class Enum`, is the class; in another branch, an
+alternative.
 The cases both tools run are in `tests/golden/resolution.json`: imports, the definitions they reach, and members,
 each checked against CPython.
 

@@ -106,11 +106,13 @@ class _Walker:
     #: Each attribute a method sets on its object, `(qualname, first, last)`: added after the walk, where no method or
     #: variable of the class holds the name, so an attribute never takes a definition's id.
     attributes: list[tuple[str, int, int]] = field(default_factory=list)
-    #: Each statement's list, by identity, and the list each kept name was first defined in: a class is defined
-    #: again only by one in the same list, never by one in another branch of an `if` or a `try`, which is an
-    #: alternative to it, and so over a plain name, `A = None` or `def A`, only in the same list.
+    #: Each statement's list, by identity, and every list each kept name is defined in: a class is defined again
+    #: only by one in a list that defines it, never by one in another branch of an `if` or a `try`, which is an
+    #: alternative to it, and so over a plain name, `A = None` or `def A`, only in a list that holds it. Every
+    #: list, not the first: `if win32: A = 1`, then `A = None` and `class A` in one list, kept A a variable (the
+    #: code review of 0.2.11-0.2.12).
     block_of: dict[int, int] = field(default_factory=dict)
-    defined_in: dict[str, int] = field(default_factory=dict)
+    defined_in: dict[str, set[int]] = field(default_factory=dict)
     #: Every qualified name a class statement defined, in any branch: only such a name holds members, bases or
     #: attributes for `_forget` to drop.
     classes: set[str] = field(default_factory=set)
@@ -165,7 +167,7 @@ class _Walker:
         # variable holding the class's members, and 44 standard-library classes named `enum.Enum` an open base).
         # Only a class replaces: a plain name after a class of its own wraps it, `X = total_ordering(X)`, as each
         # of the 4 in the standard library and site-packages does (the review of 0.2.11-0.2.12).
-        if again := self.defined_in.get(named) == self.block_of.get(id(node), 0):
+        if again := self.block_of.get(id(node), 0) in self.defined_in.get(named, ()):
             self._forget(named)
         qualname = self._define(node, prefix, "class")
         for base in node.bases:
@@ -246,6 +248,10 @@ class _Walker:
         return line
 
     def _assigned(self, node: ast.Assign | ast.AnnAssign, prefix: tuple[str, ...], scope: Scope) -> None:
+        """The names an assignment at a module's or a class's top defines. A bare annotation, `x: int`, is one too, on
+        purpose: it is how a dataclass, a NamedTuple, a TypedDict or a pydantic model declares its members, which
+        lookup answers, though Python binds no class attribute there (the code review of 0.2.11-0.2.12 asked).
+        A method's `self.x: int` is no such declaration, and sets nothing (`_set_by`)."""
         if scope == "function":
             return
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
@@ -272,7 +278,7 @@ class _Walker:
         to the next definition that is no stub, the one Python runs (the audit of v0.2: the first stub was kept).
         The list it is first defined in is kept beside it, as `_class` asks."""
         name = symbol.qualname
-        self.defined_in.setdefault(name, self.block_of.get(id(node), 0))
+        self.defined_in.setdefault(name, set()).add(self.block_of.get(id(node), 0))
         if name not in self.symbols:
             self.symbols[name] = symbol
             if stub:

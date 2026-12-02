@@ -95,9 +95,10 @@ single pick in a diamond is a known difference, amb #764).
 ## Versioning
 
 - `SCHEMA` (model.py): bump it when the JSON shape changes; `from_json` refuses any other schema.
-- `VERSION` (model.py): bump it when extraction gives different facts under the same schema, since callers key caches
-  by it. `pyproject.toml`'s `version` holds the same string (test_serial.py checks the two agree), and `uv.lock`
-  records it: change both, then run `uv lock`, or CI's `uv sync --locked` fails.
+- `VERSION` (model.py): bump it when extraction or linking gives different facts under the same schema, since callers
+  key caches by it and a stored graph is refused by it. `pyproject.toml`'s `version` holds the same string
+  (test_serial.py checks the two agree), and `uv.lock` records it: change both, then run `uv lock`, or CI's
+  `uv sync --locked` fails.
 - `from_json` reads a record only with exactly its fields, each of its annotated type, and turns a JSON list back
   into a tuple by the annotation (`_record`, `_typed`): a new field's type must be one `_typed` knows. A field that
   names a file goes in `_NAMING`, so a graph naming anything but its own files at paths git lists is refused. It

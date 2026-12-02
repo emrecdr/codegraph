@@ -243,7 +243,7 @@ def test_a_class_defined_over_a_plain_name_is_the_class(earlier: str) -> None:
     """The audit of 0.2.11, against CPython: `A = None` and then `class A:` kept `A` a variable, its `A.m` a method
     of it, so open_bases named `A` open where Python binds the class; the standard library's enum.py binds `Enum`
     and `Flag` so before defining them, and 44 of its classes named `enum.Enum` or `enum.Flag` open."""
-    g = build({"m.py": earlier + "class A:\n    def m(self):\n        pass\nclass Sub(A):\n    pass\n"}, commit="c")
+    g = graph({"m.py": earlier + "class A:\n    def m(self):\n        pass\nclass Sub(A):\n    pass\n"})
     assert [(one.qualname, one.kind) for one in g.symbols] == [("A", "class"), ("A.m", "method"), ("Sub", "class")]
     assert (g.open_bases("m.py::Sub"), g.lookup("m.py::Sub", "m")) == ((), ("m.py::A.m",))
 
@@ -252,15 +252,25 @@ def test_a_class_in_another_branch_than_a_plain_name_is_an_alternative_to_it() -
     """The corpus diff of 0.2.12: `try: A = make()` and `except NameError: class A:` (the standard library's _pyio
     `UnsupportedOperation`, ctypes' `c_int` by platform) are alternatives, either of which may run: the first kept
     stands, as for two classes in two branches; only a class in the same list is defined over the name."""
-    g = build({"m.py": "try:\n    A = make()\nexcept NameError:\n    class A:\n        pass\n"}, commit="c")
+    g = graph({"m.py": "try:\n    A = make()\nexcept NameError:\n    class A:\n        pass\n"})
     assert [(one.qualname, one.kind) for one in g.symbols] == [("A", "variable")]
+
+
+def test_a_class_over_a_plain_name_in_its_list_is_the_class_though_a_branch_defined_it_first() -> None:
+    """The code review of 0.2.11-0.2.12, against CPython: `if ...: A = 1`, then `A = None` and `class A` in one list
+    kept A a variable, as the list the name was first defined in was a branch's; every list it is defined in counts."""
+    branch = "import sys\nif sys.platform == 'win32':\n    A = 1\n"
+    source = branch + "A = None\nclass A:\n    def m(self): pass\nclass Sub(A): pass\n"
+    g = graph({"m.py": source})
+    assert [(one.qualname, one.kind) for one in g.symbols] == [("A", "class"), ("A.m", "method"), ("Sub", "class")]
+    assert g.open_bases("m.py::Sub") == ()
 
 
 def test_a_method_s_bare_annotation_sets_nothing() -> None:
     """The code review of 0.2.10, against CPython: `self.x: int` with no value in a method read as the class setting
     `x`, and `lookup` stopped there, where Python sets nothing and `C().x` is the base's; with a value it sets it."""
     source = "class B:\n    x = 1\nclass C(B):\n    def __init__(self):\n        self.x: int\n        self.y: int = 2\n"
-    g = build({"m.py": source}, commit="c")
+    g = graph({"m.py": source})
     assert [one.qualname for one in g.symbols] == ["B", "B.x", "C", "C.__init__", "C.y"]
     assert g.lookup("m.py::C", "x") == ("m.py::B.x",)
 

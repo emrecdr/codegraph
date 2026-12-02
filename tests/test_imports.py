@@ -541,3 +541,39 @@ def test_a_name_is_followed_through_a_star_under_type_checking() -> None:
     }
     (held,) = _imports(graph(files), "v.py")
     assert held.symbol == "x2.py::g"
+
+
+@pytest.mark.parametrize(
+    ("api", "found"),
+    [("from . import utils\n", "pkg/utils.py"), ("import json as utils\n", "pkg/__init__.py")],
+    ids=["the star's module imports the submodule itself", "the star's module imports another module as it"],
+)
+def test_a_submodule_a_package_s_star_passes_on_is_the_submodule(api: str, found: str) -> None:
+    """The code review of 0.2.11-0.2.12, against CPython: `from .api import *` in the package, api.py running `from .
+    import utils`, made `from pkg import utils` the package's own, though what the star passes on is the submodule
+    itself; another module under the name is the package's own, `json`."""
+    files = {"pkg/__init__.py": "from .api import *\n", "pkg/api.py": api, "pkg/utils.py": "x = 1\n"}
+    (held,) = _imports(graph({**files, "main.py": "from pkg import utils\n"}), "main.py")
+    assert (held.target, held.symbol) == (found, "")
+
+
+def test_a_star_chain_however_deep_binds_a_name_again_and_stars_of_each_other_end() -> None:
+    """The code review of 0.2.11-0.2.12, against CPython: read no deeper than `PASSED_ON`, a chain of four stars
+    passing `f` on read as passing nothing, so `def f` before it stood, a confident wrong answer, where Python binds
+    d's; and a package's star chain passing `cli` left the submodule. Each module is read once instead, so stars of
+    each other, binding no `f`, still leave the module's own."""
+    chain = {
+        "a.py": "from b import *\n",
+        "b.py": "from c import *\n",
+        "c.py": "from d import *\n",
+        "d.py": "def f(): pass\n",
+    }
+    g = graph({**chain, "m.py": "def f(): pass\nfrom a import *\n", "u.py": "from m import f\n"})
+    assert [one.symbol for one in _imports(g, "u.py")] == [""]
+    cycle = {"a.py": "from b import *\n", "b.py": "from a import *\n"}
+    g = graph({**cycle, "m.py": "def f(): pass\nfrom a import *\n", "u.py": "from m import f\n"})
+    assert [one.symbol for one in _imports(g, "u.py")] == ["m.py::f"]
+    package = {f"pkg/{one}": text.replace("from ", "from .") for one, text in chain.items() if one != "d.py"}
+    files = {**package, "pkg/d.py": "def cli(): pass\n", "pkg/__init__.py": "from .a import *\n", "pkg/cli.py": ""}
+    (held,) = _imports(graph({**files, "main.py": "from pkg import cli\n"}), "main.py")
+    assert (held.target, held.symbol) == ("pkg/__init__.py", "")

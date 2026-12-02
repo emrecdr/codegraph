@@ -53,7 +53,8 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
 - Deterministic: the same code gives byte-identical `to_json()`, whatever the files' order or the hash seed.
 - Never guess: ambiguous imports list `candidates`; a name bound two ways (a star after a definition among them), or
   passed on differently, or by a file not read or a star from outside, is unknown, and is never a package's
-  submodule; unparsed files go in `unparsed()`, so every answer means "at least".
+  submodule; unparsed files go in `unparsed()`, so every answer means "at least". Whether a name is bound two
+  ways is asked of the imports that run alone (`_runs`); where it leads is followed through all of them.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements are walked with explicit stacks.
 

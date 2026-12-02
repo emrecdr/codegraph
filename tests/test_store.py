@@ -46,6 +46,18 @@ def test_the_folder_s_gitignore_is_a_plain_file_no_one_runs(tmp_path) -> None:
     assert (tmp_path / ".codegraph" / ".gitignore").stat().st_mode & 0o777 == 0o644
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a file's mode bits are POSIX's")
+def test_a_gitignore_an_earlier_version_made_executable_is_made_plain(tmp_path) -> None:
+    """The code review of 0.2.11-0.2.12: one 0.2.10 to 0.2.12 made `-rwxr-xr-x` stayed so, as one that exists is never
+    written again; its execute bits are cleared, its text kept."""
+    (tmp_path / ".codegraph").mkdir()
+    ignore = tmp_path / ".codegraph" / ".gitignore"
+    ignore.write_bytes(b"*\n")
+    ignore.chmod(0o755)
+    save(graph(FILES), tmp_path)
+    assert (ignore.stat().st_mode & 0o777, ignore.read_bytes()) == (0o644, b"*\n")
+
+
 def test_the_file_is_the_same_bytes_on_every_system(tmp_path) -> None:
     """UTF-8 with LF, as Windows would otherwise write CRLF in text mode: what one tool writes another reads alike."""
     held = graph({**FILES, "app/naïve.py": "x = 1\n"})

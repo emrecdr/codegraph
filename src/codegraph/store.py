@@ -147,9 +147,22 @@ def _ignored(folder: Path) -> None:
     try:
         handle = os.open(ignore, _NEW, 0o644)
     except FileExistsError:
+        _plain(ignore)
         return
     with os.fdopen(handle, "wb") as out:
         out.write(b"*\n")
+
+
+def _plain(ignore: Path) -> None:
+    """A `.gitignore` 0.2.10 to 0.2.12 made executable, made plain again: its execute bits cleared, the rest kept
+    (the code review of 0.2.11-0.2.12: one made before stayed `-rwxr-xr-x`). Only a regular file, after
+    `_refuse_link`; a repair that fails leaves it, as the graph is what a save is for."""
+    try:
+        mode = ignore.lstat().st_mode
+        if stat.S_ISREG(mode) and mode & 0o111:
+            os.chmod(ignore, stat.S_IMODE(mode) & ~0o111)
+    except OSError:
+        pass
 
 
 def _replaced(temporary: str, target: Path) -> None:
