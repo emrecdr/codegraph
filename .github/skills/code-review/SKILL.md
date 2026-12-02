@@ -1,13 +1,63 @@
 ---
 name: code-review
-description: Review a change to codegraph against its invariants and its validation discipline. Use when reviewing a pull request or a diff of this repository.
+description: Review a branch before it merges, in rounds by validated majors as the owner's finishing rule asks - each finding reproduced first, given a severity, and fixed or declined with its reason. Use on a branch, a pull request or a diff of this repository.
 ---
 
-# Review a codegraph change
+# Review a branch
 
-Report a finding only after reproducing it with a probe; say what was checked and how.
+<!-- shared word for word by codegraph, adk-spec and adk-review, front matter and title too; changed only together -->
+Report a finding only after reproducing it with a probe or a test that fails first; say what was checked and how.
 
-## The invariants
+## The owner's rule
+
+The owner's rule. Before a finished branch merges into `main`, and before calling the task finished:
+
+1. **Simplify, once.** Run `/simplify --fix` on the branch's diff. Apply what holds up. One pass only.
+2. **Review round 1.** Run `/code-review xhigh` on the branch.
+3. **Validate every finding before fixing it.** Reproduce it with a probe or a test that fails first. A finding that
+   does not reproduce is reported, never fixed.
+4. **Fix every valid finding.** Use the smallest sound fix. Where a fix would be large and the case is rare, a
+   sentence in the guide that names the limit may be the fix. Name each declined finding with its reason.
+5. **More rounds only for majors** (a major is a real defect at major severity or above):
+   - **Round 2** runs only if round 1 found at least one major.
+   - **Round 3** runs only if round 2 found **two or more** majors.
+   - Otherwise, fix every valid finding of the last round and finish there.
+   - **Never run a fourth round.**
+6. **Gate and merge.** Run lint, the type check and the full test suite, then commit, push and wait for CI on all
+   platforms. Merge only when CI is green, then delete the branch and its worktree.
+
+**Skip steps 1–5** for a version-number bump, a very small change or a docs-only change. Step 6 still applies. The
+agent decides which case applies and says why.
+
+## How a round runs
+
+Steps 2 to 5 of the rule, for an agent without Claude Code's `/code-review`.
+
+- **Scope:** the branch's diff against `main`, after the simplify pass.
+- **Each finding** carries: the file and line; what is wrong; its **severity**, one of blocker, major, minor,
+  pre-existing or nit, where a blocker or a major is a real defect at major severity or above, as this repository
+  defines it below; **how it was validated**, the probe or the test that fails first; and its **verdict**: valid, not
+  reproduced (reported, never fixed), or declined with its reason.
+- **Fix** every valid finding with the smallest sound fix; for a large fix of a rare case, a sentence in the guide
+  that names the limit may be the fix.
+- **Count the majors**, blockers among them, in a round's valid findings: round 2 only if round 1 found at least one,
+  round 3 only if round 2 found two or more, never a fourth.
+- **Report** each round's findings in that form, the majors counted, and whether another round runs.
+- **Never** run a command that calls a model or spends the owner's quota without the owner's word, nor one this
+  repository's limits forbid; each repository lists those commands in its own section.
+<!-- end shared -->
+
+## This repository
+
+codegraph's own, below the shared part.
+
+### A major here
+
+A wrong definite answer (an import, a definition or a member Python resolves otherwise, checked against CPython with
+`.github/skills/cpython-ground-truth`); a broken invariant below; a crash or a hang on some input; a graph that
+`store` should refuse and reads. A missing answer where one is certain, a documented limit or a nit is no major.
+
+### The invariants
 
 - No network, no runtime dependency, no I/O outside `store`; `build` reads no file.
 - No source text in the graph: identifiers, paths and 1-based lines only; messages in the library's own words; a base
@@ -18,7 +68,7 @@ Report a finding only after reproducing it with a probe; say what was checked an
 - No recursion over input: explicit stacks; McCabe complexity at most 10; line length 120.
 - Thread-safe parsing: the warnings filter keyed to `<codegraph>`, never `catch_warnings`.
 
-## The discipline
+### The discipline
 
 - Each new test fails on the commit before (`.github/skills/validate-change`, step 2).
 - Real code's graphs compared before and after, every changed record explained (step 3).
@@ -29,20 +79,8 @@ Report a finding only after reproducing it with a probe; say what was checked an
   are.
 - Windows: paths are git's, with `/`; CRLF and a byte-order mark are read as Python reads them.
 
-## Rounds before a merge
+### Limits
 
-CLAUDE.md's "Before a branch merges into main", as this skill runs it, after one pass of `.github/skills/simplify`:
-
-1. **Round 1** reviews the branch's diff against `main`.
-2. **Validate every finding before fixing it**: reproduce it with a probe or a test that fails first. One that does
-   not reproduce is reported, never fixed.
-3. **Fix every valid finding** with the smallest sound fix. Where a fix would be large and the case rare (measure it
-   on real code), a sentence in the guide that names the limit may be the fix. Name each declined finding with its
-   reason.
-4. **A major** is a real defect at major severity or above: a wrong definite answer, a broken invariant above, a crash
-   or a hang on some input, or a graph `store` should refuse and reads. A missing answer where one is certain, a
-   documented limit or a nit is no major.
-5. **Round 2** runs only if round 1 found at least one major; **round 3** only if round 2 found two or more.
-   Otherwise the last round's valid findings are fixed and the review ends there. Never a fourth round.
-6. A version-number bump, a very small change or a docs-only change skips the rounds, which the reviewer decides and
-   says why. The gate, CI on the branch and the merge follow either way (`.github/skills/release`).
+codegraph runs no model. adk-spec and adk-review are read from here, never run: no `uv run` or `python` inside them.
+A change that moves an answer is measured with the corpus diff (`.github/skills/validate-change`) before it is called
+done.

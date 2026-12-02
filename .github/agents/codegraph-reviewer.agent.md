@@ -23,4 +23,4 @@ For each finding, yours or an audit's:
 
 Report each finding with its probe, its verdict (holds, does not hold, holds but by design) and its weight, the most
 severe first; a high-weight finding that holds is a major, which decides whether another round runs
-(`.github/skills/code-review`, "Rounds before a merge"). Say plainly what you did not check.
+(`.github/skills/code-review`, "How a round runs"). Say plainly what you did not check.

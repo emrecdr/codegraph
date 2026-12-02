@@ -74,7 +74,7 @@ every valid finding fixed by the smallest sound fix, or, where the fix is large 
 guide naming the limit, and each declined finding named with its reason; (5) a second round only if the first found a
 major (a real defect at major severity or above), a third only if the second found two or more, never a fourth; (6)
 lint, the type check and the full suite, then commit, push and wait for CI on all platforms; merge only when CI is
-green, then delete the branch and its worktree. Steps 1-5 are skipped for a version-number bump, a very small change or
+green, then delete the branch and its worktree. Steps 1–5 are skipped for a version-number bump, a very small change or
 a docs-only change, which the agent decides and says why; step 6 always applies.
 
 ## How a change is made here

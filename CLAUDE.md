@@ -115,8 +115,8 @@ The owner's rule. Before a finished branch merges into `main`, and before callin
 2. **Review round 1.** Run `/code-review xhigh` on the branch.
 3. **Validate every finding before fixing it.** Reproduce it with a probe or a test that fails first. A finding that
    does not reproduce is reported, never fixed.
-4. **Fix every valid finding.** Use the smallest sound fix. Where a fix would be large and the case is rare, a sentence
-   in the guide that names the limit may be the fix. Name each declined finding with its reason.
+4. **Fix every valid finding.** Use the smallest sound fix. Where a fix would be large and the case is rare, a
+   sentence in the guide that names the limit may be the fix. Name each declined finding with its reason.
 5. **More rounds only for majors** (a major is a real defect at major severity or above):
    - **Round 2** runs only if round 1 found at least one major.
    - **Round 3** runs only if round 2 found **two or more** majors.
@@ -125,7 +125,7 @@ The owner's rule. Before a finished branch merges into `main`, and before callin
 6. **Gate and merge.** Run lint, the type check and the full test suite, then commit, push and wait for CI on all
    platforms. Merge only when CI is green, then delete the branch and its worktree.
 
-**Skip steps 1-5** for a version-number bump, a very small change or a docs-only change. Step 6 still applies. The
+**Skip steps 1–5** for a version-number bump, a very small change or a docs-only change. Step 6 still applies. The
 agent decides which case applies and says why.
 
 Here, a finding about what an import, a base or a member resolves to is validated against CPython
