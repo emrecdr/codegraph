@@ -24,9 +24,12 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    approved task done in one go, never once a task: a feature joins `develop` by a rebase onto it and
    `git merge --ff-only`, with no gate or CI run of its own; the gate (step 2) runs on `develop`, and a release
    pushes `develop`, waits for its CI as step 5 says, and fast-forwards `main` to it; `develop` stays.
-5. **CI on the branch, then merge** only on the owner's word: push the branch and watch its run on Windows, Ubuntu
-   and macOS (`gh run watch <id> --exit-status`) until all three pass; then `git fetch origin`, check that
-   `origin/main` is an ancestor of the branch, `git merge --ff-only`, `git push origin main`, and delete the branch
-   locally and on origin.
-6. **Tell the callers** the pushed commit and, for each, what changes in what it uses: adk-spec pins codegraph by
+5. **CI on `develop`, then merge** only on the owner's word: push `develop` and watch its run on Windows, Ubuntu and
+   macOS (`gh run watch <id> --exit-status`) until all three pass, rerunning a macOS job cancelled for runner capacity
+   (`gh run rerun <id> --failed`); then `git fetch origin`, check that `origin/main` is an ancestor of `develop`,
+   `git push origin develop:main`, and fast-forward the local `main`.
+6. **Clean up** once `main` holds the work: delete each merged feature branch, locally and on origin
+   (`git push origin --delete <branch>`), with its worktree (`git worktree remove`), and the scratch files the work
+   left; `git fetch --prune`; `develop` stays.
+7. **Tell the callers** the pushed commit and, for each, what changes in what it uses: adk-spec pins codegraph by
    commit; adk-review runs the golden file. A graph kept by an earlier version is refused and built again.

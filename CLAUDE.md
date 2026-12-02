@@ -137,12 +137,13 @@ A fix that cannot wait branches from `main` and merges under the same steps; `de
 
 Here, a finding about what an import, a base or a member resolves to is validated against CPython
 (`.github/skills/cpython-ground-truth`), and a fix that changes answers is measured with the corpus diff
-(`.github/skills/validate-change`). The gate is the CI gate under Commands; A feature joins `develop` rebased onto it
-and merged with `git merge --ff-only`, and its branch is then deleted locally and on origin; the gate runs on `develop`,
-and CI runs on every pushed branch, so `develop` is pushed and green on Windows, Ubuntu and macOS before `main`
-fast-forwards to it. A dependency pin moved with its lock is a version-number change unless it forces code to change.
-GitHub Copilot follows the same steps with `.github/skills/simplify` and `.github/skills/code-review`, which state them
-for this repository.
+(`.github/skills/validate-change`). The gate is the CI gate under Commands. A feature joins `develop` rebased onto it
+and merged with `git merge --ff-only`; the gate runs on `develop`, and CI runs on every pushed branch, so `develop` is
+pushed and green on Windows, Ubuntu and macOS before `main` fast-forwards to it. **Clean up** once `main` holds the
+work: each merged feature branch is deleted, here and on origin, with its worktree, and the scratch files the work left;
+`git fetch --prune` drops what origin no longer holds; `develop` stays. A dependency pin moved with its lock is a
+version-number change unless it forces code to change. GitHub Copilot follows the same steps with
+`.github/skills/simplify` and `.github/skills/code-review`, which state them for this repository.
 
 ## Conventions
 
