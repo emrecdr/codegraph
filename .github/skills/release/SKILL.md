@@ -28,10 +28,10 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    macOS (`gh run watch <id> --exit-status`) until all three pass, rerunning a macOS job cancelled for runner capacity
    (`gh run rerun <id> --failed`); then `git fetch origin`, check that `origin/main` is an ancestor of `develop`,
    `git push origin develop:main`, and fast-forward the local `main`.
-6. **Clean up** once `main` holds the work: delete each merged feature branch, locally and on origin
-   (`git push origin --delete <branch>`), with its worktree (`git worktree remove`), and the scratch files the work
-   left; `git fetch --prune`; `develop` stays. Then check the clean state: `main` and `develop` match `origin`, no
-   stash, no other branch or worktree, and nothing the work made is left uncommitted. (`git status`, `git stash list`,
-   `git branch -a`, `git worktree list`).
+6. **Clean up** as the rule's step 7 says, once `main` holds the work: delete each merged feature branch, locally and on
+   origin (`git push origin --delete <branch>`), with its worktree (`git worktree remove`), and the temporary files the
+   work made; `git fetch --prune`. Then check the clean state (`git status`, `git stash list`, `git branch -a`,
+   `git worktree list`): report any branch, worktree or stash the work did not make, and delete none of them; `develop`
+   stays.
 7. **Tell the callers** the pushed commit and, for each, what changes in what it uses: adk-spec pins codegraph by
    commit; adk-review runs the golden file. A graph kept by an earlier version is refused and built again.
