@@ -837,9 +837,9 @@
     },
     {
       "name": "a base an import binds and a later star passes on otherwise is unknown",
-      "from": "the code review of 0.2.11-0.2.12, against CPython: Sub's base is x.Base, the star's",
+      "from": "the code review of 0.2.11-0.2.12, against CPython: Sub's base is x.Base, the star's; the import again after the class hides no star (the Gemini audit's pass 11, 1.4n)",
       "files": {
-        "m.py": "from y import Base\nfrom x import *\n\n\nclass Sub(Base):\n    pass\n",
+        "m.py": "from y import Base\nfrom x import *\n\n\nclass Sub(Base):\n    pass\n\n\nfrom y import Base\n",
         "x.py": "class Base:\n    def run(self):\n        return 'x'\n",
         "y.py": "class Base:\n    def run(self):\n        return 'y'\n"
       },

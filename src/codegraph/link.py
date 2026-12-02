@@ -332,12 +332,26 @@ class _Index:
         import does, as the class statement at `line` reads it (the code review of 0.2.11-0.2.12: `from y import
         Base`, `from x import *`, then `class Sub(Base)` read y's, where Python reads x's). A star before the import
         is rebound by it, as Python runs them: `_ast_unparse` stars `_ast`, then imports NodeVisitor from `ast` (the
-        corpus diff). Asked after the bindings are made, so the star is followed."""
+        corpus diff). The import it starts from is the last that runs before the class, never one after it or one only
+        the type checker runs (the Gemini audit's pass 11, 1.4n: either hid the star). A module with no star before
+        the class answers at once: its imports scanned for every base made 20,000 imports and classes take 3.1 s in
+        `link` (the review of 0.2.14)."""
+        stars = [raw for raw in self._stars_of(path) if raw.line < line]
+        if not stars:
+            return False
         mine = self._bound_to(self._bindings(path)[name], 1)
         held = self.facts[path].imports
-        bound = max(raw.line for raw in held if raw.bound == name and not raw.lazy and raw.name != "*")
-        stars = (raw for raw in self._stars_of(path) if bound < raw.line < line)
-        return any((answer := self._starred(path, raw, name, 1)) is not None and answer != mine for raw in stars)
+        bound = max((one.line for one in held if one.bound == name and _runs(one) and one.line < line), default=0)
+        return any(self._star_passing(path, raw, name) not in (None, mine) for raw in stars if raw.line > bound)
+
+    def _star_passing(self, path: str, raw: RawImport, name: str) -> _Found | None:
+        """What a star import passes on as `name` as the module runs: None where `_star_holds`, the one question of
+        whether a star passes a name, finds it passes none; else the definition `_starred` follows it to, or unknown
+        where that runs out of depth. Followed first, a chain of four stars read as passing nothing, and a name bound
+        only for the type checker as passed on (the Gemini audit's pass 11, 1.4n; the review of 0.2.14)."""
+        if not self._star_holds(path, raw, name):
+            return None
+        return self._starred(path, raw, name, 1) or _UNKNOWN
 
     def _names_imported(self, path: str) -> frozenset[str]:
         """The names an import that runs binds at the module's top: never a function's, one under `TYPE_CHECKING`, or a

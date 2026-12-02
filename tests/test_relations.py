@@ -351,24 +351,40 @@ def test_a_dotted_base_is_bound_again_with_its_first_name(text: str, parents: tu
         ("from y import Base\nfrom y import *\nclass Sub(Base):\n    pass\n", ("y.py::Base",)),
         ("from x import *\nclass Sub(Base):\n    pass\nclass Base:\n    pass\n", ("Base",)),
         ("class Base:\n    pass\nfrom a import *\nclass Sub(Base):\n    pass\n", ("Base",)),
+        ("from y import Base\nfrom a import *\nclass Sub(Base):\n    pass\n", ("Base",)),
+        ("from y import Base\nfrom x import *\nclass Sub(Base):\n    pass\nfrom y import Base\n", ("Base",)),
+        (
+            "from typing import TYPE_CHECKING\nfrom y import Base\nfrom x import *\nclass Sub(Base):\n    pass\n"
+            "if TYPE_CHECKING:\n    from y import Base\n",
+            ("Base",),
+        ),
+        ("from y import Base\nfrom z import *\nclass Sub(Base):\n    pass\n", ("y.py::Base",)),
     ],
     ids=[
         "an import, then a star passing another",
         "an import, then a star passing the same",
         "a definition after the class",
         "a star chain four deep",
+        "an import, then a star chain four deep",
+        "an import, a star, the class, the import again",
+        "the import again only for the type checker",
+        "a star passing the name only for the type checker",
     ],
 )
 def test_a_base_is_read_as_the_class_statement_reads_it(text: str, parents: tuple) -> None:
     """The code review of 0.2.11-0.2.12, each against CPython: an import of the base and a star run after it read the
     import's, where Python reads the star's (x.Base); a module's definition after the class read it, not bound yet
     as the base is read; a star chain four deep read as passing nothing. Each is unknown now; a star passing the very
-    definition the import binds agrees with it."""
+    definition the import binds agrees with it. The Gemini audit's pass 11 (1.4n): after an import, a star chain four
+    deep was followed past its depth and read as passing nothing (Python reads d.Base); and an import of the name after
+    the class, or one only the type checker runs, hid the star before the class (Python reads x.Base); and a star
+    passing the name only for the type checker passed it on, where Python reads the import's (the review of 0.2.14)."""
     chain = {
         "a.py": "from b import *\n",
         "b.py": "from c import *\n",
         "c.py": "from d import *\n",
         "d.py": "class Base:\n    pass\n",
     }
-    files = {"m.py": text, "x.py": "class Base:\n    pass\n", "y.py": "class Base:\n    pass\n", **chain}
+    typed = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from x import Base\n"
+    files = {"m.py": text, "x.py": "class Base:\n    pass\n", "y.py": "class Base:\n    pass\n", "z.py": typed, **chain}
     assert graph(files).parents("m.py::Sub") == parents
