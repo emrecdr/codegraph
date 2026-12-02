@@ -75,7 +75,10 @@ guide naming the limit, and each declined finding named with its reason; (5) a s
 major (a real defect at major severity or above), a third only if the second found two or more, never a fourth; (6)
 lint, the type check and the full suite, then commit, push and wait for CI on all platforms; merge only when CI is
 green, then delete the branch and its worktree. Steps 1–5 are skipped for a version-number bump, a very small change or
-a docs-only change, which the agent decides and says why; step 6 always applies.
+a docs-only change, which the agent decides and says why; step 6 always applies. Approved tasks that can be done in
+one go are done on one branch and the steps run once over it, never once a task; a task approved while a branch is
+open joins it; work is split only where it cannot go together (the tasks conflict, one waits on another repository,
+or one is not approved yet), saying why.
 
 ## How a change is made here
 

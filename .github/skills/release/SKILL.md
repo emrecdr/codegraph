@@ -20,7 +20,8 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    measured: the tests that fail before, the records real code changes.
 4. **Review.** Before the merge, the owner's rule in CLAUDE.md ("Before a branch merges into main"): one simplify
    pass, then review rounds by validated majors, at most three; skipped for a version-number bump, a very small
-   change or a docs-only change, which the agent decides and says why.
+   change or a docs-only change, which the agent decides and says why. Run once over one branch that holds every
+   approved task done in one go, never once a task.
 5. **CI on the branch, then merge** only on the owner's word: push the branch and watch its run on Windows, Ubuntu
    and macOS (`gh run watch <id> --exit-status`) until all three pass; then `git fetch origin`, check that
    `origin/main` is an ancestor of the branch, `git merge --ff-only`, `git push origin main`, and delete the branch

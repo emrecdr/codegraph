@@ -109,7 +109,12 @@ single pick in a diamond is a known difference, amb #764).
 
 ## Before a branch merges into main
 
-The owner's rule. Before a finished branch merges into `main`, and before calling the task finished:
+The owner's rule. Before a finished branch merges into `main`, and before calling the work finished:
+
+**One branch for the approved work.** Build every approved task that can go together on one branch, then run the steps
+below once over the whole branch, never once for each task. A task approved while a branch is open joins that branch.
+Split the work only where it cannot go together (the tasks conflict, one waits on another repository, or one is not
+approved yet), and say why.
 
 1. **Simplify, once.** Run `/simplify --fix` on the branch's diff. Apply what holds up. One pass only.
 2. **Review round 1.** Run `/code-review xhigh` on the branch.
