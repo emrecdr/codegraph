@@ -561,7 +561,9 @@ def test_a_star_chain_however_deep_binds_a_name_again_and_stars_of_each_other_en
     """The code review of 0.2.11-0.2.12, against CPython: read no deeper than `PASSED_ON`, a chain of four stars
     passing `f` on read as passing nothing, so `def f` before it stood, a confident wrong answer, where Python binds
     d's; and a package's star chain passing `cli` left the submodule. Each module is read once instead, so stars of
-    each other, binding no `f`, still leave the module's own."""
+    each other, binding no `f`, still leave the module's own. And a definition four modules down, `d.py`'s `def f`
+    then `from e import *`, is asked as at the top: asked at the depth it was reached, its star went unread and
+    `d.py::f` stood, where Python binds e's (the Gemini audit's pass 10, 1.4m, on f458c70)."""
     chain = {
         "a.py": "from b import *\n",
         "b.py": "from c import *\n",
@@ -577,3 +579,5 @@ def test_a_star_chain_however_deep_binds_a_name_again_and_stars_of_each_other_en
     files = {**package, "pkg/d.py": "def cli(): pass\n", "pkg/__init__.py": "from .a import *\n", "pkg/cli.py": ""}
     (held,) = _imports(graph({**files, "main.py": "from pkg import cli\n"}), "main.py")
     assert (held.target, held.symbol) == ("pkg/__init__.py", "")
+    deep = {**chain, "d.py": "def f(): pass\nfrom e import *\n", "e.py": "def f(): pass\n", "z.py": "from a import f\n"}
+    assert [one.symbol for one in _imports(graph(deep), "z.py")] == [""]
