@@ -80,7 +80,8 @@ applies. `main` is production and `develop` gathers the work: each approved task
 `develop`, joining it with no gate or CI run of its own, both run once on `develop`; steps 1–5 run once over `develop`
 before it merges into `main`, never once a task; a task that cannot go with the rest waits, saying why. Once `main`
 holds the work, each merged feature branch is deleted here and on origin, with its worktree and the scratch files the
-work left; `develop` stays.
+work left; `develop` stays; then the clean state is checked: `main` and `develop` match `origin`, no stash, no other
+branch or worktree, nothing uncommitted.
 
 ## How a change is made here
 
