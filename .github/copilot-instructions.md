@@ -71,14 +71,14 @@ The owner's rule, as CLAUDE.md states it: (1) one pass of `.github/skills/simpli
 what holds up; (2) a review round with `.github/skills/code-review`, which holds the rounds; (3) every finding validated
 before it is fixed, by a probe or a test that fails first, and one that does not reproduce reported, never fixed; (4)
 every valid finding fixed by the smallest sound fix, or, where the fix is large and the case rare, a sentence in the
-guide naming the limit, and each declined finding named with its reason; (5) a second round only if the first found a
-major (a real defect at major severity or above), a third only if the second found two or more, never a fourth; (6)
-lint, the type check and the full suite, then commit, push and wait for CI on all platforms; merge only when CI is
-green, then delete the branch and its worktree. Steps 1–5 are skipped for a version-number bump, a very small change or
-a docs-only change, which the agent decides and says why; step 6 always applies. `main` is production and `develop`
-gathers the work: each approved task on its own feature branch from `develop`, joining it with no gate or CI run of its
-own, both run once on `develop`; steps 1–5 run once over `develop` before it merges into `main`, never once a task; a
-task that cannot go with the rest waits, saying why.
+guide naming the limit, and each declined finding named with its reason; (5) the first round at `xhigh` and any later
+one at `high`: a second round only if the first found a major (a real defect at major severity or above), a third only
+if the second found two or more, never a fourth; (6) lint, the type check and the full suite, then commit, push and wait
+for CI on all platforms; merge only when CI is green, then delete the branch and its worktree. Steps 1–5 are skipped for
+a version-number bump, a very small change or a docs-only change, which the agent decides and says why; step 6 always
+applies. `main` is production and `develop` gathers the work: each approved task on its own feature branch from
+`develop`, joining it with no gate or CI run of its own, both run once on `develop`; steps 1–5 run once over `develop`
+before it merges into `main`, never once a task; a task that cannot go with the rest waits, saying why.
 
 ## How a change is made here
 
