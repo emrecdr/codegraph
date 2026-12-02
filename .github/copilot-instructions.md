@@ -65,6 +65,18 @@ different facts; `pyproject.toml`'s `version` holds the same string (a test chec
 after changing it, or CI's `uv sync --locked` fails. `Graph.from_json` refuses a graph whose records do not hold
 together as `link` makes them (`_as_written`): a new rule a record follows goes there too.
 
+## Before a branch merges into main
+
+The owner's rule, as CLAUDE.md states it: (1) one simplification pass over the branch's diff, applying what holds up;
+(2) a review round with `.github/skills/code-review`; (3) every finding validated before it is fixed, by a probe or a
+test that fails first, and one that does not reproduce reported, never fixed; (4) every valid finding fixed by the
+smallest sound fix, or, where the fix is large and the case rare, a sentence in the guide naming the limit, and each
+declined finding named with its reason; (5) a second round only if the first found a major (a real defect at major
+severity or above), a third only if the second found two or more, never a fourth; (6) lint, the type check and the
+full suite, then commit, push and wait for CI on all platforms; merge only when CI is green, then delete the branch
+and its worktree. Steps 1-5 are skipped for a version-number bump, a very small change or a docs-only change, which
+the agent decides and says why; step 6 always applies.
+
 ## How a change is made here
 
 A finding is reproduced before it is fixed; Python's own behaviour is checked against CPython; the new test fails on

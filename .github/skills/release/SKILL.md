@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit in the project's style, merge and push, watch CI, and tell adk-spec and adk-review. Use when a validated change is ready to leave the working tree.
+description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit on a branch in the project's style, review it as CLAUDE.md asks, wait for CI on the branch, then merge and push, and tell adk-spec and adk-review. Use when a validated change is ready to leave the working tree.
 ---
 
 # Release
@@ -18,8 +18,12 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
 3. **Commit** on a branch, never straight on `main`. The subject starts `codegraph:` (or `ci:` for workflows); the
    body says what changed, why, where the finding came from (a review, a message such as `amb #764`), and what was
    measured: the tests that fail before, the records real code changes.
-4. **Merge and push** only on the owner's word: `git fetch origin`, check that `origin/main` is an ancestor of the
-   branch, `git merge --ff-only`, `git push origin main`, then delete the branch.
-5. **CI.** Watch the run on Windows, Ubuntu and macOS (`gh run watch <id> --exit-status`) until all three pass.
+4. **Review.** Before the merge, the owner's rule in CLAUDE.md ("Before a branch merges into main"): one simplify
+   pass, then review rounds by validated majors, at most three; skipped for a version-number bump, a very small
+   change or a docs-only change, which the agent decides and says why.
+5. **CI on the branch, then merge** only on the owner's word: push the branch and watch its run on Windows, Ubuntu
+   and macOS (`gh run watch <id> --exit-status`) until all three pass; then `git fetch origin`, check that
+   `origin/main` is an ancestor of the branch, `git merge --ff-only`, `git push origin main`, and delete the branch
+   locally and on origin.
 6. **Tell the callers** the pushed commit and, for each, what changes in what it uses: adk-spec pins codegraph by
    commit; adk-review runs the golden file. A graph kept by an earlier version is refused and built again.

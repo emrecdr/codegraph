@@ -107,6 +107,34 @@ single pick in a diamond is a known difference, amb #764).
   every record on a file the graph read, every id a definition's, lines in order, each import's status agreeing with
   its target, candidates and packages. A new rule a record must follow goes there too, measured first on real code.
 
+## Before a branch merges into main
+
+The owner's rule. Before a finished branch merges into `main`, and before calling the task finished:
+
+1. **Simplify, once.** Run `/simplify --fix` on the branch's diff. Apply what holds up. One pass only.
+2. **Review round 1.** Run `/code-review xhigh` on the branch.
+3. **Validate every finding before fixing it.** Reproduce it with a probe or a test that fails first. A finding that
+   does not reproduce is reported, never fixed.
+4. **Fix every valid finding.** Use the smallest sound fix. Where a fix would be large and the case is rare, a sentence
+   in the guide that names the limit may be the fix. Name each declined finding with its reason.
+5. **More rounds only for majors** (a major is a real defect at major severity or above):
+   - **Round 2** runs only if round 1 found at least one major.
+   - **Round 3** runs only if round 2 found **two or more** majors.
+   - Otherwise, fix every valid finding of the last round and finish there.
+   - **Never run a fourth round.**
+6. **Gate and merge.** Run lint, the type check and the full test suite, then commit, push and wait for CI on all
+   platforms. Merge only when CI is green, then delete the branch and its worktree.
+
+**Skip steps 1-5** for a version-number bump, a very small change or a docs-only change. Step 6 still applies. The
+agent decides which case applies and says why.
+
+Here, a finding about what an import, a base or a member resolves to is validated against CPython
+(`.github/skills/cpython-ground-truth`), and a fix that changes answers is measured with the corpus diff
+(`.github/skills/validate-change`). The gate is the CI gate under Commands; CI runs on every pushed branch, so the
+branch is pushed and green on Windows, Ubuntu and macOS before `main` fast-forwards to it, and the branch is then
+deleted locally and on origin. A dependency pin moved with its lock is a version-number change unless it forces code
+to change.
+
 ## Conventions
 
 - The code uses Python 3.14 syntax, such as the unparenthesized `except RecursionError, MemoryError:` (PEP 758). It is
