@@ -18,11 +18,14 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
 - a name a package binds itself, a definition, a name it imports or one a star import may pass on, is the package's
   before a submodule of that name, as Python takes it: `from unittest import main` is `unittest/__init__.py`'s
-  `main`, the function; what a package not read binds is unknown, never the submodule; `from a import b` takes no
-  submodule of a module that is no package, `a.py` beside a folder `a/` (`import a.b` still reads the folder's file,
-  a limit measured at none in real code);
+  `main`, the function; what a package not read binds is unknown, never the submodule; a module that is no package
+  holds no submodule, `a.py` beside a folder `a/`: `b.py` there is none of `from a import b`'s, `import a.b`'s or
+  `from .a.b import x`'s, as Python imports `a.py` first and raises;
 - a module the tree holds once is the one Python imports, so a submodule it lacks is none of another folder's, though
-  two hold one: `from shop import repo` beside `shop/__init__.py` alone is no `other/shop/repo.py`;
+  two hold one; from a script or a test, whose own folder is first on the path, a module or package there named by
+  a dotted name's first part is the one, so `from shop import repo` beside `shop/__init__.py` is no lone
+  `other/shop/repo.py`. From library code a lone copy still answers, a limit: its own root, on the path whenever it
+  runs, would decide too, but roots are read as alternatives there (none in real code, the Gemini audit's pass 11);
 - an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`, the
   importing file's own package aside;
 - a file at a path git never lists is no import's answer, nor a test's by its name: listed, never read;
@@ -36,7 +39,7 @@ from __future__ import annotations
 import sys
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
 
@@ -81,6 +84,9 @@ class _Index:
         python = sorted((path for path in self.facts if path.endswith(PYTHON) and listable(path)), key=_precedence)
         self.packages = {PurePosixPath(path).parent.parts for path in python if stem_of(path) == "__init__"}
         self.exact: dict[_Parts, str] = {module_parts(path): path for path in python}  # the last, by precedence
+        # Each file's parts, `module_parts` kept: asked of every dotted import's answer, it made `link` 8% slower on
+        # the standard library (the simplify pass of #13 and #14).
+        self.parts_of = {path: parts for parts, path in self.exact.items()}
         self.by_tail: dict[_Parts, set[str]] = defaultdict(set)
         self.tails: dict[_Parts, set[str]] = defaultdict(set)  # every dotted tail, packages or not: for `_above`
         trie = _trie(self.packages)
@@ -152,7 +158,9 @@ class _Index:
             if level - 1 > len(folder):
                 return "unresolved", ""
             key = folder[: len(folder) - (level - 1)] + parts
-            return ("local", self.exact[key]) if key in self.exact else ("unresolved", "")
+            if key in self.exact and (len(parts) < 2 or not self._through_module(self.exact[key], parts)):
+                return "local", self.exact[key]
+            return "unresolved", ""
         found = self.found(importer, parts)
         if len(found) == 1:
             return "local", next(iter(found))
@@ -161,18 +169,40 @@ class _Index:
     def found(self, importer: str, parts: _Parts) -> set[str]:
         """Every file an absolute import's dotted parts could name from `importer`: one where it resolves, several where
         it is ambiguous (run from `examples/`, Python takes `examples/shop`: "the top wins" was a guess)."""
+        found = self._answers(importer, parts)
+        return found if len(parts) < 2 else {path for path in found if not self._through_module(path, parts)}
+
+    def _answers(self, importer: str, parts: _Parts) -> set[str]:
         if not parts:
             return set()
         if parts[0] in _STDLIB:  # the standard library's, unless a file at the top stands in for it
             return {self.exact[parts]} if parts in self.exact else set()
         folder = PurePosixPath(importer).parent
         below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
-        if not (folder.parts in self.packages or below) and (own := folder.parts + parts) in self.exact:
-            return {self.exact[own]}  # first on the path: a script's folder, or a test's (adk-review measured)
+        if not (folder.parts in self.packages or below):  # first on the path: a script's folder, or a test's
+            if (own := folder.parts + parts) in self.exact:
+                return {self.exact[own]}  # adk-review measured
+            if self.exact.get(folder.parts + parts[:1], "").endswith(".py"):
+                # Its first part is a module or a package there, which Python imports and takes at once, and which
+                # lacks the rest: `from shop import repo` beside `shop/__init__.py` read a lone `other/shop/repo.py`
+                # (the Gemini audit's pass 11 measured; CPython raises ImportError).
+                return set()
         found = set(self.by_tail.get(parts, ()))
         if not found and (above := self._above(importer, folder, parts, below)) is not None:
             return {self.exact[above + parts]}
         return found
+
+    def _through_module(self, path: str, parts: _Parts) -> bool:
+        """Whether `path` is named by `parts` only through a plain module, which holds no submodule: beside `a.py`,
+        `import a.b`, `from a.b import x` and `from .a.b import x` read `a/b.py`, where Python imports `a.py` and
+        raises, "'a' is not a package" (the Gemini audit's pass 11, beside the code review of 0.2.10's `from a
+        import b`). Each part before the last is looked up in the folder `path` is named from."""
+        held = self.parts_of[path]
+        return any(_plain(one) for one in self._on_the_way(held[: len(held) - len(parts)], parts))
+
+    def _on_the_way(self, root: _Parts, whole: _Parts) -> Iterator[str]:
+        """The file at each of `whole`'s parts before the last, read from the folder `root`; empty where none."""
+        return (self.exact.get(root + whole[:depth], "") for depth in range(1, len(whole)))
 
     def _above(self, importer: str, folder: PurePosixPath, parts: _Parts, below: bool) -> _Parts | None:
         """The folder a dotted name no root answers is read from, for a file Python may run with a folder above it on
@@ -204,7 +234,7 @@ class _Index:
         else:
             held = module_parts(target)
             whole, root = named, held[: len(held) - len(named)]
-        found = (self.exact.get(root + whole[:depth], "") for depth in range(1, len(whole)))
+        found = self._on_the_way(root, whole)
         # Never the importer: a package's `__init__.py` importing its own module runs no other, and read as its own
         # package a test package's `__init__.py` was among its own tests (the audit of v0.2.5).
         return tuple(one for one in found if one and one not in (target, importer) and stem_of(one) == "__init__")
@@ -422,14 +452,15 @@ class _Index:
 
     def _takes_submodule(self, importer: str, status: Status, module: str, name: str, sub: str) -> bool:
         """Whether `from module import name` in `importer` takes `sub`, the submodule of that name the tree holds, over
-        what `module`, where it resolved here, binds the name to. A module that is no package holds no submodule:
-        beside `a.py`, `a/b.py` is none of `from a import b`'s, which Python refuses (the code review of 0.2.10). A
+        what `module`, where it resolved here, binds the name to. A module that is no package holds no submodule,
+        which Python refuses (the code review of 0.2.10): beside it `_through_module` already makes `a/b.py` none of
+        `from a import b`'s, but from library code another root's `lib/a/b.py` is still answered by the tail. A
         package importing from itself takes its submodule, its own names not yet bound (the corpus diff of 0.2.10).
         Asked only where the submodule exists: asked of every such import, the scan of the package's imports ran
         44,884 times over sympy's 1,532 files, not 364, and `link` took 6% longer (the review of 0.2.10)."""
         if status != "local":
             return True
-        if module.endswith(".py") and stem_of(module) != "__init__":
+        if _plain(module):
             return False
         return module == importer or not self._binds_itself(module, name, sub)
 
@@ -512,6 +543,11 @@ class _Index:
 
 def _dotted(module: str) -> _Parts:
     return tuple(module.split("."))[:PARTS_READ] if module else ()
+
+
+def _plain(path: str) -> bool:
+    """A module that is no package, Python's, never a stub, which Python never imports."""
+    return path.endswith(".py") and stem_of(path) != "__init__"
 
 
 def _runs(raw: RawImport) -> bool:

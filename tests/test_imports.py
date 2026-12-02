@@ -450,19 +450,60 @@ def test_a_module_a_package_imports_under_a_submodule_s_name_is_the_package_s(in
 def test_a_plain_module_beside_a_folder_of_its_name_holds_no_submodule() -> None:
     """The code review of 0.2.10, against CPython: `from a import b` beside `a.py` and a folder `a/` holding `b.py`
     read the folder's file, where Python imports `a.py`, a module and no package, and raises ImportError; a folder
-    alone, a namespace package, still holds its submodule."""
+    alone, a namespace package, still holds its submodule. The Gemini audit's pass 11: `import a.b`, `from a.b import
+    X` and, in a package, `from .a.b import X` still read it, where Python raises "'a' is not a package"."""
     files = {
         "a.py": "x = 1\n",
         "a/b.py": "X = 1\n",
         "n/c.py": "",
         "main.py": "from a import b\n",
         "use.py": "from n import c\n",
+        "dotted.py": "import a.b\nfrom a.b import X\n",
+        "pkg/__init__.py": "",
+        "pkg/a.py": "",
+        "pkg/a/b.py": "X = 1\n",
+        "pkg/m.py": "from .a.b import X\n",
     }
     g = graph(files)
-    assert {one.path: (one.target, one.symbol) for one in g.imports} == {
-        "main.py": ("a.py", ""),
-        "use.py": ("n/c.py", ""),
+    assert {(one.path, one.line): (one.status, one.target, one.symbol) for one in g.imports} == {
+        ("main.py", 1): ("local", "a.py", ""),
+        ("use.py", 1): ("local", "n/c.py", ""),
+        ("dotted.py", 1): ("external", "", ""),
+        ("dotted.py", 2): ("external", "", ""),
+        ("pkg/m.py", 1): ("unresolved", "", ""),
     }
+
+
+def test_a_plain_module_holds_no_submodule_another_folder_holds() -> None:
+    """The code review of 0.2.10, against CPython: from library code, `from a import b` beside `a.py` reads no
+    `lib/a/b.py`, which a root's tail answers: Python imports `a.py`, a module and no package, whatever else is on the
+    path, and raises ImportError. `_takes_submodule` decides it, as no prefix of that file's own root is a module."""
+    files = {"a.py": "x = 1\n", "lib/a/b.py": "", "pkg/__init__.py": "", "pkg/m.py": "from a import b\n"}
+    (held,) = _imports(graph(files), "pkg/m.py")
+    assert (held.status, held.target, held.symbol) == ("local", "a.py", "")
+
+
+@pytest.mark.parametrize(
+    ("importer", "target"),
+    [("m.py", "shop/__init__.py"), ("tests/test_m.py", "tests/shop/__init__.py"), ("pkg/m.py", "other/shop/repo.py")],
+    ids=["a script", "a test", "library code"],
+)
+def test_a_dotted_name_s_first_part_beside_a_script_is_the_one_python_imports(importer: str, target: str) -> None:
+    """The Gemini audit's pass 11, against CPython: beside `shop/__init__.py`, `from shop import repo` in a script read
+    a lone `other/shop/repo.py`, where Python imports the script's own `shop`, first on the path, and raises
+    ImportError; a test's own folder is first too. Library code keeps the copy, a limit the guide names: its own root,
+    on the path whenever it runs, decides as well, where Python raises too, but roots are read as alternatives."""
+    files = {
+        "shop/__init__.py": "",
+        "tests/conftest.py": "",
+        "tests/shop/__init__.py": "",
+        "other/shop/repo.py": "",
+        "pkg/__init__.py": "",
+        importer: "from shop import repo\nimport shop.repo\n",
+    }
+    held, dotted = _imports(graph(files), importer)
+    assert (held.status, held.target) == ("local", target)
+    assert dotted.target == ("" if target.endswith("__init__.py") else target)
 
 
 @pytest.mark.parametrize(

@@ -932,6 +932,43 @@
           ]
         }
       }
+    },
+    {
+      "name": "a plain module holds no submodule, by any import's form",
+      "from": "the Gemini audit's pass 11, against CPython: beside a.py, `import a.b`, `from a.b import X` and, in a package, `from .a.b import X` raise \"'a' is not a package\", never a/b.py (`from a import b`: the code review of 0.2.10)",
+      "files": {
+        "a.py": "x = 1\n",
+        "a/b.py": "X = 1\n",
+        "main.py": "import a.b\nfrom a.b import X\n",
+        "pkg/__init__.py": "",
+        "pkg/a.py": "",
+        "pkg/a/b.py": "X = 1\n",
+        "pkg/m.py": "from .a.b import X\n"
+      },
+      "importers": {
+        "a/b.py": [],
+        "pkg/a/b.py": []
+      }
+    },
+    {
+      "name": "a regular package's submodule no folder of it holds, one other folder holding it",
+      "from": "the Gemini audit's pass 11, against CPython: a script's own folder is first on the path, so `shop` is shop/__init__.py and ImportError follows; one copy elsewhere, as two (the audit of v0.2.5), is never taken",
+      "files": {
+        "shop/__init__.py": "x = 1\n",
+        "other/shop/repo.py": "",
+        "m.py": "from shop import repo\n"
+      },
+      "importers": {
+        "shop/__init__.py": [
+          "m.py"
+        ],
+        "other/shop/repo.py": []
+      },
+      "symbols": {
+        "m.py": [
+          ""
+        ]
+      }
     }
   ]
 }
