@@ -4,8 +4,10 @@ usage: uv run python .github/skills/validate-change/corpus_diff.py <commit> [<re
 
 Builds the standard library, the environment's site-packages and each repository folder given (its files as git lists
 them) with the commit's codegraph (its `src` unpacked into a temporary folder, put on PYTHONPATH) and with the working
-tree's, one after the other, and prints for each corpus and record kind how many records each side holds that the
-other does not, with a few of them. Every changed record is explained before a change is called done."""
+tree's, one after the other, and prints for each corpus how long each side's build took and, for each record kind,
+how many records each side holds that the other does not, with a few of them. Every changed record is explained
+before a change is called done; a build much slower than the commit's is looked at too (the Graphify reading of
+0.2.13: past speed work was measured with one-off scripts)."""
 
 from __future__ import annotations
 
@@ -22,10 +24,16 @@ from pathlib import Path
 
 KINDS = ("files", "symbols", "imports", "inherits", "covers")
 SHOWN = 3
-#: Run in a child process, so each side imports its own codegraph: the corpora come on stdin, one graph a line out.
+#: Run in a child process, so each side imports its own codegraph: the corpora come on stdin, and out comes a line a
+#: corpus, the seconds its build took (`to_json` left out) and its graph, so a slower build shows beside the records;
+#: each graph is let go before the next build, which it slowed by 3.5% (the review of this script).
 DUMP = (
-    "import json, sys\nfrom codegraph import build\n"
-    "for files in json.load(sys.stdin):\n    print(build(files, commit='corpus').to_json())\n"
+    "import json, sys, time\nfrom codegraph import build\n"
+    "for files in json.load(sys.stdin):\n"
+    "    start = time.perf_counter()\n"
+    "    graph = build(files, commit='corpus')\n"
+    "    print(time.perf_counter() - start, graph.to_json())\n"
+    "    del graph\n"
 )
 
 
@@ -50,13 +58,15 @@ def listed_files(root: Path) -> dict[str, str]:
     return found
 
 
-def graphs(corpora: list[dict[str, str]], pythonpath: str | None) -> list[dict]:
-    """Each corpus's graph, as JSON read back, built by the codegraph on `pythonpath` (the working tree's if None)."""
+def graphs(corpora: list[dict[str, str]], pythonpath: str | None) -> list[tuple[float, dict]]:
+    """Each corpus's build seconds, measured once (a hint of a slower build, never a benchmark), and its graph, as JSON
+    read back, built by the codegraph on `pythonpath` (the working tree's if None)."""
     env = None if pythonpath is None else {**os.environ, "PYTHONPATH": pythonpath}
     done = subprocess.run(
         [sys.executable, "-c", DUMP], input=json.dumps(corpora), capture_output=True, text=True, env=env, check=True
     )
-    return [json.loads(line) for line in done.stdout.splitlines()]
+    lines = (line.partition(" ") for line in done.stdout.splitlines())
+    return [(float(seconds), json.loads(graph)) for seconds, _, graph in lines]
 
 
 def compared(before: dict, after: dict) -> list[str]:
@@ -84,8 +94,8 @@ def main(commit: str, repositories: list[str]) -> None:
             held.extractall(folder, filter="data")
         before = graphs(list(corpora.values()), str(Path(folder) / "src"))
     after = graphs(list(corpora.values()), None)
-    for name, old, new in zip(corpora, before, after, strict=True):
-        print(f"{name} ({len(corpora[name]):,} files), {commit} -> working tree")
+    for name, (then, old), (now, new) in zip(corpora, before, after, strict=True):
+        print(f"{name} ({len(corpora[name]):,} files), {commit} -> working tree, build {then:.2f} s -> {now:.2f} s")
         print("\n".join(compared(old, new)))
 
 

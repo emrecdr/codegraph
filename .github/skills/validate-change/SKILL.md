@@ -35,9 +35,10 @@ both, and says so.
 uv run python .github/skills/validate-change/corpus_diff.py <commit before> ../adk_spec ../adk_review
 ```
 
-It builds each corpus with both versions and prints, per record kind, the records only one side holds. Every one must
-be explained: a fix changes what it set out to change and nothing else. Expect the two callers' own code to change
-rarely; where they do, say how in the commit and to them.
+It builds each corpus with both versions and prints, per record kind, the records only one side holds, and each side's
+build time, measured once. Every changed record must be explained: a fix changes what it set out to change and nothing
+else. A build markedly slower than the commit's is measured properly before the change is called done. Expect the two
+callers' own code to change rarely; where they do, say how in the commit and to them.
 
 Pitfalls met before: comparing records by a key (path, line, name) collides where one line imports two modules;
 compare whole records, as the script does. A corpus that another session edits between the two builds moves on its
