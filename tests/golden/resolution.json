@@ -837,9 +837,9 @@
     },
     {
       "name": "a base an import binds and a later star passes on otherwise is unknown",
-      "from": "the code review of 0.2.11-0.2.12, against CPython: Sub's base is x.Base, the star's; the import again after the class hides no star (the Gemini audit's pass 11, 1.4n)",
+      "from": "the code review of 0.2.11-0.2.12, against CPython: Sub's base is x.Base, the star's",
       "files": {
-        "m.py": "from y import Base\nfrom x import *\n\n\nclass Sub(Base):\n    pass\n\n\nfrom y import Base\n",
+        "m.py": "from y import Base\nfrom x import *\n\n\nclass Sub(Base):\n    pass\n",
         "x.py": "class Base:\n    def run(self):\n        return 'x'\n",
         "y.py": "class Base:\n    def run(self):\n        return 'y'\n"
       },
@@ -877,6 +877,60 @@
         "u.py": [
           ""
         ]
+      }
+    },
+    {
+      "name": "a base's import made again after the class hides no star run before it",
+      "from": "the Gemini audit's pass 11 (1.4n), against CPython: Sub's base is x.Base, the star's",
+      "files": {
+        "m.py": "from y import Base\nfrom x import *\n\n\nclass Sub(Base):\n    pass\n\n\nfrom y import Base\n",
+        "x.py": "class Base:\n    def run(self):\n        return 'x'\n",
+        "y.py": "class Base:\n    def run(self):\n        return 'y'\n"
+      },
+      "members": {
+        "m.py::Sub": {
+          "run": []
+        }
+      }
+    },
+    {
+      "name": "a star that passes a name only for the type checker leaves a base the import's",
+      "from": "the review of 0.2.14, against CPython: z binds Base under TYPE_CHECKING alone, so Sub's base is y.Base",
+      "files": {
+        "m.py": "from y import Base\nfrom z import *\n\n\nclass Sub(Base):\n    pass\n",
+        "z.py": "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from x import Base\n",
+        "x.py": "class Base:\n    def run(self):\n        return 'x'\n",
+        "y.py": "class Base:\n    def run(self):\n        return 'y'\n"
+      },
+      "members": {
+        "m.py::Sub": {
+          "run": [
+            "y.py::Base.run"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a star chain four deep after a base's import: unknown where it passes another, the import's where the same",
+      "from": "the Gemini audit's pass 11 (1.4n) and the code review of 0.2.14, against CPython: both bases are d.Base",
+      "files": {
+        "m.py": "from y import Base\nfrom a import *\n\n\nclass Sub(Base):\n    pass\n",
+        "n.py": "from d import Base\nfrom a import *\n\n\nclass Sub(Base):\n    pass\n",
+        "y.py": "class Base:\n    def run(self):\n        return 'y'\n",
+        "a.py": "from b import *\n",
+        "b.py": "from c import *\n",
+        "c.py": "from d import *\n",
+        "d.py": "class Base:\n    def run(self):\n        return 'd'\n"
+      },
+      "members": {
+        "m.py::Sub": {
+          "run": []
+        },
+        "n.py::Sub": {
+          "run": [
+            "d.py::Base.run"
+          ]
+        }
       }
     }
   ]

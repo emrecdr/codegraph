@@ -77,7 +77,9 @@ pass it on differently (two star imports, or an import and a star), or one that 
 be read (a file not read, a star from outside the repository): Python keeps the last, but which runs last is not
 followed. `users` takes no definition through a star import, which imports the package alone. A class's base is read
 where Python reads it, a nested class's in the body around it first, never a definition the module makes after the
-class, and none where a star import run between the base's definition or import and the class may bind it again;
+class, and none where a star import run between the base's definition or import and the class may bind it again (a
+limit: an import in a class body is read as the module's, and a star and an import in two branches, `try:` and
+`except ImportError:` or an `if` and its `else`, as both run, so the later stands);
 its members are looked up as Python's own (`lookup`), every nearest definition up its bases where a diamond gives
 several, a private `__x` the class's own alone, as Python mangles it, and none of `object`'s, never an open base. A
 member defined under a condition (`if TYPE_CHECKING:`, a platform's `if`) is taken as the class's own, where Python

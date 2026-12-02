@@ -93,3 +93,15 @@ def test_a_module_of_many_imports_and_classes_builds_in_time() -> None:
     g = build({"m.py": imports + "class Base: pass\n" + classes}, commit="c")
     assert time.perf_counter() - start < 5.0
     assert g.parents("m.py::C0") == ("m.py::Base",)
+
+
+def test_a_module_of_many_stars_and_classes_on_an_imported_base_builds_in_time() -> None:
+    """The code review of 0.2.14: each base asked of every star before its class, so 5,000 star imports and 5,000
+    classes on one imported base took 7.5 s, and 20,000 of each 76.6 s; each star asked once a module and name now."""
+    stars = "".join(f"from s{i} import *\n" for i in range(5_000))
+    classes = "".join(f"class C{i}(Base): pass\n" for i in range(5_000))
+    files = {"m.py": "from y import Base\n" + stars + classes, "y.py": "class Base: pass\n"}
+    start = time.perf_counter()
+    g = build({**files, **{f"s{i}.py": "x = 1\n" for i in range(5_000)}}, commit="c")
+    assert time.perf_counter() - start < 5.0
+    assert g.parents("m.py::C0") == ("y.py::Base",)
