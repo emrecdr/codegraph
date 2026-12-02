@@ -475,12 +475,13 @@ def test_a_plain_module_beside_a_folder_of_its_name_holds_no_submodule() -> None
 
 
 def test_a_plain_module_holds_no_submodule_another_folder_holds() -> None:
-    """The code review of 0.2.10, against CPython: from library code, `from a import b` beside `a.py` reads no
-    `lib/a/b.py`, which a root's tail answers: Python imports `a.py`, a module and no package, whatever else is on the
-    path, and raises ImportError. `_takes_submodule` decides it, as no prefix of that file's own root is a module."""
-    files = {"a.py": "x = 1\n", "lib/a/b.py": "", "pkg/__init__.py": "", "pkg/m.py": "from a import b\n"}
+    """The code review of 0.2.10, against CPython: from library code, `from a import b` beside `lib/a.py` reads no
+    `other/a/b.py`, which a root's tail answers: Python imports `lib/a.py`, a module and no package, and raises
+    ImportError. `_takes_submodule` decides it, as neither the top nor that file's own root holds a module `a` (the
+    code review of #13 and #14, round 2: no test reached its check)."""
+    files = {"lib/a.py": "x = 1\n", "other/a/b.py": "", "pkg/__init__.py": "", "pkg/m.py": "from a import b\n"}
     (held,) = _imports(graph(files), "pkg/m.py")
-    assert (held.status, held.target, held.symbol) == ("local", "a.py", "")
+    assert (held.status, held.target, held.symbol) == ("local", "lib/a.py", "")
 
 
 def test_library_code_s_own_root_holds_a_dotted_name_s_first_part_over_another_root_s_folder() -> None:
@@ -495,6 +496,25 @@ def test_library_code_s_own_root_holds_a_dotted_name_s_first_part_over_another_r
         ("external", ""),
         ("external", ""),
     ]
+
+
+def test_library_code_below_a_folder_of_no_init_reads_its_imports_from_any_folder_above() -> None:
+    """The code review of #13 and #14, round 2, against CPython: `src/company/product` runs as `company.product` from
+    `src` too (PEP 420), so its first package's folder is no certain root: `import foo.bar` read as outside and `from
+    foo import bar` as `src/company/foo/__init__.py`, which is `company.foo`, where Python imports `src/foo/bar.py`."""
+    files = {"src/company/product/__init__.py": "", "src/company/foo/__init__.py": "", "src/foo/bar.py": ""}
+    text = "import foo.bar\nfrom foo import bar\n"
+    held = _imports(graph({**files, "src/company/product/m.py": text}), "src/company/product/m.py")
+    assert [(one.status, one.target) for one in held] == [("local", "src/foo/bar.py"), ("local", "src/foo/bar.py")]
+
+
+def test_the_folder_above_is_read_past_library_code_s_top_as_its_roots_are() -> None:
+    """The code review of #13 and #14, round 2, against CPython: once the top's `shop` left out `other/shop/repo.py`,
+    `_above` read `pkg/sub/shop/repo.py`, a folder of no `__init__.py` the top's `shop` beats as well; Python raises
+    with either first."""
+    files = {"shop/__init__.py": "", "other/shop/repo.py": "", "pkg/__init__.py": "", "pkg/sub/shop/repo.py": ""}
+    (held,) = _imports(graph({**files, "pkg/sub/run.py": "import shop.repo\n"}), "pkg/sub/run.py")
+    assert (held.status, held.target) == ("external", "")
 
 
 @pytest.mark.parametrize(

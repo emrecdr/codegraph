@@ -27,7 +27,8 @@ A graph holds five kinds of record, each a frozen dataclass, every tuple sorted:
   (a class's attribute a method sets on its object among them), from its first decorator (`first`) through its
   signature's colon (`head`) to its last line (`last`).
 - `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`: `status`
-  is `local` (`target` the file it names), `external`, `ambiguous` (`candidates` each file that answers) or
+  is `local` (`target` the file it names), `external`, `ambiguous` (`candidates` each file that answers, or one
+  behind a module of no package that keeps another from standing alone) or
   `unresolved`; `symbol` the definition a name reaches through re-exports, empty where unknown; `packages` the
   `__init__.py` files it runs on the way; `lazy` inside a function, `type_checking` under `TYPE_CHECKING`.
 - `Inherit(symbol, line, base, target)`: a class's base as written (`namedtuple()` for a call, `<expression>` for
@@ -64,8 +65,9 @@ parts of a path, only from an import root (never from inside a package); a stand
 the top; the importing file's own folder for a script outside any package and for a test; a dotted name no root
 answers from the nearest folder above that holds it, for a file whose own folder is no package, or else from the one
 file that alone does, for a file no package holds and a test; never a pick where several answer, each listed in
-`candidates`, nor another folder's submodule for a module the tree holds once (for a script whose own folder lacks
-the module, only where two folders hold one), nor any submodule of a module that is no package (`a.py` beside a
+`candidates`, nor another folder's submodule for a module the tree holds once (a lone copy is still read from a
+script whose own folder lacks the module, or library code whose package is not at the top or whose top lacks it),
+nor any submodule of a module that is no package (`a.py` beside a
 folder `a/`), however it is imported; a package over a module of the same name; a name a package
 binds itself (a definition, a name it imports, another module it imports under that name, or one a star import may
 pass on) over its submodule of that name, as `from unittest import main` is the function, and never the submodule

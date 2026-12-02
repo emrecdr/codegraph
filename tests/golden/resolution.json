@@ -1004,6 +1004,22 @@
         "a/b.py": [],
         "lib/a/b.py": []
       }
+    },
+    {
+      "name": "library code below a folder of no __init__.py reads its imports from any folder above",
+      "from": "the code review of #13 and #14, round 2, against CPython: with src on the path, company.product's `import foo.bar` and `from foo import bar` import src/foo/bar.py; src/company/foo is company.foo, never foo",
+      "files": {
+        "src/company/product/__init__.py": "",
+        "src/company/product/m.py": "import foo.bar\nfrom foo import bar\n",
+        "src/company/foo/__init__.py": "",
+        "src/foo/bar.py": ""
+      },
+      "importers": {
+        "src/foo/bar.py": [
+          "src/company/product/m.py"
+        ],
+        "src/company/foo/__init__.py": []
+      }
     }
   ]
 }

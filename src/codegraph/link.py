@@ -24,11 +24,15 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
 - a module the tree holds once is the one Python imports, so a submodule it lacks is none of another folder's, though
   two hold one; from a script or a test, whose own folder is first on the path, a module or package there named by
   a dotted name's first part is the one, so `from shop import repo` beside `shop/__init__.py` is no lone
-  `other/shop/repo.py`; library code's own root is on the path whenever it runs, so a module or package there named
-  by the first part is the one over another root's folder of no `__init__.py`. Limits, each none in real code: a
-  script elsewhere still reads a lone copy, as which roots its path holds is not known; a package that extends its
-  `__path__` (`pkgutil.extend_path`) is read as holding its own folder alone; and an import that raises past a
-  first part the tree holds, `import shop.missing`, depends on no file, though Python runs `shop/__init__.py`;
+  `other/shop/repo.py`; library code in a package at the tree's top runs only with the top on the path, so a module
+  or package there named by the first part is the one over another root's folder of no `__init__.py`. Limits, each
+  none in real code: a file in a folder no package holds is read as a script, as adk-review measured, though run
+  as part of a namespace package (`python -m app.views`) its imports may read otherwise; a script elsewhere, or
+  library code below the top, still reads a lone copy, as which roots its path holds is not known; where a root
+  holds the first part as a module or a package lacking the rest, another root's package holding it is taken
+  alone, though which runs first decides and Python may raise; a package that extends its `__path__`
+  (`pkgutil.extend_path`) is read as holding its own folder alone; and an import that raises past a first part
+  the tree holds, `import shop.missing`, depends on no file, though Python runs `shop/__init__.py`;
 - an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`, the
   importing file's own package aside;
 - a file at a path git never lists is no import's answer, nor a test's by its name: listed, never read;
@@ -92,7 +96,7 @@ class _Index:
         self.parts_of = {path: parts for parts, path in self.exact.items()}
         self.by_tail: dict[_Parts, set[str]] = defaultdict(set)
         self.tails: dict[_Parts, set[str]] = defaultdict(set)  # every dotted tail, packages or not: for `_above`
-        self.trie = trie = _trie(self.packages)
+        trie = _trie(self.packages)
         for parts, path in self.exact.items():
             low = max(0, len(parts) - PARTS_READ)
             for start in range(low, _first_package(trie, parts)):
@@ -179,8 +183,8 @@ class _Index:
             return self._reached({self.exact[parts]} if parts in self.exact else set(), parts)
         folder = PurePosixPath(importer).parent
         below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
-        found = set(self.by_tail.get(parts, ()))
-        if not (folder.parts in self.packages or below):  # first on the path: a script's folder, or a test's
+        library = folder.parts in self.packages or below
+        if not library:  # first on the path: a script's folder, or a test's
             if (own := folder.parts + parts) in self.exact:
                 return self._reached({self.exact[own]}, parts)  # adk-review measured
             if self.exact.get(folder.parts + parts[:1], "").endswith(".py"):
@@ -188,29 +192,31 @@ class _Index:
                 # lacks the rest: `from shop import repo` beside `shop/__init__.py` read a lone `other/shop/repo.py`
                 # (the Gemini audit's pass 11 measured; CPython raises ImportError).
                 return set()
-        else:
-            found = self._past_folders(folder.parts, parts, found)
-        found = self._reached(found, parts)
+        found = self._reached(self._past_folders(folder.parts, parts, set(self.by_tail.get(parts, ())), library), parts)
         if not found and (above := self._above(importer, folder, parts, below)) is not None:
-            found = self._reached({self.exact[above + parts]}, parts)
+            found = self._reached(self._past_folders(folder.parts, parts, {self.exact[above + parts]}, library), parts)
         return found
 
-    def _past_folders(self, folder: _Parts, parts: _Parts, found: set[str]) -> set[str]:
-        """What library code in `folder` can import of `found`: its own root, the folder above its first package, is on
-        the path whenever it runs, so a module or a package there named by a dotted name's first part is the one Python
-        imports over another root's folder of no `__init__.py`, in any order (the code review of #13 and #14, against
-        CPython: beside `shop/__init__.py`, `pkg/m.py`'s `from shop import repo` read a lone `other/shop/repo.py`)."""
-        # `_first_package` gives where a file's first package starts, one part past that package's name: a file in
-        # `folder` stands for it.
-        root = folder[: _first_package(self.trie, (*folder, "")) - 1]
-        if len(parts) < 2 or not self.exact.get(root + parts[:1], "").endswith(".py"):
+    def _past_folders(self, folder: _Parts, parts: _Parts, found: set[str], library: bool) -> set[str]:
+        """What library code in `folder` can import of `found`. Its package at the tree's top runs only with the top on
+        the path, so a module or a package there named by a dotted name's first part is the one Python imports over
+        another root's folder of no `__init__.py`, in any order (the code review of #13 and #14, against CPython:
+        beside `shop/__init__.py`, `pkg/m.py`'s `from shop import repo` read a lone `other/shop/repo.py`). A package
+        below a folder of no `__init__.py` may run from any folder above it, `src/company/product` as
+        `company.product` from `src` (PEP 420), so its first package's folder was no certain root (the same review,
+        round 2: `import foo.bar` read as outside, where Python imports `src/foo/bar.py`). Asked of `_above`'s answer
+        too, which assumes another folder on the path."""
+        if not library or len(parts) < 2 or folder[:1] not in self.packages:
+            return found
+        if not self.exact.get(parts[:1], "").endswith(".py"):
             return found
         return {one for one in found if self.exact.get(self._root(one, parts) + parts[:1], "").endswith(".py")}
 
     def _reached(self, found: set[str], parts: _Parts) -> set[str]:
         """The files of `found` Python can import as `parts`, none through a plain module (`_through_module`). Where one
         is left out, no other is picked alone: the plain module its folder holds may be what Python imports first, so
-        beside `a.py`, `a/b.py` and `lib/a/b.py` stay ambiguous, never `lib/a/b.py` (the code review of #13 and #14)."""
+        beside `a.py`, `a/b.py` and `lib/a/b.py` stay ambiguous, never `lib/a/b.py` (the code review of #13 and #14);
+        the file left out stays among the candidates, as the one that keeps the other from standing alone."""
         if len(parts) < 2:
             return found
         kept = {path for path in found if not self._through_module(path, parts)}
@@ -485,7 +491,8 @@ class _Index:
         """Whether `from module import name` in `importer` takes `sub`, the submodule of that name the tree holds, over
         what `module`, where it resolved here, binds the name to. A module that is no package holds no submodule,
         which Python refuses (the code review of 0.2.10): beside it `_through_module` already makes `a/b.py` none of
-        `from a import b`'s, but from library code another root's `lib/a/b.py` is still answered by the tail. A
+        `from a import b`'s, and `_past_folders` another root's `lib/a/b.py` beside the top's `a.py`, but beside
+        `lib/a.py` another root's `other/a/b.py` is still answered by the tail. A
         package importing from itself takes its submodule, its own names not yet bound (the corpus diff of 0.2.10).
         Asked only where the submodule exists: asked of every such import, the scan of the package's imports ran
         44,884 times over sympy's 1,532 files, not 364, and `link` took 6% longer (the review of 0.2.10)."""
