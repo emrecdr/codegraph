@@ -15,13 +15,15 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
 
    `uv.lock` records the version: without `uv lock`, CI's `uv sync --locked` fails.
 2. **Gate.** Run `.github/skills/validate-change` in full.
-3. **Commit** on a branch, never straight on `main`. The subject starts `codegraph:` (or `ci:` for workflows); the
-   body says what changed, why, where the finding came from (a review, a message such as `amb #764`), and what was
-   measured: the tests that fail before, the records real code changes.
+3. **Commit** on a feature branch cut from `develop`, never straight on `main`. The subject starts `codegraph:` (or
+   `ci:` for workflows); the body says what changed, why, where the finding came from (a review, a message such as
+   `amb #764`), and what was measured: the tests that fail before, the records real code changes.
 4. **Review.** Before the merge, the owner's rule in CLAUDE.md ("Before a branch merges into main"): one simplify
    pass, then review rounds by validated majors, at most three; skipped for a version-number bump, a very small
    change or a docs-only change, which the agent decides and says why. Run once over one branch that holds every
-   approved task done in one go, never once a task.
+   approved task done in one go, never once a task: a feature joins `develop`, once its gate passes, by a rebase
+   onto it and `git merge --ff-only`, with no CI run of its own; a release pushes `develop`, waits for its CI as
+   step 5 says, and fast-forwards `main` to it; `develop` stays.
 5. **CI on the branch, then merge** only on the owner's word: push the branch and watch its run on Windows, Ubuntu
    and macOS (`gh run watch <id> --exit-status`) until all three pass; then `git fetch origin`, check that
    `origin/main` is an ancestor of the branch, `git merge --ff-only`, `git push origin main`, and delete the branch

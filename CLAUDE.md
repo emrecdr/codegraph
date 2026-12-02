@@ -109,12 +109,12 @@ single pick in a diamond is a known difference, amb #764).
 
 ## Before a branch merges into main
 
-The owner's rule. Before a finished branch merges into `main`, and before calling the work finished:
-
-**One branch for the approved work.** Build every approved task that can go together on one branch, then run the steps
-below once over the whole branch, never once for each task. A task approved while a branch is open joins that branch.
-Split the work only where it cannot go together (the tasks conflict, one waits on another repository, or one is not
-approved yet), and say why.
+The owner's rule. `main` is production; `develop` gathers the work. Each approved task is built on its own feature
+branch cut from `develop`, often in its own worktree, and joins `develop` once its gate passes (lint, the type check and
+the full test suite), with no CI run, simplify pass or review of its own. A task approved while `develop` is open joins
+it; one that cannot go with the rest (it conflicts, waits on another repository, or is not approved yet) waits, and the
+agent says why. When the work in `develop` is done, before `develop` merges into `main` and before calling the work
+finished:
 
 1. **Simplify, once.** Run `/simplify --fix` on the branch's diff. Apply what holds up. One pass only.
 2. **Review round 1.** Run `/code-review xhigh` on the branch.
@@ -128,18 +128,22 @@ approved yet), and say why.
    - Otherwise, fix every valid finding of the last round and finish there.
    - **Never run a fourth round.**
 6. **Gate and merge.** Run lint, the type check and the full test suite, then commit, push and wait for CI on all
-   platforms. Merge only when CI is green, then delete the branch and its worktree.
+   platforms. Merge `develop` into `main` only when CI is green, then delete the feature branches and their
+   worktrees; `develop` stays.
 
 **Skip steps 1–5** for a version-number bump, a very small change or a docs-only change. Step 6 still applies. The
 agent decides which case applies and says why.
 
+A fix that cannot wait branches from `main` and merges under the same steps; `develop` then takes it in.
+
 Here, a finding about what an import, a base or a member resolves to is validated against CPython
 (`.github/skills/cpython-ground-truth`), and a fix that changes answers is measured with the corpus diff
-(`.github/skills/validate-change`). The gate is the CI gate under Commands; CI runs on every pushed branch, so the
-branch is pushed and green on Windows, Ubuntu and macOS before `main` fast-forwards to it, and the branch is then
-deleted locally and on origin. A dependency pin moved with its lock is a version-number change unless it forces code
-to change. GitHub Copilot follows the same steps with `.github/skills/simplify` and `.github/skills/code-review`,
-which state them for this repository.
+(`.github/skills/validate-change`). The gate is the CI gate under Commands; A feature joins `develop` once its gate
+passes, rebased onto it and merged with `git merge --ff-only`, and its branch is then deleted locally and on origin; CI
+runs on every pushed branch, so `develop` is pushed and green on Windows, Ubuntu and macOS before `main` fast-forwards
+to it. A dependency pin moved with its lock is a version-number change unless it forces code to change. GitHub Copilot
+follows the same steps with `.github/skills/simplify` and `.github/skills/code-review`, which state them for this
+repository.
 
 ## Conventions
 

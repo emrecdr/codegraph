@@ -24,8 +24,8 @@ Work in this order, and do not skip a step:
    `.github/copilot-instructions.md` alike for the rules; docstrings that say why and cite where the finding came from.
 8. **Review before the merge**, as CLAUDE.md asks: one pass of `.github/skills/simplify`, then rounds of
    `.github/skills/code-review` by validated majors, at most three; skipped for a version bump, a very small change
-   or docs only, which you decide and say why. Do every approved task that can go together on one branch first, and
-   run them once over it, never once a task.
+   or docs only, which you decide and say why. Build each approved task on a feature branch from `develop`,
+   and run them once over `develop` before it merges into `main`, never once a task.
 9. **Commit** on a branch with a `codegraph:` subject and a body that gives the rationale and the measurements. Never
    merge or push without the owner's word; merge only once CI on the branch is green (`.github/skills/release`).
 
