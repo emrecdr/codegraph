@@ -76,9 +76,9 @@ major (a real defect at major severity or above), a third only if the second fou
 lint, the type check and the full suite, then commit, push and wait for CI on all platforms; merge only when CI is
 green, then delete the branch and its worktree. Steps 1–5 are skipped for a version-number bump, a very small change or
 a docs-only change, which the agent decides and says why; step 6 always applies. `main` is production and `develop`
-gathers the work: each approved task on its own feature branch from `develop`, joining it once its gate passes, with no
-CI run of its own; steps 1–5 run once over `develop` before it merges into `main`, never once a task; a task that cannot
-go with the rest waits, saying why.
+gathers the work: each approved task on its own feature branch from `develop`, joining it with no gate or CI run of its
+own, both run once on `develop`; steps 1–5 run once over `develop` before it merges into `main`, never once a task; a
+task that cannot go with the rest waits, saying why.
 
 ## How a change is made here
 

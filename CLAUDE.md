@@ -21,7 +21,7 @@ uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
 
-The CI gate runs on Windows, Ubuntu and macOS. Run all of it before calling a change done:
+The CI gate runs on Windows, Ubuntu and macOS. Run all of it on `develop` before it merges into `main`:
 
 ```bash
 uv run ruff check . && uv run ruff format --check . \
@@ -110,11 +110,10 @@ single pick in a diamond is a known difference, amb #764).
 ## Before a branch merges into main
 
 The owner's rule. `main` is production; `develop` gathers the work. Each approved task is built on its own feature
-branch cut from `develop`, often in its own worktree, and joins `develop` once its gate passes (lint, the type check and
-the full test suite), with no CI run, simplify pass or review of its own. A task approved while `develop` is open joins
-it; one that cannot go with the rest (it conflicts, waits on another repository, or is not approved yet) waits, and the
-agent says why. When the work in `develop` is done, before `develop` merges into `main` and before calling the work
-finished:
+branch cut from `develop`, often in its own worktree, and joins `develop` with no gate, CI run, simplify pass or review
+of its own: they run once, over `develop`. A task approved while `develop` is open joins it; one that cannot go with the
+rest (it conflicts, waits on another repository, or is not approved yet) waits, and the agent says why. When the work in
+`develop` is done, before `develop` merges into `main` and before calling the work finished:
 
 1. **Simplify, once.** Run `/simplify --fix` on the branch's diff. Apply what holds up. One pass only.
 2. **Review round 1.** Run `/code-review xhigh` on the branch.
@@ -138,12 +137,12 @@ A fix that cannot wait branches from `main` and merges under the same steps; `de
 
 Here, a finding about what an import, a base or a member resolves to is validated against CPython
 (`.github/skills/cpython-ground-truth`), and a fix that changes answers is measured with the corpus diff
-(`.github/skills/validate-change`). The gate is the CI gate under Commands; A feature joins `develop` once its gate
-passes, rebased onto it and merged with `git merge --ff-only`, and its branch is then deleted locally and on origin; CI
-runs on every pushed branch, so `develop` is pushed and green on Windows, Ubuntu and macOS before `main` fast-forwards
-to it. A dependency pin moved with its lock is a version-number change unless it forces code to change. GitHub Copilot
-follows the same steps with `.github/skills/simplify` and `.github/skills/code-review`, which state them for this
-repository.
+(`.github/skills/validate-change`). The gate is the CI gate under Commands; A feature joins `develop` rebased onto it
+and merged with `git merge --ff-only`, and its branch is then deleted locally and on origin; the gate runs on `develop`,
+and CI runs on every pushed branch, so `develop` is pushed and green on Windows, Ubuntu and macOS before `main`
+fast-forwards to it. A dependency pin moved with its lock is a version-number change unless it forces code to change.
+GitHub Copilot follows the same steps with `.github/skills/simplify` and `.github/skills/code-review`, which state them
+for this repository.
 
 ## Conventions
 
