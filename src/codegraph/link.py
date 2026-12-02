@@ -24,8 +24,11 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
 - a module the tree holds once is the one Python imports, so a submodule it lacks is none of another folder's, though
   two hold one; from a script or a test, whose own folder is first on the path, a module or package there named by
   a dotted name's first part is the one, so `from shop import repo` beside `shop/__init__.py` is no lone
-  `other/shop/repo.py`. From library code a lone copy still answers, a limit: its own root, on the path whenever it
-  runs, would decide too, but roots are read as alternatives there (none in real code, the Gemini audit's pass 11);
+  `other/shop/repo.py`; library code's own root is on the path whenever it runs, so a module or package there named
+  by the first part is the one over another root's folder of no `__init__.py`. Limits, each none in real code: a
+  script elsewhere still reads a lone copy, as which roots its path holds is not known; a package that extends its
+  `__path__` (`pkgutil.extend_path`) is read as holding its own folder alone; and an import that raises past a
+  first part the tree holds, `import shop.missing`, depends on no file, though Python runs `shop/__init__.py`;
 - an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`, the
   importing file's own package aside;
 - a file at a path git never lists is no import's answer, nor a test's by its name: listed, never read;
@@ -39,7 +42,7 @@ from __future__ import annotations
 import sys
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
 
@@ -89,7 +92,7 @@ class _Index:
         self.parts_of = {path: parts for parts, path in self.exact.items()}
         self.by_tail: dict[_Parts, set[str]] = defaultdict(set)
         self.tails: dict[_Parts, set[str]] = defaultdict(set)  # every dotted tail, packages or not: for `_above`
-        trie = _trie(self.packages)
+        self.trie = trie = _trie(self.packages)
         for parts, path in self.exact.items():
             low = max(0, len(parts) - PARTS_READ)
             for start in range(low, _first_package(trie, parts)):
@@ -105,6 +108,7 @@ class _Index:
         self._holding: dict[tuple[str, str, str | None], bool] = {}
         self._star_lists: dict[tuple[str, bool], list[RawImport]] = {}
         self._sources: dict[tuple[str, int, str], FileFacts | None] = {}
+        self._plain_at: dict[str, int] = {}
         self._rebinding: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
         self._lines: dict[str, dict[str, list[int]]] = {}
 
@@ -158,7 +162,7 @@ class _Index:
             if level - 1 > len(folder):
                 return "unresolved", ""
             key = folder[: len(folder) - (level - 1)] + parts
-            if key in self.exact and (len(parts) < 2 or not self._through_module(self.exact[key], parts)):
+            if key in self.exact and not self._through_module(self.exact[key], parts):
                 return "local", self.exact[key]
             return "unresolved", ""
         found = self.found(importer, parts)
@@ -169,40 +173,67 @@ class _Index:
     def found(self, importer: str, parts: _Parts) -> set[str]:
         """Every file an absolute import's dotted parts could name from `importer`: one where it resolves, several where
         it is ambiguous (run from `examples/`, Python takes `examples/shop`: "the top wins" was a guess)."""
-        found = self._answers(importer, parts)
-        return found if len(parts) < 2 else {path for path in found if not self._through_module(path, parts)}
-
-    def _answers(self, importer: str, parts: _Parts) -> set[str]:
         if not parts:
             return set()
         if parts[0] in _STDLIB:  # the standard library's, unless a file at the top stands in for it
-            return {self.exact[parts]} if parts in self.exact else set()
+            return self._reached({self.exact[parts]} if parts in self.exact else set(), parts)
         folder = PurePosixPath(importer).parent
         below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
+        found = set(self.by_tail.get(parts, ()))
         if not (folder.parts in self.packages or below):  # first on the path: a script's folder, or a test's
             if (own := folder.parts + parts) in self.exact:
-                return {self.exact[own]}  # adk-review measured
+                return self._reached({self.exact[own]}, parts)  # adk-review measured
             if self.exact.get(folder.parts + parts[:1], "").endswith(".py"):
                 # Its first part is a module or a package there, which Python imports and takes at once, and which
                 # lacks the rest: `from shop import repo` beside `shop/__init__.py` read a lone `other/shop/repo.py`
                 # (the Gemini audit's pass 11 measured; CPython raises ImportError).
                 return set()
-        found = set(self.by_tail.get(parts, ()))
+        else:
+            found = self._past_folders(folder.parts, parts, found)
+        found = self._reached(found, parts)
         if not found and (above := self._above(importer, folder, parts, below)) is not None:
-            return {self.exact[above + parts]}
+            found = self._reached({self.exact[above + parts]}, parts)
         return found
+
+    def _past_folders(self, folder: _Parts, parts: _Parts, found: set[str]) -> set[str]:
+        """What library code in `folder` can import of `found`: its own root, the folder above its first package, is on
+        the path whenever it runs, so a module or a package there named by a dotted name's first part is the one Python
+        imports over another root's folder of no `__init__.py`, in any order (the code review of #13 and #14, against
+        CPython: beside `shop/__init__.py`, `pkg/m.py`'s `from shop import repo` read a lone `other/shop/repo.py`)."""
+        # `_first_package` gives where a file's first package starts, one part past that package's name: a file in
+        # `folder` stands for it.
+        root = folder[: _first_package(self.trie, (*folder, "")) - 1]
+        if len(parts) < 2 or not self.exact.get(root + parts[:1], "").endswith(".py"):
+            return found
+        return {one for one in found if self.exact.get(self._root(one, parts) + parts[:1], "").endswith(".py")}
+
+    def _reached(self, found: set[str], parts: _Parts) -> set[str]:
+        """The files of `found` Python can import as `parts`, none through a plain module (`_through_module`). Where one
+        is left out, no other is picked alone: the plain module its folder holds may be what Python imports first, so
+        beside `a.py`, `a/b.py` and `lib/a/b.py` stay ambiguous, never `lib/a/b.py` (the code review of #13 and #14)."""
+        if len(parts) < 2:
+            return found
+        kept = {path for path in found if not self._through_module(path, parts)}
+        return kept if len(kept) != 1 or kept == found else found
 
     def _through_module(self, path: str, parts: _Parts) -> bool:
         """Whether `path` is named by `parts` only through a plain module, which holds no submodule: beside `a.py`,
         `import a.b`, `from a.b import x` and `from .a.b import x` read `a/b.py`, where Python imports `a.py` and
         raises, "'a' is not a package" (the Gemini audit's pass 11, beside the code review of 0.2.10's `from a
-        import b`). Each part before the last is looked up in the folder `path` is named from."""
+        import b`). Each path keeps the depth of the deepest plain module on its way, its last `PARTS_READ` parts
+        read, as a name has no more: each ambiguous import asked it of every candidate, and 100 copies of a package
+        32 deep imported by 500 files took 17.3 s, not 86 ms (the simplify pass of #13 and #14)."""
         held = self.parts_of[path]
-        return any(_plain(one) for one in self._on_the_way(held[: len(held) - len(parts)], parts))
+        if (deepest := self._plain_at.get(path)) is None:
+            low = max(1, len(held) - PARTS_READ)
+            plain = (depth for depth in range(low, len(held)) if _plain(self.exact.get(held[:depth], "")))
+            deepest = self._plain_at[path] = max(plain, default=0)
+        return deepest > len(held) - len(parts)
 
-    def _on_the_way(self, root: _Parts, whole: _Parts) -> Iterator[str]:
-        """The file at each of `whole`'s parts before the last, read from the folder `root`; empty where none."""
-        return (self.exact.get(root + whole[:depth], "") for depth in range(1, len(whole)))
+    def _root(self, path: str, parts: _Parts) -> _Parts:
+        """The folder `path` is named by `parts` from."""
+        held = self.parts_of[path]
+        return held[: len(held) - len(parts)]
 
     def _above(self, importer: str, folder: PurePosixPath, parts: _Parts, below: bool) -> _Parts | None:
         """The folder a dotted name no root answers is read from, for a file Python may run with a folder above it on
@@ -234,7 +265,7 @@ class _Index:
         else:
             held = module_parts(target)
             whole, root = named, held[: len(held) - len(named)]
-        found = self._on_the_way(root, whole)
+        found = (self.exact.get(root + whole[:depth], "") for depth in range(1, len(whole)))
         # Never the importer: a package's `__init__.py` importing its own module runs no other, and read as its own
         # package a test package's `__init__.py` was among its own tests (the audit of v0.2.5).
         return tuple(one for one in found if one and one not in (target, importer) and stem_of(one) == "__init__")
@@ -547,7 +578,7 @@ def _dotted(module: str) -> _Parts:
 
 def _plain(path: str) -> bool:
     """A module that is no package, Python's, never a stub, which Python never imports."""
-    return path.endswith(".py") and stem_of(path) != "__init__"
+    return path.endswith(".py") and path.rpartition("/")[2] != "__init__.py"  # no `PurePosixPath`: 3-4x cheaper
 
 
 def _runs(raw: RawImport) -> bool:

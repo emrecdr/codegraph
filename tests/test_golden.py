@@ -105,3 +105,18 @@ def test_a_module_of_many_stars_and_classes_on_an_imported_base_builds_in_time()
     g = build({**files, **{f"s{i}.py": "x = 1\n" for i in range(5_000)}}, commit="c")
     assert time.perf_counter() - start < 5.0
     assert g.parents("m.py::C0") == ("y.py::Base",)
+
+
+def test_many_copies_of_a_deep_package_imported_ambiguously_build_in_time() -> None:
+    """The simplify pass of #13 and #14: each ambiguous import asked every candidate for a plain module on its way,
+    part by part, so 100 copies of a package 32 deep, imported three ways by 500 files, took 17.3 s, not 86 ms; each
+    path keeps the depth of its deepest plain module now."""
+    chain = [f"p{k}" for k in range(1, 32)]
+    files = {"/".join([f"copy{i}", *chain[:k], "__init__.py"]): "" for i in range(100) for k in range(1, 32)}
+    files |= {"/".join([f"copy{i}", *chain, "m.py"]): "X = 1\n" for i in range(100)}
+    dotted = ".".join([*chain, "m"])
+    text = f"import {dotted}\nfrom {'.'.join(chain)} import m\nfrom {dotted} import X\n"
+    start = time.perf_counter()
+    g = build({**files, **{f"user{j}.py": text for j in range(500)}}, commit="c")
+    assert time.perf_counter() - start < 5.0
+    assert {one.status for one in g.imports} == {"ambiguous"}

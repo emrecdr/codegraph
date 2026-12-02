@@ -969,6 +969,41 @@
           ""
         ]
       }
+    },
+    {
+      "name": "library code's own root holds a dotted name's first part over another root's folder",
+      "from": "the code review of #13 and #14, against CPython: pkg/m.py runs only with the top on the path, and the top's shop and a.py beat other/shop and lib/a, folders of no __init__.py, in any order: each import raises",
+      "files": {
+        "shop/__init__.py": "",
+        "other/shop/repo.py": "",
+        "a.py": "",
+        "lib/a/b.py": "",
+        "pkg/__init__.py": "",
+        "pkg/m.py": "from shop import repo\nimport shop.repo\nimport a.b\n"
+      },
+      "importers": {
+        "shop/__init__.py": [
+          "pkg/m.py"
+        ],
+        "other/shop/repo.py": [],
+        "lib/a/b.py": []
+      }
+    },
+    {
+      "name": "a dotted name behind a plain module picks no other root's file alone",
+      "from": "the code review of #13 and #14, against CPython: with lib first, a.b is lib/a/b.py; with the top first, a.py runs and raises; a/b.py never",
+      "files": {
+        "a.py": "",
+        "a/b.py": "",
+        "lib/a/__init__.py": "",
+        "lib/a/b.py": "",
+        "pkg/__init__.py": "",
+        "pkg/m.py": "import a.b\n"
+      },
+      "importers": {
+        "a/b.py": [],
+        "lib/a/b.py": []
+      }
     }
   ]
 }

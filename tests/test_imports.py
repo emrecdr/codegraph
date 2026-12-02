@@ -483,16 +483,59 @@ def test_a_plain_module_holds_no_submodule_another_folder_holds() -> None:
     assert (held.status, held.target, held.symbol) == ("local", "a.py", "")
 
 
+def test_library_code_s_own_root_holds_a_dotted_name_s_first_part_over_another_root_s_folder() -> None:
+    """The code review of #13 and #14, against CPython: library code's own root is on the path whenever it runs, so
+    beside `shop/__init__.py` and `a.py` there, `from shop import repo`, `import shop.repo` and `import a.b` in
+    `pkg/m.py` read a lone `other/shop/repo.py` or `lib/a/b.py`, folders of no `__init__.py`, which Python never
+    imports over a module or a package, in any order (it raises with `other` or `lib` first too)."""
+    files = {"shop/__init__.py": "", "other/shop/repo.py": "", "a.py": "", "lib/a/b.py": "", "pkg/__init__.py": ""}
+    held = _imports(graph({**files, "pkg/m.py": "from shop import repo\nimport shop.repo\nimport a.b\n"}), "pkg/m.py")
+    assert [(one.status, one.target) for one in held] == [
+        ("local", "shop/__init__.py"),
+        ("external", ""),
+        ("external", ""),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("lib", "status", "candidates"),
+    [({}, "external", ()), ({"lib/a/__init__.py": ""}, "ambiguous", ("a/b.py", "lib/a/b.py"))],
+    ids=["another root's folder", "another root's package"],
+)
+def test_a_dotted_name_behind_a_plain_module_picks_no_other_root_s_file_alone(
+    lib: dict, status: str, candidates: tuple
+) -> None:
+    """The code review of #13 and #14, against CPython: beside `a.py`, `import a.b` in library code answered by `a/b.py`
+    and `lib/a/b.py` read `lib/a/b.py` once `a/b.py` was left out, where Python raises whatever the path's order, the
+    top's `a.py` beating a folder of no `__init__.py`; and where `lib/a` is a package, either may run first."""
+    files = {"a.py": "", "a/b.py": "X = 1\n", "lib/a/b.py": "X = 1\n", "pkg/__init__.py": "", **lib}
+    held, taken = _imports(graph({**files, "pkg/m.py": "import a.b\nfrom a.b import X\n"}), "pkg/m.py")
+    assert (held.status, held.target, held.candidates) == (status, "", candidates)
+    assert (taken.status, taken.symbol) == (status, "")
+
+
+def test_a_dotted_name_no_root_answers_past_a_plain_module_is_read_from_the_folder_above() -> None:
+    """The code review of #13 and #14: `_above`, the folder above for code in a package's plain folder, was not asked
+    where the only roots that answered were left out behind a plain module, and the import read as outside."""
+    files = {"x/__init__.py": "", "x/a/__init__.py": "", "x/a/b.py": "", "a.py": "", "a/b.py": ""}
+    (held,) = _imports(graph({**files, "x/y/run.py": "import a.b\n"}), "x/y/run.py")
+    assert (held.status, held.target) == ("local", "x/a/b.py")
+
+
 @pytest.mark.parametrize(
     ("importer", "target"),
-    [("m.py", "shop/__init__.py"), ("tests/test_m.py", "tests/shop/__init__.py"), ("pkg/m.py", "other/shop/repo.py")],
-    ids=["a script", "a test", "library code"],
+    [
+        ("m.py", "shop/__init__.py"),
+        ("tests/test_m.py", "tests/shop/__init__.py"),
+        ("scripts/m.py", "other/shop/repo.py"),
+    ],
+    ids=["a script", "a test", "a script elsewhere"],
 )
 def test_a_dotted_name_s_first_part_beside_a_script_is_the_one_python_imports(importer: str, target: str) -> None:
     """The Gemini audit's pass 11, against CPython: beside `shop/__init__.py`, `from shop import repo` in a script read
     a lone `other/shop/repo.py`, where Python imports the script's own `shop`, first on the path, and raises
-    ImportError; a test's own folder is first too. Library code keeps the copy, a limit the guide names: its own root,
-    on the path whenever it runs, decides as well, where Python raises too, but roots are read as alternatives."""
+    ImportError; a test's own folder is first too. A script elsewhere keeps the copy, a limit the guide names: which
+    roots its path holds is not known."""
     files = {
         "shop/__init__.py": "",
         "tests/conftest.py": "",
