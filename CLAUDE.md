@@ -133,7 +133,8 @@ Here, a finding about what an import, a base or a member resolves to is validate
 (`.github/skills/validate-change`). The gate is the CI gate under Commands; CI runs on every pushed branch, so the
 branch is pushed and green on Windows, Ubuntu and macOS before `main` fast-forwards to it, and the branch is then
 deleted locally and on origin. A dependency pin moved with its lock is a version-number change unless it forces code
-to change.
+to change. GitHub Copilot follows the same steps with `.github/skills/simplify` and `.github/skills/code-review`,
+which state them for this repository.
 
 ## Conventions
 
@@ -153,5 +154,5 @@ to change.
 - GitHub Copilot is supported beside Claude Code: `.github/copilot-instructions.md` states this file's rules (change
   the two together), `.github/instructions/` holds path-specific rules (source, tests, the golden file, workflows),
   `.github/agents/` a developer and a reviewer, `.github/skills/` the procedures (validate-change, with its
-  `corpus_diff.py`; add-golden-case; cpython-ground-truth; code-review; release), and
+  `corpus_diff.py`; add-golden-case; cpython-ground-truth; simplify; code-review; release), and
   `.github/workflows/copilot-setup-steps.yml` the cloud agent's environment.

@@ -22,7 +22,10 @@ Work in this order, and do not skip a step:
 6. **Golden case** for any change of resolution (`.github/skills/add-golden-case`).
 7. **Version and documents**: `VERSION` and pyproject's `version`, then `uv lock`; README.md for the API, CLAUDE.md and
    `.github/copilot-instructions.md` alike for the rules; docstrings that say why and cite where the finding came from.
-8. **Commit** on a branch with a `codegraph:` subject and a body that gives the rationale and the measurements. Never
-   merge or push without the owner's word (`.github/skills/release`).
+8. **Review before the merge**, as CLAUDE.md asks: one pass of `.github/skills/simplify`, then rounds of
+   `.github/skills/code-review` by validated majors, at most three; skipped for a version bump, a very small change
+   or docs only, which you decide and say why.
+9. **Commit** on a branch with a `codegraph:` subject and a body that gives the rationale and the measurements. Never
+   merge or push without the owner's word; merge only once CI on the branch is green (`.github/skills/release`).
 
 Report what you checked and how, what changed in real code's graphs, and anything you left out and why.
