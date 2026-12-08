@@ -39,7 +39,15 @@ with a paired bootstrap 95% interval.
   reach, may land with no measured gain where it loses nothing (the owner's word of 2026-12-08, for the exact-name
   tier's caps).
 - A new retriever (embeddings) lands only with 5 points of recall@10 on the subjects with the code words taken out,
-  its interval above zero (the owner's gate of 2026-12-08).
+  its interval above zero (the owner's gate of 2026-12-08). Measured for 0.4.0 on 180 commits, pinned at codegraph
+  527a24c, adk_spec 0276eb5 and adk_review c682c15, no variant passed, so none was added. Fused into the shipped
+  search: bge-small-en-v1.5 on the index's text -0.5 points; bge-small on code text +0.7 [-1.7, +3.0]; and
+  jina-embeddings-v2-base-code on code text +0.3. Alone, every one lost 7 to 9 points, and names' MRR fell 0.22 to
+  0.51. The shipped search already finds a changed file in the top 10 for 0.98 of the subjects: what recall@10 misses
+  is the other files of a commit that changes several, which embeddings did not find. Code text fused lifted the
+  subjects' MRR by 0.04-0.06, with the interval above zero, but code text is outside the index (names, comments and
+  docstrings alone). The vectors moved with batching (4 of 2,880 top-10 lists), so the rankings are not
+  byte-reproducible; and the runtime is 155 MB, peaking at 2 GB of memory.
 - Add the variant to `rankers()` in `benchmark.py`, run it, and cite the numbers in `search.py`'s docstring.
 
 ## Measured on 2026-12-08 (170 commits; 60 names and 60 tests per repository at HEAD; codegraph, adk_spec, adk_review)
