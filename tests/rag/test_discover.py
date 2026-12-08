@@ -163,16 +163,20 @@ def test_a_repository_git_refuses_is_a_finding_and_a_string_is_one_glob(tmp_path
     assert [(one.kind, one.where) for one in findings] == [("skipped", "lost")]
 
 
-def test_a_manifest_entry_for_a_second_working_tree_is_skipped(tmp_path: Path) -> None:
-    """The code review of 0.3.0, round 2: the manifest's repositories were never checked against those found."""
+def test_a_manifest_entry_for_a_second_working_tree_is_read_in_place_of_the_first(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 2: both working trees were read, and every import of them was ambiguous; one
+    is read, the one the manifest names, with its settings (an outside review of 0.3.0, F2: the other lost its
+    `withhold`)."""
     workspace = tmp_path / "ws"
     workspace.mkdir()
     first = repo(workspace, "first", {"a.py": ""})
     git(first, "worktree", "add", "-q", str(tmp_path / "copy"))
-    (workspace / MANIFEST).write_text('[[repo]]\nname = "again"\npath = "../copy"\n')
+    (workspace / MANIFEST).write_text(
+        '[[repo]]\nname = "again"\npath = "../copy"\n\n[[repo]]\nname = "twice"\npath = "../copy"\n'
+    )
     found, skipped = members(workspace)
-    assert [one.name for one in found] == ["first"]
-    assert [(one.kind, one.where) for one in skipped] == [("worktree", "again")]
+    assert [one.name for one in found] == ["again"]
+    assert [(one.kind, one.where) for one in skipped] == [("worktree", "first"), ("worktree", "twice")]
 
 
 def test_a_workspace_that_is_no_folder_is_said() -> None:
@@ -220,3 +224,14 @@ def test_a_pin_ahead_of_the_checkout_is_said_ahead(tmp_path: Path) -> None:
     ahead = commit(root, {"src/r/a.py": "x = 1\n"})
     git(root, "checkout", "-q", "main")
     assert drift(root, ahead, ("src/r/a.py",)) == (0, 1, ("src/r/a.py",))
+
+
+def test_a_manifest_entry_for_a_found_repository_configures_it(tmp_path: Path) -> None:
+    """An outside review of 0.3.0 (F2): an entry naming a found repository anew was skipped as a second working tree,
+    so the repository was read without its `withhold`, and the file withheld was read."""
+    repo(tmp_path, "app", {"app/__init__.py": "", "app/secrets.py": "TOKEN = 1\n"})
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "my_app"\npath = "app"\nwithhold = ["app/secrets.py"]\n')
+    found, findings = members(tmp_path)
+    assert [(one.name, one.withhold) for one in found] == [("my_app", ("app/secrets.py",))]
+    assert [(one.kind, one.where) for one in findings] == [("worktree", "app")]
+    assert read(found[0]).unread == {"app/secrets.py": WITHHELD}

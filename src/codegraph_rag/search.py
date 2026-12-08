@@ -98,7 +98,8 @@ class Index:
         self._bags = bags
         self._k1, self._b = k1, b
         self._lengths = {key: sum(bag.values()) for key, bag in bags.items()}
-        self._average = sum(self._lengths.values()) / max(1, len(bags))
+        # Never 0, which only bags of no word make: a count of 0 divided by it (an outside review of 0.3.0, F4).
+        self._average = sum(self._lengths.values()) / max(1, len(bags)) or 1.0
         self._holding: dict[str, list[str]] = defaultdict(list)
         for key in sorted(bags):
             for word in bags[key]:
@@ -162,7 +163,8 @@ def search(
     }
     scores = fused(ranked(files.scores(words)), ranked(stepped))
     lowered = demoted if isinstance(demoted, set | frozenset) else set(demoted)
-    order = ranked({file: score * (DEMOTED if file in lowered else 1.0) for file, score in scores.items()})[:limit]
+    weighed = {file: score * (DEMOTED if file in lowered else 1.0) for file, score in scores.items()}
+    order = ranked(weighed)[: max(limit, 0)]  # a negative limit sliced from the end (an outside review, F7)
     per_file: dict[str, list[str]] = defaultdict(list)
     for key in ranked(by_definition):
         per_file[file_of(key)].append(key)

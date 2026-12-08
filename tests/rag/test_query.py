@@ -3,6 +3,8 @@ reaches and when, how one file reaches another, and the code a question names.""
 
 from __future__ import annotations
 
+import json
+import os
 import re
 from pathlib import Path
 
@@ -297,3 +299,43 @@ def test_a_links_cache_of_the_wrong_types_is_built_again(tmp_path: Path) -> None
     target = folder_of(tmp_path) / "rag.service.links.json"
     target.write_text(re.sub(r'(\["imports", "[^"]+", )(\d+)', r'\1"\2"', target.read_text()))
     assert Workspace.open(tmp_path).links == first.links
+
+
+def test_a_named_definition_keeps_who_runs_its_package_on_the_way(tmp_path: Path) -> None:
+    """An outside review of 0.3.0 (F1): an import that takes nothing from the changed `__init__.py`, only runs it on
+    the way, was judged by the definition it takes elsewhere, and dropped; it uses the package whole."""
+    lib = {"src/mylib/__init__.py": "X = 1\nfrom .sub import run\n", "src/mylib/sub.py": "def run(): pass\n"}
+    repo(tmp_path, "lib", {"pyproject.toml": '[project]\nname = "lib"\n', **lib})
+    app = {"app/use_sub.py": "from mylib.sub import run\n", "app/use_x.py": "from mylib import X\n"}
+    app["pyproject.toml"] = (
+        '[project]\nname = "app"\ndependencies = ["lib"]\n[tool.uv.sources]\nlib = { path = "../lib" }\n'
+    )
+    repo(tmp_path, "app", app)
+    found = impact(Workspace.open(tmp_path), {"lib": ["src/mylib/__init__.py"]}, symbols=["src/mylib/__init__.py::X"])
+    assert {"app/app/use_sub.py", "app/app/use_x.py"} <= {one.file for repo in found.repos for one in repo.files}
+
+
+def test_a_file_whose_name_holds_two_colons_is_a_file(tmp_path: Path) -> None:
+    """An outside review of 0.3.0 (F6): `d/a::b.py`, a name git lists on POSIX, was split as a definition's id."""
+    if os.name == "nt":
+        pytest.skip("Windows holds no `:` in a file's name")
+    repo(tmp_path, "colon", {"d/a::b.py": "def frobnicate(): pass\n", "d/c::d.py": "# zanzibar_colon_token\n"})
+    workspace = Workspace.open(tmp_path)
+    assert [one.definition for one in context(workspace, "zanzibar_colon_token")[0]] == ["colon/d/c::d.py"]
+    assert path(workspace, "colon/d/a::b.py", "colon/d/a::b.py") == ()
+
+
+def test_a_words_cache_holding_other_than_counts_is_built_again(tmp_path: Path) -> None:
+    """An outside review of 0.3.0 (F4): a bag of the wrong shape, or a count that is no positive int, broke search."""
+    first = opened(tmp_path)
+    target = folder_of(tmp_path) / "rag.shared.words.json"
+    held = json.loads(target.read_text())
+    for broken in ("oops", {"order": "3"}, {"order": 0}):
+        held["value"]["files"]["shared/src/shared/models.py"] = broken
+        target.write_text(json.dumps(held))
+        assert Workspace.open(tmp_path).words["shared"].files == first.words["shared"].files
+
+
+def test_a_negative_limit_finds_nothing(tmp_path: Path) -> None:
+    """An outside review of 0.3.0 (F7): `limit=-1` sliced from the end and returned all but one."""
+    assert find(opened(tmp_path), "order", limit=-1) == []

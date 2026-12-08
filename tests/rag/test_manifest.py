@@ -83,3 +83,11 @@ def test_a_repository_the_lock_alone_pins_is_a_pin_through_the_lock() -> None:
         Pin("top", "mid", "index", "", ""),
         Pin("top", "shared", "git", SHA, "lock"),
     )
+
+
+def test_a_lock_rev_followed_by_other_parameters_is_the_rev_alone() -> None:
+    """An outside review of 0.3.0 (F7): `?rev=abc&subdirectory=x` with no `#` took the parameters into the rev."""
+    config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n'
+    lock = '[[package]]\nname = "shared-lib"\nversion = "1"\n'
+    lock += 'source = { git = "https://x/s?rev=abc123&subdirectory=pkg" }\n'
+    assert pins("service", config, lock, DISTS) == (Pin("service", "shared", "git", "abc123", ""),)

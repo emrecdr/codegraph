@@ -116,3 +116,9 @@ def test_a_workspace_inside_a_larger_working_tree_is_the_folder_holding_reposito
     assert workspace_root(None) == work.resolve()
     monkeypatch.chdir(work / "service" / "service")
     assert workspace_root(None) == work.resolve()
+
+
+def test_an_answer_cut_below_a_few_hundred_characters_still_fits() -> None:
+    """An outside review of 0.3.0 (F7): a limit under 200 cut at a negative index and kept more than the limit."""
+    for limit in (100, 150, 250):
+        assert len(bounded("a" * 300, limit=limit)) <= limit

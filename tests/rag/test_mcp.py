@@ -43,3 +43,19 @@ def test_a_repository_not_in_the_workspace_is_a_tool_error(tmp_path: Path) -> No
 
     with pytest.raises(Exception, match="no repository 'elsewhere'"):
         asyncio.run(asked())
+
+
+def test_a_question_asked_wrongly_is_a_tool_error_saying_why(tmp_path: Path) -> None:
+    """An outside review of 0.3.0 (F3): `import_path` with a file not there, and any tool over a manifest that does not
+    parse, raised an error that hid the message."""
+    repo(tmp_path, "only", {"a.py": ""})
+    server = build_server(tmp_path)
+
+    async def asked(tool: str, arguments: dict[str, object]) -> None:
+        await server.call_tool(tool, arguments)
+
+    with pytest.raises(Exception, match=r"no file 'only/bad\.py'"):
+        asyncio.run(asked("import_path", {"source": "only/bad.py", "target": "only/a.py"}))
+    (tmp_path / "codegraph-workspace.toml").write_text("[broken\n")
+    with pytest.raises(Exception, match="does not parse"):
+        asyncio.run(asked("find_code", {"question": "a"}))

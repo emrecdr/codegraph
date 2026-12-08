@@ -149,7 +149,7 @@ def impact(
 def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | None:
     """The shortest chain of imports from the file `source` (or a definition's) to the file `target` (or a
     definition's); None where there is none."""
-    start, goal = file_of(source), file_of(target)
+    start, goal = _file(workspace, source), _file(workspace, target)
     for one in (start, goal):  # a misspelt id is no answer of "no chain" (round 3)
         if one not in workspace.files:
             raise ValueError(f"no file {one!r} in the workspace: give repo/path, as `workspace` lists repositories")
@@ -236,11 +236,13 @@ def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) ->
     while todo:
         here, via = todo.popleft()
         for hop in workspace.back.get(here, ()):
-            narrow = not via and here in narrowed and hop.symbol and not _takes(hop.symbol, symbols)
-            if hop.file in seen or narrow:
+            # Judged by what the import takes from this file: one that runs it on the way to another takes nothing
+            # here, and uses it whole (an outside review of 0.3.0, F1).
+            taken = _taken(hop.symbol, here)
+            if hop.file in seen or (not via and here in narrowed and taken and not _takes(taken, symbols)):
                 continue
             seen.add(hop.file)
-            chain = (*via, Step(hop.file, hop.line, here, _taken(hop.symbol, here), hop.ambiguous))
+            chain = (*via, Step(hop.file, hop.line, here, taken, hop.ambiguous))
             reached[hop.file] = Reached(hop.file, len(chain), chain)
             if hop.file not in workspace.tests:
                 todo.append((hop.file, chain))
@@ -338,8 +340,8 @@ def _unknown(
 
 
 def _entry(workspace: Workspace, identifier: str, hits: Sequence[search.Hit]) -> Entry | None:
-    repo, file = repo_of(identifier), file_of(identifier)
-    path, qualname = file.partition("/")[2], name_of(identifier)
+    repo, file = repo_of(identifier), _file(workspace, identifier)
+    path, qualname = file.partition("/")[2], "" if file == identifier else name_of(identifier)
     text = workspace.texts.get(repo, {}).get(path)
     graph = workspace.graphs.get(repo)
     if text is None or graph is None:
@@ -353,6 +355,12 @@ def _entry(workspace: Workspace, identifier: str, hits: Sequence[search.Hit]) ->
     ranked = {hit.file: hit.rank for hit in hits}
     near = sorted(workspace.near.get(file, ()), key=lambda one: (ranked.get(one, len(ranked) + 1), one))
     return Entry(identifier, f"{file}:{first}-{last}", code, tuple(near[:4]))
+
+
+def _file(workspace: Workspace, identifier: str) -> str:
+    """The file an id names: itself where it is a file's, as `d/a::b.py` is on POSIX (an outside review of 0.3.0,
+    F6), else the file of the definition it names."""
+    return identifier if identifier in workspace.files else file_of(identifier)
 
 
 def _taken(symbol: str, file: str) -> str:

@@ -93,7 +93,8 @@ def _locked(uv_lock: str | None) -> dict[str, tuple[PinKind, str]]:
 def _lock_source(package: Mapping[str, Any], source: Mapping[str, Any]) -> tuple[PinKind, str] | None:
     if isinstance(git := source.get("git"), str):
         # `https://host/repo?rev=abc#<full commit>`: the fragment is the commit the lock resolved.
-        return "git", git.partition("#")[2] or git.partition("rev=")[2]
+        # The rev alone where no fragment ends the URL: `?rev=abc&subdirectory=x` (an outside review of 0.3.0, F7).
+        return "git", git.partition("#")[2] or git.partition("rev=")[2].partition("&")[0]
     for key, kind in (("editable", "editable"), ("directory", "path"), ("path", "path"), ("virtual", "workspace")):
         if isinstance(source.get(key), str):
             return kind, str(source[key])

@@ -92,6 +92,7 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
             skipped.append(Finding("worktree", child.name, 0, f"a second working tree of {first}, skipped"))
             continue
         found[child.name] = Member(child.name, child)
+    named: set[str] = set()  # the repositories the manifest names, by identity
     for entry in config.get("repo", []) if isinstance(config.get("repo"), list) else []:
         if (member := _listed(root, entry)) is None:
             continue
@@ -99,9 +100,18 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
         if common is None:
             skipped.append(Finding("skipped", member.name, 0, "git cannot read it as a repository"))
             found.pop(member.name, None)
-        elif (first := seen.setdefault(common, member.name)) != member.name:  # the code review of 0.3.0, round 2
-            skipped.append(Finding("worktree", member.name, 0, f"a second working tree of {first}, skipped"))
+        elif common in named:  # two entries for one repository (round 2)
+            skipped.append(Finding("worktree", member.name, 0, f"a second working tree of {seen[common]}, skipped"))
         else:
+            # An entry for a repository already found configures it, by the entry's name (an outside review of
+            # 0.3.0, F2: it was skipped as a copy, and the repository read without its `withhold`).
+            if (first := seen.get(common)) is not None and first != member.name:
+                found.pop(first, None)
+                skipped.append(
+                    Finding("worktree", first, 0, f"read as {member.name}, as the workspace manifest names it")
+                )
+            seen[common] = member.name
+            named.add(common)
             found[member.name] = member
     return [found[name] for name in sorted(found)], skipped
 

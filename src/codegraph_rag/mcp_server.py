@@ -44,7 +44,8 @@ def build_server(root: Path) -> MCPServer:
 
     def opened() -> Workspace:
         """The workspace read now: the one held where every repository was read at the same commits."""
-        workspace = Workspace.open(root, previous=held[0] if held else None)
+        # A manifest that does not parse is a tool error saying so (an outside review of 0.3.0, F3).
+        workspace = _asked(Workspace.open, root, previous=held[0] if held else None)
         held[:] = [workspace]
         return workspace
 
@@ -84,7 +85,7 @@ def build_server(root: Path) -> MCPServer:
         source: Annotated[str, Field(description="repo/path or repo/path::Name")],
         target: Annotated[str, Field(description="repo/path or repo/path::Name")],
     ) -> str:
-        return render.path(source, target, query.path(opened(), source, target))
+        return render.path(source, target, _asked(query.path, opened(), source, target))
 
     @server.tool(description="The files and definitions a question names, best first.", annotations=READS)
     def find_code(

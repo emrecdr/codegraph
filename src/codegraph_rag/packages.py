@@ -46,7 +46,8 @@ def exported(pyproject: str | None, paths: Iterable[str], given: Sequence[str] =
     itself, as paths in the repository: a package's folder (`src/shared`) or a module's file (`tool.py`)."""
     python = sorted(path for path in paths if path.endswith(PYTHON))
     config = parsed(pyproject)
-    roots = list(given) or _configured(config) or _laid_out(python, config)
+    # A root written with a slash, `src/shop/`, is the folder (an outside review of 0.3.0, F5).
+    roots = [one.strip("/") for one in given] or _configured(config) or _laid_out(python, config)
     found: dict[str, set[str]] = {}
     for root in sorted(set(roots)):
         name = stem_of(root) if root.endswith(PYTHON) else PurePosixPath(root).name
@@ -65,7 +66,7 @@ def _configured(config: Mapping[str, Any]) -> list[str]:
         return [one.strip("/") for one in hatch if isinstance(one, str)]
     poetry = _at(config, "tool", "poetry", "packages")
     if isinstance(poetry, list):
-        return [_poetry_root(one) for one in poetry if isinstance(one, dict) and isinstance(one.get("include"), str)]
+        return [_poetry_root(one) for one in poetry if _poetry_entry(one)]
     if _at(config, "build-system", "build-backend") == "uv_build":
         names = _at(config, "tool", "uv", "build-backend", "module-name") or _module_name(config)
         root = _at(config, "tool", "uv", "build-backend", "module-root")
@@ -85,6 +86,11 @@ def _at(config: Mapping[str, Any], *keys: str) -> Any:
             return None
         held = held.get(key)
     return held
+
+
+def _poetry_entry(entry: object) -> bool:
+    """A Poetry package entry of the shape Poetry reads: an `include` and, where given, a `from`, both strings."""
+    return isinstance(entry, dict) and isinstance(entry.get("include"), str) and isinstance(entry.get("from", ""), str)
 
 
 def _poetry_root(entry: Mapping[str, Any]) -> str:

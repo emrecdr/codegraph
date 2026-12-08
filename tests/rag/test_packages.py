@@ -70,3 +70,9 @@ def test_uv_s_backend_exports_a_namespace_module_by_its_top_name() -> None:
     held = exported(config + 'module-name = "ns.pkg"\n', ["src/ns/pkg/__init__.py", "src/ns/pkg/m.py"])
     assert (held.packages, held.library) == (("ns",), ("src/ns/pkg/__init__.py", "src/ns/pkg/m.py"))
     assert exported(config + 'module-name = ["a", "b"]\n', ["src/a/x.py", "src/b/y.py"]).packages == ("a", "b")
+
+
+def test_a_root_the_manifest_names_with_a_slash_is_the_folder() -> None:
+    """An outside review of 0.3.0 (F5): `packages = ["src/shop/"]` exported nothing."""
+    assert exported(None, FILES, ["src/shop/"]).packages == ("shop",)
+    assert exported('[tool.poetry]\npackages = [{include = "shop", from = 123}]\n', FILES).packages == ("shop",)
