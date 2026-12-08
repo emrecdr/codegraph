@@ -75,8 +75,9 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
   prefix); what crosses repositories comes from one more build of a consumer with its dependencies' library files.
 - Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a test
   crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it; an id that names
-  nothing exactly is refused with what it may be, never taken; a document's code span links to its own repository's
-  code only where it names exactly one definition or file, with Graphify's guards for prose words (`docs.py`).
+  nothing exactly is refused with what it may be, never taken; a document's code span, or link to a Python file,
+  links to its own repository's code only where it names exactly one definition or file, with Graphify's guards for
+  prose words (`docs.py`).
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark

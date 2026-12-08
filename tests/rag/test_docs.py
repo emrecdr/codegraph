@@ -109,6 +109,43 @@ def test_a_path_is_read_from_the_document_s_folder_then_whole_then_by_a_unique_e
     }
 
 
+def test_a_markdown_link_to_a_python_file_is_read_as_a_path_is() -> None:
+    """The prototype read `.py` links too: a link names its file as a backticked path does, its anchor and query string
+    left out (`x.py#L10` is `x.py`); never an image's, an external URL's, another kind of file's, or a link inside a
+    code span. In adk-spec's research notes, 101 links are written from the repository's top (`adk_spec/domain/
+    model.py#L153`), which the path whole names."""
+    docs = {
+        "docs/up.md": "See [the models](../pkg/models.py) first.",
+        "docs/whole.md": '[store](pkg/store.py#L3) and [tools](tools/store.py?plain=1#L1 "the tool")',
+        "docs/end.md": "[models][x] then [models](models.py).",
+        "docs/none.md": (
+            "![image](pkg/models.py) [remote](https://example.com/pkg/models.py) [two](store.py) [read](README.md)\n"
+            "`[in code](pkg/models.py)` [a]b](pkg/models.py) [space](pkg/models.py extra)"
+        ),
+    }
+    assert cited(docs) == {
+        ("docs/up.md", 1, "pkg/models.py"),
+        ("docs/whole.md", 1, "pkg/store.py"),
+        ("docs/whole.md", 1, "tools/store.py"),
+        ("docs/end.md", 1, "pkg/models.py"),
+    }
+
+
+def test_a_link_vouches_for_a_bare_name_in_its_section_as_a_cited_path_does() -> None:
+    text = "# Models\n[the models](pkg/models.py) define `run`.\n# Elsewhere\n`refund` alone.\n"
+    assert cited({"README.md": text}) == {("README.md", 2, "pkg/models.py"), ("README.md", 2, "pkg/models.py::run")}
+
+
+def test_a_line_of_many_brackets_is_read_in_time() -> None:
+    """The prototype's link pattern scanned to the line's end from each `[`: 2.8 s for a line of 80,000, growing with
+    the square of the line. Each bracket is met once now."""
+    lines = ["[" * 300_000, "](" * 200_000, '](a "' * 100_000, "[x](" * 100_000, "[see](pkg/store.py)"]
+    started = time.perf_counter()
+    found = cited({"big.md": "\n".join(lines)})
+    assert time.perf_counter() - started < 5.0
+    assert found == {("big.md", 5, "pkg/store.py")}
+
+
 def test_a_line_of_many_backticks_is_read_in_time_and_lines_end_as_markdown_ends_them() -> None:
     """A code span closes at the next run of as many backticks, as CommonMark reads one. The prototype's pattern, with
     a backreference, took 4 s for a line of 420 KB, growing faster than the line: runs no later run matches are read

@@ -114,8 +114,8 @@ single pick in a diamond is a known difference, amb #764).
 - **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a
   repository with no dependency declared is a finding, never a link; a test crosses by import, never by its name; a
   change reaches a git pin only once the pin's commit holds it; an id that names nothing exactly is refused with what
-  it may be, never taken; a document's code span links to its own repository's code only where it names exactly one
-  definition or file, with Graphify's guards for prose words (`docs.py`).
+  it may be, never taken; a document's code span, or link to a Python file, links to its own repository's code only
+  where it names exactly one definition or file, with Graphify's guards for prose words (`docs.py`).
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **Ranking is its own** (it is codegraph's caller), and measured: `.github/skills/rag-benchmark` replays the

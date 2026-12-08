@@ -140,16 +140,17 @@ rest counted). `impact` also lists, apart from the tests the graph
 finds, each other test that names a changed module by its dotted name in a string (`import_module("shared.models")`,
 `mock.patch("shared.models.Order")`), once, at its first such line, in each repository the change reaches and each
 whose pin names a changed one: a string is read, never resolved, so these are to check. And, apart again, the documents
-to check: each Markdown file git lists in a changed repository whose code spans name a changed file or a definition in
-it (`Order.total`, `src/shared/models.py`), at its first such line; given definitions, only those naming one of them,
-one inside it or the class holding it. A span counts only where it names one definition or file exactly, a bare method
-only where its class is cited in the same section or one holding it, and a bare word (`run`) only where its file or
-another of its definitions is. Measured on 1,010 commits of three repositories, 0.12 of the documents listed changed in
-the same commit (0.24 within the next three), and 0.73 of the documents a commit changed were listed. A document's words
-never enter the search index. Search ranks by BM25 over names, comments and docstrings with one step along the import
-graph, a test counting for half unless asked for (`--tests`), and the files defining a name the question spells exactly
-first, where at most three do; measured on 170 commits of three repositories, a changed file was in the top 10 for 98%
-of the commit messages, and a name asked for was its defining file's first for 100% of bare names
+to check: each Markdown file git lists in a changed repository whose code spans or links to Python files name a changed
+file or a definition in it (`Order.total`, `src/shared/models.py`, `[text](src/shared/models.py#L1)`), at its first such
+line; given definitions, only those naming one of them, one inside it or the class holding it. A span or link counts
+only where it names one definition or file exactly (a link read as a path is, its anchor left out), a bare method only
+where its class is cited in the same section or one holding it, and a bare word (`run`) only where its file or another
+of its definitions is. Measured on 1,010 commits of three repositories, 0.12 of the documents listed changed in the same
+commit (0.24 within the next three), and 0.73 of the documents a commit changed were listed. A document's words never
+enter the search index. Search ranks by BM25 over names, comments and docstrings with one step along the import graph, a
+test counting for half unless asked for (`--tests`), and the files defining a name the question spells exactly first,
+where at most three do; measured on 170 commits of three repositories, a changed file was in the top 10 for 98% of the
+commit messages, and a name asked for was its defining file's first for 100% of bare names
 (`.github/skills/rag-benchmark`).
 
 From a terminal, or an agent's shell (`--json` for records):

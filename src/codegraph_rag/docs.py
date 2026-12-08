@@ -1,7 +1,8 @@
 """The documents to check when code changes: each Markdown file's code spans (`` `Order.total` ``, `` `store.py` ``)
-linked exactly to its repository's definitions and files, as Graphify links them (`markdown_resolution.py`, and
-`extractors/markdown.py`'s `_code_span_mention` with its guards), through codegraph's `Graph.definition`. Pure: the
-graph and the documents' text in, records out; `discover` reads the documents, `workspace` caches the records.
+and links to Python files (`[text](store.py#L10)`) linked exactly to its repository's definitions and files, as
+Graphify links them (`markdown_resolution.py`, and `extractors/markdown.py`'s `_code_span_mention` with its guards),
+through codegraph's `Graph.definition`. Pure: the graph and the documents' text in, records out; `discover` reads the
+documents, `workspace` caches the records.
 
 A span is kept only where it names exactly one target, never a guess: a name two definitions share, a builtin, a
 dotted name whose qualifiers disagree with the definition (`Graph.definition` holds that rule), prose (a span with a
@@ -9,9 +10,11 @@ space) and a fenced block's text name nothing. Prose words are guarded, as Graph
 (`total`) names its method only where the section, one holding it, or the page cites its class; a bare one-word
 name (`run`) names its definition only where they cite its file or another definition of it; a name with an
 underscore or in camelCase is no word of prose. A path is read from the document's folder, then whole, then as the one
-file it ends at a folder's edge; a dotted name may be a module's (`pkg.store`). Only code spans are read, never a
-Markdown link (`[text](path.py)`) nor other text, so a document's words never reach the search index (tried for 0.4.0:
-they lost 0.047 of MRR).
+file it ends at a folder's edge; a dotted name may be a module's (`pkg.store`). A Markdown link to a Python file names
+it as a cited path does, its anchor and query string left out, never an image's or an external URL's: the prototype
+read them, strictly from the document's folder, which named none in the three repositories measured; read as a path,
+they name 101 more in adk-spec, written from the repository's top in one research note. No other text is read, so a
+document's words never reach the search index (tried for 0.4.0: they lost 0.047 of MRR).
 
 Measured by replaying 1,010 commits of three repositories (codegraph, adk-spec, adk-review): of the documents naming
 a definition a commit changed, the class holding it, or its file, 0.12 changed in the same commit (0.24 within the
@@ -45,6 +48,9 @@ _HEADING = re.compile(r" {0,3}(#{1,6})(?:[ \t]|$)")
 #: `path/to/file.py::Name.member`, `::` or `.` between its names, maybe called.
 _PATH_NAME = re.compile(r"([A-Za-z0-9_./\-]+\.py)::([A-Za-z_]\w*(?:(?:::|\.)[A-Za-z_]\w*)*)(?:\(\))?")
 _PATH = re.compile(r"[A-Za-z0-9_./\-]+\.py")
+#: A link's opening bracket, a closing one with its destination (and a title), or a closing one alone: one pass over a
+#: line, as a destination here holds no bracket, parenthesis or space.
+_LINK = re.compile(r"""\[|\]\(([^()\[\]\s]+)(?:\s+"[^"]*")?\)|\]""")
 #: A name, maybe dotted, maybe called.
 _NAME = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*(?:\(\))?")
 _CAMEL = re.compile(r"[a-z][A-Z]")
@@ -80,7 +86,7 @@ class _Mention:
     section: int
     line: int
     span: str
-    kind: str  # "path" (`file.py::Name`), "file" (`file.py`), "name"
+    kind: str  # "path" (`file.py::Name`), "file" (`file.py`, or a link to it), "name"
 
 
 @dataclass(slots=True)
@@ -99,7 +105,7 @@ class _Doc:
 
 
 def _parse(path: str, text: str) -> _Doc:
-    """Sections by ATX heading, and each code span outside fenced blocks that may name code, by its line."""
+    """Sections by ATX heading, and each code span or link outside fenced blocks that may name code, by its line."""
     doc = _Doc(path)
     stack = [(0, 0)]  # (level, section)
     fence = ""
@@ -115,7 +121,8 @@ def _parse(path: str, text: str) -> _Doc:
                 stack.pop()
             doc.parents.append(stack[-1][1])
             stack.append((level, len(doc.parents) - 1))
-        if "`" in line:  # most lines hold none: 3.2 s for ruview's 11.8 MB of Markdown before this, 1.3 s after
+        # Most lines hold neither: ruview's 11.8 MB of Markdown took 3.2 s before this, 1.3 s after.
+        if "`" in line or "](" in line:
             doc.mentions += [_Mention(stack[-1][1], number, span, kind) for span, kind in _typed(line)]
     return doc
 
@@ -125,9 +132,11 @@ def _closes(run: str, fence: str) -> bool:
 
 
 def _typed(line: str) -> Iterator[tuple[str, str]]:
-    """Each span of the line that may name code, with its kind; none holding a space, which is prose."""
-    for span in _spans(line):
-        span = span.strip()
+    """Each code span of the line that may name code, with its kind, none holding a space, which is prose; then each
+    link to a Python file outside them, a cited file too."""
+    spans = list(_spans(line)) if "`" in line else []
+    for _start, _end, text in spans:
+        span = text.strip()
         if not span or " " in span:
             continue
         if _PATH_NAME.fullmatch(span):
@@ -136,12 +145,40 @@ def _typed(line: str) -> Iterator[tuple[str, str]]:
             yield span, "file"
         elif _NAME.fullmatch(span):
             yield span, "name"
+    if "](" in line:
+        yield from ((path, "file") for path in _links(_outside(line, spans)))
 
 
-def _spans(line: str) -> Iterator[str]:
-    """A line's code spans, as CommonMark reads them: a run of backticks opens one, and the next run of as many closes
-    it; a run no later one matches is text. Each run is met once: the prototype's pattern, with a backreference, took
-    4 s for a line of 420 KB, and its time grew faster than the line's."""
+def _outside(line: str, spans: list[tuple[int, int, str]]) -> str:
+    """The line less its code spans, where no link is (the prototype's `SPAN.sub("", line)`)."""
+    kept, at = [], 0
+    for start, end, _text in spans:
+        kept.append(line[at:start])
+        at = end
+    return "".join([*kept, line[at:]])
+
+
+def _links(text: str) -> Iterator[str]:
+    """Each Markdown link's destination that is a Python file, its anchor and query string left out (`x.py#L10`, as
+    GitHub links a line): never an image's, nor an external URL's. Each bracket is met once: the prototype's pattern
+    scanned to the line's end from each `[`, 2.8 s for a line of 80,000, growing with the square of the line."""
+    opened = -1  # where the link's text opens: the first `[` since the last `]`
+    for match in _LINK.finditer(text):
+        if match.group(0) == "[":
+            opened = match.start() if opened < 0 else opened
+            continue
+        destination = match.group(1) or ""
+        path = destination.partition("#")[0].partition("?")[0]
+        image = opened > 0 and text[opened - 1] == "!"
+        if opened >= 0 and not image and path.endswith(".py") and "://" not in destination:
+            yield path
+        opened = -1
+
+
+def _spans(line: str) -> Iterator[tuple[int, int, str]]:
+    """A line's code spans, each where it starts and ends and its text, as CommonMark reads them: a run of backticks
+    opens one, and the next run of as many closes it; a run no later one matches is text. Each run is met once: the
+    prototype's pattern, with a backreference, took 4 s for a line of 420 KB, its time growing faster than the line."""
     runs = [(one.start(), one.end()) for one in _TICKS.finditer(line)]
     following: list[int] = [0] * len(runs)  # the next run of as many backticks, 0 where none
     latest: dict[int, int] = {}
@@ -154,7 +191,7 @@ def _spans(line: str) -> Iterator[str]:
         if not (close := following[index]):
             index += 1
             continue
-        yield line[runs[index][1] : runs[close][0]]
+        yield runs[index][0], runs[close][1], line[runs[index][1] : runs[close][0]]
         index = close + 1
 
 
