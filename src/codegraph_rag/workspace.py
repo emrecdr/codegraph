@@ -1,7 +1,7 @@
 """A workspace of repositories, opened: each read (`discover`), its graph and words built or taken from the cache
 (`cache`), its exports and pins read (`packages`, `manifest`), the links between them found (`link`), and the
-search indexes made (`search`). The queries are `query.py`'s; `Workspace` holds what they read, and the import edges
-both `query` and `search` follow, made once."""
+search indexes made (`search`), and each repository's documents linked to its code (`docs`). The queries are
+`query.py`'s; `Workspace` holds what they read, and the import edges both `query` and `search` follow, made once."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from typing import NamedTuple
 from codegraph import Graph, build
 
 from . import cache, discover, link, search
+from .docs import Citation, citations
 from .manifest import dist_name, pins
 from .model import Finding, Link, Pin, Repo, file_of, name_of
 from .packages import exported
@@ -35,7 +36,8 @@ class Hop(NamedTuple):
 @dataclass(frozen=True)
 class Workspace:
     """The repositories of a workspace as read, with what joins them. `texts` holds each repository's Python files as
-    they were read, so a snippet is the indexed text, never a file changed since."""
+    they were read, so a snippet is the indexed text, never a file changed since; `docs`, each repository's documents'
+    links to its code (`docs.citations`), never their text, which no index holds."""
 
     root: Path
     repos: dict[str, Repo]
@@ -45,6 +47,7 @@ class Workspace:
     links: tuple[Link, ...]
     findings: tuple[Finding, ...]
     words: dict[str, search.Words] = field(repr=False)
+    docs: dict[str, tuple[Citation, ...]] = field(default_factory=dict, repr=False)
 
     @classmethod
     def open(cls, root: Path, *, use_cache: bool = True, previous: Workspace | None = None) -> Workspace:
@@ -73,7 +76,8 @@ class Workspace:
             Finding("duplicate", dist, 0, f"{', '.join(names)} share it; none is matched")
             for dist, names in sorted(duplicates.items())
         )
-        return cls(root, repos, graphs, texts, held, links, tuple(sorted({*skipped, *named, *found})), words)
+        cited = {one.member.name: _cited(root, one, graphs[one.member.name], use_cache, previous) for one in sources}
+        return cls(root, repos, graphs, texts, held, links, tuple(sorted({*skipped, *named, *found})), words, cited)
 
     @cached_property
     def tests(self) -> frozenset[str]:
@@ -201,6 +205,25 @@ def _words(root: Path, source: discover.Source, graph: Graph, use_cache: bool) -
     if use_cache:
         cache.save(root, f"{name}.words.json", source.commit, {"files": words.files, "definitions": words.definitions})
     return words
+
+
+def _cited(
+    root: Path, source: discover.Source, graph: Graph, use_cache: bool, previous: Workspace | None
+) -> tuple[Citation, ...]:
+    """A repository's documents' links to its code: `previous`'s where it read the repository at the same label, which
+    holds the documents' text too; else from the cache, or linked again."""
+    name = source.member.name
+    if previous is not None and name in previous.repos and previous.repos[name].commit == source.commit:
+        return previous.docs.get(name, ())
+    held = cache.load(root, f"{name}.docs.json", source.commit) if use_cache else None
+    if held is not None and isinstance(found := held.get("citations"), list):
+        kept = [Citation(*one) for one in found if isinstance(one, list) and _typed(tuple(one), (str, int, str))]
+        if len(kept) == len(found):  # a record of another shape is linked again
+            return tuple(kept)
+    cited = citations(graph, source.docs)
+    if use_cache:
+        cache.save(root, f"{name}.docs.json", source.commit, {"citations": [astuple(one) for one in cited]})
+    return cited
 
 
 def _repos(sources: list[discover.Source]) -> tuple[dict[str, Repo], dict[str, list[str]]]:

@@ -26,6 +26,8 @@ _CUT_LINE = 100
 TESTS = 4
 #: What a definition's imports say they are: codegraph keeps imports by file.
 _ITS_FILE = " (its file's: codegraph keeps imports by file)"
+#: The label of the documents an impact lists: they name the change, and may need it too.
+DOCS = "documents that name a changed definition or file (check them)"
 #: What a search that found nothing says: word search finds what the code says.
 NOTHING = "Nothing found. Try the names the code may use: a function's, a class's, a module's."
 
@@ -76,21 +78,25 @@ def impact(found: Impact) -> str:
     """Every repository's summary and what the answer is at least of first, the files and tests after: `bounded` cuts
     at the end, where a later repository and the "at least" were (an outside audit of 0.3.2: 300 files reached in
     one repository cut both). The tests that name a changed module in a string come last, under their own label, as
-    they are read from text, not from the graph."""
+    they are read from text, not from the graph, and the documents that name the changed code after them, under
+    theirs: what to check, never what the change reaches."""
     lines = [f"A change to {', '.join(found.changed)}:", ""]
     lines += [
         f"{repo.repo}: {repo.reach} ({repo.why}); {len(repo.files)} file(s), {len(repo.tests)} test(s)"
         + (f", {len(repo.mentioned)} more named in a string" if repo.mentioned else "")
+        + (f", {len(repo.docs)} document(s) naming it" if repo.docs else "")
         for repo in found.repos
     ]
     if found.unknown:
         lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
-    for repo in (one for one in found.repos if one.files or one.tests or one.mentioned):
+    for repo in (one for one in found.repos if one.files or one.tests or one.mentioned or one.docs):
         lines += ["", f"{repo.repo}:"]
         lines += [f"  {one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
         lines += [f"  test {test}" for test in repo.tests]
         if repo.mentioned:
             lines += ["  named in a string, not imported (check them):", *(f"    {one}" for one in repo.mentioned)]
+        if repo.docs:
+            lines += [f"  {DOCS}:", *(f"    {one}" for one in repo.docs)]
     return "\n".join(lines)
 
 

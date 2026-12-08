@@ -106,14 +106,16 @@ single pick in a diamond is a known difference, amb #764).
 - **Reads the workspace's repositories, never writes them.** Files as git lists them, git run with no optional lock and
   `core.fsmonitor` off, never as `git status` (which writes the index and runs hooks), a revision never read as an
   option, a link never followed; it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A
-  second working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O.
+  second working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O. Markdown files are
+  read too, by the same rules, for `docs.py` alone.
 - **Each repository's own graph is built as it is, never under its name**: two golden cases answer otherwise under a
   `<repo>/` prefix. What crosses repositories comes from one more build, a consumer with its dependencies' library
   files (`link.py`), and only what crosses is kept.
 - **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a
   repository with no dependency declared is a finding, never a link; a test crosses by import, never by its name; a
   change reaches a git pin only once the pin's commit holds it; an id that names nothing exactly is refused with what
-  it may be, never taken.
+  it may be, never taken; a document's code span links to its own repository's code only where it names exactly one
+  definition or file, with Graphify's guards for prose words (`docs.py`).
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **Ranking is its own** (it is codegraph's caller), and measured: `.github/skills/rag-benchmark` replays the
@@ -121,7 +123,8 @@ single pick in a diamond is a known difference, amb #764).
   at, with no loss beyond its interval on the others (a defect fix the benchmark never reaches, with no loss: the
   owner's word of 2026-12-08); embeddings, only with 5 points of recall@10 on questions with the code words taken out
   (the owner's gate). Its index holds the words of names, comments and docstrings, no other text; snippets are read at
-  the query.
+  the query. A document's words never enter it (tried for 0.4.0: 0.047 of MRR lost); `impact` lists the documents
+  naming the changed code apart (`RepoImpact.docs`), as it lists the tests naming a module in a string.
 
 ## Versioning
 

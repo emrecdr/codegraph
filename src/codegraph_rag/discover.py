@@ -1,9 +1,9 @@
 """Finding the workspace's repositories and reading them: with `cache`, the package's only I/O. Each repository is
-read, never written: its Python files as git lists them (tracked, and untracked but not ignored), its pyproject.toml
-and uv.lock. git runs with no optional lock and `core.fsmonitor` off, and never as `git status`, which rewrites the
-index and runs the repository's own hooks and filters (the code review of 0.3.0): no repository's configuration runs a
-program of its choosing, and nothing in a repository is written. A revision a repository names (a pin) never reaches
-git as an option.
+read, never written: its Python and Markdown files as git lists them (tracked, and untracked but not ignored), its
+pyproject.toml and uv.lock. git runs with no optional lock and `core.fsmonitor` off, and never as `git status`, which
+rewrites the index and runs the repository's own hooks and filters (the code review of 0.3.0): no repository's
+configuration runs a program of its choosing, and nothing in a repository is written. A revision a repository names (a
+pin) never reaches git as an option.
 
 Zero configuration: every child folder of the workspace that is a git working tree is a repository, named by its
 folder; a second working tree of one already found is skipped (the review of the plan: `adk_review-adk2151`, a
@@ -27,6 +27,7 @@ from typing import Any
 
 from codegraph.extract import PYTHON
 
+from .docs import is_markdown
 from .model import Finding
 
 #: The workspace's optional manifest, at its top.
@@ -86,7 +87,8 @@ class Member:
 @dataclass(frozen=True, slots=True)
 class Source:
     """A repository as read: its Python files' text by path, those listed but not read with why, its pyproject.toml
-    and uv.lock (`None` where there is none), and the commit label they were read at."""
+    and uv.lock (`None` where there is none), the commit label they were read at, and its Markdown files' text by
+    path (`docs`), which `docs.py` links to the code and nothing else reads."""
 
     member: Member
     commit: str
@@ -95,6 +97,7 @@ class Source:
     pyproject: str | None = None
     uv_lock: str | None = None
     why: str = ""
+    docs: dict[str, str] = field(default_factory=dict)
 
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
@@ -235,7 +238,8 @@ def read(member: Member) -> Source:
     """A repository's files as git lists them, and the label they were read at: HEAD's commit and a hash of what was
     read and of what the manifest withholds or names, so a cache stands only for what this read holds (the code review
     of 0.3.0: a label from `git status`, taken after the read, named an edit undone in between, and ignored a file
-    withheld since). `why` says why it could not be read, where git refused it."""
+    withheld since); a Markdown file it reads is in the label too, so a document edited since is linked again. `why`
+    says why it could not be read, where git refused it."""
     listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", errors="surrogateescape")
     if listed is None:
         return Source(member, "", why="git could not list its files")
@@ -256,9 +260,22 @@ def read(member: Member) -> Source:
     pyproject, uv_lock = _plain_text(member.root / "pyproject.toml"), _plain_text(member.root / "uv.lock")
     head = (git(member.root, "rev-parse", "--verify", "-q", "HEAD") or "none").strip()
     settings = "\0".join([*member.withhold, "\1", *member.packages, "\2", *member.inner])
-    return Source(
-        member, f"{head}+{_digest(files, unread, pyproject, uv_lock, settings)}", files, unread, pyproject, uv_lock
-    )
+    docs = _documents(member, listed)
+    digest = _digest({**files, **docs}, unread, pyproject, uv_lock, settings)  # a document's path is no Python file's
+    return Source(member, f"{head}+{digest}", files, unread, pyproject, uv_lock, docs=docs)
+
+
+def _documents(member: Member, listed: str) -> dict[str, str]:
+    """The Markdown files git lists, by path, read as the Python files are: never one the manifest withholds, one
+    inside a repository of its own, or a link. One that cannot be read is left out unsaid, not listed unread, as a
+    document is never a file of the graph, only a place to check."""
+    inner = tuple(f"{folder}/" for folder in member.inner)
+    found: dict[str, str] = {}
+    for path in sorted({path for path in listed.split("\0") if is_markdown(path) and not path.startswith(inner)}):
+        withheld = not _utf8(path) or any(PurePosixPath(path).full_match(glob) for glob in member.withhold)
+        if not withheld and isinstance(text := _text(member.root / path), str):
+            found[path] = text
+    return found
 
 
 def contains(root: Path, change: str, pin: str) -> bool | None:

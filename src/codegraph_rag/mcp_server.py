@@ -74,7 +74,8 @@ def build_server(root: Path) -> MCPServer:
         return render.bounded(render.dependents(repo, found, undeclared))
 
     @server.tool(
-        description="What a change to files reaches, here and in every dependent repository, with tests.",
+        description="What a change to files reaches, here and in every dependent repository, with tests, and the "
+        "documents that name the changed code.",
         annotations=READS,
     )
     def impact(

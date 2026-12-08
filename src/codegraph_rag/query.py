@@ -3,7 +3,8 @@
 - `dependents`: who depends on a repository, how, and how far behind its HEAD each pin is;
 - `impact`: what a change to some files (or definitions) affects, inside its repository and across the others,
   with the chain of imports to each, the tests that reach them, and whether the change reaches each consumer now or
-  only once it moves its pin; and, apart, the tests that name a changed module in a string, which no import shows;
+  only once it moves its pin; and, apart, the tests that name a changed module in a string, which no import shows,
+  and the documents that name the changed code (`docs.py`);
 - `path`: how one file reaches another, import by import;
 - `connections`: every connection of a file, a definition, a folder or a repository, typed and both ways;
 - `find` and `context`: the code a question names, ranked, and the snippets to hand a model.
@@ -76,7 +77,8 @@ class RepoImpact:
     """What a change reaches in one repository, when (`reach`: `changed`, `now`, `on the next pin bump`, `on a
     release`, `unknown`, with why), and the tests that reach those files; apart, never among them, `mentioned`: each
     test the graph does not list that names a changed module in a string, as `<repo>/<path>:<line>` at its first such
-    line (`_mentioned`)."""
+    line (`_mentioned`); and `docs`: each document of a changed repository that names the changed code, as
+    `<repo>/<path>:<line>` at its first such line (`_documents`)."""
 
     repo: str
     reach: str
@@ -84,6 +86,7 @@ class RepoImpact:
     files: tuple[Reached, ...]
     tests: tuple[str, ...]
     mentioned: tuple[str, ...] = ()
+    docs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +167,8 @@ def impact(
         )
         tests = tuple(sorted(filter(_collected, covering)))
         mentioned = _mentioned(workspace, repo, own.get(repo, set()) | installed, tests)
-        repos.append(RepoImpact(repo, reach, why, files, tests, mentioned))
+        documents = _documents(workspace, repo, changes.get(repo, ()), named)
+        repos.append(RepoImpact(repo, reach, why, files, tests, mentioned, documents))
     repos += _mentioned_alone(workspace, changes, installed, by_repo.keys() | changes.keys(), commit)
     repos.sort(key=lambda one: one.repo)
     return Impact(changed, tuple(repos), _unknown(workspace, [one.repo for one in repos], by_repo, changes))
@@ -406,6 +410,24 @@ def _mentioned(workspace: Workspace, repo: str, names: Collection[str], listed: 
         if any(name in text for name in names) and (line := _naming(text, names)) is not None:  # parsed where named
             found[test] = line
     return tuple(f"{test}:{line}" for test, line in sorted(found.items()))
+
+
+def _documents(workspace: Workspace, repo: str, paths: Collection[str], named: set[str]) -> tuple[str, ...]:
+    """Each document of `repo` that names a changed file or a definition in it, as `id:line` at its first such line,
+    sorted; in a file a named definition narrows, only one that names it, one inside it or the class holding it, as an
+    import takes it (`_takes`; measured with the definitions a commit changed and the classes holding them). A
+    document links to its own repository's code alone (`docs.py`), so only a changed repository has any: 0.12 of those
+    listed changed in the same commit, 0.24 within the next three, and 0.73 of the documents a commit changed were
+    listed (1,010 commits of three repositories); the documents to check, never what the change reaches."""
+    changed = {f"{repo}/{path}" for path in paths}
+    narrowed = {file_of(one) for one in named}
+    first: dict[str, int] = {}
+    for one in workspace.docs.get(repo, ()):
+        target = f"{repo}/{one.target}"
+        file = _file(workspace, target)
+        if file in changed and (file not in narrowed or _takes(target, named)):
+            first[one.doc] = min(first.get(one.doc, one.line), one.line)
+    return tuple(f"{repo}/{doc}:{line}" for doc, line in sorted(first.items()))
 
 
 def _changed_modules(

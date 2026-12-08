@@ -106,7 +106,9 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("dependents", help="who depends on a repository, and how far behind its pins are").add_argument(
         "repo"
     )
-    impact = commands.add_parser("impact", help="what a change to files in a repository reaches, here and elsewhere")
+    impact = commands.add_parser(
+        "impact", help="what a change to files in a repository reaches, here and elsewhere, and the documents naming it"
+    )
     impact.add_argument("repo")
     impact.add_argument("paths", nargs="+", help="the changed files, by path in the repository")
     impact.add_argument("--symbol", action="append", default=[], help="a changed definition: path::Name (repeat)")
