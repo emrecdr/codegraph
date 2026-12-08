@@ -101,17 +101,22 @@ def hits(found: Sequence[Hit]) -> str:
 def context(entries: Sequence[Entry], left: int) -> str:
     """Whole snippets under `LIMIT`, the rest counted with those the budget left out: cut at the limit, a snippet was
     cut in two and the line saying what was left out was lost (an outside report's check, reproduced: 52 of 60
-    answers at the MCP server's maximums, 42 of them losing that line)."""
+    answers at the MCP server's maximums, 42 of them losing that line). A definition longer than an answer alone (a
+    table on one line: snippets are cut by lines) keeps its start, said (review round 1 of 0.3.3)."""
     if not entries:
         return NOTHING
     parts: list[str] = []
     size = 0
     for at, entry in enumerate(entries):
         near = f"\nnear: {', '.join(entry.neighbours)}" if entry.neighbours else ""
-        part = f"## {entry.definition} ({entry.lines}){near}\n```python\n{entry.code}\n```"
-        if parts and size + len(part) + 2 > LIMIT - 200:  # room for the line that says what was left out
+        head, code = f"## {entry.definition} ({entry.lines}){near}\n```python\n", entry.code
+        if parts and size + len(head) + len(code) + 6 > LIMIT - 200:  # room for the line that says what was left out
             left += len(entries) - at
             break
+        if len(head) + len(code) + 6 > LIMIT - 200:  # one definition longer than an answer: its start, said
+            keep = LIMIT - 300 - len(head)
+            code = f"{code[:keep]}\n# ... {len(code) - keep:,} more character(s) of this definition"
+        part = f"{head}{code}\n```"
         parts.append(part)
         size += len(part) + 2
     tail = f"\n\n{left} more definition(s) left out for the size budget." if left else ""

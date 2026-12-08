@@ -72,7 +72,7 @@ def test_the_two_search_tools_rank_tests_as_code_when_asked(tmp_path: Path) -> N
 
     tools, found = asyncio.run(asked())
     assert "tests" in tools["find_code"] and "tests" in tools["code_context"]
-    assert "tests/test_models.py" in found
+    assert found.startswith("1. shared/src/shared/tests/test_inside.py")  # fourth without the flag
 
 
 def test_every_tool_s_answer_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -72,6 +72,22 @@ def test_an_empty_gitignore_a_save_left_is_filled(tmp_path) -> None:
     assert ignore.read_bytes() == b"graph.json\n"
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a file's mode bits are POSIX's")
+def test_an_empty_gitignore_is_filled_though_its_mode_cannot_be_changed(tmp_path, monkeypatch) -> None:
+    """Review round 1 of 0.3.3: the chmod and the fill shared one `try`, so a mount refusing chmod left it empty."""
+    (tmp_path / ".codegraph").mkdir()
+    ignore = tmp_path / ".codegraph" / ".gitignore"
+    ignore.write_bytes(b"")
+    ignore.chmod(0o755)
+
+    def refused(*_args: object) -> None:
+        raise PermissionError("chmod refused")
+
+    monkeypatch.setattr(os, "chmod", refused)
+    save(graph(FILES), tmp_path)
+    assert ignore.read_bytes() == b"*\n"
+
+
 def test_the_file_is_the_same_bytes_on_every_system(tmp_path) -> None:
     """UTF-8 with LF, as Windows would otherwise write CRLF in text mode: what one tool writes another reads alike."""
     held = graph({**FILES, "app/naïve.py": "x = 1\n"})

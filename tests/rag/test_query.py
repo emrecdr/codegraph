@@ -354,7 +354,8 @@ def test_a_misspelt_id_is_named_as_written(tmp_path: Path) -> None:
 def test_a_test_that_takes_the_code_through_a_helper_is_among_its_tests(tmp_path: Path) -> None:
     """The best-practice analysis of 0.3.2: a test was reached, never gone through, and `conftest.py` and a test
     helper are tests, so codegraph's own `test_relations.py`, taking `graph` from conftest.py, was no test of link.py.
-    A helper is gone through, and is no test to run (the replay on history is in `_reached`)."""
+    A helper is gone through; conftest.py, which no runner collects, is no test to run (the replay on history is in
+    `_reached`)."""
     files = {
         "pkg/__init__.py": "",
         "pkg/x.py": "",
@@ -362,10 +363,12 @@ def test_a_test_that_takes_the_code_through_a_helper_is_among_its_tests(tmp_path
         "tests/helpers.py": "import pkg.x\n\n\ndef make():\n    return pkg.x\n",
         "tests/test_a.py": "from conftest import graph\n",
         "tests/test_b.py": "from helpers import make\n",
+        "tests/models_tests.py": "from helpers import make\n",  # pytest-django's own (review round 1 of 0.3.3)
     }
     repo(tmp_path, "lib", files)
     (found,) = impact(Workspace.open(tmp_path), {"lib": ["pkg/x.py"]}).repos
-    assert found.tests == ("lib/tests/test_a.py", "lib/tests/test_b.py")
+    tests = ("lib/tests/helpers.py", "lib/tests/models_tests.py", "lib/tests/test_a.py", "lib/tests/test_b.py")
+    assert found.tests == tests  # conftest.py, which no runner collects, aside
 
 
 def test_a_change_in_two_repositories_reaches_a_consumer_as_soon_as_either_does(tmp_path: Path) -> None:
@@ -426,3 +429,24 @@ def test_a_context_answer_keeps_whole_snippets_under_the_limit_and_says_what_it_
     kept = text.count("```python")
     assert len(text) <= render.LIMIT and text.count("```") == 2 * kept
     assert text.endswith(f"{20 - kept + 2} more definition(s) left out for the size budget.")
+
+
+def test_a_definition_longer_than_an_answer_keeps_its_start_and_what_is_left_out_is_said() -> None:
+    """Review round 1 of 0.3.3: a table on one line passed the limit alone, and the cut left an open fence, no code,
+    and no line saying the next definition was left out."""
+    from codegraph_rag import render
+    from codegraph_rag.query import Entry
+
+    table = Entry("r/data.py::TABLE", "r/data.py:1-1", "TABLE = [" + "1, " * 12_000 + "]", ())
+    small = Entry("r/m.py::f", "r/m.py:1-2", "def f():\n    pass", ())
+    text = render.bounded(render.context([table, small], 0))
+    assert len(text) <= render.LIMIT and text.count("```") == 2 and "TABLE = [1, 1" in text
+    assert text.endswith("1 more definition(s) left out for the size budget.")
+
+
+def test_a_commit_with_an_empty_second_repository_is_one_repository_s(tmp_path: Path) -> None:
+    """Review round 1 of 0.3.3: the check counted repositories, not those with a change."""
+    shared = repo(tmp_path, "shared", SHARED)
+    pinned = git(shared, "rev-parse", "HEAD")
+    repo(tmp_path, "extra", {"extra/__init__.py": ""})
+    impact(Workspace.open(tmp_path), {"shared": ["src/shared/models.py"], "extra": []}, commit=pinned)

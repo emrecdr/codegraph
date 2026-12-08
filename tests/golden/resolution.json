@@ -1044,6 +1044,66 @@
           "proj1/app/database/engine.py::engine"
         ]
       }
+    },
+    {
+      "name": "a top package only its own copy extends: its own name is its own copy's",
+      "from": "codegraph's review round 1 of 0.3.3, against CPython 3.14 with both orders of proj1 and proj2 on the path: proj1 first binds proj1's X; proj2 first, azure.blob is no module (proj2's plain azure holds none)",
+      "files": {
+        "proj1/azure/__init__.py": "__path__ = __import__('pkgutil').extend_path(__path__, __name__)\nX = 1\n",
+        "proj2/azure/__init__.py": "X = 2\n",
+        "proj1/azure/blob.py": "from azure import X\n"
+      },
+      "importers": {
+        "proj1/azure/__init__.py": [
+          "proj1/azure/blob.py"
+        ],
+        "proj2/azure/__init__.py": []
+      },
+      "symbols": {
+        "proj1/azure/blob.py": [
+          "proj1/azure/__init__.py::X"
+        ]
+      }
+    },
+    {
+      "name": "a top package another copy extends: its own name is either copy's",
+      "from": "codegraph's review round 1 of 0.3.3, against CPython 3.14 with both orders of proj1 and proj2 on the path: proj1 first binds proj1's X, proj2 first binds proj2's, as proj2's extended path holds proj1's blob.py",
+      "files": {
+        "proj1/azure/__init__.py": "X = 1\n",
+        "proj2/azure/__init__.py": "__path__ = __import__('pkgutil').extend_path(__path__, __name__)\nX = 2\n",
+        "proj1/azure/blob.py": "from azure import X\n"
+      },
+      "importers": {
+        "proj1/azure/__init__.py": [],
+        "proj2/azure/__init__.py": []
+      },
+      "symbols": {
+        "proj1/azure/blob.py": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "a package under the top that extends its own path is still its parent's copy",
+      "from": "codegraph's review round 1 of 0.3.3, against CPython 3.14 with both orders of proj1 and proj2 on the path: proj1 first binds proj1's R; proj2 first, app.m is no module; which copy runs is the parent's path's to say",
+      "files": {
+        "proj1/app/__init__.py": "",
+        "proj2/app/__init__.py": "",
+        "proj1/app/plugins/__init__.py": "__path__ = __import__('pkgutil').extend_path(__path__, __name__)\nR = 1\n",
+        "proj2/app/plugins/__init__.py": "R = 2\n",
+        "proj1/app/m.py": "from app.plugins import R\n"
+      },
+      "importers": {
+        "proj1/app/plugins/__init__.py": [
+          "proj1/app/m.py"
+        ],
+        "proj2/app/plugins/__init__.py": []
+      },
+      "symbols": {
+        "proj1/app/m.py": [
+          "proj1/app/plugins/__init__.py::R"
+        ]
+      }
     }
   ]
 }

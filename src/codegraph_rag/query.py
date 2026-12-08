@@ -7,10 +7,11 @@
 - `path`: how one file reaches another, import by import;
 - `find` and `context`: the code a question names, ranked, and the snippets to hand a model.
 
-Inside a repository a change is followed through importers and the files that take a definition through a
-re-export, and through a test file too, as `conftest.py` and a test's helpers take the code for the tests that import
-them: what a runner collects is listed (`_reached`, `_collected`). codegraph's `tests_for(transitive=True)` stops at a
-test, on purpose: a library rule adk-spec and adk-review share, which would change only with their agreement."""
+Inside a repository a change is followed through importers and the files that take a definition through a re-export,
+and through a test file too, as `conftest.py` and a test's helpers take the code for the tests that import them:
+what a runner may collect is listed, `conftest.py` aside (`_reached`, `_collected`). codegraph's
+`tests_for(transitive=True)` stops at a test, on purpose: a library rule adk-spec and adk-review share, which would
+change only with their agreement."""
 
 from __future__ import annotations
 
@@ -126,8 +127,9 @@ def impact(
     """What a change to `changes` (repository: paths in it) reaches; given `symbols` (definitions, `path::Name` in a
     changed repository or a whole id), a first step counts only where it takes one of them, a definition inside one or
     one that holds it, or a module whole; given `commit` (the change, committed), whether a git pin holds it.
-    `ValueError` for a repository not in the workspace, or a definition no changed repository holds."""
-    if commit and len(changes) > 1:  # a commit is one repository's: another's pin cannot be asked of it
+    `ValueError` for a repository not in the workspace, a definition no changed repository holds, or a commit given
+    with two changed repositories, as a commit is one repository's."""
+    if commit and sum(1 for paths in changes.values() if paths) > 1:  # a commit is one repository's
         raise ValueError("give a commit with one changed repository: a commit belongs to one")
     for repo, paths in changes.items():
         held = {one.path for one in workspace.graphs[known(workspace, repo)].files}
@@ -265,10 +267,11 @@ def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) ->
 
 
 def _collected(test: str) -> bool:
-    """Whether a test runner collects the file as tests, by its name: pytest's `test_*.py` and `*_test.py`, unittest's
-    `test*.py`; `conftest.py` and a helper in a tests folder are tests that run none."""
-    name = test.rpartition("/")[2]
-    return name.endswith(".py") and (name.startswith("test") or name.endswith("_test.py"))
+    """Whether a test runner may collect the file as tests: any but `conftest.py` and a package's `__init__.py`, which
+    no runner collects. Which other names it collects is the project's setting (pytest's `python_files`:
+    pytest-django's `*_tests.py`), so a helper stays listed, as an answer is "at least" (review round 1 of 0.3.3:
+    `test*.py` and `*_test.py` alone dropped a project's own tests)."""
+    return test.rpartition("/")[2] not in {"conftest.py", "__init__.py"} and test.endswith(".py")
 
 
 def _named_tests(workspace: Workspace, files: Iterable[str]) -> set[str]:

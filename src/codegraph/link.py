@@ -217,11 +217,14 @@ class _Index:
 
     def _own_root(self, folder: _Parts, parts: _Parts) -> _Parts | None:
         """The root of the importer's own top package, where the name's first part names that package (the module's
-        rule, 0.3.2). None where the rule says nothing: the folder is no package, below a tree's top that is one, or the
-        name is another's; a root above holds the name: run from there as part of a namespace package (PEP 420),
-        `examples/app/m.py`'s `import app.x` takes the top's `app/x.py`; or a package on the way in its own copy, or the
-        one it names, may extend its `__path__` or was not read, as each root's folder of its name is then one package
-        (reviews 1 and 2 of 0.3.2 and an outside audit, against CPython 3.14: the Azure SDK's `azure` copies)."""
+        rule, 0.3.2). None where the rule says nothing: the folder is no package, below a tree's top that is one, or
+        the name is another's; a root above holds the name, as the file may run from there as part of a namespace
+        package (PEP 420): `examples/app/m.py`'s `import app.x` takes the top's `app/x.py`; another root's copy of
+        the top may extend its `__path__` or was not read, as the file may run under that copy's `__init__.py`; or,
+        for what is under the top, the own copy of a package on the way may extend it or was not read, as a module
+        under it may then be another root's. Which copy Python imports is its parent's `__path__`'s to say, never its
+        own: the package a dotted name ends in is not asked (reviews 1 and 2 of 0.3.2, an outside audit and review
+        round 1 of 0.3.3, each against CPython 3.14)."""
         top = self.tops.get(folder, 0)
         if not top or folder[top - 1] != parts[0]:
             return None
@@ -229,7 +232,9 @@ class _Index:
         above = (self._root(one, parts) for one in self.by_tail.get(parts, ()))
         if any(len(one) < len(root) and root[: len(one)] == one for one in above):
             return None
-        return None if any(self._open(root + parts[:depth]) for depth in range(1, len(parts) + 1)) else root
+        others = (self.parts_of[one] for one in self.by_tail.get(parts[:1], ()) if self._root(one, parts[:1]) != root)
+        on_way = (root + parts[:depth] for depth in range(1, len(parts)))
+        return None if any(map(self._open, (*others, *on_way))) else root
 
     def _open(self, package: _Parts) -> bool:
         """Whether a package's folder may not be all of it: its `__init__.py` may extend its `__path__`, or was not

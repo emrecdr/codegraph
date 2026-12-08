@@ -12,6 +12,7 @@ import json
 import os
 import stat
 import time
+from contextlib import suppress
 from pathlib import Path
 from typing import BinaryIO
 
@@ -163,8 +164,9 @@ def _refuse_link(path: Path) -> None:
 
 
 def _ignored(folder: Path) -> None:
-    """The folder's own `.gitignore`, `*`, made where there is none: a plain file, `-rw-r--r--` under the usual umask,
-    never one to run (adk-spec, amb #823: `os.open`'s default mode, 0o777, made it `-rwxr-xr-x`)."""
+    """The folder's own `.gitignore`, `*`, made where there is none (filled where a save left it empty): a plain file,
+    `-rw-r--r--` under the usual umask, never one to run (adk-spec, amb #823: `os.open`'s default mode, 0o777, made it
+    `-rwxr-xr-x`)."""
     ignore = folder / ".gitignore"
     _refuse_link(ignore)
     try:
@@ -180,19 +182,23 @@ def _repaired(ignore: Path) -> None:
     """A `.gitignore` 0.2.10 to 0.2.12 made executable, made plain again: its execute bits cleared, the rest kept
     (the code review of 0.2.11-0.2.12: one made before stayed `-rwxr-xr-x`); and an empty one filled, as a first save
     stopped between making it and writing it (a full disk, a power cut) left it so for good, and `git status` showed
-    the graph (an outside audit of 0.3.2); one holding anything is the project's. Only a regular file, after
-    `_refuse_link`, opened with no link followed; a repair that fails leaves it, as the graph is what a save is for."""
+    the graph (an outside audit of 0.3.2): an empty one is taken as one a save left, and a project that wants the
+    graph kept writes anything in it, a comment will do. Only a regular file, after `_refuse_link`, opened with no
+    link followed; each repair is tried alone (review round 1 of 0.3.3: a chmod a mount refuses skipped the fill), and
+    one that fails leaves it, as the graph is what a save is for."""
     try:
         held = ignore.lstat()
-        if not stat.S_ISREG(held.st_mode):
-            return
+    except OSError:
+        return
+    if not stat.S_ISREG(held.st_mode):
+        return
+    with suppress(OSError):
         if held.st_mode & 0o111:
             os.chmod(ignore, stat.S_IMODE(held.st_mode) & ~0o111)
+    with suppress(OSError):
         if held.st_size == 0:
             with os.fdopen(os.open(ignore, _FILL), "wb") as out:
                 out.write(_ALL)
-    except OSError:
-        pass
 
 
 def _replaced(temporary: str, target: Path) -> None:
