@@ -186,12 +186,18 @@ def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | N
 
 
 def find(workspace: Workspace, text: str, limit: int = 10, *, tests: bool = False) -> list[search.Hit]:
-    """The files a question names, best first, with their best definitions; a test counting for half, unless `tests`
-    ranks tests as code."""
+    """The files a question names, best first, with their best definitions: those that define a name it spells as
+    code first; a test counting for half, unless `tests` ranks tests as code."""
     words = search.question(text)
     demoted = frozenset() if tests else workspace.tests
     return search.search(
-        words, workspace.file_index, workspace.definition_index, workspace.near, limit, demoted=demoted
+        words,
+        workspace.file_index,
+        workspace.definition_index,
+        workspace.near,
+        limit,
+        demoted=demoted,
+        names=search.names(text),
     )
 
 

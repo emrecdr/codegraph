@@ -2,8 +2,13 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from rag_helpers import repo
+
 from codegraph import build
-from codegraph_rag.search import Index, fused, question, ranked, search, words_of_repo
+from codegraph_rag import Workspace, context, find
+from codegraph_rag.search import Index, fused, names, question, ranked, search, words_of_repo
 
 FILES = {
     "shop/store.py": (
@@ -76,3 +81,51 @@ def test_a_definition_in_an_if_or_a_try_has_its_docstring_s_words() -> None:
     words = words_of_repo("r", files, build(files, commit="c"))
     assert "turbine" in words.definitions["r/m.py::Engine"]
     assert "quasar" in words.definitions["r/m.py::run"]
+
+
+#: A name asked for in a file that says less about the question's words than one that uses it.
+NAMED = {
+    "lib/words.py": (
+        "def defined_words(text):\n"
+        '    """The words a text has defined."""\n'
+        "    return [word for word in words_of(text) if word]\n\n\n"
+        "def words_of(text):\n"
+        "    return text.split()\n"
+    ),
+    "lib/count.py": (
+        "from lib.words import words_of\n\n\n"
+        "def count_words(text):\n"
+        '    """How many words a text holds, words as defined above: words defined once count once."""\n'
+        "    return len(words_of(text))  # the words, defined\n"
+    ),
+    "tests/test_count.py": (
+        "def counted_text():\n    return 'one two'\n\n\ndef test_count():\n    assert counted_text()\n"
+    ),
+}
+
+
+def test_a_name_the_question_spells_puts_its_file_and_its_definition_first(tmp_path: Path) -> None:
+    """Graphify's exact-label bonus (`serve.py::_score_query`): by words alone the file that uses `words_of` ranked
+    first, and in its own file a definition with more of the question's words came before it."""
+    repo(tmp_path, "r", NAMED)
+    workspace = Workspace.open(tmp_path)
+    hit = find(workspace, "where is words_of defined?")[0]
+    assert (hit.file, hit.definitions[0]) == ("r/lib/words.py", "r/lib/words.py::words_of")
+    entries, _ = context(workspace, "where is words_of defined?")
+    assert entries[0].definition == "r/lib/words.py::words_of"
+
+
+def test_a_question_that_is_one_name_puts_the_file_defining_it_first_a_test_too(tmp_path: Path) -> None:
+    """A test counts for half after fusion, which left a name only a test defines below the code (measured on the
+    three repositories: first for 11 of 156 such names as a third ranking, 156 of 156 as a tier)."""
+    repo(tmp_path, "r", NAMED)
+    workspace = Workspace.open(tmp_path)
+    assert find(workspace, "counted_text")[0].file == "r/tests/test_count.py"
+    assert find(workspace, "count_words")[0].file == "r/lib/count.py"
+
+
+def test_the_names_a_question_spells_are_those_written_as_code_or_the_whole_question() -> None:
+    assert names("where is words_of defined?") == ("words_of",)
+    assert names("what does readFile do, and Graph.definition()") == ("Graph.definition", "readFile")
+    assert names("`Workspace`?") == ("Workspace",)
+    assert names("where is the workspace opened") == ()

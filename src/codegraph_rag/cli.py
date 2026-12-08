@@ -19,8 +19,13 @@ from .workspace import Workspace
 DONE, NONE, USAGE = 0, 1, 2
 
 
-#: What `--tests` and the MCP tools' `tests` do, in one wording.
-TESTS = "rank tests as code (by default a test counts for half, as the code itself is asked for)"
+#: What `--tests` and the MCP tools' `tests` do, in one wording. It says when to set it: asked "which test checks
+#: that ...", the test was in the top 10 for none of 180 questions without it, and first for 0.88 with it
+#: (`.github/skills/rag-benchmark`, 2026-12-08).
+TESTS = (
+    "rank tests as code: without it a test ranks after the code that matches, so set it when asking which test "
+    "checks something"
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

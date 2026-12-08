@@ -5,8 +5,7 @@ description: Measure codegraph_rag's search on real repositories' history before
 
 # Measure the search
 
-The question is a commit's message; the answer, the non-test Python files the commit changed. For each sampled commit
-the parent is read from git's objects (the working tree is never touched) and indexed as codegraph_rag indexes a
+Every file is read from git's objects (the working tree is never touched) and indexed as codegraph_rag indexes a
 repository; each method ranks files.
 
 ```bash
@@ -15,9 +14,21 @@ uv run python -P .github/skills/rag-benchmark/benchmark.py --per-repo 60 \
 uv run python -P .github/skills/rag-benchmark/benchmark.py --tests ...   # count the tests a commit changed too
 ```
 
-It prints, for whole messages and for subjects with the code words taken out (closer to a person's question: messages
-name identifiers), hit@5, hit@10, recall@10 and MRR, and each method's MRR against the shipped search's with a paired
-bootstrap 95% interval.
+The kinds of question:
+
+- **whole message**: a sampled commit's message, asked of its parent; the answer, the non-test Python files the commit
+  changed.
+- **subject, code words taken out**: the same commit's subject without the words written as code, closer to a
+  person's question (messages name identifiers).
+- **by name** (at each repository's HEAD): `--per-repo` names of definitions outside the tests that one file alone
+  defines, each asked three ways: the name alone, "where is NAME defined", "what does NAME do"; the answer, the
+  defining file.
+- **asks for a test** (at HEAD): `--per-repo` test functions, "which test checks that" and the words of the test's
+  name (the first sentence of its docstring, code words taken out, where the name says fewer than three words); the
+  answer, the test's file.
+
+It prints hit@1, hit@5, hit@10, recall@10 and MRR for each kind, and each method's MRR against the shipped search's
+with a paired bootstrap 95% interval.
 
 ## When a change lands
 
@@ -27,10 +38,22 @@ bootstrap 95% interval.
   its interval above zero (the owner's gate of 2026-12-08).
 - Add the variant to `rankers()` in `benchmark.py`, run it, and cite the numbers in `search.py`'s docstring.
 
-## Measured on 2026-12-08 (150 commits of codegraph, adk_spec and adk_review)
+**PROPOSAL, for the owner's decision** (not yet a rule): a change aimed at one kind of question lands where its MRR
+interval on that kind is above zero, and every other kind, `--tests` among them, loses nothing beyond its interval
+(the interval of its MRR against the shipped search holds zero, or is above it). The rule above asks for an interval
+above zero on both commit kinds, which a change aimed at names cannot meet: the subjects have their code words taken
+out, so it leaves them as they are (+0.000 [+0.000, +0.000]). The exact-name rule of 0.3.3 landed under this reading.
 
-| method | hit@10 | MRR, whole message | hit@10 | MRR, subject without code words |
-| --- | --- | --- | --- | --- |
-| shipped (`find`, `context`) | 0.99 | 0.89 | 0.96 | 0.75 |
-| tests ranked as code (`find --tests`) | 0.97 | 0.68 | 0.87 | 0.53 |
-| the plan's identifier words, plain count | 0.54 | 0.15 | 0.59 | 0.25 |
+## Measured on 2026-12-08 (170 commits; 60 names and 60 tests per repository at HEAD; codegraph, adk_spec, adk_review)
+
+MRR, and the defining file or the test first (hit@1) for the questions at HEAD:
+
+| method | whole message | subject without code words | name alone | where is NAME defined | what does NAME do | which test checks that ... |
+| --- | --- | --- | --- | --- | --- | --- |
+| shipped (`find`, `context`) | 0.84 | 0.71 | 1.00 (1.00) | 0.88 (0.82) | 0.93 (0.89) | 0.03 (0.00) |
+| tests ranked as code (`--tests`) | 0.71 | 0.51 | 1.00 (1.00) | 0.86 (0.81) | 0.92 (0.88) | 0.93 (0.88) |
+| the plan's identifier words, plain count | 0.14 | 0.27 | 0.85 (0.77) | 0.65 (0.48) | 0.85 (0.77) | 1.00 (1.00) |
+| names not ranked first (before 0.3.3) | 0.84 | 0.71 | 0.80 (0.68) | 0.63 (0.46) | 0.80 (0.68) | 0.03 (0.00) |
+
+hit@10 for the shipped search: 0.98 of the messages, 0.95 of the subjects. The plan's plain count answers the tests
+perfectly only because the question is the test's own name, which it alone weighs whole.

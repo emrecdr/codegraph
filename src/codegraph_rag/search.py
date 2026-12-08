@@ -1,34 +1,49 @@
 """Finding code by what a question says: BM25 over each file's words (its names, comments and docstrings) and over
 each definition's (its qualified name, twice, its module's and its docstring's), the second given one step along the
 graph, the two rankings fused (reciprocal rank fusion), a test file counting for half where the question asks for the
-code itself. Pure: words in, ranks out.
+code itself; the files that define a name the question spells as code first. Pure: words in, ranks out.
 
-Measured with `.github/skills/rag-benchmark` on 150 commits of codegraph, adk_spec and adk_review, each commit's
+Measured with `.github/skills/rag-benchmark` on 170 commits of codegraph, adk_spec and adk_review, each commit's
 message the question and the non-test files it changed the answer (the owner's decision of 2026-12-08): a changed
-file in the top 10 for 0.99 of the messages and 0.96 of their subjects with the code words taken out (MRR 0.89 and
-0.75); the plan's identifier words with a plain count, 0.54 and 0.59 (MRR 0.15 and 0.25). Tests at half: MRR +0.20
-and +0.21, the intervals above zero; with the tests a commit changed counted as answers too, no difference (-0.01 and
--0.02, the intervals holding zero), so `impact` gives a change's tests, from the graph. One step along the graph:
-MRR +0.06 (the first measurement, 170 commits). String literals other than docstrings left out cost nothing and keep
-a secret written into code out of the index; a file's folder names added nothing (-0.01, the interval holding zero).
-Ranking is this package's own: codegraph leaves it to its callers."""
+file in the top 10 for 0.98 of the messages and 0.95 of their subjects with the code words taken out (MRR 0.84 and
+0.71; 0.89 and 0.75 when first measured, on 150 commits); the plan's identifier words with a plain count, 0.46 and
+0.63 (MRR 0.14 and 0.27). Tests at half: MRR +0.12 and +0.20, the intervals above zero; with the tests a commit
+changed counted as answers too, -0.04 on messages (the interval [-0.08, -0.01]) and -0.04 on subjects (holding zero),
+so `impact` gives a change's tests, from the graph. One step along the graph: MRR +0.06 (the first measurement, 170
+commits). String literals other than docstrings left out cost nothing and keep a secret written into code out of the
+index; a file's folder names added nothing (-0.01, the interval holding zero).
+
+A name spelled as code (`words_of`, `readFile`, `Graph.definition`: an underscore, a capital after a lower-case
+letter, or a dot), or a question that is one name alone (`Workspace`), is looked up exactly against each definition's
+qualified name and its last part (Graphify's exact-label bonus, `serve.py::_score_query`, and `terse.py::resolve`):
+the files that define it rank first, a test among them too, and it first in its file, so `context`'s first snippet is
+it. Asked by name at each repository's HEAD (60 names per repository, each defined by one file outside the tests),
+the defining file came first for 0.68 -> 1.00 of the names alone, 0.46 -> 0.82 of "where is NAME defined" and 0.68 ->
+0.89 of "what does NAME do" (MRR +0.20, +0.25 and +0.14, each interval above zero); whole messages +0.001 [-0.012,
++0.014], subjects and the questions asking for a test unchanged. A tier, not a third fused ranking: the two measured
+the same, but a test's half is taken after fusion, so fused, a name only a test defines came first for 11 of 156 such
+names, against 156 as a tier. Asked "which test checks that ..." (60 tests per repository), the test was in the top
+10 for none of them with tests at half, and first for 0.88 with `tests`: the command line's and the MCP tools' help
+says so. Ranking is this package's own: codegraph leaves it to its callers."""
 
 from __future__ import annotations
 
 import ast
 import io
 import math
+import re
 import tokenize
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cached_property
 
 from codegraph import Graph
 from codegraph.extract import _parsed  # the parse that silences the parser's warnings, one rule for both packages
 from codegraph.model import module_parts
 from codegraph.words import words_of
 
-from .model import file_of
+from .model import file_of, name_of
 
 #: Words a question holds that name nothing in code.
 _STOP_WORDS = (
@@ -43,6 +58,12 @@ HOP = 0.5
 DEMOTED = 0.5
 #: Reciprocal rank fusion's constant, as in its paper (Cormack et al., 2009).
 FUSE_K = 60
+#: A name as code spells it, its dotted parts too (`Graph.definition`).
+_NAME = re.compile(r"[^\W\d]\w*(?:\.[^\W\d]\w*)*")
+#: What tells a name from a word: an underscore, a capital after a lower-case letter (camelCase), or a dot.
+_SPELLED = re.compile(r"_|[a-z][A-Z]|\.")
+#: What may stand around a question that is one name: spaces, quotes, backticks, punctuation, a call's brackets.
+_AROUND = " \t\r\n`'\"?!.,:;()"
 
 Bag = dict[str, int]
 
@@ -91,6 +112,16 @@ def question(text: str) -> list[str]:
     return [word for word in words_of(text) if word not in STOP]
 
 
+def names(text: str) -> tuple[str, ...]:
+    """The names a question spells as code (`words_of`, `readFile`, `Graph.definition`), sorted; the whole question
+    where it is one name (`Workspace`): a name alone was first for 0.89 of the names asked without that rule, 1.00 with
+    it. A plain word inside a sentence is no name, as `find` is English as often."""
+    whole = text.strip(_AROUND)
+    if _NAME.fullmatch(whole):
+        return (whole,)
+    return tuple(sorted({one for one in _NAME.findall(text) if _SPELLED.search(one)}))
+
+
 class Index:
     """BM25 over a bag of words per key: an inverted list per word, built once."""
 
@@ -107,6 +138,18 @@ class Index:
     def holds(self, key: str) -> set[str]:
         """The words `key`'s bag holds."""
         return set(self._bags.get(key, {}))
+
+    @cached_property
+    def named(self) -> dict[str, tuple[str, ...]]:
+        """The keys by each definition's qualified name and by its last part (`Graph.definition`, `definition`), for
+        keys `<repo>/<path>::<qualname>`, in their sorted order: a name a question spells is looked up exactly. Built
+        once, at its first use."""
+        found: dict[str, list[str]] = defaultdict(list)
+        for key in sorted(self._bags):
+            qualname = name_of(key)
+            for name in {qualname, qualname.rpartition(".")[2]} - {""}:
+                found[name].append(key)
+        return {name: tuple(keys) for name, keys in found.items()}
 
     def scores(self, words: Iterable[str]) -> dict[str, float]:
         """Each key's score for the words: summed in the words' sorted order, so the floats, and the ties they
@@ -147,10 +190,12 @@ def search(
     limit: int,
     *,
     demoted: Collection[str] = (),
+    names: Iterable[str] = (),
 ) -> list[Hit]:
     """The files the words find, best first, each with its best definitions: the file ranking fused with the
     definitions' ranking by file, after one step along the graph (`near`: each file's neighbours). A file in
-    `demoted` counts for `DEMOTED` of its score."""
+    `demoted` counts for `DEMOTED` of its score. The files that define one of `names` exactly (`Index.named`) come
+    first, a test among them too, and in each file those definitions."""
     by_definition = definitions.scores(words)
     best: dict[str, float] = {}
     for key, score in by_definition.items():
@@ -163,9 +208,16 @@ def search(
     scores = fused(ranked(files.scores(words)), ranked(stepped))
     lowered = demoted if isinstance(demoted, set | frozenset) else set(demoted)
     weighed = {file: score * (DEMOTED if file in lowered else 1.0) for file, score in scores.items()}
-    order = ranked(weighed)[: max(limit, 0)]  # a negative limit sliced from the end (an outside review, F7)
+    named = sorted(
+        {key for name in names for key in definitions.named.get(name, ())},
+        key=lambda key: (-by_definition.get(key, 0.0), key),
+    )
+    first = {file_of(key) for key in named}
+    tier = sorted(first, key=lambda file: (-weighed.get(file, 0.0), file))
+    rest = [file for file in ranked(weighed) if file not in first]
+    order = [*tier, *rest][: max(limit, 0)]  # a negative limit sliced from the end (an outside review, F7)
     per_file: dict[str, list[str]] = defaultdict(list)
-    for key in ranked(by_definition):
+    for key in dict.fromkeys([*named, *ranked(by_definition)]):
         per_file[file_of(key)].append(key)
     asked = set(words)
     return [

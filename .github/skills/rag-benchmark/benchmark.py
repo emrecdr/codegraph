@@ -5,24 +5,34 @@ usage: uv run python -P .github/skills/rag-benchmark/benchmark.py [--per-repo N]
 For each sampled commit (no merge, touching at most 12 Python files), its parent is read from git objects (the
 working tree is never touched) and indexed as codegraph_rag indexes a repository; the question is the commit's message,
 and the answer the non-test Python files it changed that the parent held. Two kinds of question: the whole message,
-and its subject with the code words taken out (closer to a question a person asks: messages name identifiers). Each
-method ranks files; reported are hit@5 and hit@10 (any answer in the top 5, 10), recall@10 and MRR, and each
-variant's MRR against the shipped search's with a paired bootstrap 95% interval: a change to ranking, or embeddings
-one day, lands only where its interval excludes zero (the owner's gate of 2026-12-08: 5 points of recall@10, on
-questions with the code words taken out)."""
+and its subject with the code words taken out (closer to a question a person asks: messages name identifiers).
+
+Two more kinds are asked of each repository at HEAD, also read from git objects: "by name", N names of definitions
+outside the tests that one file alone defines, each asked three ways (the name alone, "where is NAME defined", "what
+does NAME do"), the defining file the answer; and "asks for a test", N test functions, "which test checks that" and
+the words of the test's name, or the first sentence of its docstring with the code words taken out where the name
+says too little, the test's file the answer (the analysis of 0.3.3: a person names a definition, or asks for a test,
+and the commits asked neither).
+
+Each method ranks files; reported are hit@1, hit@5 and hit@10 (any answer first, in the top 5, 10), recall@10 and
+MRR, and each variant's MRR against the shipped search's with a paired bootstrap 95% interval: a change to ranking, or
+embeddings one day, lands only where its interval excludes zero (the owner's gate of 2026-12-08: 5 points of
+recall@10, on questions with the code words taken out)."""
 
 from __future__ import annotations
 
 import argparse
+import ast
 import random
 import re
 import subprocess
 import sys
+import warnings
 from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
-from codegraph import build, looks_like_test
+from codegraph import Graph, build, looks_like_test
 from codegraph.extract import PYTHON
 from codegraph.model import module_parts
 from codegraph.words import words_of
@@ -34,7 +44,21 @@ MAX_FILES = 12
 #: The search as `find` and `context` run it, which every other method is weighed against.
 SHIPPED = "shipped (find, context)"
 CODE = re.compile(r"`[^`]*`|\S*[_.(]\S*|\b[a-z]+[A-Z]\w*\b|\b[A-Z][a-z]+[A-Z]\w*\b")
+#: Where a docstring's first sentence ends.
+SENTENCE = re.compile(r"(?<=[.!?])\s")
 Ranker = Callable[[str], list[str]]
+Scores = tuple[float, ...]
+#: A question's kind, its text, and the files that answer it.
+Question = tuple[str, str, set[str]]
+#: The three ways a name is asked for.
+BY_NAME = (
+    ("by name: the name alone", "{}"),
+    ("by name: where is NAME defined", "where is {} defined"),
+    ("by name: what does NAME do", "what does {} do"),
+)
+ASKS_FOR_A_TEST = "asks for a test: which test checks that ..."
+#: What `_scores` gives, in its order; MRR last, as the bootstrap reads it.
+COLUMNS = ("hit@1", "hit@5", "hit@10", "recall@10", "MRR")
 
 
 def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
@@ -59,10 +83,9 @@ def files_at(root: Path, ref: str) -> dict[str, str]:
     return found
 
 
-def rankers(repo: str, files: dict[str, str]) -> dict[str, Ranker]:
+def rankers(repo: str, files: dict[str, str], graph: Graph) -> dict[str, Ranker]:
     """Each method to compare, ready to rank the files of this snapshot: the shipped ones through `query.find` itself,
     on a workspace of this one repository, so what is measured is what ships."""
-    graph = build(files, commit="benchmark")
     words = {repo: search.words_of_repo(repo, files, graph)}
     workspace = Workspace(Path(repo), {}, {repo: graph}, {repo: files}, (), (), (), words)
     identifiers = {  # the plan's own: a definition's qualified name and its module, no docstring
@@ -84,10 +107,23 @@ def rankers(repo: str, files: dict[str, str]) -> dict[str, Ranker]:
             best[file_of(key)] = max(best.get(file_of(key), 0), len(asked & held))
         return search.ranked(best)
 
+    def unnamed(text: str) -> list[str]:
+        """The search before the names a question spells ranked first."""
+        hits = search.search(
+            search.question(text),
+            workspace.file_index,
+            workspace.definition_index,
+            workspace.near,
+            10_000,
+            demoted=workspace.tests,
+        )
+        return [hit.file for hit in hits]
+
     return {
         SHIPPED: lambda text: found(text, tests=False),
         "tests ranked as code (find --tests)": lambda text: found(text, tests=True),
         "plan: identifier words, plain count": plain,
+        "names not ranked first (before 0.3.3)": unnamed,
     }
 
 
@@ -98,7 +134,7 @@ def main() -> None:
     parser.add_argument("--seed", type=int, default=8)
     parser.add_argument("--tests", action="store_true", help="count the tests a commit changed as answers too")
     args = parser.parse_args()
-    rows: dict[str, dict[str, list[tuple[float, ...]]]] = defaultdict(lambda: defaultdict(list))
+    rows: dict[str, dict[str, list[Scores]]] = defaultdict(lambda: defaultdict(list))
     rng = random.Random(args.seed)
     for root in args.repos:
         used = 0
@@ -115,13 +151,88 @@ def main() -> None:
             if not answer:
                 continue
             used += 1
-            methods = rankers(root.name, files)
             subject = CODE.sub(" ", message.splitlines()[0])
-            for kind, text in (("whole message", message), ("subject, code words taken out", subject)):
-                for name, rank in methods.items():
-                    rows[kind][name].append(_scores(rank(text), answer))
-        print(f"{root.name}: {used} commits", file=sys.stderr)
+            _ask(
+                rows,
+                rankers(root.name, files, build(files, commit="benchmark")),
+                [
+                    ("whole message", message, answer),
+                    ("subject, code words taken out", subject, answer),
+                ],
+            )
+        # Its own seed, by name, so the commits sampled stay those of the runs before these kinds were added.
+        asked = _at_head(root, random.Random(f"{args.seed}/{root.name}"), args.per_repo, rows)
+        print(f"{root.name}: {used} commits, {asked} questions at HEAD", file=sys.stderr)
     _report(rows)
+
+
+def _ask(rows: dict[str, dict[str, list[Scores]]], methods: dict[str, Ranker], asked: list[Question]) -> None:
+    for kind, text, answer in asked:
+        for name, rank in methods.items():
+            rows[kind][name].append(_scores(rank(text), answer))
+
+
+def _at_head(root: Path, rng: random.Random, count: int, rows: dict[str, dict[str, list[Scores]]]) -> int:
+    """Ask the repository at HEAD by name and for its tests; how many questions were asked."""
+    files = files_at(root, "HEAD")
+    graph = build(files, commit="benchmark")
+    asked = by_name(root.name, graph, rng, count) + asks_for_a_test(root.name, graph, files, rng, count)
+    _ask(rows, rankers(root.name, files, graph), asked)
+    return len(asked)
+
+
+def by_name(repo: str, graph: Graph, rng: random.Random, count: int) -> list[Question]:
+    """`count` names, each of a definition outside the tests that one file alone defines, each asked three ways."""
+    tests = {one.path for one in graph.files if one.test}
+    defining: dict[str, set[str]] = defaultdict(set)
+    for one in graph.symbols:
+        defining[one.qualname.rpartition(".")[2]].add(one.path)
+    # A name of no word (`T`, `_`) is left out: a question of words cannot ask for it.
+    names = sorted(
+        (name, min(paths))
+        for name, paths in defining.items()
+        if len(paths) == 1 and not paths & tests and any(words_of(name))
+    )
+    return [
+        (kind, ask.format(name), {f"{repo}/{path}"})
+        for name, path in rng.sample(names, min(count, len(names)))
+        for kind, ask in BY_NAME
+    ]
+
+
+def asks_for_a_test(repo: str, graph: Graph, files: dict[str, str], rng: random.Random, count: int) -> list[Question]:
+    """`count` test functions, each asked for by its name's words, as these repositories name a test by what it checks
+    (`test_two_repositories_that_export_one_package_stay_ambiguous`), or, where the name says fewer than three, by the
+    first sentence of its docstring with the code words taken out (their docstrings mostly say where a test came
+    from); a name two test files define is left out, as is a question of no word."""
+    found: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    for path in sorted(one.path for one in graph.files if one.test and one.parsed):
+        for name, doc in _test_functions(files[path]):
+            found[name].append((path, doc))
+    asked = []
+    for name, held in sorted(found.items()):
+        path, doc = held[0]
+        text = " ".join(list(words_of(name))[1:])  # its words after `test`
+        if len(text.split()) < 3:
+            text = " ".join(CODE.sub(" ", SENTENCE.split(" ".join(doc.split()), maxsplit=1)[0]).split()) or text
+        if len({one for one, _ in held}) == 1 and search.question(text):
+            asked.append((ASKS_FOR_A_TEST, f"which test checks that {text}", {f"{repo}/{path}"}))
+    return rng.sample(asked, min(count, len(asked)))
+
+
+def _test_functions(text: str) -> list[tuple[str, str]]:
+    """Each test function's name and docstring, as pytest collects them (`test` first), in a class too."""
+    with warnings.catch_warnings():  # an invalid escape in the file is the file's, not the benchmark's
+        warnings.simplefilter("ignore")
+        try:
+            tree = ast.parse(text)
+        except SyntaxError, RecursionError, MemoryError:
+            return []
+    return [
+        (node.name, ast.get_docstring(node) or "")
+        for node in ast.walk(tree)
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and node.name.startswith("test")
+    ]
 
 
 def _change(root: Path, sha: str, parent: str, tests: bool) -> tuple[set[str], str]:
@@ -135,10 +246,11 @@ def _change(root: Path, sha: str, parent: str, tests: bool) -> tuple[set[str], s
     return answer, git(root, "log", "-1", "--format=%s%n%n%b", sha).decode()
 
 
-def _scores(order: list[str], answer: set[str]) -> tuple[float, ...]:
+def _scores(order: list[str], answer: set[str]) -> Scores:
     first = next((at for at, file in enumerate(order, 1) if file in answer), None)
     top10 = set(order[:10])
     return (
+        float(first == 1),
         float(bool(answer & set(order[:5]))),
         float(bool(answer & top10)),
         len(answer & top10) / len(answer),
@@ -146,19 +258,19 @@ def _scores(order: list[str], answer: set[str]) -> tuple[float, ...]:
     )
 
 
-def _report(rows: dict[str, dict[str, list[tuple[float, ...]]]]) -> None:
+def _report(rows: dict[str, dict[str, list[Scores]]]) -> None:
     boot = random.Random(1)
     for kind, methods in rows.items():
-        print(f"\nquestion = {kind} ({len(methods[SHIPPED])} commits)")
-        print(f"  {'method':40} hit@5  hit@10  recall@10  MRR   MRR vs shipped (95%)")
+        print(f"\nquestion = {kind} ({len(methods[SHIPPED])} questions)")
+        print(f"  {'method':40}" + "".join(f"{column:>10}" for column in COLUMNS) + "   MRR vs shipped (95%)")
         for name, scores in methods.items():
-            mean = [sum(one[at] for one in scores) / len(scores) for at in range(4)]
+            mean = [sum(one[at] for one in scores) / len(scores) for at in range(len(COLUMNS))]
             versus = "" if name == SHIPPED else _bootstrap(boot, scores, methods[SHIPPED])
-            print(f"  {name:40} {mean[0]:.2f}   {mean[1]:.2f}    {mean[2]:.2f}       {mean[3]:.2f}  {versus}")
+            print(f"  {name:40}" + "".join(f"{value:>10.2f}" for value in mean) + f"   {versus}")
 
 
-def _bootstrap(boot: random.Random, scores: list[tuple[float, ...]], shipped: list[tuple[float, ...]]) -> str:
-    gaps = [one[3] - two[3] for one, two in zip(scores, shipped, strict=True)]
+def _bootstrap(boot: random.Random, scores: list[Scores], shipped: list[Scores]) -> str:
+    gaps = [one[-1] - two[-1] for one, two in zip(scores, shipped, strict=True)]
     means = sorted(sum(gaps[boot.randrange(len(gaps))] for _ in gaps) / len(gaps) for _ in range(2000))
     return f"{sum(gaps) / len(gaps):+.3f} [{means[50]:+.3f}, {means[1949]:+.3f}]"
 
