@@ -412,3 +412,17 @@ def test_a_long_impact_keeps_every_repository_s_summary_and_what_it_is_at_least_
     text = render.bounded(whole)
     assert len(whole) > render.LIMIT
     assert "z: on the next pin bump" in text and "At least" in text and "secret/run.py" in text
+
+
+def test_a_context_answer_keeps_whole_snippets_under_the_limit_and_says_what_it_left_out() -> None:
+    """An outside report's check, reproduced on codegraph's last 60 commit subjects: at the MCP server's own maximums
+    (limit 20, budget 20,000), 52 answers passed the 24,000-character limit, and the cut fell inside a snippet and
+    took the line saying what was left out (42 of them). Whole snippets are kept under it, the rest counted."""
+    from codegraph_rag import render
+    from codegraph_rag.query import Entry
+
+    entries = [Entry(f"r/m.py::f{n}", f"r/m.py:{n}-{n + 300}", "x = 1\n" * 300, ()) for n in range(20)]
+    text = render.bounded(render.context(entries, 2))
+    kept = text.count("```python")
+    assert len(text) <= render.LIMIT and text.count("```") == 2 * kept
+    assert text.endswith(f"{20 - kept + 2} more definition(s) left out for the size budget.")

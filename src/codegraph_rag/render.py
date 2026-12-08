@@ -99,12 +99,21 @@ def hits(found: Sequence[Hit]) -> str:
 
 
 def context(entries: Sequence[Entry], left: int) -> str:
+    """Whole snippets under `LIMIT`, the rest counted with those the budget left out: cut at the limit, a snippet was
+    cut in two and the line saying what was left out was lost (an outside report's check, reproduced: 52 of 60
+    answers at the MCP server's maximums, 42 of them losing that line)."""
     if not entries:
         return NOTHING
-    parts = []
-    for entry in entries:
+    parts: list[str] = []
+    size = 0
+    for at, entry in enumerate(entries):
         near = f"\nnear: {', '.join(entry.neighbours)}" if entry.neighbours else ""
-        parts.append(f"## {entry.definition} ({entry.lines}){near}\n```python\n{entry.code}\n```")
+        part = f"## {entry.definition} ({entry.lines}){near}\n```python\n{entry.code}\n```"
+        if parts and size + len(part) + 2 > LIMIT - 200:  # room for the line that says what was left out
+            left += len(entries) - at
+            break
+        parts.append(part)
+        size += len(part) + 2
     tail = f"\n\n{left} more definition(s) left out for the size budget." if left else ""
     return "\n\n".join(parts) + tail
 
