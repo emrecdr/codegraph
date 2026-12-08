@@ -780,6 +780,27 @@ def test_a_top_package_that_extends_its_path_or_is_not_read_leaves_it_as_before(
         "sdk/storage/blob/azure/storage/blob/__init__.py": "",
         client: "from azure.core.exceptions import E\n",
     }
-    for top in (extends, "(\n"):
+    others = (
+        "import pkgutil\n__path__ += pkgutil.extend_path(__path__, __name__)[1:]\n",  # review round 2, CPython-checked
+        "import os\n__path__.append(os.path.join(os.path.dirname(__file__), 'more'))\n",
+        "__import__('pkg_resources').declare_namespace(__name__)\n",
+    )
+    for top in (extends, *others, "(\n"):
         (held,) = _imports(graph({**files, "sdk/storage/blob/azure/__init__.py": top}), client)
-        assert (held.status, held.target) == ("local", "sdk/core/azure-core/azure/core/exceptions.py")
+        assert (held.status, held.target) == ("local", "sdk/core/azure-core/azure/core/exceptions.py"), top
+
+
+def test_a_package_on_the_way_that_extends_its_path_leaves_it_as_before() -> None:
+    """Review round 2 of 0.3.2, against CPython 3.14: a package below the top that appends another root's folder to
+    its `__path__` takes that folder's modules, so proj1's `app.plugins.extra`, which only proj2 holds, imports
+    proj2's; it read as none. 0.3.1's answer stands."""
+    appends = 'import os\n__path__.append(os.path.join(os.path.dirname(__file__), "../../../proj2/app/plugins"))\n'
+    files = {
+        **TWO_PROJECTS,
+        "proj1/app/plugins/__init__.py": appends,
+        "proj2/app/plugins/__init__.py": "",
+        "proj2/app/plugins/extra.py": "",
+        "proj1/app/m.py": "import app.plugins.extra\n",
+    }
+    (held,) = _imports(graph(files), "proj1/app/m.py")
+    assert (held.status, held.target) == ("local", "proj2/app/plugins/extra.py")

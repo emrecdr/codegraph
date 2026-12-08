@@ -18,12 +18,12 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   so a dotted name whose first part names its top package (its first, through plain folders) reads from that
   package's root: another copy of the package in the tree is never the answer, and a module its own copy lacks is
   none (CPython raises ImportError; 283 imports of the owner's workspace read ambiguous before, 0.3.2). Not where a
-  root above the own one holds the name, as the file may run from there as part of a namespace package, nor where
-  the top's `__init__.py` binds `__path__` (`pkgutil.extend_path`: each root's copy is one package) or was not read,
-  nor below a tree's top that is a package. Limits: `pkg_resources.declare_namespace`, binding no name, reads as a
-  plain package; and a package named as a module of the standard library reads its own imports of that name as the
-  standard library's, though run under that name Python takes its own (`calendar`), since a module Python imports at
-  startup (`os`, `abc` in CPython 3.14) is the standard library's however the file runs;
+  root above the own one holds the name, as the file may run from there as part of a namespace package, nor where a
+  package on the way in its own copy may extend its `__path__` (`pkgutil.extend_path`, `__path__.append`,
+  `pkg_resources.declare_namespace`: each root's folder of its name is then one package) or was not read, nor below
+  a tree's top that is a package. Limit: a package named as a module of the standard library reads its own imports
+  of that name as the standard library's, though run under that name Python takes its own (`calendar`), since a
+  module Python imports at startup (`os`, `abc` in CPython 3.14) is the standard library's however the file runs;
 - where two files answer, the import is ambiguous, each file listed as a candidate, and never picked among;
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
 - a name a package binds itself, a definition, a name it imports or one a star import may pass on, is the package's
@@ -116,9 +116,11 @@ class _Index:
         self.defined: dict[str, dict[str, Symbol]] = {
             path: {symbol.qualname: symbol for symbol in one.symbols} for path, one in self.facts.items()
         }
-        # Each package's top, found once: walked at each import, 3,000 imports at the bottom of a chain of packages
-        # 1,000 deep took 5.9 s, 0.28 s found once (the simplify pass of 0.3.2).
-        self.tops = {package: self._top(trie, package) for package in self.packages}
+        # How many parts each package's top is, as `by_tail` reads roots: its first package, through plain folders, so a
+        # folder inside a package is no root; 0 below a tree's top that is a package, one of no name, as an ADK
+        # agent's folder is, run from the folder above. Found once: walked at each import, 3,000 imports at the bottom
+        # of a chain of packages 1,000 deep took 5.9 s, 0.28 s found once (the simplify pass, review round 1, 0.3.2).
+        self.tops = {package: _first_package(trie, package) for package in self.packages}
         self._bound: dict[str, dict[str, _Bound | None]] = {}
         self._followed: dict[tuple[str, str, int], _Found | None] = {}
         self._imported: dict[str, frozenset[str]] = {}
@@ -212,26 +214,27 @@ class _Index:
             found = self._reached(self._past_folders(folder.parts, parts, {self.exact[above + parts]}, library), parts)
         return found
 
-    def _top(self, trie: dict, package: _Parts) -> int:
-        """How many parts a package's top is, as `by_tail` reads roots: its first package, through plain folders, so a
-        folder inside a package is no root. 0 where `_own_root` says nothing: the tree's top is a package (one of no
-        name, as an ADK agent's folder is, run from the folder above), or the top's `__init__.py` binds `__path__`
-        (`pkgutil.extend_path`: each root's copy is one package) or was not read (review round 1 of 0.3.2)."""
-        top = _first_package(trie, package)
-        held = self.facts.get(self.exact.get(package[:top], ""))
-        return top if top and held and held.file.parsed and "__path__" not in self.defined[held.file.path] else 0
-
     def _own_root(self, folder: _Parts, parts: _Parts) -> _Parts | None:
         """The root of the importer's own top package, where the name's first part names that package (the module's
-        rule, 0.3.2). None where the rule says nothing: the folder is no package, its top says nothing (`_top`), the
-        name is another's, or a root above holds the name: run from there as part of a namespace package (PEP 420),
-        `examples/app/m.py`'s `import app.x` takes the top's `app/x.py` (review round 1 of 0.3.2, against CPython)."""
+        rule, 0.3.2). None where the rule says nothing: the folder is no package, below a tree's top that is one, or
+        the name is another's; a root above holds the name: run from there as part of a namespace package (PEP 420),
+        `examples/app/m.py`'s `import app.x` takes the top's `app/x.py`; or a package on the way in its own copy may
+        extend its `__path__` or was not read, as each root's folder of its name is then one package (reviews 1 and
+        2 of 0.3.2, against CPython 3.14: the Azure SDK's `azure` copies)."""
         top = self.tops.get(folder, 0)
         if not top or folder[top - 1] != parts[0]:
             return None
         root = folder[: top - 1]
         above = (self._root(one, parts) for one in self.by_tail.get(parts, ()))
-        return None if any(len(one) < len(root) and root[: len(one)] == one for one in above) else root
+        if any(len(one) < len(root) and root[: len(one)] == one for one in above):
+            return None
+        return None if any(self._open(root + parts[:depth]) for depth in range(1, len(parts))) else root
+
+    def _open(self, package: _Parts) -> bool:
+        """Whether a package's folder may not be all of it: its `__init__.py` may extend its `__path__`, or was not
+        read."""
+        held = self.facts[self.exact[package]] if package in self.packages else None
+        return held is not None and (not held.file.parsed or held.extends_path)
 
     def _past_folders(self, folder: _Parts, parts: _Parts, found: set[str], library: bool) -> set[str]:
         """What library code in `folder` can import of `found`. Its package at the tree's top runs only with the top on

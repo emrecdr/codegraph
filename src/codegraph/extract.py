@@ -60,6 +60,11 @@ class FileFacts:
     imports: tuple[RawImport, ...] = ()
     bases: tuple[RawBase, ...] = ()
     exports: tuple[str, ...] | None = None
+    # A package's `__init__.py` that may extend its `__path__`, so other roots' folders of its name are the same
+    # package (`pkgutil.extend_path`, `__path__ +=` or `.append`, `pkg_resources.declare_namespace`): any mention of
+    # the two names, as one may be written many ways; a mention in a comment costs a rule's answer, never a wrong one
+    # (review round 2 of 0.3.2).
+    extends_path: bool = False
 
 
 def extract(path: str, text: str) -> FileFacts:
@@ -77,7 +82,8 @@ def extract(path: str, text: str) -> FileFacts:
     walker.walk(tree)
     main = walker.main or stem_of(path) == "__main__"
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
-    return FileFacts(File(path, test=False, parsed=True, main=main), *held)
+    extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
+    return FileFacts(File(path, test=False, parsed=True, main=main), *held, extends_path=extends)
 
 
 def _parsed(text: str) -> tuple[ast.Module | None, str]:
