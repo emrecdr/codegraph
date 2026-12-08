@@ -1,5 +1,6 @@
-# The lint, the type check on both systems' targets, and the suite on the three systems codegraph runs on. The library
-# reads no file and calls no network, so no secret is needed.
+# The lint, the type check on both systems' targets, and the suite on the three systems codegraph runs on. codegraph
+# reads no file, codegraph_rag's tests make their own git repositories in a temporary folder, and nothing calls the
+# network, so no secret is needed.
 name: ci
 
 on:

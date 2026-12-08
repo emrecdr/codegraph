@@ -6,14 +6,20 @@ applyTo: "src/codegraph/**/*.py"
 
 - Standard library only: `dependencies = []` stays empty. `build` reads no file; only `store` does I/O, and `store`
   imports `tempfile` inside its writer, so a caller that never saves never pays for it.
-- No recursion over input. Statements are walked with explicit stacks (`_Walker.walk`, `_blocks_of`, `_set_on`,
-  `_attributes`), and statements and expressions together by uses.py's `_Walk`, its stack four lists so that it makes
-  few objects the garbage collector counts; a declared type and a callee are unwound with loops, a callee's written
-  name from its last `uses.PARTS` parts, so a chain of calls is not unwound again at each call; a `sys.path` edit's
-  folder is unwound one step at a time, at most `syspath._STEPS`. Configuration comes as text (`build`'s `config`),
-  read by config.py.
+- No recursion over input. Statements are walked with explicit stacks (extract.py's `_Walker.walk`, `_blocks_of` and
+  `_set_on`, syspath.py's `_statements`, uses.py's `pytest_facts`), an assignment's targets by uses.py's `_leaves`,
+  which extract.py and syspath.py import with `_blocks` and `_names` so that each walk is written once, and
+  statements and expressions together by uses.py's `_Walk`, its stack four lists so that it makes few objects the
+  garbage collector counts; a declared type and a callee are unwound with loops, a callee's written name from its
+  last `uses.PARTS` parts, so a chain of calls is not unwound again at each call; a `sys.path` edit's folder is
+  unwound one step at a time, at most `syspath._STEPS`. Configuration comes as text (`build`'s `config`), read by
+  config.py.
+- An absolute import resolves only from the folders a run of its file puts on its path (link.py's docstring).
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
-  `unresolved`, a call kept by its name as written.
+  `unresolved`, a call kept by its name as written. A fixture request resolves as pytest 9.2 resolves it
+  (`link._Fixtures`), checked with its `--fixtures-per-test`.
+- codegraph_rag imports some private helpers from here, one rule for both packages (`extract._parsed` and `_blocks`,
+  `link._packages_of`, `model._private`, `store._write` among them): a rename moves its imports too.
 - No source text in the graph: identifiers, paths and 1-based lines only. A message (`File.why`) is in the library's
   own words, never the parser's, which may quote the file. A base that is no name is written `callee()` or
   `extract.EXPRESSION`, never with its arguments, and a callee that is none so too (`make().run`); a string is read

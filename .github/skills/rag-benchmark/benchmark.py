@@ -1,6 +1,7 @@
 """How well codegraph_rag's search finds the code a change touched, measured on repositories' own history.
 
-usage: uv run python -P .github/skills/rag-benchmark/benchmark.py [--per-repo N] <repository folder> ...
+usage: uv run python -P .github/skills/rag-benchmark/benchmark.py [--per-repo N] [--seed S] [--tests]
+       <repository folder> ...
 
 For each sampled commit (no merge, touching at most 12 Python files), its parent is read from git objects (the
 working tree is never touched) and indexed as codegraph_rag indexes a repository; the question is the commit's message,
@@ -15,9 +16,10 @@ says too little, the test's file the answer (the analysis of 0.3.3: a person nam
 and the commits asked neither).
 
 Each method ranks files; reported are hit@1, hit@5 and hit@10 (any answer first, in the top 5, 10), recall@10 and
-MRR, and each variant's MRR against the shipped search's with a paired bootstrap 95% interval: a change to ranking, or
-embeddings one day, lands only where its interval excludes zero (the owner's gate of 2026-12-08: 5 points of
-recall@10, on questions with the code words taken out)."""
+MRR, and each variant's MRR against the shipped search's with a paired bootstrap 95% interval: a change to ranking
+lands only where its interval is above zero on the kind of question it aims at, with no loss beyond its interval on
+the others; embeddings only with 5 points of recall@10 on the subjects with the code words taken out (the owner's
+gates of 2026-12-08, as the skill's SKILL.md gives them)."""
 
 from __future__ import annotations
 

@@ -54,6 +54,8 @@ codegraph's own, below the shared part.
   uv run python .github/skills/validate-change/corpus_diff.py main ../adk_spec ../adk_review
   ```
 
-  The corpus diff must say no record changed: a change that moves a record is no cleanup.
+  The corpus diff must say no record changed: a change that moves a record is no cleanup. It builds codegraph's
+  graphs alone: in codegraph_rag, `tests/rag` holds its answers, and a cleanup near its search or index runs
+  `.github/skills/rag-benchmark`, whose scores must not move.
 - **Limits.** codegraph runs no model. adk-spec and adk-review are read from here, never run: no `uv run` or
   `python` inside them.

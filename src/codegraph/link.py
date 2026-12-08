@@ -1,5 +1,6 @@
 """The files joined: each import resolved to the file it names and, through re-exports, to a definition; each base
-to its class; each test file to what it names.
+to its class; each test file to what it names; each use a definition's code makes to what it reaches (`_Uses`), and
+each pytest fixture a test or a fixture requests to the fixture pytest takes (`_Fixtures`).
 
 Resolution follows the rules adk-review measured (its `core/blast.py`, ported with its tests as shared golden cases):
 

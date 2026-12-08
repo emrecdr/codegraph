@@ -39,11 +39,12 @@ def build(
 
     An absolute import resolves only from the folders a run of its file puts on its path: those above it, and those
     the caller's text declares. `config` holds the text of the files that say how the code runs, by path as git lists
-    them: each `pyproject.toml`, `setup.cfg`, `setup.py`, `pytest.ini`, `pytest.toml` and `tox.ini` the caller has
-    (`config.py` says what is read of each; a `setup.py` is passed here too, though `sources` holds it), any other
-    path ignored. `installed` holds the folders an environment puts on every file's path, as a dependency built from
-    another folder of the tree (codegraph_rag's graph of a consumer with its dependencies). Left out, a file's run is
-    read from the code alone: the folders above it, the conftest.py files above a test, its `sys.path` edits."""
+    them: each `pyproject.toml`, `setup.cfg`, `setup.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini`
+    and `tox.ini` the caller has (`config.NAMES`; `config.py` says what is read of each; a `setup.py` is passed here
+    too, though `sources` holds it), any other path ignored. `installed` holds the folders an environment puts on every
+    file's path, as a dependency built from another folder of the tree (codegraph_rag's graph of a consumer with its
+    dependencies). Left out, a file's run is read from the code alone: the folders above it, the conftest.py files
+    above a test, its `sys.path` edits."""
     withheld = unread or {}
     held = extracted or {}
     facts = [

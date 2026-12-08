@@ -3,18 +3,19 @@
 project's install roots, for every file of the project, as an install puts them on the path of every run in its
 environment; and the folders the caller says an environment installs for every file.
 
-pytest's configuration is the first of its files in pytest's own order that configures it (`pytest.toml`,
-`pytest.ini`, `pyproject.toml`'s `[tool.pytest]` or `[tool.pytest.ini_options]`, `tox.ini`'s `[pytest]`,
-`setup.cfg`'s `[tool:pytest]`, as pytest 9.2's `CONFIG_LOADERS_BY_NAME`), the nearest folder up from a test, its
-`pythonpath` relative to that folder. A project is the nearest folder up from a file holding a `pyproject.toml` or a
-`setup.py`, packaged only where its `pyproject.toml` has a `[build-system]` or it has a `setup.py`, as uv installs a
-project only then: its roots are those its backend names (setuptools' `package-dir` and `packages.find`, hatch's
-wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's `package_dir` and `packages.find`, a literal
-`package_dir` in setup.py), else `src` where it holds Python, else its own folder. Measured for 0.4.0 against CPython
-(the prototype's options.py): arjancodes-examples' and ruview's tests and scripts reached their own `src` this way,
-146 imports read as outside or ambiguous before. A limit: the members of a uv workspace are installed together, but
-each reads only its own roots (three imports of arjancodes-examples' 2025/workspaces read as outside); a file that
-does not parse declares nothing, so what it would have answered reads as outside, never as a guess."""
+pytest's configuration is the first of its files in pytest's own order that configures it (`pytest.toml` and
+`.pytest.toml`, `pytest.ini` and `.pytest.ini`, `pyproject.toml`'s `[tool.pytest]` or `[tool.pytest.ini_options]`,
+`tox.ini`'s `[pytest]`, `setup.cfg`'s `[tool:pytest]`, as pytest 9.2's `CONFIG_LOADERS_BY_NAME`), the nearest folder
+up from a test, its `pythonpath` relative to that folder. A project is the nearest folder up from a file holding a
+`pyproject.toml` or a `setup.py`, packaged only where its `pyproject.toml` has a `[build-system]` or it has a
+`setup.py`, as uv installs a project only then: its roots are those its backend names (setuptools' `package-dir` and
+`packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's `package_dir` and
+`packages.find`, a literal `package_dir` in setup.py), else `src` where it holds Python, else its own folder.
+Measured for 0.4.0 against CPython (the prototype's options.py): arjancodes-examples' and ruview's tests and scripts
+reached their own `src` this way, 146 imports read as outside or ambiguous before. A limit: the members of a uv
+workspace are installed together, but each reads only its own roots (three imports of arjancodes-examples'
+2025/workspaces read as outside); a file that does not parse declares nothing, so what it would have answered reads
+as outside, never as a guess."""
 
 from __future__ import annotations
 

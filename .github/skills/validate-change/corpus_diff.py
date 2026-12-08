@@ -7,7 +7,8 @@ them) with the commit's codegraph (its `src` unpacked into a temporary folder, p
 tree's, one after the other, and prints for each corpus how long each side's build took and, for each record kind,
 how many records each side holds that the other does not, with a few of them. Every changed record is explained
 before a change is called done; a build much slower than the commit's is looked at too (the Graphify reading of
-0.2.13: past speed work was measured with one-off scripts)."""
+0.2.13: past speed work was measured with one-off scripts). Each corpus is built with no configuration (`config`,
+`installed`), so a change to what config.py reads moves no record here."""
 
 from __future__ import annotations
 

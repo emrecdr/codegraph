@@ -10,7 +10,7 @@ A change is done when all four steps pass and every difference they show is expl
 ## 1. The gate, as CI runs it on Windows, Ubuntu and macOS
 
 ```bash
-uv sync --locked
+uv sync --locked --all-extras  # the mcp extra too: the type check and tests/rag/test_mcp.py need it
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
@@ -40,6 +40,10 @@ build time, measured once. Every changed record must be explained: a fix changes
 else. A build markedly slower than the commit's is measured properly before the change is called done. Expect the two
 callers' own code to change rarely; where they do, say how in the commit and to them.
 
+Each corpus is built with no configuration (`build`'s `config` and `installed` left out), as a caller that passes
+none: a change to what config.py reads moves no record here, and is measured with the configuration passed by hand,
+against CPython (`.github/skills/cpython-ground-truth`), as 0.4.0's run path was.
+
 Pitfalls met before: comparing records by a key (path, line, name) collides where one line imports two modules;
 compare whole records, as the script does. A corpus that another session edits between the two builds moves on its
 own; the script builds both sides back to back.
@@ -47,5 +51,6 @@ own; the script builds both sides back to back.
 ## 4. The documents
 
 README.md (the API and what a graph holds), CLAUDE.md and `.github/copilot-instructions.md` (the same rules, changed
-together), the docstrings of what changed, and, for a resolution change, a golden case
+together), the path-specific rules in `.github/instructions/` that guard the files changed, the docstrings of what
+changed, and, for a change of what an import, a call or a fixture request resolves to, a golden case
 (`.github/skills/add-golden-case`). A change of facts bumps `VERSION` (`.github/skills/release`).

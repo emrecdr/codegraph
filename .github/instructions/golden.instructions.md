@@ -17,10 +17,11 @@ difference between the two is a finding for both, never a test to loosen on one 
   for: repository, file and line. adk-review's runner reads the keys it knows, so a new key breaks none of it. A
   fixture request is a call too: a fixture case is checked with pytest's own `--fixtures-per-test` (`-v` shows a
   fixture whose name starts with `_`).
-- Every resolution change adds or adjusts a case here, not only a unit test.
-- Check each expected answer against CPython by running the files as real modules (`.github/skills/
-  cpython-ground-truth`). Where Python's answer depends on how the program runs, the expected answer is the unknown
-  one codegraph gives, and the case says so in its name.
+- Every change of what an import, a call or a fixture request resolves to adds or adjusts a case here, not only a
+  unit test (`.github/skills/add-golden-case`).
+- Check each expected answer against CPython by running the files as real modules
+  (`.github/skills/cpython-ground-truth`). Where Python's answer depends on how the program runs, the expected answer
+  is the unknown one codegraph gives, and the case says so in its name.
 - A known difference with adk-review is recorded in the file's `about` (a diamond's single pick, a star import it does
   not follow), never by weakening a case.
 - Write the file with `json.dumps(..., indent=2, ensure_ascii=False)` and a trailing newline, as it is.

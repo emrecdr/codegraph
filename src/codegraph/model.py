@@ -260,17 +260,19 @@ class Graph:
 
     def callers(self, symbol: str, *, tests: bool = False) -> tuple[Use, ...]:
         """The call sites that may run `symbol`, a function's, a method's or a class's id: each call or decorator
-        reaching it; each of a class whose `__init__` or `__new__` it is, as `lookup` gives them; and each that
-        dispatches (`self.m`, a declared type's object) to a member it overrides, which may run instead. Tests left
-        apart unless `tests`. "At least": a call resolved nowhere may be one too (`callees` lists those)."""
+        reaching it, and each request of it as a pytest fixture, which pytest runs for the test or fixture asking;
+        each of a class whose `__init__` or `__new__` it is, as `lookup` gives them; and each that dispatches
+        (`self.m`, a declared type's object) to a member it overrides, which may run instead. Tests left apart unless
+        `tests`. "At least": a call resolved nowhere may be one too (`callees` lists those)."""
         # A use with no symbol is among `_uses_into`'s by the file it reaches, never a call of a definition.
         calls = (one for one in self._uses_into.get(symbol, ()) if one.symbol and one.kind in _CALLS)
         return tuple(sorted(one for one in calls if tests or one.path not in self._tests))
 
     def callees(self, user: str) -> tuple[Use, ...]:
         """Every call site in the code of `user`, a definition's id or a file's path for its module's own code (a
-        decorator applied there among them): resolved or not, an unresolved one by its name as written, so that the
-        answer is "at least". One that dispatches may also run each of `overrides` of what it reaches."""
+        decorator applied there and a pytest fixture requested there among them): resolved or not, an unresolved one by
+        its name as written, so that the answer is "at least". One that dispatches may also run each of `overrides` of
+        what it reaches."""
         return tuple(one for one in self._by_user.get(user, ()) if one.kind in _CALLS)
 
     def overrides(self, symbol: str) -> tuple[str, ...]:

@@ -73,9 +73,11 @@ codegraph's own, below the shared part.
 
 ### A major here
 
-A wrong definite answer (an import, a definition or a member Python resolves otherwise, checked against CPython with
-`.github/skills/cpython-ground-truth`); a broken invariant below; a crash or a hang on some input; a graph that
-`store` should refuse and reads. A missing answer where one is certain, a documented limit or a nit is no major.
+A wrong definite answer (an import, a definition, a member or a call Python resolves otherwise, or a fixture pytest
+takes otherwise, checked with `.github/skills/cpython-ground-truth`); a broken invariant below; a crash or a hang on
+some input; a graph that `store` should refuse and reads. In codegraph_rag, a write into a repository it reads, or a
+link or an answer it guesses (CLAUDE.md, "codegraph_rag"). A missing answer where one is certain, a documented limit
+or a nit is no major.
 
 ### The invariants
 
@@ -83,7 +85,8 @@ A wrong definite answer (an import, a definition or a member Python resolves oth
 - No source text in the graph: identifiers, paths and 1-based lines only; messages in the library's own words; a base
   that is no name written `callee()` or `<expression>`, never with its arguments.
 - Never guess: where Python's answer depends on what runs, or two answers stand, the answer is unknown or ambiguous,
-  never one picked. Check try/except fallbacks, star imports, names bound twice, alternative branches.
+  never one picked. Check try/except fallbacks, star imports, names bound twice, alternative branches. A use is never
+  resolved by a name matched across files, and an import only from the folders a run of its file puts on its path.
 - Deterministic: sorted records, no set's order in the output, the same bytes under any hash seed.
 - No recursion over input: explicit stacks; McCabe complexity at most 10; line length 120.
 - Thread-safe parsing: the warnings filter keyed to `<codegraph>`, never `catch_warnings`.
@@ -92,9 +95,13 @@ A wrong definite answer (an import, a definition or a member Python resolves oth
 
 - Each new test fails on the commit before (`.github/skills/validate-change`, step 2).
 - Real code's graphs compared before and after, every changed record explained (step 3).
-- A resolution change has a golden case (`.github/skills/add-golden-case`), checked against CPython.
-- A change of facts bumps `VERSION` in model.py and pyproject.toml, and `uv.lock` is regenerated.
-- README.md, CLAUDE.md and `.github/copilot-instructions.md` say the change, the last two alike.
+- A change of what an import, a call or a fixture request resolves to has a golden case
+  (`.github/skills/add-golden-case`), checked against CPython or pytest.
+- A change to codegraph_rag's ranking or index lands only through `.github/skills/rag-benchmark`'s gate.
+- A change of facts, or a release of codegraph_rag alone, bumps `VERSION` in model.py and pyproject.toml, and
+  `uv.lock` is regenerated.
+- README.md, CLAUDE.md and `.github/copilot-instructions.md` say the change, the last two alike, and
+  `.github/instructions/` where it guards the files changed.
 - adk-spec imports `extract.PYTHON`, `model.stem_of`, `model.module_parts` and `words.words_of`: they stay as they
   are.
 - Windows: paths are git's, with `/`; CRLF and a byte-order mark are read as Python reads them.

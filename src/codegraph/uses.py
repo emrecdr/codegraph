@@ -5,11 +5,12 @@ is none of these is the module's own (`user` empty). A function or class inside 
 definitions, so its code is its enclosing definition's.
 
 Expressions are walked as statements are, with an explicit stack, never by recursion, so no input the parser accepts
-stops a walk: a chain of 20,000 calls, as deep as the parser takes on 3.14.10 (100,000 raised RecursionError in it,
-measured). The scopes are Python's: a function's names are those it binds anywhere in it, unless declared `global`
-or `nonlocal`; a class body's are read by the body alone, from the line that binds them, never by a function or a
-comprehension in it; a comprehension's and a lambda's are their own, and so are type parameters' (PEP 695). So each
-load is resolved once the whole file is walked, as Python decides a function's names before it runs it.
+stops a walk: a chain of calls as deep as the parser takes on 3.14.10, whose depth follows the C stack, 20,000 calls
+on an 8 MB one (macOS, Linux; 100,000 raised RecursionError in it) and 5,000 on Windows' 1-2 MB (measured). The
+scopes are Python's: a function's names are those it binds anywhere in it, unless declared `global` or `nonlocal`; a
+class body's are read by the body alone, from the line that binds them, never by a function or a comprehension in
+it; a comprehension's and a lambda's are their own, and so are type parameters' (PEP 695). So each load is resolved
+once the whole file is walked, as Python decides a function's names before it runs it.
 
 What is no use, as it reaches no code of the repository: a builtin's name the module binds nowhere (unless a star
 import may pass the name on), a literal's method (`", ".join`), a declared builtin type's (`x: str`), a local's

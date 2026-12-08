@@ -11,7 +11,10 @@ applyTo: ".github/workflows/**"
   server gives. adk-spec and adk-review pin the same uv; the three move together.
 - `.github/dependabot.yml` proposes the actions' and the packages' moves weekly, each release three days old at least,
   as `[tool.uv]`'s `exclude-newer = "P3D"` does for the lock, and as adk-spec and adk-review keep theirs.
-- The gate is `ci.yml`: `uv sync --locked`, `ruff check`, `ruff format --check`, `pyrefly check` for the host and for
-  `--python-platform windows`, then `pytest -q`, on Windows, Ubuntu and macOS. A new step keeps that order.
+- The gate is `ci.yml`: `uv sync --locked --all-extras` (the `mcp` extra, which the type check and its tests need),
+  `ruff check`, `ruff format --check`, `pyrefly check` for the host and for `--python-platform windows`, then
+  `pytest -q`, on Windows, Ubuntu and macOS. A new step keeps that order. `copilot-setup-steps.yml` syncs the same.
+- A release waits for the run of the workflow named `ci` on the pushed commit, never the commit's first run: a change
+  to `copilot-setup-steps.yml` runs that workflow too (`.github/skills/release`).
 - `copilot-setup-steps.yml` prepares Copilot's cloud agent: it must keep a single job named `copilot-setup-steps`,
   and only `steps`, `permissions`, `runs-on`, `services`, `snapshot` and `timeout-minutes` (59 at most) are honoured.

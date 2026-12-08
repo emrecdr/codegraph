@@ -1,8 +1,8 @@
 """What one file holds, read alone from its path and text: its symbols, its imports as written, its classes' bases, a
-literal `__all__`, the folders its `sys.path` edits add where built from `__file__` (syspath.py), and the names each
-definition's code uses (uses.py). Nothing in it depends on another file or on the caller's rules, so a cache may keep
-it by the file's path, its text and `VERSION`, never by its text alone, as each definition's id holds its path (the
-Graphify audit); `link` joins the files after it.
+literal `__all__`, the folders its `sys.path` edits add where built from `__file__` (syspath.py), the names each
+definition's code uses, and the pytest fixtures it may define and request (uses.py). Nothing in it depends on another
+file or on the caller's rules, so a cache may keep it by the file's path, its text and `VERSION`, never by its text
+alone, as each definition's id holds its path (the Graphify audit); `link` joins the files after it.
 
 Statements are walked with an explicit stack, never by recursion, so no input the parser accepts can stop a walk;
 this walk reads no expression past a signature's parts, a base's or a decorator's dotted name, a literal `__all__`,
