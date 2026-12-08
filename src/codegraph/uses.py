@@ -17,14 +17,16 @@ attribute read where its type is unknown, and a function's call of a function or
 of what cannot be known (an untyped parameter's member, a local bound otherwise, a callee that is no name) is kept,
 unresolved, by its name as written, so that a definition's calls are "at least" what the graph lists.
 
-Measured at HEAD (December 2026), of 4,801, 14,214 and 27,227 calls and decorators in codegraph, adk-spec and
-adk-review, 28%, 19% and 26% are Python's own or a function's own nested ones, and no use; of the call sites kept,
-17-21% are outside the repository, and of the rest 68%, 67% and 59% resolve to a definition (the prototype measured
-62%, 64% and 51%). The walk is about 1.6 times the parse on the standard library's top-level modules, and a build
-takes 1.9 to 2.4 times as long as before uses, best of seven: 0.10 s, 0.28 s and 0.55 s before, 0.23 s, 0.66 s and
-1.07 s after, and the standard library's 6.6 s 16.1 s. Its garbage collection is no part of that (0.64 s for adk-spec,
-0.59 s with none): handling the commonest node, a name, without the stack, or leaving out the constants, saved
-nothing (measured)."""
+Measured at HEAD (December 2026), built with no configuration, of 5,590, 14,214 and 27,227 calls and decorators in
+codegraph, adk-spec and adk-review, 28%, 19% and 26% are Python's own or a function's own nested ones, and no use; of
+the call sites kept, 17-36% are outside the repository, and of the rest 62%, 67% and 58% resolve to a definition
+(the prototype measured 62%, 64% and 51% before the imports' run path, 0.4.0). The walk is about 1.6 times the parse
+on the standard library's top-level modules. A build takes 1.75 to 2.05 times as long as with no uses, best of seven
+at a load of 9-14: 0.08 s, 0.20 s and 0.45 s, then 0.14 s, 0.36 s and 0.80 s; the standard library's 5.1 s, 10.6 s.
+A cold `Workspace.open` of 22 clones of the playground's repositories (16 read) took 4.3-4.8 s, 7.2-7.4 s with uses,
+a re-open after one edit 1.25-1.32 s, 2.7-2.8 s, most of it reading the other repositories' graphs back, and its
+caches grew from 68 MB to 144 MB, the records from 24 MB to 47 MB. Handling the commonest node, a name, without the
+stack, or leaving out the constants, saved nothing (measured)."""
 
 from __future__ import annotations
 
