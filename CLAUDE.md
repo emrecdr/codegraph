@@ -12,7 +12,7 @@ directly (`adk_spec/workspace/`), so keep those four as they are or tell adk-spe
 
 ## Commands
 
-Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.9).
+Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked                                       # dev deps exactly as locked
