@@ -31,13 +31,15 @@ ORDER = "shared/src/shared/models.py::Order"
 MODELS = "shared/src/shared/models.py"
 INIT = "shared/src/shared/__init__.py"
 ORDERS = "service/service/orders.py"
+#: The groups of calls and uses every subject has (test_calls.py holds them).
+CALLS = ["calls", "called by", "uses", "used by"]
 
 
 def test_a_definition_s_connections_come_typed_both_ways_and_across_repositories(tmp_path: Path) -> None:
     found = connections(opened(tmp_path), ORDER)
     assert (found.subject, found.kind) == (ORDER, "definition")
     groups = by_group(found)
-    assert list(groups) == ["imports", "imported by", "tests", "bases", "subclasses"]
+    assert list(groups) == ["imports", "imported by", "tests", "bases", "subclasses", *CALLS]
     # Who takes it, through the package's re-export too, in its repository and across; never a test, listed apart.
     assert ends(groups["imported by"]) == [(MODELS, ORDERS, 1, "Order", ""), (MODELS, INIT, 2, "Order", "")]
     assert ends(groups["tests"]) == [
@@ -113,7 +115,7 @@ def test_a_method_s_overrides_are_found_by_lookup_across_repositories(tmp_path: 
     write(tmp_path / "service", {"service/orders.py": orders})
     workspace = Workspace.open(tmp_path)
     big = by_group(connections(workspace, f"{ORDERS}::Big.total"))
-    assert list(big) == ["imports", "imported by", "tests", "overrides", "overridden in"]
+    assert list(big) == ["imports", "imported by", "tests", "overrides", "overridden in", *CALLS]
     assert ends(big["overrides"]) == [(f"{ORDERS}::Big.total", f"{ORDER}.total", 0, "", "")]
     assert ends(big["overridden in"]) == [(f"{ORDERS}::Big.total", f"{ORDERS}::Biggest.total", 17, "", "")]
     order = by_group(connections(workspace, f"{ORDER}.total"))

@@ -11,9 +11,10 @@ from typing import Any
 
 from codegraph.extract import PYTHON
 
+from .calls import Affected, PossibleCall, UseStep, how
 from .clones import EXACT_FLOOR, Duplicates, Groups, Lead
 from .model import Finding, file_of, name_of, repo_of
-from .query import WRITTEN, CoChange, Connections, Dependent, Edge, Entry, Impact, RepoImpact, Step
+from .query import WRITTEN, Callers, CoChange, Connections, Dependent, Edge, Entry, Impact, RepoImpact, Step
 from .search import Hit
 from .workspace import Workspace
 
@@ -29,6 +30,8 @@ TESTS = 4
 _ITS_FILE = " (its file's: codegraph keeps imports by file)"
 #: The label of the documents an impact lists: they name the change, and may need it too.
 DOCS = "documents that name a changed definition or file (check them)"
+#: The label of the calls no graph resolves that are named like a definition asked of: leads, never callers.
+POSSIBLE = "possible callers: calls that resolve to no definition, named like it (check them)"
 #: What a search that found nothing says: word search finds what the code says.
 NOTHING = "Nothing found. Try the names the code may use: a function's, a class's, a module's."
 
@@ -82,14 +85,17 @@ def impact(found: Impact) -> str:
     they are read from text, not from the graph, and the documents that name the changed code after them, under
     theirs: what to check, never what the change reaches; and after them, under a heading of their own, the files that
     usually change with the change, as they are read from history."""
-    lines = [f"A change to {', '.join(found.changed)}:", ""]
-    lines += [f"{repo.repo}: {repo.reach} ({repo.why}); {_counted(repo)}" for repo in found.repos]
+    lines = [f"A change to {', '.join(found.changed)}:"]
+    lines += [f"Changed definitions: {', '.join(found.symbols)}"] if found.symbols else []
+    lines += ["", *(f"{repo.repo}: {repo.reach} ({repo.why}); {_counted(repo, found)}" for repo in found.repos)]
     if found.unknown:
         lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
-    for repo in (one for one in found.repos if one.files or one.tests or one.mentioned or one.docs or one.changed_with):
-        lines += ["", f"{repo.repo}:"]
-        lines += [f"  {one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
-        lines += [f"  test {test}" for test in repo.tests]
+    for repo in (one for one in found.repos if _listed(one)):
+        lines += ["", f"{repo.repo}:", *_by_definition(repo)]
+        lines += ["  by file, as imports reach it:"] if found.symbols and (repo.files or repo.tests) else []
+        pad = "    " if found.symbols else "  "  # under its heading, beside the answer by definition
+        lines += [f"{pad}{one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
+        lines += [f"{pad}test {test}" for test in repo.tests]
         if repo.mentioned:
             lines += ["  named in a string, not imported (check them):", *(f"    {one}" for one in repo.mentioned)]
         if repo.docs:
@@ -99,12 +105,72 @@ def impact(found: Impact) -> str:
     return "\n".join(lines)
 
 
-def _counted(repo: RepoImpact) -> str:
-    """A repository's counts: the graph's, then those read from text and from history."""
+def _counted(repo: RepoImpact, found: Impact) -> str:
+    """A repository's counts: the graph's, then those read from text and from history; given changed definitions, the
+    answer by definition's last."""
     counted = f"{len(repo.files)} file(s), {len(repo.tests)} test(s)"
     counted += f", {len(repo.mentioned)} more named in a string" if repo.mentioned else ""
     counted += f", {len(repo.docs)} document(s) naming it" if repo.docs else ""
-    return counted + (f", {len(repo.changed_with)} more usually changed with it (history)" if repo.changed_with else "")
+    counted += f", {len(repo.changed_with)} more usually changed with it (history)" if repo.changed_with else ""
+    if not found.symbols:
+        return counted
+    by = f"{len(repo.definitions)} definition(s), {len(repo.definition_tests)} test(s)"
+    return f"{counted}; by definition: {by}, {len(repo.possible)} possible caller(s)"
+
+
+def _listed(repo: RepoImpact) -> bool:
+    """Whether a repository's answer lists anything below its counts."""
+    by_file = repo.files or repo.tests or repo.mentioned or repo.docs or repo.changed_with
+    return bool(by_file or repo.definitions or repo.definition_tests or repo.possible)
+
+
+def _by_definition(repo: RepoImpact) -> list[str]:
+    """A repository's answer by definition, before its answer by file: narrower, so a long answer cut at its end keeps
+    it."""
+    lines = []
+    if repo.definitions:
+        lines += ["  by definition, what may run or use a changed one:"]
+        lines += [f"    {one.definition}, {one.hops} use(s) away: {_uses_chain(one)}" for one in repo.definitions]
+    if repo.definition_tests:
+        lines += ["  tests that reach them:", *(f"    {one}" for one in repo.definition_tests)]
+    if repo.possible:
+        lines += [f"  {POSSIBLE}:", *map(_possible, repo.possible)]
+    return lines
+
+
+def callers(found: Callers) -> str:
+    """Who calls the subject: the counts and what the answer is at least of first, each caller with its chain after,
+    the possible callers last, under their own label: `bounded` cuts at the end, as `impact`'s answer."""
+    scope = "and who calls them" if found.transitive else "directly"
+    scope += ", tests in" if found.tests else ", tests left out"
+    lines = [
+        f"Who calls {found.subject}, a {found.kind} ({scope}): {len(found.callers)} caller(s), "
+        f"{len(found.possible)} possible"
+    ]
+    if found.unknown:
+        lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
+    if found.callers:
+        lines += ["", "callers:"]
+        lines += [f"  {one.definition}, {one.hops} call(s) away: {_uses_chain(one)}" for one in found.callers]
+    if found.possible:
+        lines += ["", f"{POSSIBLE}:", *(one.removeprefix("  ") for one in map(_possible, found.possible))]
+    return "\n".join(lines)
+
+
+def _uses_chain(one: Affected) -> str:
+    """From the changed or asked definition outward, each user and the use it makes of the one before:
+    `a.py::f <- b.py:3 g (as f) <- c.py:9 h (as g)`."""
+    return one.via[0].used + "".join(map(_use_step, one.via)) if one.via else ""
+
+
+def _use_step(step: UseStep) -> str:
+    where = _place(step.user, step.line, "")
+    used = how(step.kind, step.name, step.used, step.through, step.dispatch)
+    return f" <- {where} ({used}){_maybe(step.ambiguous)}"
+
+
+def _possible(one: PossibleCall) -> str:
+    return f"    {_place(one.user, one.line, '')}: {one.name}, may be {one.of}"
 
 
 def _together(one: CoChange) -> str:

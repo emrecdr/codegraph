@@ -9,9 +9,13 @@ another (the closure: a re-export in one dependency of another's definition is f
 under its repository's name. Of that graph only what crosses is kept: an import the consumer's own graph found
 outside the repository that now reaches another repository's file; a class's base in another repository; a test that
 imports another repository's file (never one matched by its name alone: `test_models.py` would match any repository's
-`models.py`). Two repositories that both answer stay `ambiguous`, never one picked. An import of a package a
-workspace repository exports, with no dependency declared, is a finding and never a link: which copy the consumer's
-environment installs is not known. Pure: graphs and text in, links out."""
+`models.py`); and a use of the consumer's code (a call, a read, a base, a decorator, an annotation, a module a string
+imports) that its own graph found outside the repository or resolved nowhere and that now reaches another repository's
+definition or file, kept as codegraph's own `Use`, every path under its repository's name, with its kind, `dispatch`
+and candidates: who calls a definition, and what a change to it affects, across repositories. Two repositories that
+both answer stay `ambiguous`, never one picked. An import of a package a workspace repository exports, with no
+dependency declared, is a finding and never a link: which copy the consumer's environment installs is not known. Pure:
+graphs and text in, links out."""
 
 from __future__ import annotations
 
@@ -19,7 +23,7 @@ from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 
-from codegraph import Graph, Import, build
+from codegraph import Graph, Import, Use, build
 from codegraph.model import stem_of
 
 from .model import Finding, Link, Pin, Repo, repo_of
@@ -52,16 +56,18 @@ def crossing(
     texts: Mapping[str, Mapping[str, str]],
     unread: Mapping[str, Mapping[str, str]],
     pins: Sequence[Pin],
-) -> tuple[tuple[Link, ...], tuple[Finding, ...]]:
-    """The links that cross the workspace's repositories, and what could not be followed."""
+) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]]:
+    """The links and the uses that cross the workspace's repositories, and what could not be followed."""
     reached = dependencies(pins)
     links: set[Link] = set()
+    uses: set[Use] = set()
     findings: set[Finding] = set(undeclared(repos, graphs, reached))
     for consumer in sorted(reached.keys() & graphs.keys()):
-        found, missed = consumer_links(consumer, reached[consumer], repos, graphs, texts, unread)
+        found, used, missed = consumer_links(consumer, reached[consumer], repos, graphs, texts, unread)
         links.update(found)
+        uses.update(used)
         findings.update(missed)
-    return tuple(sorted(links)), tuple(sorted(findings))
+    return tuple(sorted(links)), tuple(sorted(uses)), tuple(sorted(findings))
 
 
 def consumer_links(
@@ -71,7 +77,7 @@ def consumer_links(
     graphs: Mapping[str, Graph],
     texts: Mapping[str, Mapping[str, str]],
     unread: Mapping[str, Mapping[str, str]],
-) -> tuple[tuple[Link, ...], tuple[Finding, ...]]:
+) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]]:
     """What crosses from one consumer to the repositories it depends on (`others`): its own build with their library
     files, so a change elsewhere in the workspace leaves it standing (the review of 0.3.0: an edit anywhere rebuilt
     every consumer's, 3.2 s of a 5.1 s open)."""
@@ -79,7 +85,7 @@ def consumer_links(
     both = build(sources, commit=CLOSURE, unread=withheld, installed=_installed(others, repos))
     exported = {package for name in others for package in repos[name].packages}
     links, missed = _harvested(consumer, graphs[consumer], both, exported)
-    return tuple(sorted(links)), tuple(sorted(missed))
+    return tuple(sorted(links)), _crossing_uses(consumer, graphs[consumer], both), tuple(sorted(missed))
 
 
 def _closure(
@@ -137,6 +143,31 @@ def _harvested(consumer: str, own: Graph, both: Graph, exported: set[str]) -> tu
         if test.test.startswith(prefix) and repo_of(test.target) != consumer and test.via == "imports":
             links.add(Link("covers", test.test, 0, test.target))
     return links, missed
+
+
+def _crossing_uses(consumer: str, own: Graph, both: Graph) -> tuple[Use, ...]:
+    """The consumer's uses that its own graph found outside the repository or resolved nowhere (or kept none of: a read
+    of an object's member it could not resolve is no use there), each as the build with its dependencies resolves it,
+    where that reaches another repository: a definition, a file, or files of two or more, which stay `ambiguous`. A use
+    its own graph answers here, `local` or `ambiguous`, stands, as an import's does (a copy of a dependency's package
+    in the consumer: the build with both may find two answers where Python takes the consumer's own)."""
+    prefix = f"{consumer}/"
+    alone: dict[tuple[str, str, int, str, str], set[str]] = defaultdict(set)
+    for one in own.uses:
+        alone[one.path, one.user, one.line, one.name, one.kind].add(one.status)
+    found = []
+    for one in both.uses:
+        if not one.path.startswith(prefix):
+            continue
+        if not alone.get((one.path.removeprefix(prefix), one.user, one.line, one.name, one.kind), set()) <= _OUTSIDE:
+            continue  # the repository's own answer stands
+        if any(repo_of(other) != consumer for other in (one.target, one.symbol, *one.candidates) if other):
+            found.append(one)
+    return tuple(sorted(found))
+
+
+#: What a consumer's own graph says of a use it cannot answer: outside the repository, or nowhere.
+_OUTSIDE = frozenset({"external", "unresolved"})
 
 
 def _crossing_import(consumer: str, one: Import) -> Link | None:

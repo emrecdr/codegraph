@@ -127,3 +127,29 @@ def test_connections_answers_in_words_and_as_records(workspace: Path, capsys: py
     assert [group["name"] for group in held["groups"]][:3] == ["imports", "imported by", "tests"]
     assert main(["-C", str(workspace), "connections", "Order"]) == USAGE
     assert "did you mean: shared/src/shared/models.py::Order" in capsys.readouterr().err
+
+
+def test_the_three_questions_of_calls_are_one_command_each(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The owner's questions of 2026-12-08: who calls this (directly, or on through its callers, tests in or out), what
+    it calls, and what a change to it affects."""
+    root = editable(tmp_path)
+    write(
+        root / "service",
+        {"service/report.py": "from shared import Order\n\n\ndef page():\n    return Order().total()\n"},
+    )
+    total = "shared/src/shared/models.py::Order.total"
+    code, out = run(root, capsys, "callers", total)
+    assert code == DONE and out.startswith(f"Who calls {total}, a definition (directly, tests left out): 1 caller(s)")
+    assert "  service/service/report.py::page, 1 call(s) away" in out
+    code, out = run(root, capsys, "callers", total, "--transitive", "--tests")
+    assert "(and who calls them, tests in)" in out
+    code, out = run(root, capsys, "connections", "service/service/report.py::page")
+    assert "\ncalls:\n" in out and f"\n  line 5 page -> {total}, as Order().total\n" in out
+    code, out = run(
+        root, capsys, "impact", "shared", "src/shared/models.py", "--symbol", "src/shared/models.py::Order.total"
+    )
+    assert "service:\n  by definition, what may run or use a changed one:\n    service/service/report.py::page" in out
+    code, out = run(root, capsys, "--json", "callers", total)
+    assert [one["definition"] for one in json.loads(out)["callers"]] == ["service/service/report.py::page"]
+    assert main(["-C", str(root), "callers", "total"]) == USAGE
+    assert f"did you mean: {total}" in capsys.readouterr().err

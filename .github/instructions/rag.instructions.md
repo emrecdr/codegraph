@@ -24,6 +24,13 @@ applyTo: "src/codegraph_rag/**/*.py"
   says its commit holds it. A document's code span or link to a Python file counts only where it names exactly one
   definition or file, with Graphify's guards for prose words. An answer says what it is "at least" of. What history
   says (`RepoImpact.changed_with`) is listed apart, never among the graph's files or tests.
+- Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `used_by` and `callers` give, with the
+  record that says how; never copy their rule here (a kind the core adds, a pytest fixture, must flow in unchanged).
+  Only what crosses repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own
+  graph found the use outside or nowhere), overrides and a class call's `__init__` across repositories. A call no
+  graph resolves is counted in an answer's "at least" and, named like the asked definition, listed apart as a
+  `PossibleCall`; never an edge, never a caller. `impact`'s answer by file stays exactly as it was; the answer by
+  definition comes beside it.
 - Ranking is measured: run `.github/skills/rag-benchmark` before and after a change to `search.py`, and keep it only
   where its MRR interval is above zero. Embeddings need 5 points of recall@10 on questions with the code words taken
   out (the owner's gate of 2026-12-08).

@@ -7,7 +7,10 @@
   and the documents that name the changed code (`docs.py`) and the files its repository's history says usually
   change with it;
 - `path`: how one file reaches another, import by import;
-- `connections`: every connection of a file, a definition, a folder or a repository, typed and both ways;
+- `connections`: every connection of a file, a definition, a folder or a repository, typed and both ways, its calls
+  and uses among them;
+- `callers`: who calls a definition (or a file's, a folder's, a repository's), directly or on through its callers,
+  each with its chain of calls, and the calls no graph resolves that are named like it, apart;
 - `find` and `context`: the code a question names, ranked, and the snippets to hand a model.
 
 Inside a repository a change is followed through importers and the files that take a definition through a re-export,
@@ -31,6 +34,18 @@ from codegraph.link import _first_package, _packages_of, _trie  # how link reads
 from codegraph.model import module_parts
 
 from . import discover, search
+from .calls import (
+    CALLS,
+    Affected,
+    PossibleCall,
+    Ref,
+    UseIndex,
+    elsewhere,
+    how,
+    names_of,
+    possible,
+    walk,
+)
 from .link import dependencies
 from .manifest import LOCKED
 from .model import Finding, Pin, file_of, name_of, repo_of
@@ -93,6 +108,13 @@ class RepoImpact:
     mentioned: tuple[str, ...] = ()
     docs: tuple[str, ...] = ()
     changed_with: tuple[CoChange, ...] = ()
+    #: Given changed definitions, the answer by definition (`_by_definition`), beside the answer by file and narrower:
+    #: the definitions (a file's id for its module's own code) that may run or use a changed one, each with its chain;
+    #: the tests that reach them; and the calls no graph resolves, in the files either answer lists, named like a
+    #: changed definition, which may run it (never callers: leads to check).
+    definitions: tuple[Affected, ...] = ()
+    definition_tests: tuple[str, ...] = ()
+    possible: tuple[PossibleCall, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -114,6 +136,8 @@ class Impact:
     changed: tuple[str, ...]
     repos: tuple[RepoImpact, ...]
     unknown: tuple[Finding, ...]
+    #: The changed definitions given, by id, whose answer by definition each repository's holds.
+    symbols: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,22 +185,27 @@ def impact(
 ) -> Impact:
     """What a change to `changes` (repository: paths in it) reaches; given `symbols` (definitions, `path::Name` in a
     changed repository or a whole id), a first step counts only where it takes one of them, a definition inside one or
-    one that holds it, or a module whole; given `commit` (the change, committed), whether a git pin holds it.
-    `ValueError` for a change to no file, a repository not in the workspace, a path or a definition no changed
-    repository holds (naming those it may be), or a commit given with two changed repositories, as a commit is one
-    repository's."""
+    one that holds it, or a module whole, and each repository's answer holds the answer by definition too
+    (`_by_definition`); given `commit` (the change, committed), whether a git pin holds it. `ValueError` for a change
+    to no file, a repository not in the workspace, a path or a definition no changed repository holds (naming those it
+    may be), or a commit given with two changed repositories, as a commit is one repository's."""
     _check(workspace, changes, commit)
     # A repository given with no path is not changed: it read "the change is made here" (review round 1 of 0.3.3)
     changes = {repo: paths for repo, paths in changes.items() if paths}
     changed = tuple(sorted(f"{repo}/{path}" for repo, paths in changes.items() for path in paths))
     named = {_definition(workspace, changes, one) for one in symbols}
     by_repo: dict[str, list[Reached]] = defaultdict(list)
-    for one in _reached(workspace, changed, named).values():
+    reached = _reached(workspace, changed, named)
+    for one in reached.values():
         by_repo[repo_of(one.file)].append(one)
+    level, far = _by_definition(workspace, named, {*changed, *reached}) if named else ({}, [])
     own, installed = _changed_modules(workspace, changes)
     repos = []
-    for repo in sorted(by_repo.keys() | changes.keys()):
-        reach, why = _reach(workspace, repo, by_repo.get(repo, []), changes, commit)
+    for repo in sorted(by_repo.keys() | changes.keys() | level.keys()):
+        if repo in by_repo or repo in changes:
+            reach, why = _reach(workspace, repo, by_repo.get(repo, []), changes, commit)
+        else:  # reached by a use alone, no import: `importlib.import_module("shared.models")`'s module
+            reach, why = _soonest(workspace, repo, {repo_of(one.via[0].used) for one in level[repo][0]}, commit)
         files = tuple(sorted(one for one in by_repo.get(repo, []) if one.file not in workspace.tests))
         covering = {one.file for one in by_repo.get(repo, []) if one.file in workspace.tests}
         covering |= _named_tests(
@@ -187,10 +216,164 @@ def impact(
         documents = _documents(workspace, repo, changes.get(repo, ()), named)
         listed = {*changed, *(one.file for one in files), *tests, *(one.rpartition(":")[0] for one in mentioned)}
         together = _changed_with(workspace, repo, changes.get(repo, ()), listed)
-        repos.append(RepoImpact(repo, reach, why, files, tests, mentioned, documents, together))
-    repos += _mentioned_alone(workspace, changes, installed, by_repo.keys() | changes.keys(), commit)
+        repos.append(
+            RepoImpact(repo, reach, why, files, tests, mentioned, documents, together, *level.get(repo, ((), (), ())))
+        )
+    repos += _mentioned_alone(workspace, changes, installed, by_repo.keys() | changes.keys() | level.keys(), commit)
     repos.sort(key=lambda one: one.repo)
-    return Impact(changed, tuple(repos), _unknown(workspace, [one.repo for one in repos], by_repo, changes))
+    unknown = _unknown(workspace, [one.repo for one in repos], by_repo, changes) + tuple(far)
+    return Impact(changed, tuple(repos), unknown, tuple(sorted(named)))
+
+
+def callers(workspace: Workspace, identifier: str, *, transitive: bool = False, tests: bool = False) -> Callers:
+    """Who calls the definition `identifier` names, or a file's, a folder's or a repository's definitions, from outside
+    it: the calls and decorators that may run it (codegraph's `callers`, across repositories: a dispatching call to
+    what it overrides, a call of a class whose `__init__` it is), each caller once with its chain; with `transitive`,
+    who calls those, and on; the tests left out unless `tests` (a helper or a fixture in a test folder is a caller,
+    as it is an importer). Apart, `possible`: the calls no graph resolves named like it, in the files that reach it by
+    imports (`_reached`) or hold a caller, which may call it; those elsewhere counted in `unknown`. `ValueError` for an
+    id that names nothing exactly, naming what it may be, as `connections` refuses."""
+    subject = _subject(workspace, identifier)
+    index = workspace.calls
+    leave = frozenset() if tests else frozenset(one for one in workspace.tests if _collected(one))
+    starts = _ends(index, subject)
+    found = walk(index, starts, kinds=CALLS, leave=leave, transitive=transitive, inside=subject.holds)
+    narrowed = {subject.definition} if subject.definition else set()  # a file's, a folder's: every import counts
+    files = {*subject.files, *_reached(workspace, sorted(subject.files), narrowed)}
+    files |= {_file(workspace, one) for one in found}
+    defined = [subject.definition] if subject.definition else [one for one in index.kinds if subject.holds(one)]
+    listed, far = possible(index, defined, files - leave)
+    listed = tuple(one for one in listed if not subject.holds(one.user))
+    far = [one for one in far if one.file not in leave and not subject.holds(one.user)]
+    repos = {repo_of(one) for one in subject.files}
+    consumers = {name for name, held in dependencies(workspace.pins).items() if held & repos}
+    unknown = _unparsed(workspace, repos | consumers | {repo_of(one) for one in found})
+    unknown += _ambiguous_uses(found.values())
+    unknown += elsewhere(far, "files that do not reach it by imports", "an object passed in may call it there too")
+    return Callers(subject.id, subject.kind, transitive, tests, tuple(sorted(found.values())), listed, tuple(unknown))
+
+
+@dataclass(frozen=True, slots=True)
+class Callers:
+    """Who calls `subject` (a `kind` as `connections` reads it): each caller with its chain of calls, from the subject
+    outward, directly or, where `transitive`, on through its callers, the tests among them where `tests`; `possible`,
+    the calls no graph resolves that are named like it, which may call it, apart; and what the answer is at least of."""
+
+    subject: str
+    kind: str
+    transitive: bool
+    tests: bool
+    callers: tuple[Affected, ...]
+    possible: tuple[PossibleCall, ...]
+    unknown: tuple[Finding, ...]
+
+
+def _ends(index: UseIndex, subject: Subject) -> list[str]:
+    """What a use of the subject reaches: a definition itself; else each definition and file in it a use reaches."""
+    return [subject.definition] if subject.definition else sorted(end for end in index.into if subject.holds(end))
+
+
+def _by_definition(
+    workspace: Workspace, named: set[str], scope: set[str]
+) -> tuple[dict[str, tuple[tuple[Affected, ...], tuple[str, ...], tuple[PossibleCall, ...]]], list[Finding]]:
+    """The answer by definition of a change to `named` (and each definition inside one, `_inside`), by repository: the
+    definitions that may run or use one, transitively (codegraph's `used_by(transitive=True)`, across repositories
+    through the links' uses and on in each consumer), each by its chain; the tests that reach them
+    (`_tests_by_definition`); and the calls no graph resolves named like a changed one, in the files `scope` (the
+    answer by file's) or this answer lists, apart, and those elsewhere counted as findings. Narrower than the answer by
+    file, which it never replaces: a file that imports a changed one and uses none of the changed definitions, by any
+    use a graph resolves, is in that answer alone. Replayed on 223 commits of codegraph, adk-spec and adk-review that
+    change a function's body, against what the commit or its next three changed: 3.2, 4.5 and 7.6 code files listed
+    for 8.1, 10.2 and 24.1 by file, 7.5, 21.7 and 7.6 tests for 9.9, 30.3 and 11.6, at about the same precision; recall
+    0.09-0.16 lower on tests and 0.15-0.49 on code files, 97% of the code files left out holding no resolved use of
+    the code the change runs and no unresolved call named like it. The possible callers added 0.03 of adk-review's
+    tests and nothing elsewhere."""
+    index = workspace.calls
+    starts = _inside(workspace, named)
+    found = walk(index, starts)
+    code = [one for one in found.values() if _file(workspace, one.definition) not in workspace.tests]
+    affected = starts | {one.definition for one in code}
+    tested = {file for one in found.values() if _is_test(workspace, file := _file(workspace, one.definition))}
+    tested |= _tests_by_definition(workspace, {_file(workspace, one) for one in affected}, affected)
+    listed, far = possible(index, starts, {*scope, *(_file(workspace, one) for one in found), *tested})
+    held: dict[str, tuple[list[Affected], list[str], list[PossibleCall]]] = defaultdict(lambda: ([], [], []))
+    for one in code:
+        held[repo_of(one.definition)][0].append(one)
+    for test in tested:
+        held[repo_of(test)][1].append(test)
+    for call in listed:
+        if call.user not in starts:
+            held[repo_of(call.user)][2].append(call)
+    level = {repo: (tuple(sorted(a)), tuple(sorted(b)), tuple(sorted(c))) for repo, (a, b, c) in held.items()}
+    then = "an object passed in may run a changed definition there too"
+    return level, elsewhere(far, "files the change does not reach", then)
+
+
+def _inside(workspace: Workspace, named: set[str]) -> set[str]:
+    """`named`, and each definition whose lines lie inside one of them: a class's methods, as an import of the class
+    takes them (`_takes`); and an attribute a changed method sets on its object first (`self.x = ...`, which codegraph
+    keeps as the class's, at that line), whose readers read what the method stores."""
+    found = set(named)
+    for one in named:
+        held = _symbol(workspace, one)
+        if held is None:
+            continue
+        repo = repo_of(one)
+        found |= {
+            f"{repo}/{other.id}"
+            for other in workspace.graphs[repo].symbols
+            if other.path == held.path and held.first <= other.first and other.last <= held.last
+        }
+    return found
+
+
+def _tests_by_definition(workspace: Workspace, files: set[str], affected: set[str]) -> set[str]:
+    """The tests the answer by file finds through the files of the affected definitions: each that imports one of
+    those files taking an affected definition, one inside it or one holding it, or the module whole (`_takes`'s rule
+    for a named definition's first step), and each named for one (`test_x.py` for `x.py`). A test that calls or uses an
+    affected definition is the walk's own (`_by_definition`)."""
+    around = {
+        f"{file_of(one)}::{'.'.join(parts[:end])}"
+        for one in affected
+        if "::" in one
+        for parts in [name_of(one).split(".")]
+        for end in range(1, len(parts))
+    }
+
+    def taken(symbol: str) -> bool:
+        parts = name_of(symbol).split(".")
+        held = (f"{file_of(symbol)}::{'.'.join(parts[:end])}" for end in range(1, len(parts) + 1))
+        return symbol in around or any(one in affected for one in held)
+
+    found = set()
+    for file in sorted(files):
+        for hop in workspace.back.get(file, ()):
+            if _is_test(workspace, hop.file) and not hop.ran and (not hop.symbol or taken(hop.symbol)):
+                found.add(hop.file)
+    for repo, graph in workspace.graphs.items():
+        for one in graph.covers:
+            if one.via == "name" and f"{repo}/{one.target}" in files and _collected(one.test):
+                found.add(f"{repo}/{one.test}")
+    return found
+
+
+def _ambiguous_uses(found: Iterable[Affected]) -> list[Finding]:
+    """Each use on the way that may reach another file, one of several that answer."""
+    steps = {step for one in found for step in one.via if step.ambiguous}
+    return [
+        Finding("ambiguous", step.user, step.line, f"may use {step.used}, one of several answers")
+        for step in sorted(steps)
+    ]
+
+
+def _unparsed(workspace: Workspace, repos: Iterable[str]) -> list[Finding]:
+    """The files not parsed in each of `repos`, one finding a repository: what an answer is "at least" of."""
+    found = []
+    for repo in sorted(repos):
+        if unparsed := workspace.graphs[repo].unparsed():
+            detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
+            found.append(Finding("unparsed", repo, 0, detail))
+    return found
 
 
 def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | None:
@@ -654,11 +837,7 @@ def _unknown(
     """What the answer is "at least" of, as findings: the files not parsed in each repository it holds, those
     `_mentioned_alone` adds too, as a test there that does not parse may name a changed module (review round 2 of
     0.3.3)."""
-    found = []
-    for repo in sorted(answered):
-        if unparsed := workspace.graphs[repo].unparsed():
-            detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
-            found.append(Finding("unparsed", repo, 0, detail))
+    found = _unparsed(workspace, answered)
     steps = {step for reached in by_repo.values() for one in reached for step in one.via if step.ambiguous}
     found += [
         Finding("ambiguous", step.source, step.line, f"may import {step.target}, one of several answers")
@@ -942,9 +1121,66 @@ def _depended_on_by(workspace: Workspace, subject: Subject) -> list[Edge] | None
     return [Edge(subject.id, one.consumer, how=_pinned(one)) for one in workspace.pins if one.dependency == subject.id]
 
 
+#: The kinds of use the "calls" groups hold, and those the "uses" groups leave out: a call, theirs, and a base, the
+#: "bases" groups'. Any other is a use (a read, an annotation, a decorator, a module a string imports, and whatever
+#: kind codegraph comes to read), so the groups take it as the graph gives it.
+_CALL = frozenset({"call"})
+_NO_USE = frozenset({"call", "base"})
+
+
+def _calls(workspace: Workspace, subject: Subject) -> list[Edge]:
+    """What the subject's code calls (`Graph.callees`, resolved; across repositories through the links' uses): a
+    definition's own code, or each of a file's, a folder's or a repository's definitions' and its module code's,
+    leaving out the calls inside it. A call no graph resolves is said in what the answer is at least of."""
+    return _out(workspace, subject, _CALL.__contains__)
+
+
+def _called_by(workspace: Workspace, subject: Subject) -> list[Edge]:
+    """The calls that may run the subject (`Graph.callers`, across repositories), but the tests', as "imported by"
+    leaves them to "tests": a dispatching call to what it overrides, a call of a class whose `__init__` it is."""
+    return _in(workspace, subject, _CALL.__contains__)
+
+
+def _uses(workspace: Workspace, subject: Subject) -> list[Edge]:
+    """What the subject's code uses but calls: reads, annotations, decorators, a module a string imports."""
+    return _out(workspace, subject, lambda kind: kind not in _NO_USE)
+
+
+def _used_by(workspace: Workspace, subject: Subject) -> list[Edge]:
+    """The code that uses the subject but calls it (`Graph.used_by`'s other uses), but the tests'."""
+    return _in(workspace, subject, lambda kind: kind not in _NO_USE)
+
+
+def _out(workspace: Workspace, subject: Subject, kinds: Callable[[str], bool]) -> list[Edge]:
+    """Each use of `kinds` by the subject's code, to what it reaches directly outside the subject: a definition, a file
+    reached as a module, or each of the files an ambiguous one may be."""
+    return [
+        Edge(ref.user, ref.end, ref.line, ambiguous=ref.ambiguous, how=_said(ref))
+        for file in sorted(subject.files)
+        for ref in workspace.calls.out.get(file, ())
+        if kinds(ref.kind) and (not subject.definition or ref.user == subject.definition) and not subject.holds(ref.end)
+    ]
+
+
+def _in(workspace: Workspace, subject: Subject, kinds: Callable[[str], bool]) -> list[Edge]:
+    """Each use of `kinds` from outside the subject that may run or use it, at the user's line; never a test's."""
+    index = workspace.calls
+    return [
+        Edge(end, ref.user, ref.line, ambiguous=ref.ambiguous, how=_said(ref))
+        for end in _ends(index, subject)
+        for ref in index.into.get(end, ())
+        if kinds(ref.kind) and not subject.holds(ref.user) and not _is_test(workspace, ref.file)
+    ]
+
+
+def _said(ref: Ref) -> str:
+    """How an edge of calls or uses says its use (`calls.how`)."""
+    return how(ref.kind, ref.name, ref.end, ref.through, ref.dispatch)
+
+
 #: The groups an answer holds, in order: a name, whether the group goes out of the subject (it imports, it inherits,
-#: it depends) or comes in, and what finds its edges, None where the group says nothing of such a subject (overrides,
-#: of a file). More kinds of connection slot in here: a definition's calls and callers, once codegraph keeps them.
+#: it calls, it depends) or comes in, and what finds its edges, None where the group says nothing of such a subject
+#: (overrides, of a file). More kinds of connection slot in here.
 GROUPS: tuple[tuple[str, bool, Callable[[Workspace, Subject], Iterable[Edge] | None]], ...] = (
     ("imports", True, _imports),
     ("imported by", False, _imported_by),
@@ -953,6 +1189,10 @@ GROUPS: tuple[tuple[str, bool, Callable[[Workspace, Subject], Iterable[Edge] | N
     ("subclasses", False, _subclasses),
     ("overrides", True, _overrides),
     ("overridden in", False, _overridden_in),
+    ("calls", True, _calls),
+    ("called by", False, _called_by),
+    ("uses", True, _uses),
+    ("used by", False, _used_by),
     ("depends on", True, _depends_on),
     ("depended on by", False, _depended_on_by),
 )
@@ -1035,8 +1275,8 @@ def _unknown_of(workspace: Workspace, subject: Subject, groups: Iterable[Group])
     or of its own files."""
     repos = {repo_of(one) for one in subject.files}
     consumers = {name for name, held in dependencies(workspace.pins).items() if held & repos}
-    edges = [(group.outward, one) for group in groups for one in group.edges]
-    reached = {repo_of(one.other) for _outward, one in edges} & workspace.graphs.keys()
+    edges = [(group.outward, one, group.name in _IMPORTING) for group in groups for one in group.edges]
+    reached = {repo_of(one.other) for _outward, one, _imported in edges} & workspace.graphs.keys()
     found = []
     if subject.kind == "file":
         repo, _, path = subject.id.partition("/")
@@ -1045,18 +1285,15 @@ def _unknown_of(workspace: Workspace, subject: Subject, groups: Iterable[Group])
             for one in workspace.graphs[repo].unparsed()
             if one.path == path
         ]
-    for repo in sorted(repos | consumers | reached):
-        if unparsed := workspace.graphs[repo].unparsed():
-            detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
-            found.append(Finding("unparsed", repo, 0, detail))
+    found += _unparsed(workspace, repos | consumers | reached)
     steps = {
-        (one.here, one.line, one.other) if out else (one.other, one.line, one.here)
-        for out, one in edges
+        ((one.here, one.line, one.other) if out else (one.other, one.line, one.here), "import" if imported else "use")
+        for out, one, imported in edges
         if one.ambiguous
     }
     found += [
-        Finding("ambiguous", importer, line, f"may import {target}, one of several answers")
-        for importer, line, target in sorted(steps)
+        Finding("ambiguous", importer, line, f"may {verb} {target}, one of several answers")
+        for (importer, line, target), verb in sorted(steps)
     ]
     found += [
         one
@@ -1064,4 +1301,48 @@ def _unknown_of(workspace: Workspace, subject: Subject, groups: Iterable[Group])
         if (one.kind == "undeclared" and one.about in repos)
         or (one.kind in ("undeclared", "unresolved") and _file(workspace, one.where) in subject.files)
     ]
-    return tuple(dict.fromkeys(found))
+    return tuple(dict.fromkeys(found + _unresolved_of(workspace, subject)))
+
+
+#: The groups whose edges are imports: an ambiguous one "may import" its other end; another group's "may use" it.
+_IMPORTING = frozenset({"imports", "imported by", "tests"})
+
+
+def _unresolved_of(workspace: Workspace, subject: Subject) -> list[Finding]:
+    """The calls no graph resolves, counted, never edges: those in the subject's code, which may call more than its
+    "calls" lists; and those outside it whose name as written ends in one of its definitions' names, which may call it.
+    Measured at HEAD on codegraph, adk-spec and adk-review, 33-42% of the call sites that can reach repository code
+    resolve to none (codegraph's README)."""
+    index = workspace.calls
+    mine = [
+        ref
+        for ref in index.unresolved
+        if ref.file in subject.files and (not subject.definition or ref.user == subject.definition)
+    ]
+    found = []
+    if mine:
+        first = min(mine, key=_where)
+        detail = (
+            f"{len(mine)} call(s) in its code resolve to no definition, e.g. {_where_said(first)}: it may call more"
+        )
+        found.append(Finding("unresolved", subject.id, 0, detail))
+    defined = [subject.definition] if subject.definition else [one for one in index.kinds if subject.holds(one)]
+    names = {name: held for name, held in names_of(index, defined).items() if index.by_name.get(name)}
+    maybe = {ref for name in names for ref in index.by_name[name] if not subject.holds(ref.user)}
+    if maybe:
+        first = min(maybe, key=_where)
+        called = sorted({ref.name.rpartition(".")[2] for ref in maybe})
+        named = ", ".join(called[:3]) + (f" and {len(called) - 3} more" if len(called) > 3 else "")
+        said = (
+            f"{len(maybe)} call(s) named {named} resolve to no definition, e.g. {_where_said(first)}: any may call it"
+        )
+        found.append(Finding("unresolved", subject.id, 0, said))
+    return found
+
+
+def _where(ref: Ref) -> tuple[str, int, str]:
+    return ref.file, ref.line, ref.name
+
+
+def _where_said(ref: Ref) -> str:
+    return f"{ref.file}:{ref.line} {ref.name}"

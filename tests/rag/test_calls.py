@@ -1,0 +1,283 @@
+"""Who calls a definition, what it calls, and what a change to it affects, across repositories (the owner's questions of
+2026-12-08): the uses that cross repositories, kept and cached as the links are; `connections`' groups of calls and
+uses; `callers`; and `impact`'s answer by definition, beside the answer by file."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from rag_helpers import SHARED, editable, repo, service, write
+
+from codegraph import Graph, Use
+from codegraph_rag import Affected, PossibleCall, UseStep, Workspace, callers, connections, impact, render
+from codegraph_rag.cache import folder_of
+from codegraph_rag.calls import DISPATCH
+from codegraph_rag.model import Finding
+
+ORDER = "shared/src/shared/models.py::Order"
+TOTAL = f"{ORDER}.total"
+MODELS = "shared/src/shared/models.py"
+ORDERS = "service/service/orders.py"
+
+
+def billing(tmp_path: Path) -> Workspace:
+    """shared, and a service that takes it as an editable folder, whose code calls Order's total in several ways."""
+    repo(tmp_path, "shared", SHARED)
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    files["service/report.py"] = (
+        "from shared import Order\n\n\n"
+        "def summary(order: Order):\n    return order.total()\n\n\n"
+        "def page():\n    return summary(Order())\n\n\n"
+        "def loose(thing):\n    return thing.total()\n"
+    )
+    files["tests/test_report.py"] = "from service.report import page\n\n\ndef test_page():\n    page()\n"
+    repo(tmp_path, "service", files)
+    return Workspace.open(tmp_path)
+
+
+def test_a_workspace_holds_the_uses_that_cross_and_its_cache_reads_them_back(tmp_path: Path) -> None:
+    first = billing(tmp_path)
+    report = "service/service/report.py"
+    assert {(one.path, one.user, one.line, one.name, one.kind, one.symbol, one.dispatch) for one in first.uses} >= {
+        (ORDERS, "Big", 4, "Order", "base", ORDER, False),
+        (report, "summary", 4, "Order", "annotation", ORDER, False),
+        (report, "summary", 5, "order.total", "call", TOTAL, True),
+        (report, "page", 9, "Order", "call", ORDER, False),
+    }
+    again = Workspace.open(tmp_path)
+    assert again.uses == first.uses and again.links == first.links
+
+
+def test_a_links_cache_of_another_shape_is_linked_again(tmp_path: Path) -> None:
+    """As a link's: a use written with a line as a string, or a cache from before uses were kept, is linked again."""
+    root = editable(tmp_path)
+    workspace = Workspace.open(root)
+    target = folder_of(tmp_path) / "rag.service.links.json"
+    held = json.loads(target.read_text())
+    assert held["value"]["uses"] == [[ORDERS, "Big", 4, "Order", "base", "local", "", ORDER, [], False]]
+    held["value"]["uses"][0][2] = "4"
+    target.write_text(json.dumps(held))
+    assert Workspace.open(root).uses == workspace.uses
+    held["value"].pop("uses")
+    target.write_text(json.dumps(held))
+    assert Workspace.open(root).uses == workspace.uses == (Use(ORDERS, "Big", 4, "Order", "base", "local", "", ORDER),)
+    held["value"]["uses"] = [[ORDERS, "Big", 4, "Order", "inherits", "local", "", ORDER, [], False]]
+    target.write_text(json.dumps(held))
+    assert Workspace.open(root).uses == workspace.uses
+
+
+REPORT = "service/service/report.py"
+SUMMARY, PAGE, LOOSE = f"{REPORT}::summary", f"{REPORT}::page", f"{REPORT}::loose"
+
+
+def groups_of(workspace: Workspace, identifier: str) -> dict[str, list[tuple[str, str, int, str]]]:
+    """Each group of calls and uses, its edges as (here, other, line, how)."""
+    found = connections(workspace, identifier)
+    return {
+        group.name: [(one.here, one.other, one.line, one.how) for one in group.edges]
+        for group in found.groups
+        if group.name in ("calls", "called by", "uses", "used by")
+    }
+
+
+def test_a_definition_s_calls_and_callers_come_both_ways_across_repositories(tmp_path: Path) -> None:
+    workspace = billing(tmp_path)
+    assert groups_of(workspace, TOTAL) == {
+        "calls": [],
+        "called by": [(TOTAL, SUMMARY, 5, "as order.total, dispatches: an override may run instead")],
+        "uses": [],
+        "used by": [],
+    }
+    assert groups_of(workspace, PAGE) == {
+        "calls": [(PAGE, SUMMARY, 9, "as summary"), (PAGE, ORDER, 9, "as Order")],
+        "called by": [],  # a test's call is the tests group's, as an import is
+        "uses": [],
+        "used by": [],
+    }
+    assert groups_of(workspace, ORDER)["used by"] == [(ORDER, SUMMARY, 4, "annotates with Order")]
+    assert groups_of(workspace, ORDER)["called by"] == [(ORDER, PAGE, 9, "as Order")]
+    text = render.connections(connections(workspace, TOTAL))
+    assert "  called by: 1 (1 across repositories)" in text
+    assert f"called by:\n  {REPORT}:5 summary, as order.total, dispatches: an override may run instead" in text
+
+
+def test_a_file_adds_up_its_definitions_calls_and_leaves_out_those_inside_it(tmp_path: Path) -> None:
+    found = groups_of(billing(tmp_path), REPORT)
+    assert found["calls"] == [
+        (PAGE, ORDER, 9, "as Order"),
+        (SUMMARY, TOTAL, 5, "as order.total, dispatches: an override may run instead"),
+    ]  # page's call of summary is inside the file
+    assert found["uses"] == [(SUMMARY, ORDER, 4, "annotates with Order")]
+    assert found["called by"] == found["used by"] == []
+
+
+def test_an_override_s_callers_are_the_calls_that_dispatch_to_what_it_overrides(tmp_path: Path) -> None:
+    billing(tmp_path)
+    orders = "from shared import Order\n\n\nclass Big(Order):\n    def total(self):\n        return 1\n"
+    write(tmp_path / "service", {"service/orders.py": orders})
+    workspace = Workspace.open(tmp_path)
+    assert groups_of(workspace, f"{ORDERS}::Big.total")["called by"] == [
+        (
+            f"{ORDERS}::Big.total",
+            SUMMARY,
+            5,
+            "as order.total, reaching Order.total, which it overrides",
+        )
+    ]
+
+
+def test_calls_that_resolve_to_nothing_are_counted_never_shown(tmp_path: Path) -> None:
+    """codegraph keeps a call it cannot resolve by its name as written, so `callees` is "at least": such a call is said
+    in what the answer is at least of, never an edge; one named like the subject may call it."""
+    workspace = billing(tmp_path)
+    loose = connections(workspace, LOOSE)
+    assert all(not group.edges for group in loose.groups if group.name in ("calls", "uses"))
+    assert (
+        Finding(
+            "unresolved",
+            LOOSE,
+            0,
+            f"1 call(s) in its code resolve to no definition, e.g. {REPORT}:13 thing.total: it may call more",
+        )
+        in loose.unknown
+    )
+    total = connections(workspace, TOTAL)
+    said = f"1 call(s) named total resolve to no definition, e.g. {REPORT}:13 thing.total: any may call it"
+    assert Finding("unresolved", TOTAL, 0, said) in total.unknown
+    assert said in render.connections(total)
+
+
+def test_a_call_the_consumer_s_own_graph_resolves_nowhere_is_the_link_s_alone(tmp_path: Path) -> None:
+    """A star import of a dependency: the consumer's own graph cannot tell what it binds, so `Order()` resolves nowhere
+    there; the build with the dependency resolves it, and that record replaces the consumer's, never counted twice."""
+    repo(tmp_path, "shared", SHARED)
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    files["service/star.py"] = "from shared import *\n\n\ndef go():\n    return Order()\n"
+    repo(tmp_path, "service", files)
+    workspace = Workspace.open(tmp_path)
+    star = "service/service/star.py"
+    assert groups_of(workspace, ORDER)["called by"] == [(ORDER, f"{star}::go", 5, "as Order")]
+    assert not [one for one in connections(workspace, star).unknown if one.kind == "unresolved"]
+
+
+def test_who_calls_a_definition_directly_or_on_through_its_callers_tests_in_or_out(tmp_path: Path) -> None:
+    workspace = billing(tmp_path)
+    direct = callers(workspace, TOTAL)
+    assert direct.callers == (
+        Affected(SUMMARY, 1, (UseStep(SUMMARY, 5, TOTAL, "order.total", "call", dispatch=True),)),
+    )
+    # A call no graph resolves, named like it, in a file that reaches it by imports: a lead, never a caller.
+    assert direct.possible == (PossibleCall(LOOSE, 13, "thing.total", TOTAL),)
+    every = callers(workspace, TOTAL, transitive=True)
+    assert [(one.definition, one.hops) for one in every.callers] == [(PAGE, 2), (SUMMARY, 1)]
+    assert every.callers[0].via[1] == UseStep(PAGE, 9, SUMMARY, "summary", "call")
+    tested = callers(workspace, TOTAL, transitive=True, tests=True)
+    test_page = "service/tests/test_report.py::test_page"
+    assert [(one.definition, one.hops) for one in tested.callers] == [(PAGE, 2), (SUMMARY, 1), (test_page, 3)]
+    text = render.callers(tested)
+    assert text.startswith(f"Who calls {TOTAL}, a definition (and who calls them, tests in): 3 caller(s), 1 possible")
+    assert f"  {test_page}, 3 call(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH})" in text
+    assert f"  {REPORT}:13 loose: thing.total, may be {TOTAL}" in text
+
+
+def test_a_call_of_a_subclass_runs_its_base_s_init_in_another_repository(tmp_path: Path) -> None:
+    """codegraph reads a call of a class as running its `__init__`, wherever `lookup` finds it up the bases: the
+    consumer's own graph cannot follow its class's base into the dependency, the workspace can."""
+    repo(
+        tmp_path, "shared", {**SHARED, "src/shared/models.py": "class Order:\n    def __init__(self):\n        pass\n"}
+    )
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    files["service/make.py"] = "from service.orders import Big\n\n\ndef make():\n    return Big()\n"
+    repo(tmp_path, "service", files)
+    found = callers(Workspace.open(tmp_path), f"{ORDER}.__init__")
+    make = "service/service/make.py::make"
+    assert found.callers == (
+        Affected(make, 1, (UseStep(make, 5, f"{ORDER}.__init__", "Big", "call", f"{ORDERS}::Big"),)),
+    )
+    assert "<- service/service/make.py:5 make (as Big, calling the class Big)" in render.callers(found)
+
+
+def test_a_change_to_a_definition_reaches_what_may_run_or_use_it_beside_the_files(tmp_path: Path) -> None:
+    """The owner's question of 2026-12-08, "if I change this function, which parts are affected": the definitions that
+    may run or use it, in its repository and in each that depends on it, with the chain to each and the tests that
+    reach them, beside the answer by file, which stays as it was."""
+    workspace = billing(tmp_path)
+    found = impact(workspace, {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order.total"])
+    assert found.symbols == (TOTAL,)
+    by_repo = {one.repo: one for one in found.repos}
+    shared, service_ = by_repo["shared"], by_repo["service"]
+    assert shared.definitions == ()
+    assert [(one.definition, one.hops) for one in service_.definitions] == [(PAGE, 2), (SUMMARY, 1)]
+    assert {one.file for one in service_.files} == {"service/service/api.py", ORDERS, REPORT}  # by file, as before
+    # A test that calls one, or imports its file taking one of them, or the module whole; never one taking only Big.
+    assert service_.definition_tests == ("service/tests/test_report.py", "service/tests/test_shared.py")
+    assert "service/tests/test_orders.py" in service_.tests
+    assert shared.definition_tests == ("shared/src/shared/tests/test_inside.py", "shared/tests/test_models.py")
+    assert service_.possible == (PossibleCall(LOOSE, 13, "thing.total", TOTAL),)
+    text = render.impact(found)
+    assert "service: now (service takes shared by editable at ../shared); 3 file(s), 4 test(s); by definition: " in text
+    assert "2 definition(s), 2 test(s), 1 possible caller(s)" in text
+    assert (
+        f"    {PAGE}, 2 use(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH}) <- {REPORT}:9 page"
+        in text
+    )
+
+
+def test_a_change_named_by_file_alone_has_no_answer_by_definition(tmp_path: Path) -> None:
+    found = impact(billing(tmp_path), {"shared": ["src/shared/models.py"]})
+    assert found.symbols == () and all(not (one.definitions or one.possible) for one in found.repos)
+    assert "by definition" not in render.impact(found)
+
+
+def test_a_named_class_counts_its_methods_and_a_call_named_like_one_elsewhere_is_counted(tmp_path: Path) -> None:
+    """Naming a class says its code changed, a method's among it, as an import of the class takes its methods
+    (`query._takes`). A call named like a changed definition in a file no import of the change reaches may run it too,
+    an object passed in: counted in what the answer is at least of."""
+    workspace = billing(tmp_path)
+    repo(tmp_path, "other", {"elsewhere.py": "def far(thing):\n    return thing.total()\n"})
+    workspace = Workspace.open(tmp_path)
+    found = impact(workspace, {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order"])
+    service_ = next(one for one in found.repos if one.repo == "service")
+    assert {one.definition for one in service_.definitions} >= {SUMMARY, PAGE, f"{ORDERS}::Big"}
+    said = (
+        "1 more call(s) named total resolve to no definition in files the change does not reach, e.g. "
+        "other/elsewhere.py:2 thing.total: an object passed in may run a changed definition there too"
+    )
+    assert Finding("unresolved", "other", 0, said) in found.unknown
+
+
+def test_who_uses_a_definition_in_its_repository_is_what_its_graph_answers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The coordinator's word of 2026-12-08: inside a repository, take whatever `used_by` and `callers` give (pytest's
+    fixtures may join them in the core), never a reading of this package's. A user the graph answers that no record
+    says how is still a user, as the graph gives it."""
+    real = Graph.used_by
+
+    def used_by(graph: Graph, target: str, *, tests: bool = False, transitive: bool = False) -> tuple[str, ...]:
+        found = real(graph, target, tests=tests, transitive=transitive)
+        return tuple(sorted({*found, "service/report.py::loose"})) if target == "service/report.py::page" else found
+
+    monkeypatch.setattr(Graph, "used_by", used_by)
+    workspace = billing(tmp_path)
+    assert groups_of(workspace, PAGE)["used by"] == [(PAGE, LOOSE, 0, "uses")]
+    assert callers(workspace, PAGE).callers == ()  # no record says it calls it
+    found = impact(workspace, {"service": ["service/report.py"]}, symbols=["service/report.py::page"])
+    assert [one.definition for one in found.repos[0].definitions] == [LOOSE]
+
+
+def test_an_attribute_a_changed_method_sets_changes_with_it(tmp_path: Path) -> None:
+    """codegraph keeps `self.x = ...` as the class's attribute, a definition at the line that first sets it, inside
+    the method: a definition whose lines lie in a changed one changes with it, so the code that reads it is reached."""
+    code = (
+        "class Cart:\n    def fill(self):\n        self.items = [1]\n\n    def size(self):\n        return 0\n\n\n"
+        "def count(cart: Cart):\n    return cart.items\n"
+    )
+    repo(tmp_path, "r", {"cart.py": code})
+    found = impact(Workspace.open(tmp_path), {"r": ["cart.py"]}, symbols=["cart.py::Cart.fill"])
+    assert [one.definition for one in found.repos[0].definitions] == ["r/cart.py::count"]

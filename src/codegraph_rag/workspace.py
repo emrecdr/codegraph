@@ -11,11 +11,13 @@ from collections.abc import Iterator
 from dataclasses import astuple, dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, NamedTuple, get_args
 
-from codegraph import Graph, build
+from codegraph import Graph, Use, build
+from codegraph.model import UseKind
 
 from . import cache, discover, link, records, search
+from .calls import UseIndex
 from .docs import Citation, citations
 from .manifest import dist_name, pins
 from .model import Finding, Link, Pin, Repo, file_of, name_of
@@ -41,7 +43,8 @@ class Hop(NamedTuple):
 class Workspace:
     """The repositories of a workspace as read, with what joins them. `texts` holds each repository's Python files as
     they were read, so a snippet is the indexed text, never a file changed since; `docs`, each repository's documents'
-    links to its code (`docs.citations`), never their text, which no index holds."""
+    links to its code (`docs.citations`), never their text, which no index holds; `uses`, the uses of a consumer's code
+    that reach another repository's (`link.py`), as codegraph's `Use`, every path under its repository's name."""
 
     root: Path
     repos: dict[str, Repo]
@@ -55,6 +58,7 @@ class Workspace:
     #: Whether its questions may read and write the caches (`clones`, `history`): `open`'s own; one made by hand writes
     #: none.
     use_cache: bool = field(default=False, repr=False)
+    uses: tuple[Use, ...] = field(default=(), repr=False)
 
     @classmethod
     def open(cls, root: Path, *, use_cache: bool = True, previous: Workspace | None = None) -> Workspace:
@@ -78,14 +82,14 @@ class Workspace:
         held = tuple(p for source in sources for p in pins(source.member.name, source.pyproject, source.uv_lock, dists))
         texts = {source.member.name: source.files for source in sources}
         unread = {source.member.name: source.unread for source in sources}
-        links, found = _links(root, repos, graphs, texts, unread, held, use_cache)
+        links, uses, found = _links(root, repos, graphs, texts, unread, held, use_cache)
         named = tuple(
             Finding("duplicate", dist, 0, f"{', '.join(names)} share it; none is matched")
             for dist, names in sorted(duplicates.items())
         )
         cited = {one.member.name: _cited(root, one, graphs[one.member.name], use_cache, previous) for one in sources}
         findings = tuple(sorted({*skipped, *named, *found}))
-        return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache)
+        return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses)
 
     @cached_property
     def tests(self) -> frozenset[str]:
@@ -158,6 +162,12 @@ class Workspace:
     @cached_property
     def _histories(self) -> dict[str, tuple[tuple[str, ...], ...]]:
         return {}
+
+    @cached_property
+    def calls(self) -> UseIndex:
+        """Every use of the workspace's code, by workspace ids, both ways (`calls.py`): made at the first question of
+        calls or uses that asks, never at `open`, and kept while the workspace is."""
+        return UseIndex(self)
 
     @cached_property
     def clones(self) -> Clones:
@@ -370,42 +380,76 @@ def _links(
     unread: dict[str, dict[str, str]],
     held: tuple[Pin, ...],
     use_cache: bool,
-) -> tuple[tuple[Link, ...], tuple[Finding, ...]]:
-    """The links and what could not be followed: each consumer's from the cache where it and every repository it
-    depends on were read at the commits they were found at, else built again; the undeclared imports always (2 ms)."""
+) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]]:
+    """The links, the uses that cross and what could not be followed: each consumer's from the cache where it and every
+    repository it depends on were read at the commits they were found at, else built again; the undeclared imports
+    always (2 ms)."""
     reached = link.dependencies(held)
     links: set[Link] = set()
+    uses: set[Use] = set()
     findings: set[Finding] = set(link.undeclared(repos, graphs, reached))
     for consumer in sorted(reached.keys() & graphs.keys()):
         key = {name: repos[name].commit for name in sorted({consumer, *reached[consumer]} & repos.keys())}
         kept = _kept(cache.load(root, f"{consumer}.links.json", key)) if use_cache else None
         if kept is not None:
-            found, missed = kept
+            found, used, missed = kept
         else:
-            found, missed = link.consumer_links(consumer, reached[consumer], repos, graphs, texts, unread)
+            found, used, missed = link.consumer_links(consumer, reached[consumer], repos, graphs, texts, unread)
             if use_cache:
-                value = {"links": list(map(astuple, found)), "findings": list(map(astuple, missed))}
+                value = {
+                    "links": list(map(astuple, found)),
+                    "uses": list(map(astuple, used)),
+                    "findings": list(map(astuple, missed)),
+                }
                 cache.save(root, f"{consumer}.links.json", key, value)
         links.update(found)
+        uses.update(used)
         findings.update(missed)
-    return tuple(sorted(links)), tuple(sorted(findings))
+    return tuple(sorted(links)), tuple(sorted(uses)), tuple(sorted(findings))
 
 
-def _kept(got: dict | None) -> tuple[tuple[Link, ...], tuple[Finding, ...]] | None:
-    """A consumer's cached links and findings, or None where they do not read as this version writes them."""
+def _kept(got: dict | None) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]] | None:
+    """A consumer's cached links, uses and findings, or None where they do not read as this version writes them: a
+    cache from before uses were kept holds none, and is linked again."""
     if got is None:
         return None
     try:
         links = tuple(
             Link(one[0], one[1], one[2], one[3], one[4], tuple(one[5]), tuple(one[6])) for one in got["links"]
         )
+        uses = tuple(
+            Use(one[0], one[1], one[2], one[3], one[4], one[5], one[6], one[7], tuple(one[8]), one[9])
+            for one in got["uses"]
+            if _listed(one)
+        )
         findings = tuple(Finding(*one) for one in got["findings"])
     except KeyError, IndexError, TypeError:
         return None
     # Each field of its type, or the record is built again: a line written as a string broke sorting (round 3).
     typed = all(_typed(astuple(one), (str, str, int, str, str, tuple, tuple)) for one in links)
+    typed = typed and len(uses) == len(got["uses"]) and all(map(_a_use, uses))
     typed = typed and all(_typed(astuple(one), (str, str, int, str, str)) for one in findings)
-    return (links, findings) if typed else None
+    return (links, uses, findings) if typed else None
+
+
+#: A use that crosses, as `link` keeps it: each field of its type, its kind one of codegraph's, reaching another
+#: repository's code, a definition or a file, or files of two or more.
+_USE_FIELDS = (str, str, int, str, str, str, str, str, tuple, bool)
+_USE_KINDS = frozenset(get_args(UseKind))
+
+
+def _listed(one: object) -> bool:
+    """Whether a cached use is a list of its fields, its candidates a list: a string read as a tuple is its letters."""
+    return isinstance(one, list) and len(one) == len(_USE_FIELDS) and isinstance(one[8], list)
+
+
+def _a_use(one: Use) -> bool:
+    """Whether a cached use is one `link` keeps: each field exactly of its type (a line is no bool, a list of
+    candidates holds strings), a kind codegraph writes, and a status that reaches code here."""
+    fields = astuple(one)
+    exact = len(fields) == len(_USE_FIELDS) and all(type(v) is k for v, k in zip(fields, _USE_FIELDS, strict=True))
+    held = one.kind in _USE_KINDS and one.status in ("local", "ambiguous")
+    return exact and held and all(type(candidate) is str for candidate in one.candidates)
 
 
 def _bags(value: object) -> bool:

@@ -11,12 +11,13 @@ library's `ast` alone. Two tools sit on top of it: **adk-spec** (reads the files
 adk-spec also imports `extract.PYTHON`, `model.stem_of`, `model.module_parts` and `words.words_of` directly: keep
 those as they are.
 
-`codegraph_rag` (`src/codegraph_rag`, the same distribution) answers questions about several repositories at once
-from codegraph's graphs: who depends on a repository and at which pin, what a change reaches across them and when,
-how one file reaches another, every connection of a file, a definition, a folder or a repository, typed and both ways
-(`connections`, whose list of groups is where more kinds slot in), where the code a question names is, each snippet
-with the tests that reach its file, and which code is copied or alike. It has a Python API, `python -m codegraph_rag`
-and an MCP server, the optional extra `codegraph[mcp]`. codegraph never imports it.
+`codegraph_rag` (`src/codegraph_rag`, the same distribution) answers questions about several repositories at once from
+codegraph's graphs: who depends on a repository and at which pin, what a change reaches across them and when (by file,
+and by definition given changed definitions), how one file reaches another, every connection of a file, a definition, a
+folder or a repository, typed and both ways, its calls and uses among them (`connections`, whose list of groups is where
+more kinds slot in), who calls a definition (`callers`), where the code a question names is, each snippet with the tests
+that reach its file, and which code is copied or alike. It has a Python API, `python -m codegraph_rag` and an MCP
+server, the optional extra `codegraph[mcp]`. codegraph never imports it.
 
 ## Commands
 
@@ -113,6 +114,17 @@ calls too, `callers` and `callees` per definition id, each such case's `from` na
   links to its own repository's code only where it names exactly one definition or file, with Graphify's guards for
   prose words (`docs.py`). What history says (`RepoImpact.changed_with`, the files that usually change with a change)
   is listed apart, never among the graph's files or tests.
+- Calls and uses across repositories (`calls.py`): a consumer's use its own graph found outside or resolved nowhere,
+  that its build with its dependencies resolves into another repository, is kept as codegraph's `Use` under workspace
+  ids, in `rag.<consumer>.links.json` beside the links, read back field by field; its own graph's answer stands, and two
+  repositories that answer stay ambiguous. Inside a repository, who may run or use a definition is what `used_by` and
+  `callers` give, never a reading of this package's; only what crosses is read here (overrides and a class call's
+  `__init__` across repositories). A call no graph resolves is never an edge nor a caller: counted in what an answer is
+  at least of, and, named like the asked definition, listed apart as a `PossibleCall`. `impact` given definitions adds
+  the answer by definition beside the answer by file, which stays as it was: replayed on 223 commits of three
+  repositories, 56-68% fewer code files and 24-34% fewer tests at about the same precision, holding 0.09-0.16 fewer of
+  the tests and 0.15-0.49 fewer of the code files that changed then or in the next three commits (97% of those code
+  files hold no resolved use of the code the change runs and no unresolved call named like it).
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark

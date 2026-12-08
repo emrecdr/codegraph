@@ -3,15 +3,15 @@ files: each rule from the review of the plan (2026-12-08) as a case."""
 
 from __future__ import annotations
 
-from codegraph import build
+from codegraph import Use, build
 from codegraph_rag.link import crossing, dependencies
 from codegraph_rag.model import Finding, Link, Pin, Repo
 from codegraph_rag.packages import exported
 
 
-def linked(
+def crossed(
     repos: dict[str, dict[str, str]], pins: list[Pin], unread: dict[str, dict[str, str]] | None = None
-) -> tuple[tuple[Link, ...], tuple[Finding, ...]]:
+) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]]:
     held = {}
     for name, files in repos.items():
         found = exported(files.get("pyproject.toml"), files)
@@ -21,6 +21,13 @@ def linked(
     }
     graphs = {name: build(text, commit="c", unread=(unread or {}).get(name)) for name, text in texts.items()}
     return crossing(held, graphs, texts, unread or {}, pins)
+
+
+def linked(
+    repos: dict[str, dict[str, str]], pins: list[Pin], unread: dict[str, dict[str, str]] | None = None
+) -> tuple[tuple[Link, ...], tuple[Finding, ...]]:
+    links, _uses, findings = crossed(repos, pins, unread)
+    return links, findings
 
 
 SHARED = {
@@ -103,3 +110,49 @@ def test_a_withheld_dependency_file_is_reached_and_says_at_least() -> None:
     )
     on_the_way = ("shared/src/shared/__init__.py",)  # Python runs the package on the way
     assert links == (Link("imports", "app/app/run.py", 1, "shared/src/shared/models.py", "", (), on_the_way),)
+
+
+def test_a_consumer_s_uses_of_another_repository_s_code_cross_with_their_kind_and_dispatch() -> None:
+    """The owner's questions of 2026-12-08, who calls this and what does a change affect, across repositories: the
+    consumer's own graph reads another repository's code as outside; its build with its dependencies resolves it."""
+    shared = {**SHARED, "src/shared/models.py": "class Order:\n    def total(self):\n        return 0\n"}
+    run = (
+        "from shared import Order\nimport shared.models\nfrom app.local import helper\n\n\n"
+        "def report(order: Order):\n    return order.total()\n\n\n"
+        "def make():\n    helper()\n    return Order()\n\n\n"
+        "class Big(Order):\n    def total(self):\n        return super().total() + self.extra()\n\n"
+        "    def extra(self):\n        return shared.models.Order.total(self)\n\n\n"
+        "def untyped(o):\n    return o.total()\n"
+    )
+    app = {"app/__init__.py": "", "app/run.py": run, "app/local.py": "def helper():\n    pass\n"}
+    _links, uses, _findings = crossed({"shared": shared, "app": app}, ON_SHARED)
+    order, total = "shared/src/shared/models.py::Order", "shared/src/shared/models.py::Order.total"
+    here = "app/app/run.py"
+    # Each the consumer's own graph found outside; its own answers (`helper`, `self.extra`) and a call no graph
+    # resolves (`o.total`, an untyped parameter's) are never among them.
+    assert uses == (
+        Use(here, "Big", 15, "Order", "base", "local", symbol=order),
+        Use(here, "Big.extra", 20, "shared.models.Order.total", "call", "local", symbol=total),
+        Use(here, "Big.total", 17, "super().total", "call", "local", symbol=total),
+        Use(here, "make", 12, "Order", "call", "local", symbol=order),
+        Use(here, "report", 6, "Order", "annotation", "local", symbol=order),
+        Use(here, "report", 7, "order.total", "call", "local", symbol=total, dispatch=True),
+    )
+
+
+def test_a_use_two_repositories_answer_stays_ambiguous() -> None:
+    twin = {"src/shared/__init__.py": "", "src/shared/models.py": "def f():\n    pass\n"}
+    app = {"app/run.py": "from shared.models import f\n\n\ndef go():\n    f()\n"}
+    _links, uses, _ = crossed(
+        {"one": twin, "two": twin, "app": app}, [Pin("app", "one", "path"), Pin("app", "two", "path")]
+    )
+    both = ("one/src/shared/models.py", "two/src/shared/models.py")
+    assert uses == (Use("app/app/run.py", "go", 5, "f", "call", "ambiguous", candidates=both),)
+
+
+def test_the_consumer_s_own_answer_of_a_use_stands() -> None:
+    """A copy of the dependency's package in the consumer: its own graph answers the call, so the build with the
+    dependency, where both copies answer, is no link."""
+    app = {"shared/__init__.py": "from .models import Order\n", "shared/models.py": "class Order:\n    pass\n"}
+    app["app/run.py"] = "from shared import Order\n\n\ndef go():\n    Order()\n"
+    assert crossed({"shared": SHARED, "app": app}, ON_SHARED)[1] == ()

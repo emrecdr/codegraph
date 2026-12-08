@@ -30,6 +30,9 @@ TESTS = (
 
 #: What `--tests` does for the questions of copies, and the MCP tools' `tests`.
 COPIES_IN_TESTS = "count the tests' code too: without it, code in tests is left out"
+#: What `callers`' `--transitive` and `--tests` do, the command's and the MCP tool's.
+TRANSITIVE = "who calls the callers too, and on, each with its chain of calls"
+CALLERS_IN_TESTS = "list the tests that call it too: without it, a test's call is left out, as `connections` leaves it"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -81,6 +84,9 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
         case "connections":
             joined = query.connections(workspace, args.id)
             return joined, render.connections(joined), DONE
+        case "callers":
+            found = query.callers(workspace, args.id, transitive=args.transitive, tests=args.tests)
+            return found, render.callers(found), DONE
         case "path":
             steps = query.path(workspace, args.source, args.target)
             return steps, render.path(args.source, args.target, steps), DONE if steps is not None else NONE
@@ -116,8 +122,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m codegraph_rag",
         description="Questions about several repositories' Python code: who depends on what, what a change reaches, "
-        "how one file reaches another, every connection of a file or a definition, and where a question's answer is "
-        "in the code.",
+        "how one file reaches another, every connection of a file or a definition, who calls a definition, and where "
+        "a question's answer is in the code.",
     )
     parser.add_argument("-C", "--workspace", type=Path, help="the folder that holds the repositories")
     parser.add_argument("--json", action="store_true", help="answer as JSON")
@@ -132,15 +138,25 @@ def _parser() -> argparse.ArgumentParser:
     )
     impact.add_argument("repo")
     impact.add_argument("paths", nargs="+", help="the changed files, by path in the repository")
-    impact.add_argument("--symbol", action="append", default=[], help="a changed definition: path::Name (repeat)")
+    impact.add_argument(
+        "--symbol",
+        action="append",
+        default=[],
+        help="a changed definition, path::Name (repeat): adds the answer by definition, what may run or use it",
+    )
     impact.add_argument("--commit", default="", help="the change's commit, to tell whether each pin holds it")
     path = commands.add_parser("path", help="the chain of imports from one file (or definition) to another")
     path.add_argument("source", help="repo/path, or repo/path::Name")
     path.add_argument("target", help="repo/path, or repo/path::Name")
     joined = commands.add_parser(
-        "connections", help="every connection of a file, definition, folder or repository, typed, both ways"
+        "connections",
+        help="every connection of a file, definition, folder or repository, typed, both ways: its calls among them",
     )
     joined.add_argument("id", help="repo/path, repo/path::Name, a folder as repo/path, or a repository's name")
+    called = commands.add_parser("callers", help="who calls a definition (or a file's, a folder's), with each chain")
+    called.add_argument("id", help="repo/path::Name, repo/path, a folder as repo/path, or a repository's name")
+    called.add_argument("--transitive", action="store_true", help=TRANSITIVE)
+    called.add_argument("--tests", action="store_true", help=CALLERS_IN_TESTS)
     find = commands.add_parser("find", help="the files and definitions a question names, best first")
     find.add_argument("text", nargs="+")
     find.add_argument("--limit", type=int, default=10)

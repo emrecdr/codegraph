@@ -12,12 +12,13 @@ directly (`adk_spec/workspace/`), so keep those four as they are or tell adk-spe
 
 `codegraph_rag` (`src/codegraph_rag`, in the same distribution) answers questions about several repositories at once,
 from codegraph's graphs: who depends on a repository and at which pin; what a change reaches, in its repository and in
-every one that depends on it, and whether now or only on the next pin bump; how one file reaches another; every
-connection of a file, a definition, a folder or a repository, typed and both ways (`connections`, whose list of groups
-is where more kinds slot in); where the code a question names is, as snippets to hand a model, each with the tests
-that reach its file; and which code is copied or alike, as leads with scores. It has a Python API,
-`python -m codegraph_rag`, and an MCP server, the optional extra `codegraph[mcp]` (the owner's choices of 2026-12-08).
-codegraph never imports it.
+every one that depends on it, and whether now or only on the next pin bump, by file and, given changed definitions, by
+definition; how one file reaches another; every connection of a file, a definition, a folder or a repository, typed and
+both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds slot in); who calls a
+definition, directly or on through its callers (`callers`); where the code a question names is, as snippets to hand a
+model, each with the tests that reach its file; and which code is copied or alike, as leads with scores. It has a Python
+API, `python -m codegraph_rag`, and an MCP server, the optional extra `codegraph[mcp]` (the owner's choices of
+2026-12-08). codegraph never imports it.
 
 ## Commands
 
@@ -156,6 +157,23 @@ ask, kept in this one file; each such case's `from` names a real call.
   where it names exactly one definition or file, with Graphify's guards for prose words (`docs.py`). What history
   says (the files that usually change with a change, `RepoImpact.changed_with`) is listed apart, never among the
   graph's files or tests, as the tests naming a module in a string are.
+- **Calls and uses across repositories** (`calls.py`): a consumer's use that its own graph found outside the repository
+  or resolved nowhere, and that its build with its dependencies resolves into another repository, is kept as codegraph's
+  `Use` under workspace ids (`Workspace.uses`), in `rag.<consumer>.links.json` beside the links, read back field by
+  field (a record of another shape, or a cache without uses, is linked again); a use its own graph answers stands, and
+  two repositories that answer stay `ambiguous`. Inside a repository, who may run or use a definition is what its
+  graph's `used_by` and `callers` give, never a reading of this package's (a kind the core adds flows in as it is); only
+  what crosses is read here: a dispatching use's overrides and a class call's `__init__`, by `lookup` and `overrides`
+  over the links' bases too. A call no graph resolves is never an edge nor a caller: it is counted in what an answer is
+  at least of, and, where its name as written ends in the asked definition's, listed apart as a `PossibleCall`, in the
+  files the answer by file or by definition lists, the rest counted. `impact` given definitions adds, beside the answer
+  by file (kept as it was), the definitions that may run or use them, transitively and across repositories, with each
+  chain, and the tests that reach them (`_by_definition`): replayed on 223 commits of three repositories that change a
+  function's body, it lists 56-68% fewer code files and 24-34% fewer tests than the answer by file, at about its
+  precision, and holds 0.09-0.16 fewer of the tests the commit or its next three changed and 0.15-0.49 fewer of the code
+  files: 97% of those it leaves out hold no resolved use of the code the change runs and no unresolved call named like
+  it (one piece of work, not code that runs the change), and 30 of the 48 tests it left out in adk-review reach it
+  through a call no graph resolves.
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **A file is parsed once, and only where its text changed** (`records.py`, 0.4.0): one parse gives a record, its

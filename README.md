@@ -169,6 +169,7 @@ from pathlib import Path
 
 from codegraph_rag import (
     Workspace,
+    callers,
     connections,
     context,
     dependents,
@@ -186,6 +187,8 @@ impact(workspace, {"shared": ["src/shared/models.py"]})  # what the change reach
 impact(workspace, {"shared": ["src/shared/models.py"]}, commit=sha)  # whether each git pin already holds the change
 path(workspace, "service/service/api.py", "shared/src/shared/models.py::Order")  # import by import, with lines
 connections(workspace, "shared/src/shared/models.py::Order")  # every connection, typed, both ways, across repositories
+callers(workspace, "shared/src/shared/models.py::Order.total", transitive=True)  # who calls it, and theirs, with chains
+impact(workspace, {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order.total"])  # by definition
 find(workspace, "where are orders written to disk")  # files and their definitions, best first
 context(workspace, "where are orders written to disk")  # the definitions' code, lines and neighbours, for a model
 duplicates(workspace, "shared/src/shared")  # its code's copies elsewhere: exact, renamed or near, per other folder
@@ -197,34 +200,57 @@ Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`. A consumer's pin says when 
 `editable`, a uv workspace member) at once; a git commit once the commit holds it, else on its next pin bump; a version
 from an index on a release. What crosses repositories is found by codegraph's own resolution, never guessed: an import
 two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency on is a
-finding, never a link. Every answer says what it is "at least" of. `impact`'s chain of imports names the definition
-each import takes. `connections` takes a file, a definition, a folder (`repo/path`) or a repository and lists, by kind,
-what it imports and what imports it (each with the definition the import takes, through re-exports too), the tests
-that reach it, its bases and subclasses, what a method overrides and where it is overridden, and a repository's pins;
-a folder or a repository adds up its files', leaving out the edges inside it, and an id that names none of these
-exactly is refused with what it may be. `context` names, under each snippet, the tests that reach its file (four, the
-rest counted). `impact` also lists, apart from the tests the graph
-finds, each other test that names a changed module by its dotted name in a string (`import_module("shared.models")`,
-`mock.patch("shared.models.Order")`), once, at its first such line, in each repository the change reaches and each
-whose pin names a changed one: a string is read, never resolved, so these are to check. And, apart again, the documents
-to check: each Markdown file git lists in a changed repository whose code spans or links to Python files name a changed
-file or a definition in it (`Order.total`, `src/shared/models.py`, `[text](src/shared/models.py#L1)`), at its first such
-line; given definitions, only those naming one of them, one inside it or the class holding it. A span or link counts
-only where it names one definition or file exactly (a link read as a path is, its anchor left out), a bare method only
-where its class is cited in the same section or one holding it, and a bare word (`run`) only where its file or another
-of its definitions is. Measured on 1,010 commits of three repositories, 0.12 of the documents listed changed in the same
-commit (0.24 within the next three), and 0.73 of the documents a commit changed were listed. A document's words never
-enter the search index. Last, under a heading of its own, it lists up to five files of a changed repository that its
-history says usually change with the change (`RepoImpact.changed_with`, each with the commits that say so): changed
-together in two or more of its last 1,000 commits, and in half or more of those that changed the changed file, a merge
-and a commit of more than 30 Python files left out; never a file the answer lists already. History is read only when an
-impact asks, and kept by HEAD's commit; it is never mixed into the graph's answer. Replayed on 454 commits of three
-repositories, each rule mined from the commit's ancestors alone, it listed for each change 0.34 files that changed with
-it against 0.9 that did not, found a file the graph missed in 35% of the commits, and raised impact's recall from 0.56
-to 0.62. Search ranks by BM25 over names, comments and docstrings with one step along the import graph, a test counting
-for half unless asked for (`--tests`), and the files defining a name the question spells exactly first, where at most
-three do; measured on 170 commits of three repositories, a changed file was in the top 10 for 98% of the commit
-messages, and a name asked for was its defining file's first for 100% of bare names (`.github/skills/rag-benchmark`).
+finding, never a link. Every answer says what it is "at least" of. `impact`'s chain of imports names the definition each
+import takes. `connections` takes a file, a definition, a folder (`repo/path`) or a repository and lists, by kind, what
+it imports and what imports it (each with the definition the import takes, through re-exports too), the tests that reach
+it, its bases and subclasses, what a method overrides and where it is overridden, what it calls and uses and who calls
+and uses it (the tests apart, as for imports), and a repository's pins; a definition's calls are its own code's, and a
+folder or a repository adds up its files', leaving out the edges inside it; an id that names none of these exactly is
+refused with what it may be. `context` names, under each snippet, the tests that reach its file (four, the rest
+counted). `impact` also lists, apart from the tests the graph finds, each other test that names a changed module by its
+dotted name in a string (`import_module("shared.models")`, `mock.patch("shared.models.Order")`), once, at its first such
+line, in each repository the change reaches and each whose pin names a changed one: a string is read, never resolved, so
+these are to check. And, apart again, the documents to check: each Markdown file git lists in a changed repository whose
+code spans or links to Python files name a changed file or a definition in it (`Order.total`, `src/shared/models.py`,
+`[text](src/shared/models.py#L1)`), at its first such line; given definitions, only those naming one of them, one inside
+it or the class holding it. A span or link counts only where it names one definition or file exactly (a link read as a
+path is, its anchor left out), a bare method only where its class is cited in the same section or one holding it, and a
+bare word (`run`) only where its file or another of its definitions is. Measured on 1,010 commits of three repositories,
+0.12 of the documents listed changed in the same commit (0.24 within the next three), and 0.73 of the documents a commit
+changed were listed. A document's words never enter the search index. Last, under a heading of its own, it lists up to
+five files of a changed repository that its history says usually change with the change (`RepoImpact.changed_with`, each
+with the commits that say so): changed together in two or more of its last 1,000 commits, and in half or more of those
+that changed the changed file, a merge and a commit of more than 30 Python files left out; never a file the answer lists
+already. History is read only when an impact asks, and kept by HEAD's commit; it is never mixed into the graph's answer.
+Replayed on 454 commits of three repositories, each rule mined from the commit's ancestors alone, it listed for each
+change 0.34 files that changed with it against 0.9 that did not, found a file the graph missed in 35% of the commits,
+and raised impact's recall from 0.56 to 0.62. Search ranks by BM25 over names, comments and docstrings with one step
+along the import graph, a test counting for half unless asked for (`--tests`), and the files defining a name the
+question spells exactly first, where at most three do; measured on 170 commits of three repositories, a changed file was
+in the top 10 for 98% of the commit messages, and a name asked for was its defining file's first for 100% of bare names
+(`.github/skills/rag-benchmark`).
+
+Who calls a definition, and what a change to it affects, are read from codegraph's uses: inside a repository, what its
+graph's `callers` and `used_by` answer; across repositories, each use of a consumer's that its own graph found outside,
+as its build with its dependencies resolves it (kept beside the links: an answer of the consumer's own stands, and two
+repositories that answer stay ambiguous), and the overrides and the `__init__` a call may run in another repository.
+`callers` lists who calls a definition (or a file's, a folder's, a repository's), directly or on through their callers
+(`transitive`), the tests left out unless asked, each with its chain of calls (`report.py:5 summary (as order.total) <-
+report.py:9 page (as summary)`). `impact` given definitions adds, beside the answer by file, which stays as it was, the
+answer by definition: the definitions that may run or use a changed one (a class's methods, and the attributes a changed
+method sets, change with it), transitively and across repositories, each with its chain, and the tests that reach them
+(each that calls or uses one, or imports its file taking one or the module whole). A call no graph resolves is never a
+caller: counted in what the answer is at least of, and, where its name as written ends in a changed definition's and its
+file is one either answer lists, listed apart as a possible caller, to check; one elsewhere is counted, as an object
+passed in may run the definition there too. Replayed on 223 commits of codegraph, adk-spec and adk-review that change a
+function's or a method's body (the changed definitions those whose lines the diff touches), against the files and tests
+the commit or its next three changed: the answer by definition lists 3.2, 4.5 and 7.6 code files where the answer by
+file lists 8.1, 10.2 and 24.1, and 7.5, 21.7 and 7.6 tests where it lists 9.9, 30.3 and 11.6, at about its precision; it
+holds 0.09-0.16 fewer of the changed tests and 0.15-0.49 fewer of the changed code files (codegraph's the most: a file
+there that imports any module runs the package, which imports every module). 97% of the code files it leaves out hold no
+use of the code the change runs that a graph resolves, and no unresolved call named like it: they change with it as one
+piece of work; of the tests it leaves out in adk-review, 30 of 48 reach it through a call no graph resolves. It says
+what runs the change, and never replaces the answer by file.
 
 Copies are leads with scores, never links. `duplicates` takes a definition (a class with its methods), a file or a
 folder, and finds each of its functions, methods and classes another holds `exact` (the same code: docstrings,
@@ -245,12 +271,14 @@ From a terminal, or an agent's shell (`--json` for records):
 python -m codegraph_rag -C ~/work repos
 python -m codegraph_rag impact shared src/shared/models.py --commit abc1234
 python -m codegraph_rag connections shared/src/shared/models.py::Order
+python -m codegraph_rag callers shared/src/shared/models.py::Order.total --transitive --tests
+python -m codegraph_rag impact shared src/shared/models.py --symbol src/shared/models.py::Order.total
 python -m codegraph_rag context "where are orders written to disk"
 python -m codegraph_rag duplicates shared/src/shared --tests
 python -m codegraph_rag similar shared/src/shared/models.py::Order
 ```
 
-As an MCP server, with the optional extra `codegraph[mcp]` (ten read-only tools; the workspace is fixed when the
+As an MCP server, with the optional extra `codegraph[mcp]` (eleven read-only tools; the workspace is fixed when the
 server starts, and no tool names another folder):
 
 ```json

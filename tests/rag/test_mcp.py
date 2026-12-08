@@ -1,4 +1,4 @@
-"""The MCP server, where its optional extra is installed: ten read-only tools over the workspace it was started
+"""The MCP server, where its optional extra is installed: eleven read-only tools over the workspace it was started
 for, each answering in text, and a repository not in the workspace a tool error, never a crash."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ def text_of(result: object) -> str:
     return "\n".join(getattr(block, "text", "") for block in getattr(result, "content", ()))
 
 
-def test_ten_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
+def test_eleven_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
     server = build_server(editable(tmp_path))
 
     async def asked() -> tuple[list[str], str, str, str]:
@@ -31,6 +31,7 @@ def test_ten_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
 
     names, found, reached, joined = asyncio.run(asked())
     assert names == [
+        "callers",
         "code_context",
         "connections",
         "dependents",
@@ -120,3 +121,30 @@ def test_every_tool_s_answer_is_bounded(tmp_path: Path, monkeypatch: pytest.Monk
         return text_of(found)
 
     assert len(asyncio.run(asked())) <= render.LIMIT
+
+
+def test_who_calls_a_definition_is_one_tool_and_each_answer_says_what_it_is_at_least_of(tmp_path: Path) -> None:
+    """The owner's three questions, each one call: who calls it (`callers`, direct or on, tests in or out), what it
+    calls (`connections`' calls), what a change to it affects (`impact` with `symbols`)."""
+    root = editable(tmp_path)
+    (root / "service" / "service" / "report.py").write_text(
+        "from shared import Order\n\n\ndef page():\n    return Order().total()\n"
+    )
+    server = build_server(root)
+    total = "shared/src/shared/models.py::Order.total"
+
+    async def asked() -> tuple[dict, str, str]:
+        tools = {tool.name: tool for tool in await server.list_tools()}
+        found = await server.call_tool("callers", {"id": total, "transitive": True, "tests": True})
+        changed = await server.call_tool(
+            "impact",
+            {"repo": "shared", "paths": ["src/shared/models.py"], "symbols": ["src/shared/models.py::Order.total"]},
+        )
+        return tools, text_of(found), text_of(changed)
+
+    tools, found, changed = asyncio.run(asked())
+    assert set(tools["callers"].input_schema["properties"]) == {"id", "transitive", "tests"}
+    assert found.startswith(f"Who calls {total}, a definition (and who calls them, tests in): 1 caller(s)")
+    assert "by definition: 1 definition(s)" in changed
+    for name in ("callers", "connections", "impact"):
+        assert "at least" in (tools[name].description or "").lower(), name
