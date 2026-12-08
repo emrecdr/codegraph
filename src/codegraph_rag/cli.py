@@ -19,6 +19,10 @@ from .workspace import Workspace
 DONE, NONE, USAGE = 0, 1, 2
 
 
+#: What `--tests` and the MCP tools' `tests` do, in one wording.
+TESTS = "rank tests as code (by default a test counts for half, as the code itself is asked for)"
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # cp1252 on Windows through a pipe raised UnicodeEncodeError (round 2)
         if isinstance(stream, io.TextIOWrapper):
@@ -104,11 +108,11 @@ def _parser() -> argparse.ArgumentParser:
     find = commands.add_parser("find", help="the files and definitions a question names, best first")
     find.add_argument("text", nargs="+")
     find.add_argument("--limit", type=int, default=10)
-    find.add_argument("--tests", action="store_true", help="rank tests as code (by default a test counts for half)")
+    find.add_argument("--tests", action="store_true", help=TESTS)
     context = commands.add_parser("context", help="the code a question names, as snippets for a model")
     context.add_argument("text", nargs="+")
     context.add_argument("--limit", type=int, default=8, help="how many files to take definitions from")
     context.add_argument("--budget", type=int, default=12_000, help="the most characters of code")
-    context.add_argument("--tests", action="store_true", help="rank tests as code (by default a test counts for half)")
+    context.add_argument("--tests", action="store_true", help=TESTS)
     commands.add_parser("findings", help="what could not be followed: undeclared imports, skipped copies")
     return parser

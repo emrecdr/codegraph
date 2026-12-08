@@ -354,9 +354,7 @@ def test_a_misspelt_id_is_named_as_written(tmp_path: Path) -> None:
 def test_a_test_that_takes_the_code_through_a_helper_is_among_its_tests(tmp_path: Path) -> None:
     """The best-practice analysis of 0.3.2: a test was reached, never gone through, and `conftest.py` and a test
     helper are tests, so codegraph's own `test_relations.py`, taking `graph` from conftest.py, was no test of link.py.
-    Replayed on history (the tests a runner collects that a commit changed beside its code): named for 0.71 of
-    codegraph's commits, 0.90 of adk-spec's, 0.97 of adk-review's; 1.00, 1.00 and 0.98 going through, the suite
-    selected 62 -> 80%, 49 -> 70%, 55 -> 62%. A helper is gone through, and is no test to run."""
+    A helper is gone through, and is no test to run (the replay on history is in `_reached`)."""
     files = {
         "pkg/__init__.py": "",
         "pkg/x.py": "",
@@ -381,13 +379,15 @@ def test_a_change_in_two_repositories_reaches_a_consumer_as_soon_as_either_does(
         "extra",
         {"pyproject.toml": '[project]\nname = "extra"\n', "extra/__init__.py": "", "extra/core.py": ""},
     )
-    files = service(f"shared-lib @ git+https://example.invalid/shared@{pinned}")
-    files["pyproject.toml"] = files["pyproject.toml"].replace('"]\n', '", "extra"]\n')
+    files = service(f"shared-lib @ git+https://example.invalid/shared@{pinned}", "extra")
     files["pyproject.toml"] += '[tool.uv.sources]\nextra = { path = "../extra", editable = true }\n'
     files["service/zz.py"] = "import extra.core\n"
     repo(tmp_path, "service", files)
     changes = {"shared": ["src/shared/models.py"], "extra": ["extra/core.py"]}
-    assert {one.repo: one.reach for one in impact(Workspace.open(tmp_path), changes).repos}["service"] == "now"
+    workspace = Workspace.open(tmp_path)
+    assert {one.repo: one.reach for one in impact(workspace, changes).repos}["service"] == "now"
+    with pytest.raises(ValueError, match="one changed repository"):  # the simplify pass: another's pin read `unknown`
+        impact(workspace, changes, commit=pinned)
 
 
 def test_a_long_impact_keeps_every_repository_s_summary_and_what_it_is_at_least_of() -> None:
@@ -408,6 +408,7 @@ def test_a_long_impact_keeps_every_repository_s_summary_and_what_it_is_at_least_
         (RepoImpact("a", "now", "a folder", many, ()), RepoImpact("z", "on the next pin bump", "behind", (), ())),
         (Finding("undeclared", "secret/run.py", 1, "imports lib with no dependency declared", "lib"),),
     )
-    text = render.bounded(render.impact(found))
-    assert len(render.impact(found)) > render.LIMIT
+    whole = render.impact(found)
+    text = render.bounded(whole)
+    assert len(whole) > render.LIMIT
     assert "z: on the next pin bump" in text and "At least" in text and "secret/run.py" in text

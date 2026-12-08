@@ -22,7 +22,7 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from . import query, render
-from .cli import workspace_root
+from .cli import TESTS, workspace_root
 from .workspace import Workspace
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -33,8 +33,7 @@ the import graph); impact says what a change to files reaches, inside its reposi
 depends on it, with the chain of imports and the tests, and whether each consumer gets the change now or only on its
 next pin bump; dependents and import_path answer who depends on a repository and how one file reaches another;
 workspace lists the repositories, their dependencies and what could not be followed.
-Ids are repo/path and repo/path::Name. For find_code and code_context, put in the names the code may use as well as
-the question's words (a function's, a class's, a module's, synonyms): word search finds what the code says."""
+Ids are repo/path and repo/path::Name."""
 
 
 #: How the two search tools match, for the agent choosing its words (Anthropic's guidance on writing tools for agents:
@@ -43,8 +42,6 @@ MATCHES = (
     "It matches words, not meaning: the words of the code's names (split at case and underscores), comments and "
     "docstrings, so give the names the code may use, and other words for the same thing."
 )
-#: The `tests` switch, as the command line's `--tests`.
-TESTS = "Rank test files as code; otherwise a test counts for half, as the code itself is asked for"
 
 
 def build_server(root: Path) -> MCPServer:

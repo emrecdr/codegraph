@@ -54,10 +54,11 @@ SHARED = {
 }
 
 
-def service(dependency: str) -> dict[str, str]:
-    """A consumer of shared-lib, declared as `dependency` (a PEP 508 requirement)."""
+def service(*dependencies: str) -> dict[str, str]:
+    """A consumer of shared-lib, declared as `dependencies` (PEP 508 requirements)."""
+    declared = ", ".join(f'"{one}"' for one in dependencies)
     return {
-        "pyproject.toml": f'[project]\nname = "service"\ndependencies = ["{dependency}"]\n',
+        "pyproject.toml": f'[project]\nname = "service"\ndependencies = [{declared}]\n',
         "service/__init__.py": "",
         "service/orders.py": "from shared import Order\n\n\nclass Big(Order):\n    pass\n",
         "service/api.py": "from service.orders import Big\n",

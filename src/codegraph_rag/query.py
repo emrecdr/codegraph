@@ -7,9 +7,10 @@
 - `path`: how one file reaches another, import by import;
 - `find` and `context`: the code a question names, ranked, and the snippets to hand a model.
 
-Inside a repository a change is followed as codegraph's queries follow it: through importers and the files that take
-a definition through a re-export, never through a test file (measured on adk-spec: every test imports conftest.py,
-and through it every test reached every file)."""
+Inside a repository a change is followed through importers and the files that take a definition through a
+re-export, and through a test file too, as `conftest.py` and a test's helpers take the code for the tests that import
+them: what a runner collects is listed (`_reached`, `_collected`). codegraph's `tests_for(transitive=True)` stops at a
+test, on purpose: a library rule adk-spec and adk-review share, which would change only with their agreement."""
 
 from __future__ import annotations
 
@@ -126,6 +127,8 @@ def impact(
     changed repository or a whole id), a first step counts only where it takes one of them, a definition inside one or
     one that holds it, or a module whole; given `commit` (the change, committed), whether a git pin holds it.
     `ValueError` for a repository not in the workspace, or a definition no changed repository holds."""
+    if commit and len(changes) > 1:  # a commit is one repository's: another's pin cannot be asked of it
+        raise ValueError("give a commit with one changed repository: a commit belongs to one")
     for repo, paths in changes.items():
         held = {one.path for one in workspace.graphs[known(workspace, repo)].files}
         for path in paths:
@@ -232,7 +235,12 @@ def _takes(symbol: str, named: set[str]) -> bool:
 def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) -> dict[str, Reached]:
     """Breadth first from the changed files, through importers, a test too: `conftest.py` or a helper in a tests
     folder takes the code for the tests that import it (the best-practice analysis of 0.3.2: codegraph's own
-    `test_relations.py`, taking `graph` from conftest.py, was no test of link.py)."""
+    `test_relations.py`, taking `graph` from conftest.py, was no test of link.py). Replayed on history, the tests a
+    runner collects that a commit changed beside its code were named for 0.71 of codegraph's commits, 0.90 of
+    adk-spec's and 0.97 of adk-review's, and for 1.00, 1.00 and 0.98 going through; the suite selected went from 62
+    to 80%, 49 to 70% and 55 to 62%, as a test taking conftest.py is one of the code's. A reached `conftest.py`
+    taking its whole folder's tests, for fixtures given by name, was measured and left out: one more test in
+    adk-spec's history, for 92% of its suite."""
     reached: dict[str, Reached] = {}
     todo: deque[tuple[str, tuple[Step, ...]]] = deque((file, ()) for file in changed)
     seen = set(changed)
