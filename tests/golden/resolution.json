@@ -1,5 +1,5 @@
 {
-  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py). They are binding semantics, adk-review's `_Tree.one`, not its blast radius `absolute`: an import resolves to the one file it names, and to none where several could be meant. Each tree gives a file's direct importers, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both. Each may also give `members`: for a class by its id, where each member named is defined, as codegraph's `lookup` reads it, every nearest definition up the class's bases, several where a diamond gives several, checked against CPython (adk-review's cases, amb #764). Known differences, each measured by adk-review and agreed: in members, its single pick in a diamond, which is always one of codegraph's nearest definitions, so the runner holds it as agreeing (amb #764); the base's method where a method sets an attribute of that name on its object, as adk-review shows contracts and every such attribute it measured wrapped the method (amb #801), where lookup answers the attribute as CPython does; a nested class's base, which adk-review reads at module level (amb #791); a star import between a base and its class, where adk-review keeps the module's own base, as it follows no star (amb #744, #830); a star import between a base's import and its class, where adk-review keeps the import's, for the same reason, an import of the base made again after the class and a star chain four deep among them (amb #744, #879, #985); and a base the module defines after its class, where adk-review reads a base by the module's last binding of its name, and Python takes the binding in place when the class statement runs (amb #879). In symbols, a name passed on through a file not read, unknown to both, written '' here and none there; the import-then-star shape of two imports passing a name on differently (amb #744); and a name a module both defines and imports, where the definition is an except handler's fallback, whose import adk-review follows (amb #778, #827). In importers and symbols, a name only a star import may pass on, where adk-review follows no star: before a submodule, the submodule stands; after a definition, the module's own definition stands (amb #744, #825). In importers, a path git never lists, which adk-review never indexes (amb #762); an import Python cannot run, through a module that is no package (`import a.b` beside `a.py`, however it is written) or past a first part the root it runs from holds as a module or a package, where adk-review binds the file the name's last parts reach; and an import from a package below a folder of no `__init__.py`, where adk-review also reaches another package's `__init__.py` on the way (amb #985). A case may give `config`, configuration files' text by path, which codegraph's `build` takes as its `config` (0.4.0): an absolute import resolves only from the folders a run of its file puts on its path, those above it, the roots its configuration declares and those its own sys.path edits, or a conftest's above a test, build from `__file__`; a copy elsewhere in the tree is no answer. A case may also give `callers` and `callees` (codegraph 0.4.0, the call graph adk-review asked to have here): for a definition by its id, `callers` the ids of the definitions whose calls may run it, a module's own code by its path, as codegraph's `callers(id, tests=True)` reads them (each call reaching it, each call of a class whose `__init__` it is, each call on an object that dispatches to a member it overrides); `callees` the ids of the definitions the definition's calls reach directly, as `callees(id)` gives them, sorted, an unresolved call reaching none. A call is resolved through the file's imports and Python's scopes, never by a name matched across files. Each such case's `from` names a real call it stands for.",
+  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py). They are binding semantics, adk-review's `_Tree.one`, not its blast radius `absolute`: an import resolves to the one file it names, and to none where several could be meant. Each tree gives a file's direct importers, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both. Each may also give `members`: for a class by its id, where each member named is defined, as codegraph's `lookup` reads it, every nearest definition up the class's bases, several where a diamond gives several, checked against CPython (adk-review's cases, amb #764). Known differences, each measured by adk-review and agreed: in members, its single pick in a diamond, which is always one of codegraph's nearest definitions, so the runner holds it as agreeing (amb #764); the base's method where a method sets an attribute of that name on its object, as adk-review shows contracts and every such attribute it measured wrapped the method (amb #801), where lookup answers the attribute as CPython does; a nested class's base, which adk-review reads at module level (amb #791); a star import between a base and its class, where adk-review keeps the module's own base, as it follows no star (amb #744, #830); a star import between a base's import and its class, where adk-review keeps the import's, for the same reason, an import of the base made again after the class and a star chain four deep among them (amb #744, #879, #985); and a base the module defines after its class, where adk-review reads a base by the module's last binding of its name, and Python takes the binding in place when the class statement runs (amb #879). In symbols, a name passed on through a file not read, unknown to both, written '' here and none there; the import-then-star shape of two imports passing a name on differently (amb #744); and a name a module both defines and imports, where the definition is an except handler's fallback, whose import adk-review follows (amb #778, #827). In importers and symbols, a name only a star import may pass on, where adk-review follows no star: before a submodule, the submodule stands; after a definition, the module's own definition stands (amb #744, #825). In importers, a path git never lists, which adk-review never indexes (amb #762); an import Python cannot run, through a module that is no package (`import a.b` beside `a.py`, however it is written) or past a first part the root it runs from holds as a module or a package, where adk-review binds the file the name's last parts reach; and an import from a package below a folder of no `__init__.py`, where adk-review also reaches another package's `__init__.py` on the way (amb #985). A case may give `config`, configuration files' text by path, which codegraph's `build` takes as its `config` (0.4.0): an absolute import resolves only from the folders a run of its file puts on its path, those above it, the roots its configuration declares and those its own sys.path edits, or a conftest's above a test, build from `__file__`; a copy elsewhere in the tree is no answer. A case may also give `callers` and `callees` (codegraph 0.4.0, the call graph adk-review asked to have here): for a definition by its id, `callers` the ids of the definitions whose calls may run it, a module's own code by its path, as codegraph's `callers(id, tests=True)` reads them (each call reaching it, each call of a class whose `__init__` it is, each call on an object that dispatches to a member it overrides); `callees` the ids of the definitions the definition's calls reach directly, as `callees(id)` gives them, sorted, an unresolved call reaching none. A call is resolved through the file's imports and Python's scopes, never by a name matched across files. Each such case's `from` names a real call it stands for. A test's or a fixture's request of a pytest fixture is a call too (codegraph 0.4.0): `callers` of a fixture are the tests and fixtures whose parameters or `usefixtures` marks request it, a test module's path where an autouse fixture runs for its tests; each resolved as pytest 9.2 resolves it, nearest first (the class, the module, each conftest.py up), and each such case checked with pytest's `--fixtures-per-test`.",
   "cases": [
     {
       "name": "a relative import and a src layout both reach the file, its project packaged",
@@ -1416,6 +1416,100 @@
       },
       "callers": {
         "other.py::Answerer._answered": []
+      }
+    },
+    {
+      "name": "a test method requests the conftest fixture its parameter names",
+      "from": "adk-review tests/test_catalog.py:227, `TestTheConfig.test_a_config_saved_with_a_byte_order_mark_reads_as_written(self, cli, tmp_path)`, tests/conftest.py's `cli`; pytest 9.2's --fixtures-per-test: cli @ tests/conftest.py",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef cli():\n    return 0\n",
+        "tests/test_catalog.py": "class TestTheConfig:\n    def test_a_config_reads(self, cli, tmp_path):\n        pass\n"
+      },
+      "callees": {
+        "tests/test_catalog.py::TestTheConfig.test_a_config_reads": [
+          "tests/conftest.py::cli"
+        ]
+      },
+      "callers": {
+        "tests/conftest.py::cli": [
+          "tests/test_catalog.py::TestTheConfig.test_a_config_reads"
+        ]
+      }
+    },
+    {
+      "name": "a module's own fixture answers before the conftest fixture of its name",
+      "from": "adk_audit tests/test_tools.py:102, `test_a_listed_file_is_returned(self, workspace)`, the module's `workspace` (line 94) before tests/conftest.py's (line 151); pytest 9.2's --fixtures-per-test: workspace @ tests/test_tools.py",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef workspace(tmp_path):\n    return tmp_path\n",
+        "tests/test_tools.py": "import pytest\n@pytest.fixture\ndef workspace(tmp_path):\n    return tmp_path\nclass TestReadFile:\n    def test_a_listed_file_is_returned(self, workspace):\n        pass\n"
+      },
+      "callees": {
+        "tests/test_tools.py::TestReadFile.test_a_listed_file_is_returned": [
+          "tests/test_tools.py::workspace"
+        ]
+      },
+      "callers": {
+        "tests/conftest.py::workspace": []
+      }
+    },
+    {
+      "name": "usefixtures requests the fixture its string names",
+      "from": "adk-spec tests/test_explore.py:228, `@pytest.mark.usefixtures(\"fake_provider\")`, tests/conftest.py's `fake_provider`; pytest 9.2's --fixtures-per-test: fake_provider @ tests/conftest.py",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef fake_provider():\n    return 1\n",
+        "tests/test_explore.py": "import pytest\n@pytest.mark.usefixtures(\"fake_provider\")\ndef test_a_kept_statement_carries_its_line():\n    pass\n"
+      },
+      "callees": {
+        "tests/test_explore.py::test_a_kept_statement_carries_its_line": [
+          "tests/conftest.py::fake_provider"
+        ]
+      }
+    },
+    {
+      "name": "an autouse fixture runs for each test module in its scope, by the module's own code",
+      "from": "adk-review tests/conftest.py's autouse `_no_models_chosen`, which runs for tests/test_callbacks.py's tests; pytest 9.2's --fixtures-per-test lists it for every test there and none outside tests/",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture(autouse=True)\ndef _no_models_chosen():\n    return None\n",
+        "tests/test_callbacks.py": "def test_a_hostile_argument_is_refused():\n    pass\n",
+        "tests/test_other.py": "def test_another():\n    pass\n",
+        "tests/data.py": "X = 1\n",
+        "test_outside.py": "def test_outside():\n    pass\n"
+      },
+      "callers": {
+        "tests/conftest.py::_no_models_chosen": [
+          "tests/test_callbacks.py",
+          "tests/test_other.py"
+        ]
+      }
+    },
+    {
+      "name": "a fixture requests the fixtures its parameters name",
+      "from": "netlens tests/conftest.py:48, `sample_device(sample_port, sample_finding)`; pytest 9.2's --fixtures-per-test for a test requesting sample_device: sample_device, sample_finding and sample_port @ tests/conftest.py",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef sample_port():\n    return 22\n@pytest.fixture\ndef sample_finding():\n    return 'f'\n@pytest.fixture\ndef sample_device(sample_port, sample_finding):\n    return (sample_port, sample_finding)\n",
+        "tests/test_history_store.py": "def test_get_latest_scan_id(tmp_path, sample_device):\n    pass\n"
+      },
+      "callees": {
+        "tests/conftest.py::sample_device": [
+          "tests/conftest.py::sample_finding",
+          "tests/conftest.py::sample_port"
+        ]
+      },
+      "callers": {
+        "tests/conftest.py::sample_port": [
+          "tests/conftest.py::sample_device"
+        ]
+      }
+    },
+    {
+      "name": "a name a parametrize mark gives, bound to a name, requests no fixture",
+      "from": "adk_audit tests/test_triage.py:597, `@SHAPES` (`SHAPES = pytest.mark.parametrize(\"symbols\", ...)`) on `test_a_new_row_takes_a_number_above_every_id_ever_issued(self, tmp_path, symbols)`; pytest 9.2's --fixtures-per-test: tmp_path alone",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef symbols():\n    return ('a', 'b', 'c')\n",
+        "tests/test_triage.py": "import pytest\nSHAPES = pytest.mark.parametrize(\"symbols\", [(\"a\", \"b\", \"c\")])\nclass TestAnIdOnceShownNeverMoves:\n    @SHAPES\n    def test_a_new_row_takes_a_number(self, tmp_path, symbols):\n        pass\n"
+      },
+      "callers": {
+        "tests/conftest.py::symbols": []
       }
     }
   ]

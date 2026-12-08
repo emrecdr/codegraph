@@ -1,0 +1,237 @@
+"""pytest's fixtures as uses: a test or a fixture that requests a fixture runs it, so a change to what the fixture calls
+reaches the test. Each rule checked against pytest 9.2's own `--fixtures-per-test`, on the same layout."""
+
+from __future__ import annotations
+
+from conftest import graph
+
+from codegraph import Graph, build
+
+#: The layout checked against pytest: which fixture each test gets.
+CHECKED = {
+    "app/__init__.py": "",
+    "app/db.py": "def connect():\n    return 1\ndef close():\n    return 2\n",
+    "conftest.py": (
+        "import pytest\n"
+        "from app.db import connect\n"
+        "@pytest.fixture\n"
+        "def db():\n"
+        "    return connect()\n"
+        "@pytest.fixture(autouse=True)\n"
+        "def everywhere():\n"
+        "    return 1\n"
+        "@pytest.fixture\n"
+        "def uses_db(db):\n"
+        "    return db\n"
+    ),
+    "tests/conftest.py": (
+        "import pytest\n"
+        "@pytest.fixture()\n"
+        "def db(db):\n"
+        "    return db\n"
+        "@pytest.fixture(name='client')\n"
+        "def make_client():\n"
+        "    return 'client'\n"
+    ),
+    "tests/sub/conftest.py": "import pytest\n@pytest.fixture(autouse=True)\ndef sub_only():\n    return 2\n",
+    "tests/helpers.py": "import pytest\n@pytest.fixture\ndef imported_one():\n    return 'imported'\n",
+    "tests/test_rules.py": (
+        "import pytest\n"
+        "from app.db import close\n"
+        "from tests.helpers import imported_one\n"
+        "pytestmark = pytest.mark.usefixtures('client')\n"
+        "@pytest.fixture\n"
+        "def db():\n"
+        "    return close()\n"
+        "def test_module_wins(db):\n"
+        "    pass\n"
+        "def test_renamed(client):\n"
+        "    pass\n"
+        "@pytest.mark.usefixtures('uses_db')\n"
+        "def test_by_string():\n"
+        "    pass\n"
+        "@pytest.mark.parametrize('db', ['param'])\n"
+        "def test_parametrized(db):\n"
+        "    pass\n"
+        "def test_imported(imported_one):\n"
+        "    pass\n"
+        "def test_builtins_and_a_plugin_s(tmp_path, monkeypatch, request, mocker):\n"
+        "    pass\n"
+        "class TestInClass:\n"
+        "    @pytest.fixture\n"
+        "    def db(self):\n"
+        "        return 'class'\n"
+        "    def test_class_wins(self, db):\n"
+        "        pass\n"
+        "def helper(db):\n"
+        "    return db\n"
+    ),
+    "tests/sub/test_deep.py": "def test_folder_conftest_chain(db):\n    pass\n",
+    "test_top.py": "def test_top(db):\n    pass\n",
+}
+
+
+def requested(g: Graph, user: str) -> list[tuple]:
+    """A definition's fixture requests, each `(name, status, fixture)`."""
+    return sorted((one.name, one.status, one.symbol) for one in g.uses if one.user_id == user and one.kind == "fixture")
+
+
+def test_a_parameter_requests_the_nearest_fixture_of_its_name_as_pytest_resolves_it() -> None:
+    """pytest: the test's class first, then its module, then conftest.py in its folder and in each folder above; a
+    fixture requesting its own name takes the next one up."""
+    g = graph(CHECKED)
+    assert requested(g, "tests/test_rules.py::test_module_wins") == [("db", "local", "tests/test_rules.py::db")]
+    assert requested(g, "tests/test_rules.py::TestInClass.test_class_wins") == [
+        ("db", "local", "tests/test_rules.py::TestInClass.db")
+    ]
+    assert requested(g, "tests/sub/test_deep.py::test_folder_conftest_chain") == [
+        ("db", "local", "tests/conftest.py::db")
+    ]
+    assert requested(g, "tests/conftest.py::db") == [("db", "local", "conftest.py::db")]
+    assert requested(g, "test_top.py::test_top") == [("db", "local", "conftest.py::db")]
+
+
+def test_a_fixture_is_named_by_name_and_found_where_its_module_imports_it() -> None:
+    """pytest registers `name='client'` as `client`, never `make_client`, and reads a module's namespace, so a fixture
+    imported there is one of the module's (`--fixtures-per-test`: `imported_one @ tests/helpers.py`)."""
+    g = graph(CHECKED)
+    assert requested(g, "tests/test_rules.py::test_renamed") == [("client", "local", "tests/conftest.py::make_client")]
+    assert requested(g, "tests/test_rules.py::test_imported") == [
+        ("imported_one", "local", "tests/helpers.py::imported_one")
+    ]
+
+
+def test_usefixtures_and_pytestmark_request_by_string_and_parametrize_s_names_request_nothing() -> None:
+    """`@pytest.mark.usefixtures('uses_db')` requests it; `pytestmark = pytest.mark.usefixtures('client')` requests it
+    for every test of the module, as the module's own code; a name `parametrize` gives is a value, never a fixture."""
+    g = graph(CHECKED)
+    assert requested(g, "tests/test_rules.py::test_by_string") == [("uses_db", "local", "conftest.py::uses_db")]
+    assert ("client", "local", "tests/conftest.py::make_client") in requested(g, "tests/test_rules.py")
+    assert requested(g, "tests/test_rules.py::test_parametrized") == []
+
+
+def test_self_and_pytest_s_own_fixtures_reach_nothing_and_a_plugin_s_is_unresolved() -> None:
+    """`tmp_path`, `monkeypatch` and `request` are pytest's own, no code here; `mocker`, defined nowhere here, may be a
+    plugin's or one `pytest_plugins` names, which are not followed: unresolved, so the answer is "at least"."""
+    g = graph(CHECKED)
+    assert requested(g, "tests/test_rules.py::test_builtins_and_a_plugin_s") == [("mocker", "unresolved", "")]
+
+
+def test_an_autouse_fixture_is_used_by_each_test_module_in_its_scope() -> None:
+    """One use for each test module under its conftest.py, by the module's own code, standing for every test in it:
+    pytest runs `sub_only` for tests/sub's tests alone, `everywhere` for all."""
+    g = graph(CHECKED)
+    assert ("everywhere", "local", "conftest.py::everywhere") in requested(g, "test_top.py")
+    assert ("sub_only", "local", "tests/sub/conftest.py::sub_only") not in requested(g, "test_top.py")
+    assert ("sub_only", "local", "tests/sub/conftest.py::sub_only") in requested(g, "tests/sub/test_deep.py")
+
+
+def test_only_tests_and_fixtures_request_fixtures() -> None:
+    """A test file's helper with a parameter named as a fixture requests nothing, and nor does a `test_` function in a
+    file the caller's rule marks no test, nor one decorated by a `fixture` that is not pytest's."""
+    files = {
+        **CHECKED,
+        "app/checks.py": "def test_db(db):\n    return db\n",
+        "tests/test_own.py": "from tests.deco import fixture\n@fixture\ndef notone(db):\n    return db\n",
+        "tests/deco.py": "def fixture(f):\n    return f\n",
+    }
+    g = graph(files)
+    assert requested(g, "tests/test_rules.py::helper") == []
+    assert requested(g, "app/checks.py::test_db") == []
+    assert requested(g, "tests/test_own.py::notone") == []
+
+
+def test_callers_of_a_fixture_are_the_tests_that_request_it_and_used_by_walks_through_it() -> None:
+    """The owner's question, which tests a change affects: a change to `app/db.py::connect` reaches the conftest's `db`
+    fixture and, through it, the tests that request it, as `used_by(..., tests=True, transitive=True)` walks every test
+    file's code, a fixture in conftest.py among them; with tests left apart, no test, and no fixture."""
+    g = graph(CHECKED)
+    assert "tests/sub/test_deep.py::test_folder_conftest_chain" not in {
+        one.user_id for one in g.callers("conftest.py::db")
+    }
+    assert {one.user_id for one in g.callers("conftest.py::db", tests=True)} == {
+        "conftest.py::uses_db",
+        "test_top.py::test_top",
+        "tests/conftest.py::db",
+    }
+    reached = g.used_by("app/db.py::connect", tests=True, transitive=True)
+    assert {"test_top.py::test_top", "tests/sub/test_deep.py::test_folder_conftest_chain"} <= set(reached)
+    assert "tests/test_rules.py::test_by_string" in reached  # through uses_db, which requests db
+    assert g.used_by("app/db.py::connect", transitive=True) == ()
+
+
+def test_a_fixture_s_own_requests_are_read_from_where_it_is_defined() -> None:
+    """A limit, named in the guide: pytest resolves a fixture's requests from the requesting test, so `uses_db` in the
+    top conftest.py takes tests/test_rules.py's `db` for that module's tests (`--fixtures-per-test`); the graph reads it
+    from where `uses_db` is defined, the top conftest.py's `db`."""
+    g = graph(CHECKED)
+    assert requested(g, "conftest.py::uses_db") == [("db", "local", "conftest.py::db")]
+
+
+def test_fixture_uses_read_back() -> None:
+    g = build(CHECKED, commit="c")
+    assert any(one.kind == "fixture" for one in g.uses)
+    assert Graph.from_json(g.to_json()) == g
+
+
+SHAPES = {
+    "conftest.py": (
+        "import pytest\n@pytest.fixture\ndef db():\n    return 1\n@pytest.fixture\ndef opt():\n    return 2\n"
+    ),
+    "test_shapes.py": (
+        "import pytest\n"
+        "from unittest import mock\n"
+        "SHAPES = pytest.mark.parametrize('symbols', [1, 2])\n"
+        "def test_default_is_no_request(db, opt='default'):\n"
+        "    pass\n"
+        "def test_positional_only(db, /, other):\n"
+        "    pass\n"
+        "@mock.patch('os.getcwd')\n"
+        "def test_patched(mock_getcwd, db):\n"
+        "    pass\n"
+        "@mock.patch('os.getcwd', new=lambda: 'x')\n"
+        "def test_patched_with_new(db):\n"
+        "    pass\n"
+        "@SHAPES\n"
+        "def test_named_mark(symbols, db):\n"
+        "    pass\n"
+        "class TestK:\n"
+        "    @staticmethod\n"
+        "    def test_static(db):\n"
+        "        pass\n"
+    ),
+}
+
+
+def test_the_parameters_pytest_reads_as_requests_are_those_it_names() -> None:
+    """pytest's `getfuncargnames`: a parameter with a default is no request, nor a positional-only one; a method's
+    first is its object's, but a static method's; the first a `mock.patch` decorator injects, where it gives no `new`,
+    are mocks; and a `parametrize` mark bound to a name at the module's top (`SHAPES`) gives its names as values. Each
+    checked with pytest 9.2's `--fixtures-per-test`: every test here takes `db` alone (adk_audit's tests/test_triage.py
+    names its mark so; netlens's 64 `mock_*` parameters are `mock.patch`'s)."""
+    g = graph(SHAPES)
+    for name in ("test_default_is_no_request", "test_patched", "test_patched_with_new", "test_named_mark"):
+        assert requested(g, f"test_shapes.py::{name}") == [("db", "local", "conftest.py::db")], name
+    assert requested(g, "test_shapes.py::test_positional_only") == [("other", "unresolved", "")]
+    assert requested(g, "test_shapes.py::TestK.test_static") == [("db", "local", "conftest.py::db")]
+
+
+def test_hypothesis_s_given_arguments_are_no_requests() -> None:
+    """Hypothesis's `@given` fills a test's parameters, by keyword and the rightmost ones by position, and hides them
+    from pytest: arjancodes-examples' `@given(integers(...))` on `test_team_size(team_size)` requests nothing."""
+    g = graph(
+        {
+            "conftest.py": "import pytest\n@pytest.fixture\ndef db():\n    return 1\n",
+            "test_h.py": (
+                "from hypothesis import given, strategies as st\n"
+                "@given(st.integers())\n"
+                "def test_positional(db, size):\n"
+                "    pass\n"
+                "@given(soup=st.text())\n"
+                "def test_keyword(soup, db):\n"
+                "    pass\n"
+            ),
+        }
+    )
+    assert requested(g, "test_h.py::test_positional") == [("db", "local", "conftest.py::db")]
+    assert requested(g, "test_h.py::test_keyword") == [("db", "local", "conftest.py::db")]

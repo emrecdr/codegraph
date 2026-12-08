@@ -70,8 +70,12 @@ with `cached_property`. A `Use` is a name a definition's code uses (a call, a re
 annotation, a module a string imports), by `path` and `user` (the definition's qualified name, empty for the module's
 own code, `user_id` its path), with what it reaches as an import's `status` gives it: `symbol` (the deepest
 definition reached) or `target` (a file), `candidates` where ambiguous, `dispatch` where an override may run instead
-(`overrides`). `callers`, `callees`, `overrides` and `used_by` answer the owner's questions: who calls this, what
-does it call, what is it connected to, what does a change affect. words.py splits identifiers on case and underscores
+(`overrides`). A `fixture` use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each
+rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`, from uses.py's `pytest_facts`); an autouse fixture
+is one use by each test module's own code in its scope, or by a test class, standing for every test in it.
+`callers`, `callees`, `overrides` and `used_by` answer the owner's questions: who calls this, what does it call, what
+is it connected to, what does a change affect, `used_by` with `tests` walking through a conftest.py fixture to the
+tests that request it. words.py splits identifiers on case and underscores
 for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`,
 `path_of`; agreed with adk-review, amb #721-#725): a folder that ignores itself, written whole or not at all, never
 through a link, read only from a regular file, up to a cap and only as this version wrote it, every failure a

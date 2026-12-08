@@ -25,9 +25,9 @@ Kind = Literal["function", "class", "method", "variable"]
 #: one file here, which is never guessed between, or nowhere a relative import names.
 Status = Literal["local", "external", "ambiguous", "unresolved"]
 Via = Literal["imports", "name"]
-#: How a definition's code uses a name: calls it, reads it, names it as a base, a decorator or in an annotation, or
-#: imports the module a string names (`importlib.import_module("a.b")`).
-UseKind = Literal["call", "read", "base", "decorator", "annotation", "import"]
+#: How a definition's code uses a name: calls it, reads it, names it as a base, a decorator or in an annotation,
+#: imports the module a string names (`importlib.import_module("a.b")`), or requests the pytest fixture of that name.
+UseKind = Literal["call", "read", "base", "decorator", "annotation", "import", "fixture"]
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -487,8 +487,9 @@ _RECORDS: dict[str, Any] = {
     "covers": Covers,
     "uses": Use,
 }
-#: The kinds of use that run what they reach: a call, and a decorator, which Python calls with what it decorates.
-_CALLS = frozenset({"call", "decorator"})
+#: The kinds of use that run what they reach: a call, a decorator, which Python calls with what it decorates, and a
+#: pytest fixture a test or a fixture requests, which pytest runs for it.
+_CALLS = frozenset({"call", "decorator", "fixture"})
 #: The fields of each record that name one of the graph's files: a path, or a definition's id, `path::qualname`.
 _NAMING = {
     "symbols": ("path",),

@@ -174,6 +174,26 @@ def test_many_calls_of_imported_names_and_methods_resolve_in_time() -> None:
     assert {one.symbol for one in g.uses} == {"util.py::helper", "m.py::A.run"} and len(g.uses) == 50_000
 
 
+def test_fixtures_requested_under_a_chain_of_conftest_files_resolve_in_time() -> None:
+    """A request walks conftest.py up from its file's folder: 400 folders deep, each holding a conftest.py with an
+    autouse fixture and a test module of 20 tests requesting the top's fixture and its own folder's; each module's
+    chain is found once (calls and uses, fixtures, 0.4.0)."""
+    folders = ["/".join(["t"] * depth) for depth in range(1, 401)]
+    files = {"conftest.py": "import pytest\n@pytest.fixture\ndef top():\n    return 1\n"}
+    for depth, folder in enumerate(folders):
+        files[f"{folder}/conftest.py"] = (
+            f"import pytest\n@pytest.fixture(autouse=True)\ndef f{depth}(top):\n    return top\n"
+        )
+        files[f"{folder}/test_m.py"] = "".join(f"def test_{k}(top, f{depth}):\n    pass\n" for k in range(20))
+    started = time.perf_counter()
+    g = build(files, commit="c")
+    assert time.perf_counter() - started < 5.0
+    deepest = f"{folders[-1]}/test_m.py"
+    assert {one.symbol for one in g.uses if one.path == deepest and one.user == ""} == {
+        f"{folder}/conftest.py::f{depth}" for depth, folder in enumerate(folders)
+    }
+
+
 def test_a_chain_of_packages_1000_deep_finds_its_own_top_once() -> None:
     """The simplify pass of 0.3.2: each import walked its importer's chain of packages up to the top, and 3,000 imports
     at the bottom of a chain 1,000 deep took 5.9 s; each package's top is found once now (0.28 s, measured)."""

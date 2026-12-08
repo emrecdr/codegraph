@@ -20,7 +20,7 @@ from typing import Literal
 
 from .model import File, Kind, Symbol, listable, stem_of
 from .syspath import PathEdit, path_edits
-from .uses import RawUse, walk
+from .uses import RawFixture, RawRequest, RawUse, pytest_facts, walk
 
 PYTHON = (".py", ".pyi")
 Scope = Literal["module", "class", "function"]
@@ -75,6 +75,10 @@ class FileFacts:
     extends_path: bool = False
     #: What each definition's code uses, as written, for `link` to resolve (uses.py).
     uses: tuple[RawUse, ...] = ()
+    #: pytest's fixtures the file may define, and the fixtures its functions may request, as written (uses.py): read
+    #: only where its text names a fixture or defines a `test` function.
+    fixtures: tuple[RawFixture, ...] = ()
+    requests: tuple[RawRequest, ...] = ()
 
 
 def extract(path: str, text: str) -> FileFacts:
@@ -103,8 +107,20 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
     edits = path_edits(path, tree) if "sys.path" in text else ()
     uses = _by_definitions(walk(tree), walker.symbols)
+    fixtures, requests = pytest_facts(tree) if "fixture" in text or "def test" in text else ([], [])
+    kept = tuple(dict.fromkeys(replace(one, user=_kept(one.user, walker.symbols)) for one in requests))
     file = File(path, test=False, parsed=True, main=main)
-    return FileFacts(file, *held, path_edits=edits, extends_path=extends, uses=uses)
+    facts = (tuple(fixtures), kept)
+    return FileFacts(
+        file, *held, path_edits=edits, extends_path=extends, uses=uses, fixtures=facts[0], requests=facts[1]
+    )
+
+
+def _kept(qualname: str, symbols: dict[str, Symbol]) -> str:
+    """The nearest definition around `qualname` the file keeps, itself first, or the module's own code."""
+    while qualname and qualname not in symbols:
+        qualname = qualname.rpartition(".")[0]
+    return qualname
 
 
 def _by_definitions(uses: list[RawUse], symbols: dict[str, Symbol]) -> tuple[RawUse, ...]:

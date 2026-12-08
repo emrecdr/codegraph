@@ -39,7 +39,8 @@ def tree(seed: int) -> dict[str, str]:
 
 def _using(pick: random.Random) -> str:
     """A function and a class whose code uses the names: called, through a module, on the object, through `super`,
-    on a declared type's object and on a constructed one."""
+    on a declared type's object and on a constructed one; and a fixture, autouse or not, a test requests by its
+    parameters and by `usefixtures`."""
     name, other, module = pick.choice(NAMES), pick.choice(NAMES), pick.choice(DOTTED)
     calls = [
         f"{name}()",
@@ -55,6 +56,8 @@ def _using(pick: random.Random) -> str:
     return (
         f"def use_it(x: {pick.choice(NAMES)}):\n    {body}\n"
         f"class Using({name}):\n    def go(self, cls):\n        {method}\n"
+        f"import pytest\n@pytest.fixture(autouse={pick.choice((True, False))})\ndef fx_{name}({other}):\n    {name}()\n"
+        f"@pytest.mark.usefixtures({other!r})\ndef test_{name}(fx_{name}, {name}, tmp_path):\n    pass\n"
     )
 
 

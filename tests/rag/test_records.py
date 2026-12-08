@@ -72,25 +72,28 @@ def test_a_record_holds_what_build_and_words_of_repo_give_and_reads_back_the_sam
 #: import may pass it on, a function's own import, a class body's name, `self`, `cls()`, `super()`, a declared type, a
 #: constructor's object, a string `import_module` names, an untyped parameter, a local bound otherwise, an expression.
 USING = (
-    "from typing import Optional\nfrom repo import Repo\nfrom other import *\nimport importlib\n"
+    "import pytest\nfrom typing import Optional\nfrom repo import Repo\nfrom other import *\nimport importlib\n"
     "class A(Repo):\n    size = 1\n    width = size\n"
     "    @classmethod\n    def make(cls):\n        return cls()\n"
     "    def run(self, r: Optional[Repo], job):\n"
     "        from util import helper\n        helper()\n        self.save()\n        super().save()\n"
     "        r.save()\n        Repo().save()\n        job.go()\n        job()[0]()\n        len(job)\n"
     "        for y in job:\n            y.go()\n        importlib.import_module('a.b')\n"
+    "@pytest.fixture(name='db', autouse=True)\ndef make_db(tmp_path):\n    return tmp_path\n"
+    "@pytest.mark.parametrize('n', [1])\n@pytest.mark.usefixtures('db')\ndef test_it(make_db, n):\n    pass\n"
 )
 
 
 def test_a_record_of_a_file_with_every_kind_of_use_reads_back_as_extract_gives_it() -> None:
     """The record cache reads each fact back by its annotations (`_reader`): a use's choices (`kind`, `root`), its
-    chains, its dispatch and its import's line too, so a file's uses come back from the cache's JSON as `extract`
-    gives them (calls and uses, 0.4.0)."""
+    chains, its dispatch and its import's line too, and the fixtures a file defines and requests, so a file's uses come
+    back from the cache's JSON as `extract` gives them (calls and uses, fixtures, 0.4.0)."""
     one = record("m.py", USING)
     assert one.facts == extract("m.py", USING)
     roots = {use.root for use in one.facts.uses}
     assert roots == {"module", "builtin", "import", "own", "super", "string", "parameter", "local", "expression"}
     assert any(use.members and use.dispatch for use in one.facts.uses) and any(use.at for use in one.facts.uses)
+    assert one.facts.fixtures and {request.mark for request in one.facts.requests} == {"", "pytest.mark.usefixtures"}
     assert read("m.py", json.loads(json.dumps(written(one)))) == one
 
 

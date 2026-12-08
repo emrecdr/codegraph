@@ -62,8 +62,11 @@ model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Cover
 queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `callers`,
 `callees`, `overrides`, `used_by`, `unparsed`) build their indexes lazily. A `Use` is a name a definition's code uses
 (`user` its qualified name, empty for the module's own code), with what it reaches as an import's `status` says:
-`symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override may run instead. store.py keeps a
-graph at `<root>/.codegraph/graph.json`: the library's only I/O.
+`symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override may run instead. A `fixture` use is a
+pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule checked with its
+`--fixtures-per-test` (link.py's `_Fixtures`); an autouse fixture is one use by each test module's own code in its
+scope, or by a test class, standing for every test in it. store.py keeps a graph at `<root>/.codegraph/graph.json`:
+the library's only I/O.
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of resolution
 gets a golden case, not only a unit test (see `.github/instructions/golden.instructions.md`). A case may give the

@@ -14,7 +14,9 @@ difference between the two is a finding for both, never a test to loosen on one 
   `callers` (per definition id, the ids of the definitions whose calls may run it, as `sorted({one.user_id for one in
   graph.callers(id, tests=True)})`) and `callees` (per definition id, the ids its calls reach directly, as
   `sorted({one.symbol for one in graph.callees(id) if one.symbol})`). A call case's `from` names a real call it stands
-  for: repository, file and line. adk-review's runner reads the keys it knows, so a new key breaks none of it.
+  for: repository, file and line. adk-review's runner reads the keys it knows, so a new key breaks none of it. A
+  fixture request is a call too: a fixture case is checked with pytest's own `--fixtures-per-test` (`-v` shows a
+  fixture whose name starts with `_`).
 - Every resolution change adds or adjusts a case here, not only a unit test.
 - Check each expected answer against CPython by running the files as real modules (`.github/skills/
   cpython-ground-truth`). Where Python's answer depends on how the program runs, the expected answer is the unknown

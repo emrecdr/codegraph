@@ -730,3 +730,174 @@ def _leaves(target: ast.expr) -> list[ast.expr]:
         else:
             found.append(one)
     return found
+
+
+# pytest's fixtures: what a test or a fixture requests, read by statements alone, as pytest reads a module's top and its
+# classes' bodies. Which of these are pytest's, and which functions are tests, `link` decides (`_Fixtures`): a
+# decorator by the import that binds its name, a test by the caller's rule of test files.
+
+
+@dataclass(frozen=True, slots=True)
+class RawFixture:
+    """A function a decorator whose name ends in `fixture` marks, by its qualified name: `decorator` that decorator's
+    dotted name as written, `name` its `name=` (empty where none), `autouse` its `autouse=True`."""
+
+    qualname: str
+    decorator: str
+    name: str = ""
+    autouse: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RawRequest:
+    """A fixture a definition requests by `name`: a parameter of a function named `test*` or of a fixture (`mark`
+    empty), as pytest reads its parameters (`_argnames`), or a string of a `usefixtures` mark on a function, a class
+    or a module's `pytestmark` (`mark` the mark's dotted name as written); never a name a `parametrize` gives."""
+
+    user: str
+    line: int
+    name: str
+    mark: str = ""
+
+
+def pytest_facts(tree: ast.Module) -> tuple[list[RawFixture], list[RawRequest]]:
+    """The fixtures a file defines and the requests its tests and fixtures make, by an explicit stack over the
+    statements of its top and its classes' bodies, through `if`, `try`, `with` and loops: a function in a function is
+    none of pytest's."""
+    fixtures: list[RawFixture] = []
+    requests: list[RawRequest] = []
+    named: dict[str, frozenset[str]] = {}  # a `parametrize` mark bound to a name at the top: `SHAPES = ...`, `@SHAPES`
+    stack: list[tuple[ast.stmt, str, frozenset[str]]] = [(one, "", frozenset()) for one in reversed(tree.body)]
+    while stack:
+        node, owner, params = stack.pop()
+        if isinstance(node, ast.ClassDef):
+            qualname = f"{owner}.{node.name}" if owner else node.name
+            _fixture, given = _marks(node.decorator_list, requests, qualname, named)
+            stack += [(one, qualname, params | given) for one in reversed(node.body)]
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            _function_facts(node, owner, params, fixtures, requests, named)
+        elif isinstance(node, ast.Assign | ast.AnnAssign):
+            _pytestmark(node, owner, requests)
+            if not owner and isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+                given = _marks([node.value], [], "", {})[1]
+                named |= {one.id: given for one in node.targets if isinstance(one, ast.Name) and given}
+        else:
+            stack += [(one, owner, params) for one in reversed(_blocks(node))]
+    return fixtures, requests
+
+
+def _function_facts(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    owner: str,
+    params: frozenset[str],
+    fixtures: list[RawFixture],
+    requests: list[RawRequest],
+    named: dict[str, frozenset[str]],
+) -> None:
+    qualname = f"{owner}.{node.name}" if owner else node.name
+    fixture, given = _marks(node.decorator_list, requests, qualname, named)
+    if fixture is not None:
+        fixtures.append(fixture)
+    if fixture is None and not node.name.startswith("test"):
+        return
+    skipped = params | given
+    requests += [RawRequest(qualname, one.lineno, one.arg) for one in _argnames(node, owner) if one.arg not in skipped]
+
+
+def _argnames(node: ast.FunctionDef | ast.AsyncFunctionDef, owner: str) -> list[ast.arg]:
+    """The parameters pytest reads as requests, as its `getfuncargnames` does (9.2): those with no default, a
+    positional-only one never; a method's first dropped, its object's, but a static method's or where one is
+    positional-only; then the first those `mock.patch` decorators inject that give no `new`."""
+    arguments = node.args
+    positional = [*arguments.posonlyargs, *arguments.args]
+    held = [one for one in positional[: len(positional) - len(arguments.defaults)] if one not in arguments.posonlyargs]
+    held += [one for one, default in zip(arguments.kwonlyargs, arguments.kw_defaults, strict=True) if default is None]
+    static = any(_last(one) == "staticmethod" for one in node.decorator_list)
+    if owner and not static and not arguments.posonlyargs:
+        held = held[1:]
+    filled = _given(node.decorator_list, positional)
+    return [one for one in held[_patched(node.decorator_list) :] if one.arg not in filled]
+
+
+def _given(decorators: list[ast.expr], positional: list[ast.arg]) -> set[str]:
+    """The parameters Hypothesis's `@given` fills, which it hides from pytest: those it names by keyword, and for its
+    positional strategies the rightmost positional ones (Hypothesis's documented rule, not run here:
+    arjancodes-examples' hypothesis tests read 22 such as fixture requests, all unresolved)."""
+    for one in decorators:
+        if isinstance(one, ast.Call) and _last(one.func) == "given":
+            count = len(one.args)
+            return {each.arg for each in one.keywords if each.arg} | {
+                each.arg for each in positional[len(positional) - count :] if count
+            }
+    return set()
+
+
+def _patched(decorators: list[ast.expr]) -> int:
+    """How many arguments `mock.patch` and `mock.patch.object` decorators inject: each that gives no `new`."""
+    count = 0
+    for one in decorators:
+        if not isinstance(one, ast.Call) or any(each.arg == "new" for each in one.keywords):
+            continue
+        written = ".".join(_chain(one.func) or ())
+        plain = written.rpartition(".")[2] == "patch" and len(one.args) < 2
+        if plain or (written.endswith("patch.object") and len(one.args) < 3):
+            count += 1
+    return count
+
+
+def _marks(
+    decorators: list[ast.expr], requests: list[RawRequest], user: str, named: dict[str, frozenset[str]]
+) -> tuple[RawFixture | None, frozenset[str]]:
+    """A definition's decorators as pytest reads them: the fixture one marks (with `user` its qualified name), each
+    `usefixtures` string as a request, and the names a `parametrize` gives, which are no requests, a mark bound to a
+    name at the module's top among them."""
+    fixture, given = None, set()
+    for one in decorators:
+        if isinstance(one, ast.Name) and one.id in named:
+            given |= named[one.id]
+            continue
+        call = one if isinstance(one, ast.Call) else None
+        written = ".".join(_chain(call.func if call else one) or ())
+        last = written.rpartition(".")[2]
+        if last == "fixture" and fixture is None:
+            keywords = {each.arg: each.value for each in call.keywords} if call else {}
+            name = keywords.get("name")
+            auto = keywords.get("autouse")
+            spelled = name.value if isinstance(name, ast.Constant) and isinstance(name.value, str) else ""
+            fixture = RawFixture(user, written, spelled, isinstance(auto, ast.Constant) and auto.value is True)
+        elif last == "usefixtures" and call:
+            requests += [RawRequest(user, one.lineno, name, written) for arg in call.args for name in _strings(arg)]
+        elif last == "parametrize" and call:
+            names = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "argnames"), None)
+            given |= set(_strings(names))
+    return fixture, frozenset(given)
+
+
+def _pytestmark(node: ast.Assign | ast.AnnAssign, owner: str, requests: list[RawRequest]) -> None:
+    """`pytestmark = pytest.mark.usefixtures("a")`, or a list of marks: the module's, or the class's, requests."""
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    if not any(isinstance(one, ast.Name) and one.id == "pytestmark" for one in targets) or node.value is None:
+        return
+    marks = node.value.elts if isinstance(node.value, ast.List | ast.Tuple) else [node.value]
+    for one in marks:
+        if isinstance(one, ast.Call) and _last(one.func) == "usefixtures":
+            written = ".".join(_chain(one.func) or ())
+            requests += [RawRequest(owner, one.lineno, name, written) for arg in one.args for name in _strings(arg)]
+
+
+def _strings(node: ast.expr | None) -> list[str]:
+    """The names a string gives, comma-separated (`"a, b"`), or a list's or a tuple's strings: each a name, no text."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return [one.strip() for one in node.value.split(",") if one.strip().isidentifier()]
+    if isinstance(node, ast.List | ast.Tuple):
+        return [name for one in node.elts for name in _strings(one) if isinstance(one, ast.Constant)]
+    return []
+
+
+def _blocks(node: ast.stmt) -> list[ast.stmt]:
+    """The statements a compound statement holds, in order: a branch's, a loop's, a `with`'s, a `try`'s handlers'."""
+    held: list[ast.stmt] = []
+    for name in ("body", "handlers", "orelse", "finalbody", "cases"):
+        for one in getattr(node, name, None) or ():
+            held.extend(one.body if isinstance(one, ast.ExceptHandler | ast.match_case) else [one])
+    return held
