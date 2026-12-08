@@ -37,8 +37,9 @@ Code's `/simplify`.
 codegraph's own, below the shared part.
 
 - **Helpers to reuse.** In link.py: `one`, `found`, `_module`, `_dotted`, `_names_imported`, `_bindings`,
-  `_star_source`, `_stars_of`, `_holds`; in model.py the cached indexes (`_tests`, `_into`, `_kinds`, `_bases`,
-  `_takes`, `_covered`, `_by_last`) and `_file_of`; in extract.py `_end`, `_leaves`, `_names`, `_blocks`.
+  `_star_source`, `_stars_of`, `_holds`, `_imports_of`; in model.py the cached indexes (`_tests`, `_into`, `_kinds`,
+  `_bases`, `_takes`, `_covered`, `_by_last`), `_file_of` and `_private`; in extract.py `_end`; in uses.py `_leaves`,
+  `_names`, `_blocks` and `EXPRESSION` (extract.py and syspath.py import them).
 - **Efficiency here.** Time `link` on facts extracted once, over the standard library and over a crafted worst case.
   Under about 5% of `build` on real code is no finding, unless a crafted file stalls a caller; then a timed test
   beside those in tests/test_golden.py holds it.
