@@ -9,8 +9,10 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from typing import Any
 
-from .model import Finding, name_of
-from .query import Dependent, Entry, Impact, Step
+from codegraph.extract import PYTHON
+
+from .model import Finding, file_of, name_of, repo_of
+from .query import WRITTEN, Connections, Dependent, Edge, Entry, Impact, Step
 from .search import Hit
 from .workspace import Workspace
 
@@ -20,6 +22,10 @@ LIMIT = 24_000
 _ROOM = LIMIT - 200
 #: The room a definition cut to fit an answer keeps for the line that says how much of it was cut, and its fence.
 _CUT_LINE = 100
+#: The most tests a snippet names; the rest are counted (measured with four: the plan of 0.4.0).
+TESTS = 4
+#: What a definition's imports say they are: codegraph keeps imports by file.
+_ITS_FILE = " (its file's: codegraph keeps imports by file)"
 #: What a search that found nothing says: word search finds what the code says.
 NOTHING = "Nothing found. Try the names the code may use: a function's, a class's, a module's."
 
@@ -88,6 +94,31 @@ def impact(found: Impact) -> str:
     return "\n".join(lines)
 
 
+def connections(found: Connections) -> str:
+    """Each group's count and what the answer is at least of first, every edge after, each group's apart: `bounded`
+    cuts at the end, as `impact`'s answer. An edge reads as evidence, `path:line`: the subject's own file is `line N`
+    (said once, in the heading), a definition is its file's line and its name."""
+    single = found.subject if found.kind == "file" else file_of(found.subject) if found.kind == "definition" else ""
+    lines = [f"Connections of {found.subject}, a {found.kind}:"]
+    lines += [f"  {group.name}: {len(group.edges)}{_across(group.edges)}" for group in found.groups]
+    if found.unknown:
+        lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
+    for group in (one for one in found.groups if one.edges):
+        whose = _ITS_FILE if (group.name, found.kind) == ("imports", "definition") else ""
+        lines += ["", f"{group.name}{whose}:"]
+        lines += [f"  {_edge(*one, group.outward, found.subject, single)}" for one in _by_import(group.edges)]
+    return "\n".join(lines)
+
+
+def _by_import(edges: Sequence[Edge]) -> list[tuple[Edge, str]]:
+    """The edges one line each, but an import taking several names from one file at one line, said once with every
+    name it takes (`from .model import File, Graph`: nine lines of codegraph's `__init__.py:8` were one import)."""
+    found: dict[tuple[str, str, int, bool, str], tuple[Edge, list[str]]] = {}
+    for one in edges:
+        found.setdefault((one.here, one.other, one.line, one.ambiguous, one.how), (one, []))[1].append(one.takes)
+    return [(one, ", ".join(name_of(taken) for taken in takes if taken)) for one, takes in found.values()]
+
+
 def path(source: str, target: str, steps: Sequence[Step] | None) -> str:
     if steps is None:
         return f"No chain of imports leads from {source} to {target}."
@@ -120,6 +151,7 @@ def context(entries: Sequence[Entry], left: int) -> str:
     size = 0
     for at, entry in enumerate(entries):
         near = f"\nnear: {', '.join(entry.neighbours)}" if entry.neighbours else ""
+        near += f"\ntests: {_first(entry.tests, TESTS)}" if entry.tests else ""
         head, code = f"## {entry.definition} ({entry.lines}){near}\n```python\n", entry.code
         cost = len(head) + len(code) + 6  # its closing fence, and the blank line before the next
         if parts and size + cost > _ROOM:
@@ -147,10 +179,24 @@ def said(finding: Finding) -> str:
 
 
 def _chain(via: Sequence[Step]) -> str:
-    """From the changed file outward, each file imported by the next: `a.py <- b.py:3 <- c.py:9`."""
+    """From the changed file outward, each file imported by the next and the definition it takes there, where it takes
+    one: `a.py <- b.py:3 (takes Order) <- c.py:9` (the plan of 0.4.0: `Step.takes` was kept and never printed, so
+    which definition each file takes was an `import_path` call each)."""
     if not via:
         return ""
-    return via[0].target + "".join(f" <- {step.source}:{step.line}{_maybe(step.ambiguous)}" for step in via)
+    return via[0].target + "".join(
+        f" <- {step.source}:{step.line}{_took(step.takes)}{_maybe(step.ambiguous)}" for step in via
+    )
+
+
+def _took(takes: str) -> str:
+    return f" (takes {name_of(takes)})" if takes else ""
+
+
+def _first(ids: Sequence[str], most: int) -> str:
+    """The first `most` ids, and how many more."""
+    more = f" ({len(ids) - most} more)" if len(ids) > most else ""
+    return ", ".join(ids[:most]) + more
 
 
 def _step(step: Step) -> str:
@@ -158,6 +204,37 @@ def _step(step: Step) -> str:
     taken = name_of(step.takes)
     did = f"takes {taken} from" if taken else "imports"
     return f"{step.source}:{step.line} {did} {step.target}{_maybe(step.ambiguous)}"
+
+
+def _across(edges: Sequence[Edge]) -> str:
+    """How many of a group's edges cross repositories: those whose ends are in two (a base as written is in none)."""
+    count = sum(1 for one in edges if one.how != WRITTEN and repo_of(one.other) != repo_of(one.here))
+    return f" ({count} across repositories)" if count else ""
+
+
+def _edge(edge: Edge, takes: str, outward: bool, subject: str, single: str) -> str:
+    """One edge: a group that goes out from the subject's end (`line 3 -> other`), one that comes in from the other's
+    (`other.py:3`), naming the subject's end where the subject has several (a folder, a repository's files, a file's
+    classes); then the names the import takes, anything more, and whether it is one of several answers."""
+    more = f", takes {takes}" if takes else ""
+    more += f", {edge.how}" if edge.how else ""
+    more += _maybe(edge.ambiguous)
+    if outward:
+        here = "" if edge.here == subject and not edge.line else _place(edge.here, edge.line, single)
+        return f"{here} -> {edge.other}{more}" if here else f"{edge.other}{more}"
+    mine = "" if edge.here in (subject, single) else f" -> {_place(edge.here, 0, single)}"
+    return f"{_place(edge.other, edge.line, single)}{mine}{more}"
+
+
+def _place(identifier: str, line: int, single: str) -> str:
+    """Where an end is: `path:line`, or `line N` in the subject's own file, a definition's name after it; a
+    definition with no line, its id (its name alone in the subject's file)."""
+    defined = "::" in identifier and file_of(identifier).endswith(PYTHON)  # a file's name may hold `::` (F6)
+    file, name = (file_of(identifier), name_of(identifier)) if defined else (identifier, "")
+    if not line:
+        return name if name and file == single else identifier
+    where = f"line {line}" if file == single else f"{file}:{line}"
+    return f"{where} {name}" if name else where
 
 
 def _maybe(ambiguous: bool) -> str:

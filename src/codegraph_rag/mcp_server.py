@@ -6,8 +6,8 @@ version the three repositories share, as an optional extra; never a server writt
 The workspace is the one the server was started for, and no tool names another: an agent misled by text it read could
 otherwise point the server at any folder of the person's (adk-spec's MCP server, after its outside audit). Each call
 reads the workspace again, from the cache where nothing changed (1.5 s for 20 repositories, measured), so an answer is
-never older than the call. Six tools, each a few words for the agent to choose by (Anthropic's "Writing effective tools
-for agents"); every answer is text, under 24,000 characters, saying what it left out."""
+never older than the call. Seven tools, each a few words for the agent to choose by (Anthropic's "Writing effective
+tools for agents"); every answer is text, under 24,000 characters, saying what it left out."""
 
 from __future__ import annotations
 
@@ -32,7 +32,9 @@ find_code and code_context find the code a question names (BM25 over names, comm
 the import graph); impact says what a change to files reaches, inside its repository and in every repository that
 depends on it, with the chain of imports and the tests, and whether each consumer gets the change now or only on its
 next pin bump; dependents and import_path answer who depends on a repository and how one file reaches another;
-workspace lists the repositories, their dependencies and what could not be followed.
+connections lists every connection of a file, definition, folder or repository, typed, both ways and across
+repositories (imports with the definition each takes, importers, tests, bases, subclasses, overrides); workspace
+lists the repositories, their dependencies and what could not be followed.
 Ids are repo/path and repo/path::Name."""
 
 
@@ -45,7 +47,7 @@ MATCHES = (
 
 
 def build_server(root: Path) -> MCPServer:
-    """The server for the workspace at `root`, with its six tools."""
+    """The server for the workspace at `root`, with its seven tools."""
     server = MCPServer(name="codegraph", instructions=INSTRUCTIONS)
     held: list[Workspace] = []
 
@@ -93,6 +95,17 @@ def build_server(root: Path) -> MCPServer:
         target: Annotated[str, Field(description="repo/path or repo/path::Name")],
     ) -> str:
         return render.bounded(render.path(source, target, _asked(query.path, opened(), source, target)))
+
+    @server.tool(
+        description="Every connection of a file, a definition, a folder or a repository, typed, both ways and across "
+        "repositories: what it imports and what imports it, with the definition each import takes; the tests that "
+        "reach it; bases, subclasses and overrides; pins.",
+        annotations=READS,
+    )
+    def connections(
+        id: Annotated[str, Field(description="repo/path, repo/path::Name, a folder as repo/path, or a repository")],
+    ) -> str:
+        return render.bounded(render.connections(_asked(query.connections, opened(), id)))
 
     @server.tool(description=f"The files and definitions a question names, best first. {MATCHES}", annotations=READS)
     def find_code(

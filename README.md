@@ -114,13 +114,14 @@ writes them, and keeps its caches in `<workspace>/.codegraph/rag.*.json`.
 ```python
 from pathlib import Path
 
-from codegraph_rag import Workspace, context, dependents, find, impact, path
+from codegraph_rag import Workspace, connections, context, dependents, find, impact, path
 
 workspace = Workspace.open(Path("~/work").expanduser())
 dependents(workspace, "shared")  # who declares shared, by which pin, how far behind its HEAD each pin is
 impact(workspace, {"shared": ["src/shared/models.py"]})  # what the change reaches here and in each consumer, and when
 impact(workspace, {"shared": ["src/shared/models.py"]}, commit=sha)  # whether each git pin already holds the change
 path(workspace, "service/service/api.py", "shared/src/shared/models.py::Order")  # import by import, with lines
+connections(workspace, "shared/src/shared/models.py::Order")  # every connection, typed, both ways, across repositories
 find(workspace, "where are orders written to disk")  # files and their definitions, best first
 context(workspace, "where are orders written to disk")  # the definitions' code, lines and neighbours, for a model
 ```
@@ -129,7 +130,13 @@ Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`. A consumer's pin says when 
 `editable`, a uv workspace member) at once; a git commit once the commit holds it, else on its next pin bump; a version
 from an index on a release. What crosses repositories is found by codegraph's own resolution, never guessed: an import
 two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency on is a
-finding, never a link. Every answer says what it is "at least" of. `impact` also lists, apart from the tests the graph
+finding, never a link. Every answer says what it is "at least" of. `impact`'s chain of imports names the definition
+each import takes. `connections` takes a file, a definition, a folder (`repo/path`) or a repository and lists, by kind,
+what it imports and what imports it (each with the definition the import takes, through re-exports too), the tests
+that reach it, its bases and subclasses, what a method overrides and where it is overridden, and a repository's pins;
+a folder or a repository adds up its files', leaving out the edges inside it, and an id that names none of these
+exactly is refused with what it may be. `context` names, under each snippet, the tests that reach its file (four, the
+rest counted). `impact` also lists, apart from the tests the graph
 finds, each other test that names a changed module by its dotted name in a string (`import_module("shared.models")`,
 `mock.patch("shared.models.Order")`), once, at its first such line, in each repository the change reaches and each
 whose pin names a changed one: a string is read, never resolved, so these are to check. Search ranks by BM25 over
@@ -143,10 +150,11 @@ From a terminal, or an agent's shell (`--json` for records):
 ```bash
 python -m codegraph_rag -C ~/work repos
 python -m codegraph_rag impact shared src/shared/models.py --commit abc1234
+python -m codegraph_rag connections shared/src/shared/models.py::Order
 python -m codegraph_rag context "where are orders written to disk"
 ```
 
-As an MCP server, with the optional extra `codegraph[mcp]` (six read-only tools; the workspace is fixed when the
+As an MCP server, with the optional extra `codegraph[mcp]` (seven read-only tools; the workspace is fixed when the
 server starts, and no tool names another folder):
 
 ```json

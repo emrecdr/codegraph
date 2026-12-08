@@ -74,6 +74,9 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
         case "impact":
             found = query.impact(workspace, {args.repo: args.paths}, symbols=args.symbol, commit=args.commit)
             return found, render.impact(found), DONE
+        case "connections":
+            joined = query.connections(workspace, args.id)
+            return joined, render.connections(joined), DONE
         case "path":
             steps = query.path(workspace, args.source, args.target)
             return steps, render.path(args.source, args.target, steps), DONE if steps is not None else NONE
@@ -92,7 +95,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m codegraph_rag",
         description="Questions about several repositories' Python code: who depends on what, what a change reaches, "
-        "how one file reaches another, and where a question's answer is in the code.",
+        "how one file reaches another, every connection of a file or a definition, and where a question's answer is "
+        "in the code.",
     )
     parser.add_argument("-C", "--workspace", type=Path, help="the folder that holds the repositories")
     parser.add_argument("--json", action="store_true", help="answer as JSON")
@@ -110,6 +114,10 @@ def _parser() -> argparse.ArgumentParser:
     path = commands.add_parser("path", help="the chain of imports from one file (or definition) to another")
     path.add_argument("source", help="repo/path, or repo/path::Name")
     path.add_argument("target", help="repo/path, or repo/path::Name")
+    joined = commands.add_parser(
+        "connections", help="every connection of a file, definition, folder or repository, typed, both ways"
+    )
+    joined.add_argument("id", help="repo/path, repo/path::Name, a folder as repo/path, or a repository's name")
     find = commands.add_parser("find", help="the files and definitions a question names, best first")
     find.add_argument("text", nargs="+")
     find.add_argument("--limit", type=int, default=10)

@@ -116,3 +116,14 @@ def test_a_workspace_inside_a_larger_working_tree_is_the_folder_holding_reposito
     assert workspace_root(None) == work.resolve()
     monkeypatch.chdir(work / "service" / "service")
     assert workspace_root(None) == work.resolve()
+
+
+def test_connections_answers_in_words_and_as_records(workspace: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, out = run(workspace, capsys, "connections", "shared/src/shared/models.py::Order")
+    assert code == DONE and "  service/service/orders.py:1, takes Order" in out
+    code, out = run(workspace, capsys, "--json", "connections", "service/service/orders.py")
+    held = json.loads(out)
+    assert (held["subject"], held["kind"]) == ("service/service/orders.py", "file")
+    assert [group["name"] for group in held["groups"]][:3] == ["imports", "imported by", "tests"]
+    assert main(["-C", str(workspace), "connections", "Order"]) == USAGE
+    assert "did you mean: shared/src/shared/models.py::Order" in capsys.readouterr().err

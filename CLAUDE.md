@@ -12,9 +12,11 @@ directly (`adk_spec/workspace/`), so keep those four as they are or tell adk-spe
 
 `codegraph_rag` (`src/codegraph_rag`, in the same distribution) answers questions about several repositories at once,
 from codegraph's graphs: who depends on a repository and at which pin; what a change reaches, in its repository and in
-every one that depends on it, and whether now or only on the next pin bump; how one file reaches another; and where
-the code a question names is, as snippets to hand a model. It has a Python API, `python -m codegraph_rag`, and an MCP
-server, the optional extra `codegraph[mcp]` (the owner's choices of 2026-12-08). codegraph never imports it.
+every one that depends on it, and whether now or only on the next pin bump; how one file reaches another; every
+connection of a file, a definition, a folder or a repository, typed and both ways (`connections`, whose list of groups
+is where more kinds slot in); and where the code a question names is, as snippets to hand a model, each with the tests
+that reach its file. It has a Python API, `python -m codegraph_rag`, and an MCP server, the optional extra
+`codegraph[mcp]` (the owner's choices of 2026-12-08). codegraph never imports it.
 
 ## Commands
 
@@ -110,7 +112,8 @@ single pick in a diamond is a known difference, amb #764).
   files (`link.py`), and only what crosses is kept.
 - **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a
   repository with no dependency declared is a finding, never a link; a test crosses by import, never by its name; a
-  change reaches a git pin only once the pin's commit holds it.
+  change reaches a git pin only once the pin's commit holds it; an id that names nothing exactly is refused with what
+  it may be, never taken.
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **Ranking is its own** (it is codegraph's caller), and measured: `.github/skills/rag-benchmark` replays the

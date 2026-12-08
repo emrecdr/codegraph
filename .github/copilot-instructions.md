@@ -13,8 +13,10 @@ those as they are.
 
 `codegraph_rag` (`src/codegraph_rag`, the same distribution) answers questions about several repositories at once
 from codegraph's graphs: who depends on a repository and at which pin, what a change reaches across them and when,
-how one file reaches another, and where the code a question names is. It has a Python API, `python -m codegraph_rag`
-and an MCP server, the optional extra `codegraph[mcp]`. codegraph never imports it.
+how one file reaches another, every connection of a file, a definition, a folder or a repository, typed and both ways
+(`connections`, whose list of groups is where more kinds slot in), and where the code a question names is, each
+snippet with the tests that reach its file. It has a Python API, `python -m codegraph_rag` and an MCP server, the
+optional extra `codegraph[mcp]`. codegraph never imports it.
 
 ## Commands
 
@@ -72,7 +74,8 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
 - Each repository's own graph is built as it is, never under its name (two golden cases answer otherwise under a
   prefix); what crosses repositories comes from one more build of a consumer with its dependencies' library files.
 - Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a test
-  crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it.
+  crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it; an id that names
+  nothing exactly is refused with what it may be, never taken.
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark

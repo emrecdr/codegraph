@@ -5,6 +5,7 @@
   with the chain of imports to each, the tests that reach them, and whether the change reaches each consumer now or
   only once it moves its pin; and, apart, the tests that name a changed module in a string, which no import shows;
 - `path`: how one file reaches another, import by import;
+- `connections`: every connection of a file, a definition, a folder or a repository, typed and both ways;
 - `find` and `context`: the code a question names, ranked, and the snippets to hand a model.
 
 Inside a repository a change is followed through importers and the files that take a definition through a re-export,
@@ -18,16 +19,17 @@ from __future__ import annotations
 import ast
 import re
 from collections import defaultdict, deque
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from codegraph import Graph
+from codegraph import Graph, Symbol
 from codegraph.extract import PYTHON, _parsed
 from codegraph.link import _first_package, _packages_of, _trie  # how link reads roots: one rule for both packages
 from codegraph.model import module_parts
 
 from . import discover, search
+from .link import dependencies
 from .manifest import LOCKED
 from .model import Finding, Pin, file_of, name_of, repo_of
 from .workspace import Hop, Workspace
@@ -111,12 +113,14 @@ class Dependent:
 
 @dataclass(frozen=True, slots=True)
 class Entry:
-    """A definition handed to a model: its id, its lines, its code, and its neighbours' ids."""
+    """A definition handed to a model: its id, its lines, its code, its neighbours' ids, and the tests that reach its
+    file (`_tests_of`)."""
 
     definition: str
     lines: str
     code: str
     neighbours: tuple[str, ...]
+    tests: tuple[str, ...] = ()
 
 
 def dependents(workspace: Workspace, repo: str) -> tuple[tuple[Dependent, ...], tuple[Finding, ...]]:
@@ -611,7 +615,16 @@ def _entry(workspace: Workspace, identifier: str, hits: Sequence[search.Hit]) ->
     code = "\n".join(shown) + (f"\n# ... {more} more line(s)" if more > 0 else "")
     ranked = {hit.file: hit.rank for hit in hits}
     near = sorted(workspace.near.get(file, ()), key=lambda one: (ranked.get(one, len(ranked) + 1), one))
-    return Entry(identifier, f"{file}:{first}-{last}", code, tuple(near[:4]))
+    return Entry(identifier, f"{file}:{first}-{last}", code, tuple(near[:4]), _tests_of(graph, repo, path))
+
+
+def _tests_of(graph: Graph, repo: str, path: str) -> tuple[str, ...]:
+    """The tests that reach a snippet's file, as the graph lists them (`tests_for`: by import, by a re-export, by its
+    name) and as `impact` counts them (`_collected`): a model handed the code is handed its tests. Replayed on 176
+    commits of three repositories (the plan of 0.4.0), the changed tests an answer names rose by 0.59 [0.53, 0.65] for
+    commit subjects and 0.65 for messages; the changed code files it holds fell by 0.002, the room the line takes.
+    The repository's own, as measured: a test of another that imports the file is `connections`'."""
+    return tuple(f"{repo}/{one}" for one in graph.tests_for(path) if _collected(one))
 
 
 def _file(workspace: Workspace, identifier: str) -> str:
@@ -628,3 +641,359 @@ def _taken(hop: Hop) -> str:
 
 def _root(workspace: Workspace, repo: str) -> Path:
     return Path(workspace.repos[repo].root)
+
+
+#: What an edge says where its file only runs the subject's package on the way to a module under it, taking nothing.
+RAN = "runs it on the way"
+#: What an edge to a definition says where the importer binds the module that holds it (`import shared.models`).
+MODULE = "binds its module"
+#: What an edge to a base says where no definition of the workspace answers it: as the code writes it.
+WRITTEN = "as written"
+#: What a test's edge says where it reaches a file by its name alone (`test_x.py` for `x.py`), as codegraph's `Covers`.
+NAMED = "named for it"
+#: The base every class has, which no edge names (codegraph's `open_bases` never names it either).
+_OBJECT = frozenset({"object", "builtins.object"})
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Edge:
+    """One connection: `here`, the subject's own file, definition or repository at one end; `other`, what is at the
+    other (a file, a definition, a repository, or a base no definition answers, as written); `line`, where it is
+    written, in `here`'s file for a group that goes out of the subject and in `other`'s for one that comes in (0 where
+    no line says it); `takes`, the definition an import takes (an id; `""` where it binds a module); `ambiguous` where
+    the import is one of several files that answer it; `how`, what more there is to say, in the library's words."""
+
+    here: str
+    other: str
+    line: int = 0
+    takes: str = ""
+    ambiguous: bool = False
+    how: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Group:
+    """One kind of connection (`GROUPS`), whether it goes out of the subject or comes in, and its edges, sorted."""
+
+    name: str
+    outward: bool
+    edges: tuple[Edge, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Connections:
+    """Every connection of `subject`, a `file`, `definition`, `folder` or `repository` (`kind`), by group, and what the
+    answer is "at least" of: files not parsed, steps that may go another way, imports never linked."""
+
+    subject: str
+    kind: str
+    groups: tuple[Group, ...]
+    unknown: tuple[Finding, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Subject:
+    """What `connections` is asked of, as read: its id, its kind, its files, and the definition where it is one."""
+
+    id: str
+    kind: str
+    files: frozenset[str]
+    definition: str = ""
+
+    def holds(self, identifier: str) -> bool:
+        """Whether an end is the subject's own, so an edge to it is inside: a definition holds itself alone (another
+        in its file is a connection); a file, a folder or a repository, its files and what they define."""
+        if self.definition:
+            return identifier == self.definition
+        return identifier in self.files or file_of(identifier) in self.files
+
+
+def connections(workspace: Workspace, identifier: str) -> Connections:
+    """Every connection of a file (`repo/path`), a definition (`repo/path::Name`), a folder (`repo/path`, the files
+    under it) or a repository (its name) the workspace holds, typed, both ways and across repositories, by `GROUPS`;
+    a folder or a repository adds up its files', leaving out the edges inside it. One answer where the plan of 0.4.0
+    measured one `impact` call and 5-25 `import_path` calls for each of the 30 definitions most imported in each of
+    three repositories, and none for bases, subclasses or what a file imports. `ValueError` for an id that is none of
+    these, naming what it may be and never taking one, as `path` refuses."""
+    subject = _subject(workspace, identifier)
+    groups = []
+    for name, outward, found in GROUPS:
+        if (edges := found(workspace, subject)) is not None:
+            groups.append(Group(name, outward, _ordered(edges, outward)))
+    return Connections(subject.id, subject.kind, tuple(groups), _unknown_of(workspace, subject, groups))
+
+
+def _subject(workspace: Workspace, given: str) -> Subject:
+    """The subject an id names, exactly: a file, a definition, a repository, or a folder holding at least one file."""
+    if given in workspace.files:  # first, as a file's name may hold `::` (an outside review of 0.3.0, F6)
+        return Subject(given, "file", frozenset({given}))
+    if given in workspace.definitions:
+        return Subject(given, "definition", frozenset({file_of(given)}), given)
+    name = given.rstrip("/")
+    if name in workspace.repos:
+        return Subject(name, "repository", frozenset(one for one in workspace.files if repo_of(one) == name))
+    if name and (files := frozenset(one for one in workspace.files if one.startswith(f"{name}/"))):
+        return Subject(name, "folder", files)
+    roots = {f"{repo}/": Path(held.root) for repo, held in workspace.repos.items()}
+    folders = {"/".join(one.split("/")[:end]) for one in workspace.files for end in range(2, one.count("/") + 1)}
+    found = [*_like(given, roots, workspace.files), *_like(name, roots, folders), *_named(workspace, given)]
+    advice = "give repo/path, repo/path::Name, a folder as repo/path, or a repository's name, as `workspace` lists them"
+    raise _no_file(given, "the workspace", advice, list(dict.fromkeys(found)))
+
+
+def _ordered(edges: Iterable[Edge], outward: bool) -> tuple[Edge, ...]:
+    """Each edge once, in the order its evidence reads: by the subject's end and its line for a group that goes out,
+    by the other end and its line for one that comes in."""
+    if outward:
+        return tuple(sorted(set(edges), key=lambda one: (one.here, one.line, one.other, one.takes, one.how)))
+    return tuple(sorted(set(edges), key=lambda one: (one.other, one.line, one.here, one.takes, one.how)))
+
+
+def _imports(workspace: Workspace, subject: Subject) -> list[Edge]:
+    """What the subject's files import, each file an import reaches and the definition it takes there (a
+    definition's are its file's: codegraph keeps imports by file); a package run on the way, said."""
+    return [
+        Edge(file, hop.file, hop.line, _taken(hop), hop.ambiguous, RAN if hop.ran else "")
+        for file in subject.files
+        for hop in workspace.forward.get(file, ())
+        if not subject.holds(hop.file)
+    ]
+
+
+def _imported_by(workspace: Workspace, subject: Subject) -> list[Edge]:
+    """Who imports the subject, but the tests (`_tests`)."""
+    return [one for one in _coming_in(workspace, subject) if not _is_test(workspace, one.other)]
+
+
+def _tests(workspace: Workspace, subject: Subject) -> list[Edge]:
+    """The tests that reach the subject, as `impact` counts them (`_collected`): each that imports it, and each named
+    for one of its files (`test_x.py` for `x.py`) that imports none of it, as codegraph's `Covers` by name says;
+    `conftest.py` and a package's `__init__.py`, which no runner collects, are importers."""
+    found = [one for one in _coming_in(workspace, subject) if _is_test(workspace, one.other)]
+    listed = {one.other for one in found}
+    for repo in sorted({repo_of(one) for one in subject.files}):
+        for one in workspace.graphs[repo].covers:
+            file, test = f"{repo}/{one.target}", f"{repo}/{one.test}"
+            if one.via == "name" and file in subject.files and test not in listed and not subject.holds(test):
+                found += [Edge(file, test, how=NAMED)] if _collected(test) else []
+    return found
+
+
+def _coming_in(workspace: Workspace, subject: Subject) -> Iterable[Edge]:
+    """Every import of the subject's files from outside it; of a definition's file, those that take it, a definition
+    holding it (an import binds a method's class, never the method: `_takes`) or the module whole, never one that
+    only runs a package on the way, which takes nothing."""
+    for file in sorted(subject.files):
+        for hop in workspace.back.get(file, ()):
+            if subject.holds(hop.file):
+                continue
+            if subject.definition and (hop.ran or (hop.symbol and not _takes(hop.symbol, {subject.definition}))):
+                continue
+            how = RAN if hop.ran else MODULE if subject.definition and not hop.symbol else ""
+            yield Edge(file, hop.file, hop.line, _taken(hop), hop.ambiguous, how)
+
+
+def _is_test(workspace: Workspace, file: str) -> bool:
+    return file in workspace.tests and _collected(file)
+
+
+def _bases(workspace: Workspace, subject: Subject) -> list[Edge] | None:
+    """The bases of the subject's classes, by their ids, across repositories too; as written where none answers.
+    None for a definition that is no class."""
+    if (classes := _classes(workspace, subject)) is None:
+        return None
+    return [
+        Edge(cls, base or written, line, how="" if base else WRITTEN)
+        for cls, line, base, written in _inheritance(workspace)
+        if cls in classes and not (base and subject.holds(base))
+    ]
+
+
+def _subclasses(workspace: Workspace, subject: Subject) -> list[Edge] | None:
+    """The classes whose base is one of the subject's, across repositories too, each at the line naming it."""
+    if (classes := _classes(workspace, subject)) is None:
+        return None
+    return [
+        Edge(base, cls, line)
+        for cls, line, base, _written in _inheritance(workspace)
+        if base in classes and not subject.holds(cls)
+    ]
+
+
+def _overrides(workspace: Workspace, subject: Subject) -> list[Edge] | None:
+    """For a class's member, what it overrides: the nearest definition of its name up each base of its class, every
+    one (codegraph's `lookup`, in the base's own repository); none for a private name, which Python mangles by the
+    class that writes it. None for any other subject."""
+    if (member := _member(workspace, subject)) is None:
+        return None
+    holder, name = member
+    if _private(name):
+        return []
+    found = []
+    for cls, _line, base, _written in _inheritance(workspace):
+        if cls == holder and base:
+            local = base.partition("/")[2]
+            found += [f"{repo_of(base)}/{one}" for one in workspace.graphs[repo_of(base)].lookup(local, name)]
+    return [Edge(subject.definition, one) for one in found]
+
+
+def _overridden_in(workspace: Workspace, subject: Subject) -> list[Edge] | None:
+    """For a class's member, each class below its class, at any depth and across repositories, that defines its name
+    itself, at that definition's first line. None for any other subject."""
+    if (member := _member(workspace, subject)) is None:
+        return None
+    holder, name = member
+    if _private(name):
+        return []
+    below: dict[str, list[str]] = defaultdict(list)
+    for cls, _line, base, _written in _inheritance(workspace):
+        if base:
+            below[base].append(cls)
+    found, seen, todo = [], {holder}, [holder]
+    while todo:
+        for cls in below.get(todo.pop(), ()):
+            if cls not in seen:
+                seen.add(cls)
+                todo.append(cls)
+                if (held := _symbol(workspace, f"{cls}.{name}")) is not None:
+                    found.append(Edge(subject.definition, f"{cls}.{name}", held.first))
+    return found
+
+
+def _depends_on(workspace: Workspace, subject: Subject) -> list[Edge] | None:
+    """For a repository, the repositories it declares a dependency on, by which pin."""
+    if subject.kind != "repository":
+        return None
+    return [Edge(subject.id, one.dependency, how=_pinned(one)) for one in workspace.pins if one.consumer == subject.id]
+
+
+def _depended_on_by(workspace: Workspace, subject: Subject) -> list[Edge] | None:
+    """For a repository, those that declare a dependency on it, by which pin."""
+    if subject.kind != "repository":
+        return None
+    return [Edge(subject.id, one.consumer, how=_pinned(one)) for one in workspace.pins if one.dependency == subject.id]
+
+
+#: The groups an answer holds, in order: a name, whether the group goes out of the subject (it imports, it inherits,
+#: it depends) or comes in, and what finds its edges, None where the group says nothing of such a subject (overrides,
+#: of a file). More kinds of connection slot in here: a definition's calls and callers, once codegraph keeps them.
+GROUPS: tuple[tuple[str, bool, Callable[[Workspace, Subject], Iterable[Edge] | None]], ...] = (
+    ("imports", True, _imports),
+    ("imported by", False, _imported_by),
+    ("tests", False, _tests),
+    ("bases", True, _bases),
+    ("subclasses", False, _subclasses),
+    ("overrides", True, _overrides),
+    ("overridden in", False, _overridden_in),
+    ("depends on", True, _depends_on),
+    ("depended on by", False, _depended_on_by),
+)
+
+
+def _inheritance(workspace: Workspace) -> list[tuple[str, int, str, str]]:
+    """Every class's base in the workspace, by ids: the class, the line, the base's id (`""` where none answers it)
+    and the base as written. A base in another repository is the link's: the consumer's own graph leaves it as
+    written, and it is said once, where the link names the same last name at the line (an alias, `Order as O`, is
+    said both ways, as no rule pairs them); `object` never, as every class has it."""
+    across: dict[tuple[str, int], list[str]] = defaultdict(list)
+    for one in workspace.links:
+        if one.kind == "inherits":
+            across[one.source, one.line].append(one.target)
+    found = [(cls, line, base, "") for (cls, line), bases in across.items() for base in bases]
+    for repo, graph in sorted(workspace.graphs.items()):
+        for one in graph.inherits:
+            cls = f"{repo}/{one.symbol}"
+            if one.target:
+                found.append((cls, one.line, f"{repo}/{one.target}", one.base))
+            elif one.base not in _OBJECT and not _answered(one.base, across.get((cls, one.line), ())):
+                found.append((cls, one.line, "", one.base))
+    return found
+
+
+def _answered(written: str, bases: Iterable[str]) -> bool:
+    """Whether a base as written is one a link resolved at its line: the same last name."""
+    return any(name_of(one).rpartition(".")[2] == written.rpartition(".")[2] for one in bases)
+
+
+def _classes(workspace: Workspace, subject: Subject) -> set[str] | None:
+    """The subject's classes: a definition's itself, None where it is no class; else those its files define."""
+    if subject.definition:
+        held = _symbol(workspace, subject.definition)
+        return {subject.definition} if held is not None and held.kind == "class" else None
+    found = set()
+    for repo in {repo_of(one) for one in subject.files}:
+        graph = workspace.graphs[repo]
+        found |= {
+            f"{repo}/{one.id}" for one in graph.symbols if one.kind == "class" and f"{repo}/{one.path}" in subject.files
+        }
+    return found
+
+
+def _member(workspace: Workspace, subject: Subject) -> tuple[str, str] | None:
+    """The class and the name of a class's member the subject is; None for any other subject."""
+    qualname = name_of(subject.definition)
+    if "." not in qualname:
+        return None
+    holder = f"{file_of(subject.definition)}::{qualname.rpartition('.')[0]}"
+    held = _symbol(workspace, holder)
+    return (holder, qualname.rpartition(".")[2]) if held is not None and held.kind == "class" else None
+
+
+def _private(name: str) -> bool:
+    """A name Python mangles by the class that writes it, `__x`, so no other class's is it (codegraph's `lookup`)."""
+    return name.startswith("__") and not name.endswith("__")
+
+
+def _symbol(workspace: Workspace, identifier: str) -> Symbol | None:
+    """The definition an id names, where the workspace holds it."""
+    if identifier not in workspace.definitions:
+        return None
+    local = identifier.partition("/")[2]
+    graph = workspace.graphs[repo_of(identifier)]
+    return next((one for one in graph.definition(name_of(identifier)) if one.id == local), None)
+
+
+def _pinned(pin: Pin) -> str:
+    """How a pin takes its dependency, as `dependents` says it."""
+    group = " (through another dependency, as its lock pins it)" if pin.group == LOCKED else ""
+    group = group or (f" ({pin.group.replace(':', ' ')})" if pin.group else "")
+    return f"by {pin.kind}{f' {pin.rev}' if pin.rev else ''}{group}"
+
+
+def _unknown_of(workspace: Workspace, subject: Subject, groups: Iterable[Group]) -> tuple[Finding, ...]:
+    """What the answer is "at least" of: the subject's file where it is not parsed; the files not parsed in its
+    repositories, in each that depends on them (an import there may reach it) and in each an edge reaches; each import
+    that may go another way; and the imports never linked, of its repositories with no dependency declared (`about`)
+    or of its own files."""
+    repos = {repo_of(one) for one in subject.files}
+    consumers = {name for name, held in dependencies(workspace.pins).items() if held & repos}
+    edges = [(group.outward, one) for group in groups for one in group.edges]
+    reached = {repo_of(one.other) for _outward, one in edges} & workspace.graphs.keys()
+    found = []
+    if subject.kind == "file":
+        repo, _, path = subject.id.partition("/")
+        found += [
+            Finding("unparsed", subject.id, 0, f"not parsed ({one.why}): what it imports and defines is not known")
+            for one in workspace.graphs[repo].unparsed()
+            if one.path == path
+        ]
+    for repo in sorted(repos | consumers | reached):
+        if unparsed := workspace.graphs[repo].unparsed():
+            detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
+            found.append(Finding("unparsed", repo, 0, detail))
+    steps = {
+        (one.here, one.line, one.other) if out else (one.other, one.line, one.here)
+        for out, one in edges
+        if one.ambiguous
+    }
+    found += [
+        Finding("ambiguous", importer, line, f"may import {target}, one of several answers")
+        for importer, line, target in sorted(steps)
+    ]
+    found += [
+        one
+        for one in workspace.findings
+        if (one.kind == "undeclared" and one.about in repos)
+        or (one.kind in ("undeclared", "unresolved") and _file(workspace, one.where) in subject.files)
+    ]
+    return tuple(dict.fromkeys(found))
