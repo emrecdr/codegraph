@@ -105,8 +105,9 @@ single pick in a diamond is a known difference, amb #764).
 ## codegraph_rag
 
 - **Reads the workspace's repositories, never writes them.** Files as git lists them, git run with no optional lock and
-  `core.fsmonitor` off, never as `git status` (which writes the index and runs hooks), a revision never read as an
-  option, a link never followed; it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A
+  `core.fsmonitor` off, never as `git status` (which writes the index and runs hooks), `git log` never checking a
+  signature (a repository's `log.showSignature` runs its own `gpg.program`), a revision never read as an option, a link
+  never followed; it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A
   second working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O. Markdown files are
   read too, by the same rules, for `docs.py` alone.
 - **Each repository's own graph is built as it is, never under its name**: two golden cases answer otherwise under a
@@ -116,7 +117,9 @@ single pick in a diamond is a known difference, amb #764).
   repository with no dependency declared is a finding, never a link; a test crosses by import, never by its name; a
   change reaches a git pin only once the pin's commit holds it; an id that names nothing exactly is refused with what
   it may be, never taken; a document's code span, or link to a Python file, links to its own repository's code only
-  where it names exactly one definition or file, with Graphify's guards for prose words (`docs.py`).
+  where it names exactly one definition or file, with Graphify's guards for prose words (`docs.py`). What history
+  says (the files that usually change with a change, `RepoImpact.changed_with`) is listed apart, never among the
+  graph's files or tests, as the tests naming a module in a string are.
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **Ranking is its own** (it is codegraph's caller), and measured: `.github/skills/rag-benchmark` replays the

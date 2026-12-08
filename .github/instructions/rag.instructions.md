@@ -9,17 +9,18 @@ applyTo: "src/codegraph_rag/**/*.py"
   codegraph_rag.
 - All I/O is in `discover.py` (git, and reading the repositories' files) and `cache.py`
   (`<workspace>/.codegraph/rag.*.json`, written by `codegraph.store`'s rules). The repositories are read, never written;
-  git runs with no optional lock and `core.fsmonitor` off, never as `git status`, and no revision reaches it as an
-  option; a link is never followed. Every other module is pure: text and graphs in, records out. Markdown files are
-  read for `docs.py` alone: their code spans and links to Python files become `Citation`s, never words of the search
-  index (tried for 0.4.0: 0.047 of MRR lost).
+  git runs with no optional lock and `core.fsmonitor` off, never as `git status`, `git log` with
+  `--no-show-signature`, and no revision reaches it as an option; a link is never followed. Every other module is pure:
+  text and graphs in, records out. Markdown files are read for `docs.py` alone: their code spans and links to Python
+  files become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost).
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: two of codegraph's
   golden cases answer otherwise. Only `link.consumer_links` builds under prefixes, and keeps only what crosses
   repositories.
 - Never guess: two repositories that answer an import stay `ambiguous`; an undeclared import is a `Finding`, never a
   `Link`; a test crosses by import (`via == "imports"`), never by its name; a git pin holds a change only where git
   says its commit holds it. A document's code span or link to a Python file counts only where it names exactly one
-  definition or file, with Graphify's guards for prose words. An answer says what it is "at least" of.
+  definition or file, with Graphify's guards for prose words. An answer says what it is "at least" of. What history
+  says (`RepoImpact.changed_with`) is listed apart, never among the graph's files or tests.
 - Ranking is measured: run `.github/skills/rag-benchmark` before and after a change to `search.py`, and keep it only
   where its MRR interval is above zero. Embeddings need 5 points of recall@10 on questions with the code words taken
   out (the owner's gate of 2026-12-08).

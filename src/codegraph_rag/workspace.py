@@ -51,7 +51,8 @@ class Workspace:
     findings: tuple[Finding, ...]
     words: dict[str, search.Words] = field(repr=False)
     docs: dict[str, tuple[Citation, ...]] = field(default_factory=dict, repr=False)
-    #: Whether its questions may read and write the caches (`clones`): `open`'s own; one made by hand writes none.
+    #: Whether its questions may read and write the caches (`clones`, `history`): `open`'s own; one made by hand writes
+    #: none.
     use_cache: bool = field(default=False, repr=False)
 
     @classmethod
@@ -144,6 +145,18 @@ class Workspace:
                 found[importer].add(hop.file)
                 found[hop.file].add(importer)
         return dict(found)
+
+    def history(self, repo: str) -> tuple[tuple[str, ...], ...]:
+        """The Python files each of the repository's last commits changed (`discover.history`), read the first time
+        an impact asks, never at `open` (0.08-0.46 s a repository, measured for 0.4.0), and kept while the workspace
+        is: a server asked again with nothing changed keeps the workspace (`open`'s `previous`)."""
+        if repo not in self._histories:
+            self._histories[repo] = _history(self.root, self.repos[repo], self.use_cache)
+        return self._histories[repo]
+
+    @cached_property
+    def _histories(self) -> dict[str, tuple[tuple[str, ...], ...]]:
+        return {}
 
     @cached_property
     def clones(self) -> Clones:
@@ -238,6 +251,28 @@ def _cited(
     if use_cache:
         cache.save(root, f"{name}.docs.json", source.commit, {"citations": [astuple(one) for one in cited]})
     return cited
+
+
+def _history(root: Path, repo: Repo, use_cache: bool) -> tuple[tuple[str, ...], ...]:
+    """A repository's history, from the cache where it was read at HEAD's commit (a commit's history never changes),
+    else from git; none where git cannot say, which is never kept."""
+    head, name = repo.commit.partition("+")[0], f"{repo.name}.history.json"
+    held = cache.load(root, name, head) if use_cache else None
+    if held is not None and _paths(held.get("commits")):
+        return tuple(tuple(one) for one in held["commits"])  # a record of another shape is read again
+    found = discover.history(Path(repo.root), head)
+    if found is None:
+        return ()
+    if use_cache:
+        cache.save(root, name, head, {"commits": [list(one) for one in found]})
+    return found
+
+
+def _paths(value: object) -> bool:
+    """Whether a cached history is a list of commits, each a list of paths."""
+    return isinstance(value, list) and all(
+        isinstance(one, list) and all(isinstance(path, str) for path in one) for one in value
+    )
 
 
 def _repos(sources: list[discover.Source]) -> tuple[dict[str, Repo], dict[str, list[str]]]:

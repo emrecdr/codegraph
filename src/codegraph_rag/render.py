@@ -13,7 +13,7 @@ from codegraph.extract import PYTHON
 
 from .clones import EXACT_FLOOR, Duplicates, Groups, Lead
 from .model import Finding, file_of, name_of, repo_of
-from .query import WRITTEN, Connections, Dependent, Edge, Entry, Impact, Step
+from .query import WRITTEN, CoChange, Connections, Dependent, Edge, Entry, Impact, RepoImpact, Step
 from .search import Hit
 from .workspace import Workspace
 
@@ -80,17 +80,13 @@ def impact(found: Impact) -> str:
     at the end, where a later repository and the "at least" were (an outside audit of 0.3.2: 300 files reached in
     one repository cut both). The tests that name a changed module in a string come last, under their own label, as
     they are read from text, not from the graph, and the documents that name the changed code after them, under
-    theirs: what to check, never what the change reaches."""
+    theirs: what to check, never what the change reaches; and after them, under a heading of their own, the files that
+    usually change with the change, as they are read from history."""
     lines = [f"A change to {', '.join(found.changed)}:", ""]
-    lines += [
-        f"{repo.repo}: {repo.reach} ({repo.why}); {len(repo.files)} file(s), {len(repo.tests)} test(s)"
-        + (f", {len(repo.mentioned)} more named in a string" if repo.mentioned else "")
-        + (f", {len(repo.docs)} document(s) naming it" if repo.docs else "")
-        for repo in found.repos
-    ]
+    lines += [f"{repo.repo}: {repo.reach} ({repo.why}); {_counted(repo)}" for repo in found.repos]
     if found.unknown:
         lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
-    for repo in (one for one in found.repos if one.files or one.tests or one.mentioned or one.docs):
+    for repo in (one for one in found.repos if one.files or one.tests or one.mentioned or one.docs or one.changed_with):
         lines += ["", f"{repo.repo}:"]
         lines += [f"  {one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
         lines += [f"  test {test}" for test in repo.tests]
@@ -98,7 +94,21 @@ def impact(found: Impact) -> str:
             lines += ["  named in a string, not imported (check them):", *(f"    {one}" for one in repo.mentioned)]
         if repo.docs:
             lines += [f"  {DOCS}:", *(f"    {one}" for one in repo.docs)]
+        if repo.changed_with:
+            lines += ["  usually changes with (history, not the graph):", *map(_together, repo.changed_with)]
     return "\n".join(lines)
+
+
+def _counted(repo: RepoImpact) -> str:
+    """A repository's counts: the graph's, then those read from text and from history."""
+    counted = f"{len(repo.files)} file(s), {len(repo.tests)} test(s)"
+    counted += f", {len(repo.mentioned)} more named in a string" if repo.mentioned else ""
+    counted += f", {len(repo.docs)} document(s) naming it" if repo.docs else ""
+    return counted + (f", {len(repo.changed_with)} more usually changed with it (history)" if repo.changed_with else "")
+
+
+def _together(one: CoChange) -> str:
+    return f"    {one.file}: in {one.together} of the {one.commits} commits that changed {one.changed}"
 
 
 def connections(found: Connections) -> str:

@@ -1,9 +1,9 @@
 """Finding the workspace's repositories and reading them: with `cache`, the package's only I/O. Each repository is
 read, never written: its Python and Markdown files as git lists them (tracked, and untracked but not ignored), its
-pyproject.toml and uv.lock. git runs with no optional lock and `core.fsmonitor` off, and never as `git status`, which
-rewrites the index and runs the repository's own hooks and filters (the code review of 0.3.0): no repository's
-configuration runs a program of its choosing, and nothing in a repository is written. A revision a repository names (a
-pin) never reaches git as an option.
+pyproject.toml and uv.lock, and, once an impact asks, which Python files its last commits changed (`history`). git runs
+with no optional lock and `core.fsmonitor` off, and never as `git status`, which rewrites the index and runs the
+repository's own hooks and filters (the code review of 0.3.0): no repository's configuration runs a program of its
+choosing, and nothing in a repository is written. A revision a repository names (a pin) never reaches git as an option.
 
 Zero configuration: every child folder of the workspace that is a git working tree is a repository, named by its
 folder; a second working tree of one already found is skipped (the review of the plan: `adk_review-adk2151`, a
@@ -70,6 +70,14 @@ _GIT_TIMEOUT_S = 120
 #: How many repositories are read at once: git and the disk, not Python, are what a read waits on (measured on 20
 #: repositories: 105 git calls one after another took 1.6 s of a 4.5 s open from the cache).
 READERS = 8
+#: How many commits `history` reads, newest first: 0.08-0.46 s a repository (measured on three of 54-1,000 commits,
+#: for 0.4.0).
+HISTORY = 1000
+#: A commit changing more Python files than this says nothing of which belong together (a reformat, a move): left out,
+#: as ROSE leaves out large transactions (Zimmermann et al., "Mining version histories to guide software changes").
+BIG = 30
+#: Where `history`'s output starts a commit: `%x01` and its id, a token no path ending in `.py` can be.
+_STARTS = re.compile(r"\x01(?:[0-9a-f]{40}|[0-9a-f]{64})")
 
 
 @dataclass(frozen=True, slots=True)
@@ -306,6 +314,34 @@ def drift(root: Path, pin: str, library: tuple[str, ...]) -> tuple[int | None, i
     )
     files = None if changed is None else tuple(sorted(set(changed.split("\0")) & set(library)))
     return behind, ahead, files
+
+
+def history(root: Path, commit: str) -> tuple[tuple[str, ...], ...] | None:
+    """The Python files each of the last `HISTORY` commits up to `commit` changed, newest first, by path from the
+    repository's folder (`--relative`: a package of a monorepo reads its own); a merge left out (its files are its
+    parents' changes, counted there), and a commit changing none or more than `BIG`. None where git cannot say, or
+    `commit` is no whole commit id: the cache keeps it by that id, and nothing a repository names reaches git as an
+    option. `--no-show-signature`: a repository's own `log.showSignature` made git run its `gpg.program` on a signed
+    commit (reproduced for 0.4.0); `-z`: every path as it is, none quoted. Read only when an impact asks, never when
+    the workspace opens."""
+    if not _COMMIT.fullmatch(commit):
+        return None
+    args = ("--no-merges", "--no-renames", "--no-show-signature", "--no-color", "--relative", "--name-only", "-z")
+    out = git(root, "log", *args, "--format=%x01%H", f"-n{HISTORY}", commit, "--", errors="surrogateescape")
+    if out is None:
+        return None
+    commits: list[list[str]] = []
+    for token in out.split("\0"):
+        if _STARTS.fullmatch(token):
+            commits.append([])
+        elif commits and token:  # a commit's first path follows a newline
+            commits[-1].append(token if commits[-1] else token.removeprefix("\n"))
+    found = []
+    for paths in commits:
+        python = sorted({path for path in paths if path.endswith(PYTHON)})
+        if 0 < len(python) <= BIG and (named := tuple(filter(_utf8, python))):
+            found.append(named)
+    return tuple(found)
 
 
 def git(root: Path, *args: str, errors: str = "replace") -> str | None:

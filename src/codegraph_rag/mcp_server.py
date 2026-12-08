@@ -76,7 +76,7 @@ def build_server(root: Path) -> MCPServer:
 
     @server.tool(
         description="What a change to files reaches, here and in every dependent repository, with tests, and the "
-        "documents that name the changed code.",
+        "documents that name the changed code; and, apart, the files its history says usually change with it.",
         annotations=READS,
     )
     def impact(

@@ -9,6 +9,7 @@ network, no dependency; the MCP server is the optional extra `codegraph[mcp]`.""
 from .clones import Clone, CloneGroup, Duplicates, Groups, Lead, Share, duplicate_groups, duplicates, similar
 from .model import Finding, Link, Pin, Repo
 from .query import (
+    CoChange,
     Connections,
     Dependent,
     Edge,
@@ -31,6 +32,7 @@ from .workspace import Workspace
 __all__ = [
     "Clone",
     "CloneGroup",
+    "CoChange",
     "Connections",
     "Dependent",
     "Duplicates",

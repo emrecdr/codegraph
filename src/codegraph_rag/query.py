@@ -4,7 +4,8 @@
 - `impact`: what a change to some files (or definitions) affects, inside its repository and across the others,
   with the chain of imports to each, the tests that reach them, and whether the change reaches each consumer now or
   only once it moves its pin; and, apart, the tests that name a changed module in a string, which no import shows,
-  and the documents that name the changed code (`docs.py`);
+  and the documents that name the changed code (`docs.py`) and the files its repository's history says usually
+  change with it;
 - `path`: how one file reaches another, import by import;
 - `connections`: every connection of a file, a definition, a folder or a repository, typed and both ways;
 - `find` and `context`: the code a question names, ranked, and the snippets to hand a model.
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 import ast
 import re
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -48,6 +49,9 @@ SNIPPET_LINES = 60
 _LINE_END = re.compile(r"\r\n|\r|\n")
 #: The most candidates a refusal names; the rest are counted.
 CANDIDATES = 5
+#: A file usually changes with a changed one where the two changed together in at least `SUPPORT` commits, and in at
+#: least `CONFIDENCE` of the changed file's; `TOGETHER` such files are listed at most (`_changed_with`).
+SUPPORT, CONFIDENCE, TOGETHER = 2, 0.5, 5
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -77,8 +81,9 @@ class RepoImpact:
     """What a change reaches in one repository, when (`reach`: `changed`, `now`, `on the next pin bump`, `on a
     release`, `unknown`, with why), and the tests that reach those files; apart, never among them, `mentioned`: each
     test the graph does not list that names a changed module in a string, as `<repo>/<path>:<line>` at its first such
-    line (`_mentioned`); and `docs`: each document of a changed repository that names the changed code, as
-    `<repo>/<path>:<line>` at its first such line (`_documents`)."""
+    line (`_mentioned`); `docs`: each document of a changed repository that names the changed code, as
+    `<repo>/<path>:<line>` at its first such line (`_documents`); and, in a changed repository, `changed_with`: the
+    files its history says usually change with the change, which the answer does not list already (`_changed_with`)."""
 
     repo: str
     reach: str
@@ -87,6 +92,18 @@ class RepoImpact:
     tests: tuple[str, ...]
     mentioned: tuple[str, ...] = ()
     docs: tuple[str, ...] = ()
+    changed_with: tuple[CoChange, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class CoChange:
+    """A file that usually changes with a changed one, from the repository's history, never from the graph: `file`
+    changed in `together` of the `commits` that changed the changed file `changed`."""
+
+    file: str
+    together: int
+    commits: int
+    changed: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -168,7 +185,9 @@ def impact(
         tests = tuple(sorted(filter(_collected, covering)))
         mentioned = _mentioned(workspace, repo, own.get(repo, set()) | installed, tests)
         documents = _documents(workspace, repo, changes.get(repo, ()), named)
-        repos.append(RepoImpact(repo, reach, why, files, tests, mentioned, documents))
+        listed = {*changed, *(one.file for one in files), *tests, *(one.rpartition(":")[0] for one in mentioned)}
+        together = _changed_with(workspace, repo, changes.get(repo, ()), listed)
+        repos.append(RepoImpact(repo, reach, why, files, tests, mentioned, documents, together))
     repos += _mentioned_alone(workspace, changes, installed, by_repo.keys() | changes.keys(), commit)
     repos.sort(key=lambda one: one.repo)
     return Impact(changed, tuple(repos), _unknown(workspace, [one.repo for one in repos], by_repo, changes))
@@ -428,6 +447,33 @@ def _documents(workspace: Workspace, repo: str, paths: Collection[str], named: s
         if file in changed and (file not in narrowed or _takes(target, named)):
             first[one.doc] = min(first.get(one.doc, one.line), one.line)
     return tuple(f"{repo}/{doc}:{line}" for doc, line in sorted(first.items()))
+
+
+def _changed_with(
+    workspace: Workspace, repo: str, paths: Sequence[str], listed: Collection[str]
+) -> tuple[CoChange, ...]:
+    """The files of a changed repository that usually change with its changed `paths`, as its history says (ROSE's
+    rules, Zimmermann et al.: `SUPPORT` commits together, `CONFIDENCE` of the changed file's), strongest first, each
+    by its strongest rule, and none the answer lists already (`listed`) or the repository no longer holds: what
+    history says is never mixed into the graph's answer, as `_mentioned`'s strings are not. Replayed for 0.4.0 on 454
+    commits of three repositories, each rule mined from the commit's ancestors alone: they added 0.34 files that
+    changed to each change against 0.9 that did not, found one the graph missed in 35% of the commits (307 of the
+    447 found were neither imports nor importers), and raised the answer's recall from 0.56 to 0.62; a file they list
+    is 2.5 times as likely to have changed as one the graph lists."""
+    history = workspace.history(repo) if paths else ()
+    rules = []
+    for path in sorted(set(paths)):
+        rows = [files for files in history if path in files]
+        together = Counter(other for files in rows for other in files if other != path)
+        for other, count in together.items():
+            if count >= SUPPORT and count >= CONFIDENCE * len(rows):
+                rules.append(CoChange(f"{repo}/{other}", count, len(rows), f"{repo}/{path}"))
+    rules.sort(key=lambda one: (-one.together / one.commits, -one.together, one.file, one.changed))
+    strongest: dict[str, CoChange] = {}
+    for one in rules:
+        if one.file not in listed and one.file in workspace.files:
+            strongest.setdefault(one.file, one)
+    return tuple(strongest.values())[:TOGETHER]
 
 
 def _changed_modules(

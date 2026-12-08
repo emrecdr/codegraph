@@ -1,9 +1,10 @@
 """The workspace's caches, beside a graph `codegraph.store` may keep there, in `<workspace>/.codegraph/`: each
-repository's graph and words, keyed by the commit label it was read at, and each consumer's links, keyed by the labels
-of the consumer and of every repository it depends on. Read and written by `codegraph.store`'s own steps (whole or not
-at all, never through a link, a folder that ignores itself, a graph of another commit refused from its first bytes),
-so the two packages keep one set of rules. A cache is a cache: one that cannot be read or written is built again
-(the owner's choice of 2026-12-08: JSON caches loaded in memory)."""
+repository's graph and words, keyed by the commit label it was read at; each consumer's links, keyed by the labels
+of the consumer and of every repository it depends on; and each repository's history, keyed by HEAD's commit. Read
+and written by `codegraph.store`'s own steps (whole or not at all, never through a link, a folder that ignores itself,
+a graph of another commit refused from its first bytes), so the two packages keep one set of rules. A cache is a
+cache: one that cannot be read or written is built again (the owner's choice of 2026-12-08: JSON caches loaded in
+memory)."""
 
 from __future__ import annotations
 

@@ -161,11 +161,17 @@ only where it names one definition or file exactly (a link read as a path is, it
 where its class is cited in the same section or one holding it, and a bare word (`run`) only where its file or another
 of its definitions is. Measured on 1,010 commits of three repositories, 0.12 of the documents listed changed in the same
 commit (0.24 within the next three), and 0.73 of the documents a commit changed were listed. A document's words never
-enter the search index. Search ranks by BM25 over names, comments and docstrings with one step along the import graph, a
-test counting for half unless asked for (`--tests`), and the files defining a name the question spells exactly first,
-where at most three do; measured on 170 commits of three repositories, a changed file was in the top 10 for 98% of the
-commit messages, and a name asked for was its defining file's first for 100% of bare names
-(`.github/skills/rag-benchmark`).
+enter the search index. Last, under a heading of its own, it lists up to five files of a changed repository that its
+history says usually change with the change (`RepoImpact.changed_with`, each with the commits that say so): changed
+together in two or more of its last 1,000 commits, and in half or more of those that changed the changed file, a merge
+and a commit of more than 30 Python files left out; never a file the answer lists already. History is read only when an
+impact asks, and kept by HEAD's commit; it is never mixed into the graph's answer. Replayed on 454 commits of three
+repositories, each rule mined from the commit's ancestors alone, it listed for each change 0.34 files that changed with
+it against 0.9 that did not, found a file the graph missed in 35% of the commits, and raised impact's recall from 0.56
+to 0.62. Search ranks by BM25 over names, comments and docstrings with one step along the import graph, a test counting
+for half unless asked for (`--tests`), and the files defining a name the question spells exactly first, where at most
+three do; measured on 170 commits of three repositories, a changed file was in the top 10 for 98% of the commit
+messages, and a name asked for was its defining file's first for 100% of bare names (`.github/skills/rag-benchmark`).
 
 Copies are leads with scores, never links. `duplicates` takes a definition (a class with its methods), a file or a
 folder, and finds each of its functions, methods and classes another holds `exact` (the same code: docstrings,

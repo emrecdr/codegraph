@@ -68,7 +68,8 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
 ## codegraph_rag: its own invariants
 
 - It reads the workspace's repositories and never writes them (files as git lists them, git with no optional lock,
-  `core.fsmonitor` off and never as `git status`, no revision read as an option, off, no link followed); it writes only
+  `core.fsmonitor` off and never as `git status`, `git log` never checking a signature, as a repository's
+  `log.showSignature` runs its own `gpg.program`, no revision read as an option, no link followed); it writes only
   `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. All its I/O is in `discover.py` and `cache.py`; a
   second working tree of a repository is skipped. Markdown files are read too, by the same rules, for `docs.py` alone.
 - Each repository's own graph is built as it is, never under its name (two golden cases answer otherwise under a
@@ -77,7 +78,8 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
   crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it; an id that names
   nothing exactly is refused with what it may be, never taken; a document's code span, or link to a Python file,
   links to its own repository's code only where it names exactly one definition or file, with Graphify's guards for
-  prose words (`docs.py`).
+  prose words (`docs.py`). What history says (`RepoImpact.changed_with`, the files that usually change with a change)
+  is listed apart, never among the graph's files or tests.
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark
