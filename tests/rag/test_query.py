@@ -133,6 +133,24 @@ def test_a_workspace_read_at_the_same_commits_is_the_one_held(tmp_path: Path) ->
     assert Workspace.open(tmp_path, previous=first) is not first
 
 
+def test_a_re_open_keeps_each_repository_read_as_before_and_answers_as_a_fresh_open(tmp_path: Path) -> None:
+    """A re-open after one edit loaded every repository's graph and words again from the disk cache; a repository
+    read at the label `previous` read it at (the disk cache's own key) keeps the very objects, the edited one is built
+    again, and every answer is a fresh open's."""
+    first = Workspace.open(editable(tmp_path))
+    models = SHARED["src/shared/models.py"] + '\n\nclass Refund(Order):\n    """Money handed back."""\n'
+    write(tmp_path / "shared", {"src/shared/models.py": models})
+    again = Workspace.open(tmp_path, previous=first)
+    fresh = Workspace.open(tmp_path, use_cache=False)
+    assert again.graphs["service"] is first.graphs["service"] and again.words["service"] is first.words["service"]
+    assert again.graphs["shared"] is not first.graphs["shared"] and again.words["shared"] != first.words["shared"]
+    held = (again.repos, again.graphs, again.words, again.texts, again.pins, again.links, again.findings)
+    assert held == (fresh.repos, fresh.graphs, fresh.words, fresh.texts, fresh.pins, fresh.links, fresh.findings)
+    changed = {"shared": ["src/shared/models.py"]}
+    assert impact(again, changed) == impact(fresh, changed)
+    assert find(again, "money handed back") == find(fresh, "money handed back") != []
+
+
 def test_an_edit_elsewhere_leaves_a_consumer_s_links_as_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The review of 0.3.0: links keyed by every repository's commit made an edit anywhere rebuild every consumer's."""
     editable(tmp_path)

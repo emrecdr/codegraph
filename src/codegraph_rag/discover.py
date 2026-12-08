@@ -17,6 +17,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
@@ -34,8 +35,19 @@ MANIFEST = "codegraph-workspace.toml"
 WITHHELD = "withheld by the workspace manifest"
 #: Each definite answer of `contains`, by repository, change and pin.
 _HOLDS: dict[tuple[Path, str, str], bool] = {}
+#: git by its full path, found once (where it is not there, by its name, which fails as it did): CPython starts a
+#: program with posix_spawn, not fork, only where it is named by its path and given no `cwd` (`-C` stands for it). A
+#: fork copies the process's memory map, so it costs more as the process grows. Measured on macOS for 0.3.3: a call
+#: took 4.3-4.5 ms by fork in a small process and 5.4 ms holding four repositories' workspace, 3.5-3.9 ms by
+#: posix_spawn; a re-open with nothing changed, 0.087-0.093 s then 0.070-0.077 s, and an MCP call on 13 repositories
+#: 0.58-0.67 s then 0.16-0.18 s. Windows starts it as before, by its name.
+_PROGRAM = "git" if os.name == "nt" else shutil.which("git") or "git"
+#: Whether CPython closes git's other descriptors: only where posix_spawn can close them itself (glibc 2.34 and later),
+#: as asking it to elsewhere (macOS) makes CPython fork instead. git inherits a descriptor only where it was made
+#: inheritable, and Python makes none so (PEP 446); its stdin, stdout and stderr are /dev/null and two pipes.
+_CLOSE_FDS = os.name == "nt" or hasattr(os, "POSIX_SPAWN_CLOSEFROM")
 #: Never a repository's own choice of program (its `core.fsmonitor`), and no lock or index written.
-_GIT = ("git", "--no-optional-locks", "-c", "core.fsmonitor=false")
+_GIT = (_PROGRAM, "--no-optional-locks", "-c", "core.fsmonitor=false")
 #: A revision git may be given: never one that reads as an option (`--output=...` wrote any file, the code review of
 #: 0.3.0), nor one holding a space or a NUL.
 _REVISION = re.compile(r"[^-\s\0][^\s\0]*")
@@ -282,8 +294,16 @@ def _utf8(path: str) -> bool:
 
 
 def _run(root: Path, *args: str) -> subprocess.CompletedProcess[bytes] | None:
+    """git run in `root`, its stdin /dev/null, never the stream an MCP server reads its requests from."""
     try:
-        return subprocess.run([*_GIT, "-C", str(root), *args], capture_output=True, timeout=_GIT_TIMEOUT_S, check=False)
+        return subprocess.run(
+            [*_GIT, "-C", str(root), *args],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            close_fds=_CLOSE_FDS,
+            timeout=_GIT_TIMEOUT_S,
+            check=False,
+        )
     except OSError, subprocess.TimeoutExpired:
         return None
 

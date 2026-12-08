@@ -50,7 +50,8 @@ class Workspace:
     def open(cls, root: Path, *, use_cache: bool = True, previous: Workspace | None = None) -> Workspace:
         """The workspace at `root`: every repository in it (and those its manifest names), read now; `previous`
         itself where every repository was read at the same commit as then, so a server asked again pays only for
-        reading (the review of 0.3.0: a call reloaded every cache, about 1 s of 1.65 s)."""
+        reading (the review of 0.3.0: a call reloaded every cache, about 1 s of 1.65 s); else `previous`'s graph and
+        words of each repository read as then (`_built`)."""
         root = root.resolve()
         members, skipped = discover.members(root)
         read = discover.read_all(members)
@@ -59,8 +60,9 @@ class Workspace:
         commits = {source.member.name: source.commit for source in sources}
         if previous is not None and _same(previous, commits, skipped):
             return previous
-        graphs = {source.member.name: _graph(root, source, use_cache) for source in sources}
-        words = {source.member.name: _words(root, source, graphs[source.member.name], use_cache) for source in sources}
+        built = {source.member.name: _built(root, source, use_cache, previous) for source in sources}
+        graphs = {name: graph for name, (graph, _) in built.items()}
+        words = {name: held for name, (_, held) in built.items()}
         repos, duplicates = _repos(sources)
         dists = {repo.dist: repo.name for repo in repos.values() if repo.dist and repo.dist not in duplicates}
         held = tuple(p for source in sources for p in pins(source.member.name, source.pyproject, source.uv_lock, dists))
@@ -151,6 +153,21 @@ def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str
         if one.kind == "imports":
             named = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
             yield one.source, one.line, named, set(one.packages), one.symbol, bool(one.candidates)
+
+
+def _built(
+    root: Path, source: discover.Source, use_cache: bool, previous: Workspace | None
+) -> tuple[Graph, search.Words]:
+    """A repository's graph and words: `previous`'s own where it read the repository at the same label, the key the
+    disk cache trusts too (HEAD, a hash of what was read, and what the manifest says of it), so a re-open after one
+    edit builds only the edited repository and loads nothing else; else from the cache, or built. Measured for 0.3.3
+    on four repositories of 2,430 files, an edit of one file and a re-open: in codegraph, 0.74-0.77 s then 0.46-0.49
+    s; in adk_spec, 1.20-1.23 s then 0.94-0.95 s, the rest building the edited repository again, and its links."""
+    name = source.member.name
+    if previous is not None and name in previous.repos and previous.repos[name].commit == source.commit:
+        return previous.graphs[name], previous.words[name]
+    graph = _graph(root, source, use_cache)
+    return graph, _words(root, source, graph, use_cache)
 
 
 def _graph(root: Path, source: discover.Source, use_cache: bool) -> Graph:

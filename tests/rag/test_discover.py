@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 from rag_helpers import commit, git, repo, write
 
+from codegraph_rag import discover
 from codegraph_rag.discover import MANIFEST, WITHHELD, contains, drift, members, read
 from codegraph_rag.model import Finding
 
@@ -346,3 +348,35 @@ def test_each_folder_left_out_is_said_excluded_or_unread_by_its_entry(tmp_path: 
     assert ("old", "excluded by the workspace manifest") in said
     assert ("app", "the workspace manifest's entry of this name could not be read, so the folder is left out") in said
     assert len([one for one in said if one[0] == MANIFEST]) == 2
+
+
+def test_git_starts_by_its_full_path_with_no_stdin_and_by_posix_spawn_where_cpython_may(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CPython starts a program by posix_spawn, not fork, only where it is named by its path, no `cwd` is given, and
+    descriptors are not to be closed where posix_spawn cannot close them itself (macOS); git's stdin is /dev/null,
+    never the MCP server's own stream."""
+    root = repo(tmp_path, "r", {"a.py": ""})
+    head = git(root, "rev-parse", "HEAD")
+    runs: list[tuple[list[str], dict]] = []
+    spawned: list[str] = []
+    run, spawn = subprocess.run, getattr(os, "posix_spawn", None)
+
+    def recorded_run(command, **options):
+        runs.append((command, options))
+        return run(command, **options)
+
+    def recorded_spawn(path, *args, **kwargs):
+        spawned.append(path)
+        return spawn(path, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", recorded_run)
+    if spawn is not None:
+        monkeypatch.setattr(os, "posix_spawn", recorded_spawn)
+    assert discover.git(root, "rev-parse", "HEAD") == f"{head}\n"
+    [(command, options)] = runs
+    assert options["stdin"] == subprocess.DEVNULL
+    if os.name != "nt":
+        assert os.path.isabs(command[0])
+    if subprocess._USE_POSIX_SPAWN:  # CPython's own rule: macOS, and glibc 2.24 or later
+        assert spawned == [command[0]]
