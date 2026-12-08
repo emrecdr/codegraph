@@ -180,8 +180,8 @@ def test_a_definition_in_a_flat_layout_is_named_by_its_path_in_the_repository(tm
     workspace = opened(tmp_path)
     found = impact(workspace, {"service": ["service/orders.py"]}, symbols=["service/orders.py::Big"])
     assert "service/service/api.py" in {one.file for one in found.repos[0].files}
-    with pytest.raises(ValueError, match="no definition"):
-        impact(workspace, {}, symbols=["x.py::f"])
+    with pytest.raises(ValueError, match=r"no definition 'x\.py::f' in service$"):
+        impact(workspace, {"service": ["service/api.py"]}, symbols=["x.py::f"])
 
 
 def test_a_change_to_a_dependency_s_package_reaches_who_imports_a_module_in_it(tmp_path: Path) -> None:
@@ -468,3 +468,62 @@ def test_a_commit_with_an_empty_second_repository_is_one_repository_s(tmp_path: 
     pinned = git(shared, "rev-parse", "HEAD")
     repo(tmp_path, "extra", {"extra/__init__.py": ""})
     impact(Workspace.open(tmp_path), {"shared": ["src/shared/models.py"], "extra": []}, commit=pinned)
+
+
+def test_a_path_given_loosely_is_refused_naming_the_file_it_may_be(tmp_path: Path) -> None:
+    """Graphify's near-miss message: a path given without its folders, as a module, after `./`, with the
+    repository's name or as an absolute path is refused, naming the file it may be; one is never taken, as codegraph
+    never guesses."""
+    workspace = opened(tmp_path)
+    absolute = str(Path(workspace.repos["shared"].root) / "src" / "shared" / "models.py")
+    loose = ("models.py", "shared.models", "./src/shared/models.py", "shared/src/shared/models.py", absolute)
+    for given in loose:
+        with pytest.raises(ValueError, match=r"did you mean: src/shared/models\.py$"):
+            impact(workspace, {"shared": [given]})
+    whole = "no file 'models.py' in shared: give the path in the repository, as git lists it; did you mean: "
+    with pytest.raises(ValueError, match=rf"^{re.escape(whole)}src/shared/models\.py$"):
+        impact(workspace, {"shared": ["models.py"]})
+    with pytest.raises(ValueError, match=r"did you mean: shared/src/shared/models\.py$"):
+        path(workspace, "service/service/api.py", "shared.models")
+    with pytest.raises(ValueError, match=r"did you mean: service/service/api\.py$"):
+        path(workspace, "./service/api.py", "shared/src/shared/models.py")
+
+
+def test_a_name_two_files_share_names_both_and_at_most_five(tmp_path: Path) -> None:
+    """Never one picked: each file a name may be is listed, sorted, the first five and the rest counted."""
+    repo(tmp_path, "one", {"pkg/util.py": "", **{f"p{n}/__init__.py": "" for n in range(7)}})
+    repo(tmp_path, "two", {"pkg/util.py": ""})
+    workspace = Workspace.open(tmp_path)
+    with pytest.raises(ValueError, match=r"did you mean: one/pkg/util\.py, two/pkg/util\.py$"):
+        path(workspace, "pkg/util.py", "one/pkg/util.py")
+    with pytest.raises(ValueError, match=r"did you mean: p0/__init__\.py, .*, p4/__init__\.py \(2 more\)$"):
+        impact(workspace, {"one": ["__init__.py"]})
+
+
+def test_a_definition_not_there_is_refused_naming_those_of_its_name(tmp_path: Path) -> None:
+    """A definition is named by its qualified name or that name's last part: `Order`, or `total` for `Order.total`."""
+    workspace = opened(tmp_path)
+    changed = {"shared": ["src/shared/models.py"]}
+    with pytest.raises(ValueError, match=r"no definition 'Order' in shared; did you mean: .*models\.py::Order$"):
+        impact(workspace, changed, symbols=["Order"])
+    with pytest.raises(ValueError, match=r"did you mean: shared/src/shared/models\.py::Order\.total$"):
+        impact(workspace, changed, symbols=["models.py::total"])
+    with pytest.raises(ValueError, match=r"did you mean: shared/src/shared/models\.py::Order$"):
+        path(workspace, "service/service/api.py", "shared/models.py::Order")
+
+
+def test_a_file_of_another_language_is_said_to_be_no_python_file(tmp_path: Path) -> None:
+    """Not "as git lists it": git lists pyproject.toml, which the workspace does not read."""
+    workspace = opened(tmp_path)
+    with pytest.raises(ValueError, match=r"^'pyproject\.toml' is no Python file: shared is read for Python files"):
+        impact(workspace, {"shared": ["pyproject.toml"]})
+    with pytest.raises(ValueError, match=r"^'shared/README\.md' is no Python file"):
+        path(workspace, "shared/README.md", "shared/src/shared/models.py")
+
+
+def test_a_change_to_no_file_is_refused(tmp_path: Path) -> None:
+    """It answered "A change to :", reaching nothing, as though a change had been asked about."""
+    workspace = opened(tmp_path)
+    for changes in ({"shared": []}, {}, {"shared": [], "service": []}):
+        with pytest.raises(ValueError, match="give at least one changed file"):
+            impact(workspace, changes)

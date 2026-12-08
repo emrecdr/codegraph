@@ -19,7 +19,9 @@ import re
 from collections import defaultdict, deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+
+from codegraph.extract import PYTHON
 
 from . import discover, search
 from .manifest import LOCKED
@@ -37,6 +39,8 @@ SNIPPET_LINES = 60
 #: Where a line ends, as Python counts lines and codegraph's line numbers do: `str.splitlines` also splits at a form
 #: feed and U+2028, which shifted a snippet off its definition (the code review of 0.3.0).
 _LINE_END = re.compile(r"\r\n|\r|\n")
+#: The most candidates a refusal names; the rest are counted.
+CANDIDATES = 5
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -127,15 +131,10 @@ def impact(
     """What a change to `changes` (repository: paths in it) reaches; given `symbols` (definitions, `path::Name` in a
     changed repository or a whole id), a first step counts only where it takes one of them, a definition inside one or
     one that holds it, or a module whole; given `commit` (the change, committed), whether a git pin holds it.
-    `ValueError` for a repository not in the workspace, a definition no changed repository holds, or a commit given
-    with two changed repositories, as a commit is one repository's."""
-    if commit and sum(1 for paths in changes.values() if paths) > 1:  # a commit is one repository's
-        raise ValueError("give a commit with one changed repository: a commit belongs to one")
-    for repo, paths in changes.items():
-        held = {one.path for one in workspace.graphs[known(workspace, repo)].files}
-        for path in paths:
-            if path not in held:  # never a change that reached nothing (the code review of 0.3.0, round 2)
-                raise ValueError(f"no file {path!r} in {repo}: give the path in the repository, as git lists it")
+    `ValueError` for a change to no file, a repository not in the workspace, a path or a definition no changed
+    repository holds (naming those it may be), or a commit given with two changed repositories, as a commit is one
+    repository's."""
+    _check(workspace, changes, commit)
     changed = tuple(sorted(f"{repo}/{path}" for repo, paths in changes.items() for path in paths))
     named = {_definition(workspace, changes, one) for one in symbols}
     by_repo: dict[str, list[Reached]] = defaultdict(list)
@@ -159,7 +158,9 @@ def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | N
     start, goal = _file(workspace, source), _file(workspace, target)
     for one, given in ((start, source), (goal, target)):  # a misspelt id is no answer of "no chain" (round 3)
         if one not in workspace.files:  # said as written, never cut at a `::` its name holds (0.3.1, round 2)
-            raise ValueError(f"no file {given!r} in the workspace: give repo/path, as `workspace` lists repositories")
+            roots = {f"{name}/": Path(repo.root) for name, repo in workspace.repos.items()}
+            found = [*_like(_forms(given, roots), workspace.files), *_named(given, workspace.definitions)]
+            raise _no_file(given, "the workspace", "give repo/path, as `workspace` lists repositories", found)
     came: dict[str, Step | None] = {start: None}
     todo = deque([start])
     while todo and goal not in came:
@@ -225,7 +226,86 @@ def _definition(workspace: Workspace, changes: Mapping[str, Sequence[str]], give
                 if file_of(candidate).partition("/")[2] not in changes[repo]:
                     raise ValueError(f"{given!r} is not in a changed file of {repo}")
                 return candidate
-    raise ValueError(f"no definition {given!r} in {', '.join(sorted(changes)) or 'the changed repositories'}")
+    found = _named(given, (one for one in workspace.definitions if repo_of(one) in changes))
+    raise ValueError(f"no definition {given!r} in {', '.join(sorted(changes))}{_did_you_mean(found)}")
+
+
+def _check(workspace: Workspace, changes: Mapping[str, Sequence[str]], commit: str) -> None:
+    """Refuses a change asked wrongly: of no file (it answered "A change to :", reaching nothing), committed in two
+    repositories, in a repository not in the workspace, or of a path its repository does not hold, which reached
+    nothing (the code review of 0.3.0, round 2), naming the files it may be."""
+    if not any(changes.values()):  # a repository with none beside one with a change is no error (round 1 of 0.3.3)
+        raise ValueError("give at least one changed file, by its path in the repository: a change to none reaches none")
+    if commit and sum(1 for paths in changes.values() if paths) > 1:  # a commit is one repository's
+        raise ValueError("give a commit with one changed repository: a commit belongs to one")
+    for repo, paths in changes.items():
+        held = {one.path for one in workspace.graphs[known(workspace, repo)].files}
+        for path in paths:
+            if path not in held:
+                forms = _forms(path, {"": Path(workspace.repos[repo].root)}, repo)
+                raise _no_file(path, repo, "give the path in the repository, as git lists it", _like(forms, held))
+
+
+def _no_file(given: str, where: str, advice: str, found: Sequence[str]) -> ValueError:
+    """The refusal of a file `where` does not hold, naming the files and definitions it may be and never taking one,
+    as codegraph never guesses (Graphify's `serve.py::_near_miss_message` and `affected.py::resolve_seed_outcome`);
+    for a file of another language, which git lists (README.md) and the workspace does not read, saying so, as "give
+    the path as git lists it" misled."""
+    if not found and PurePosixPath(file_of(given)).suffix not in ("", *PYTHON):
+        return ValueError(f"{given!r} is no Python file: {where} is read for Python files alone ({', '.join(PYTHON)})")
+    return ValueError(f"no file {given!r} in {where}: {advice}{_did_you_mean(found)}")
+
+
+def _forms(given: str, roots: Mapping[str, Path], repo: str = "") -> list[str]:
+    """The paths a file given loosely may be, most exact first: itself less a leading `./`; an absolute path under a
+    repository's folder, as its prefix in `roots` and the path below; less `repo/`, for a path in `repo` given as an
+    id; and a dotted module's two files (`a.b`: `a/b.py`, `a/b/__init__.py`). Each is matched whole or as the end of
+    a path, so a path given without its repository or its first folders is found: of 4,175 paths in the owner's
+    workspace of 20 repositories, 31 are in two or more, so 99% have one candidate (measured before this change)."""
+    plain = given
+    while plain.startswith("./"):
+        plain = plain.removeprefix("./")
+    forms = [plain]
+    if (written := Path(plain)).is_absolute():  # Path, not PurePosixPath: `C:\work\x.py` is one on Windows
+        forms += [
+            f"{prefix}{written.relative_to(root).as_posix()}"
+            for prefix, root in roots.items()
+            if written.is_relative_to(root)
+        ]
+    if repo:
+        forms += [one.removeprefix(f"{repo}/") for one in forms if one.startswith(f"{repo}/")]
+    return forms + [one.replace(".", "/") + end for one in forms if _module(one) for end in (".py", "/__init__.py")]
+
+
+def _module(written: str) -> bool:
+    """Whether a name given may be a dotted module's (`shared.models`): identifiers joined by dots, no `/`, no Python
+    file's extension. README.md is one too; its two files are none of a repository's, and it is said to be no Python
+    file."""
+    return not written.endswith(PYTHON) and all(part.isidentifier() for part in written.split("."))
+
+
+def _like(forms: Sequence[str], names: Iterable[str]) -> list[str]:
+    """The names each form is, or ends after a `/`: the most exact form's first, each form's sorted."""
+    ordered = sorted(names)
+    found: dict[str, None] = {}
+    for form in forms:
+        found |= dict.fromkeys(one for one in ordered if one == form or one.endswith(f"/{form}"))
+    return list(found)
+
+
+def _named(given: str, definitions: Iterable[str]) -> list[str]:
+    """The definitions whose qualified name, or its last part, is the name `given` ends with, after its last `::`
+    (`Order`; `total` for `Order.total`), sorted."""
+    name = given.rpartition("::")[2]
+    return sorted(one for one in definitions if name in (name_of(one), name_of(one).rpartition(".")[2]))
+
+
+def _did_you_mean(found: Sequence[str]) -> str:
+    """The candidates a refusal names: the first few, the rest counted, as every answer says what it left out."""
+    if not found:
+        return ""
+    more = f" ({len(found) - CANDIDATES} more)" if len(found) > CANDIDATES else ""
+    return f"; did you mean: {', '.join(found[:CANDIDATES])}{more}"
 
 
 def _takes(symbol: str, named: set[str]) -> bool:

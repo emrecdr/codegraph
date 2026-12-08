@@ -77,7 +77,7 @@ def build_server(root: Path) -> MCPServer:
     )
     def impact(
         repo: Annotated[str, Field(description="The changed repository's name")],
-        paths: Annotated[list[str], Field(description="The changed files, by path in the repository")],
+        paths: Annotated[list[str], Field(description="The changed files, by path in the repository", min_length=1)],
         symbols: Annotated[
             list[str] | None, Field(description="Changed definitions, as path::Name; none for all")
         ] = None,

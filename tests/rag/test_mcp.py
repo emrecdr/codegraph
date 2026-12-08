@@ -61,6 +61,24 @@ def test_a_question_asked_wrongly_is_a_tool_error_saying_why(tmp_path: Path) -> 
         asyncio.run(asked("find_code", {"question": "a"}))
 
 
+def test_impact_takes_at_least_one_path_and_names_the_file_a_loose_one_may_be(tmp_path: Path) -> None:
+    """A change to no file answered "A change to :", reaching nothing; a path given without its folders was refused
+    naming none of the files it may be."""
+    server = build_server(editable(tmp_path))
+
+    async def schema() -> dict:
+        return {tool.name: tool.input_schema["properties"] for tool in await server.list_tools()}["impact"]
+
+    async def asked(paths: list[str]) -> None:
+        await server.call_tool("impact", {"repo": "shared", "paths": paths})
+
+    assert asyncio.run(schema())["paths"]["minItems"] == 1
+    with pytest.raises(Exception, match="at least 1 item"):
+        asyncio.run(asked([]))
+    with pytest.raises(Exception, match=r"did you mean: src/shared/models\.py"):
+        asyncio.run(asked(["models.py"]))
+
+
 def test_the_two_search_tools_rank_tests_as_code_when_asked(tmp_path: Path) -> None:
     """As the command line's `--tests` does: an outside audit of 0.3.2 found the MCP tools could not."""
     server = build_server(editable(tmp_path))
