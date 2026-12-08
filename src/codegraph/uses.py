@@ -20,8 +20,11 @@ unresolved, by its name as written, so that a definition's calls are "at least" 
 Measured at HEAD (December 2026), of 4,801, 14,214 and 27,227 calls and decorators in codegraph, adk-spec and
 adk-review, 28%, 19% and 26% are Python's own or a function's own nested ones, and no use; of the call sites kept,
 17-21% are outside the repository, and of the rest 68%, 67% and 59% resolve to a definition (the prototype measured
-62%, 64% and 51%). The walk is about 1.6 times the parse on the standard library's top-level modules, and a build of
-the three repositories about twice as long as before uses (0.09 s, 0.28 s, 0.60 s before; 0.17 s, 0.52 s, 1.13 s)."""
+62%, 64% and 51%). The walk is about 1.6 times the parse on the standard library's top-level modules, and a build
+takes 1.9 to 2.4 times as long as before uses, best of seven: 0.10 s, 0.28 s and 0.55 s before, 0.23 s, 0.66 s and
+1.07 s after, and the standard library's 6.6 s 16.1 s. Its garbage collection is no part of that (0.64 s for adk-spec,
+0.59 s with none): handling the commonest node, a name, without the stack, or leaving out the constants, saved
+nothing (measured)."""
 
 from __future__ import annotations
 

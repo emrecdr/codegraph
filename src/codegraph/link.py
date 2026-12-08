@@ -884,8 +884,9 @@ class _Uses:
     that defines no such member here (an outside base may), the use reaches it. Past a module, each part is what the
     module binds, else its package's submodule of that name; where the module binds the part two ways, or not at
     all, or was not read, the use reaches the module's file. A member of an object is `lookup`'s on the object's
-    class, its own or a base's, every one where a diamond gives several, unresolved where none is here. A class's
-    base reaches what `Inherit` resolves it to, so the two never disagree. Each answer is kept by file and what it
+    class, its own or a base's, every one where a diamond gives several; where none is here, outside the repository
+    if a base is (`_outside`), else unresolved. A class's base reaches what `Inherit` resolves it to, so the two never
+    disagree. Each answer is kept by file and what it
     asks, as one function's name is used at every call of it."""
 
     def __init__(self, index: _Index, graph: Graph) -> None:
@@ -946,7 +947,9 @@ class _Uses:
         for cut in range(min(len(chain), PARTS_READ), 1, -1):
             if (key := ".".join(chain[:cut])) in bound:
                 held = bound[key]
-                if held is None or bound.get(chain[0]) is None or chain[0] in self.index.defined[path]:
+                if chain[0] in self.index.defined[path]:  # `import pkg.mod` and `pkg = None`: bound two ways
+                    return _NOWHERE
+                if held is None or bound.get(chain[0]) is None:
                     return self._unbound(path, 0, chain[0])
                 return ("module", held[0], chain[cut:])
         found = self.index._follow(path, chain[0], 0)
@@ -970,8 +973,8 @@ class _Uses:
         if len({(one.status, one.candidates) for one in held}) == 1 and held[0].status == "ambiguous":
             return ("ambiguous", "", "", held[0].candidates, False)
         targets = {one.target for one in held if one.local}
-        stars = line or not self.index._stars_of(path, typing=True)
-        if statuses == {"local"} and len(targets) == 1 and stars:
+        alone = line or not self.index._stars_of(path, typing=True)  # a function's own, or no star may bind it too
+        if statuses == {"local"} and len(targets) == 1 and alone:
             return ("local", targets.pop(), "", (), False)
         return _NOWHERE
 
@@ -1018,10 +1021,10 @@ class _Uses:
         found = self.index._follow(path, rest[0], 1)
         if found is not None and found != _UNKNOWN:
             return _placed(found, rest[1:])
-        if found is None and stem_of(path) == "__init__":
-            sub = self.index.exact.get((*self.index.parts_of.get(path, ()), rest[0]), "")
-            if sub and sub != path:
-                return ("module", sub, rest[1:])
+        parts = self.index.parts_of.get(path)
+        package = found is None and parts is not None and stem_of(path) == "__init__"
+        if package and parts is not None and (sub := self.index.exact.get((*parts, rest[0]), "")) and sub != path:
+            return ("module", sub, rest[1:])
         return ("local", path, "", (), False)
 
     def _members(self, here: str, rest: tuple[str, ...]) -> list[str]:

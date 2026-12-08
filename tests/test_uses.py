@@ -356,3 +356,11 @@ def test_a_use_is_a_record_of_the_graph_that_reads_back() -> None:
     g = graph(HIERARCHY | TYPED)
     assert g.uses and all(isinstance(one, Use) for one in g.uses) and list(g.uses) == sorted(g.uses)
     assert Graph.from_json(g.to_json()) == g
+
+
+def test_a_dotted_name_whose_first_part_the_module_also_assigns_reaches_nothing() -> None:
+    """`import pkg.mod` binds `pkg`, and `pkg = None` binds it again: which runs last is not followed, so `pkg.mod.f`
+    is unknown, as the plain name is (found reviewing `_Uses._top`: the dotted name read the import's file)."""
+    files = {"pkg/__init__.py": "", "pkg/mod.py": "def f():\n    pass\n"}
+    g = graph(files | {"m.py": "import pkg.mod\npkg = None\ndef g():\n    pkg.mod.f()\n"})
+    assert sites(g, "m.py::g") == [(4, "pkg.mod.f", "call", "unresolved", "")]
