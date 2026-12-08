@@ -148,7 +148,10 @@ def test_the_three_questions_of_calls_are_one_command_each(tmp_path: Path, capsy
     code, out = run(
         root, capsys, "impact", "shared", "src/shared/models.py", "--symbol", "src/shared/models.py::Order.total"
     )
-    assert "service:\n  by definition, what may run or use a changed one:\n    service/service/report.py::page" in out
+    assert (
+        "service:\n  by definition, what may run or use a changed one (calls; the files to check are by file):\n"
+        "    service/service/report.py::page" in out
+    )
     code, out = run(root, capsys, "--json", "callers", total)
     assert [one["definition"] for one in json.loads(out)["callers"]] == ["service/service/report.py::page"]
     assert main(["-C", str(root), "callers", "total"]) == USAGE

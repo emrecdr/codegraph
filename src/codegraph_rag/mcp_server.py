@@ -79,10 +79,12 @@ def build_server(root: Path) -> MCPServer:
 
     @server.tool(
         description="What a change to files reaches, here and in every dependent repository, with tests, and the "
-        "documents that name the changed code; and, apart, the files its history says usually change with it. Given "
-        "changed definitions, also the definitions that may run or use them, with each chain and their tests, and "
-        "the calls no graph resolves named like them, as possible callers. The answer is at least of the files not "
-        "parsed, the imports that may go another way, and the calls no graph resolves elsewhere, counted.",
+        "documents that name the changed code; and, apart, the files its history says usually change with it."
+        " Given changed definitions, also the definitions that may run or use them, with each chain and their"
+        " tests, and the calls no graph resolves named like them, as possible callers: what runs the change, "
+        "never the tests to run, which are the answer by file's (it holds 0.09-0.16 more of them, replayed on"
+        " history). The answer is at least of the files not parsed, the imports that may go another way, and "
+        "the calls no graph resolves elsewhere, counted.",
         annotations=READS,
     )
     def impact(

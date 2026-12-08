@@ -31,6 +31,8 @@ _ITS_FILE = " (its file's: codegraph keeps imports by file)"
 #: The label of the documents an impact lists: they name the change, and may need it too.
 DOCS = "documents that name a changed definition or file (check them)"
 #: The label of the calls no graph resolves that are named like a definition asked of: leads, never callers.
+#: The tests that call or use the definitions a change reaches: fewer than the tests to run, which are by file.
+CALLING_TESTS = "tests that call or use them (the tests to run are by file)"
 POSSIBLE = "possible callers: calls that resolve to no definition, named like it (check them)"
 #: What a search that found nothing says: word search finds what the code says.
 NOTHING = "Nothing found. Try the names the code may use: a function's, a class's, a module's."
@@ -126,13 +128,14 @@ def _listed(repo: RepoImpact) -> bool:
 
 def _by_definition(repo: RepoImpact) -> list[str]:
     """A repository's answer by definition, before its answer by file: narrower, so a long answer cut at its end keeps
-    it."""
+    it. Its headings say it is the call graph's, never the tests to run: replayed on 223 commits, its tests held 0.09
+    to 0.16 fewer of those the change's commits touched than the answer by file's (`impact`)."""
     lines = []
     if repo.definitions:
-        lines += ["  by definition, what may run or use a changed one:"]
+        lines += ["  by definition, what may run or use a changed one (calls; the files to check are by file):"]
         lines += [f"    {one.definition}, {one.hops} use(s) away: {_uses_chain(one)}" for one in repo.definitions]
     if repo.definition_tests:
-        lines += ["  tests that reach them:", *(f"    {one}" for one in repo.definition_tests)]
+        lines += [f"  {CALLING_TESTS}:", *(f"    {one}" for one in repo.definition_tests)]
     if repo.possible:
         lines += [f"  {POSSIBLE}:", *map(_possible, repo.possible)]
     return lines
