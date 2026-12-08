@@ -124,16 +124,17 @@ find(workspace, "where are orders written to disk")  # files and their definitio
 context(workspace, "where are orders written to disk")  # the definitions' code, lines and neighbours, for a model
 ```
 
-Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`. A consumer's pin says when a change reaches it: a folder
-(`path`, `editable`, a uv workspace member) at once; a git commit once the commit holds it, else on its next pin bump;
-a version from an index on a release. What crosses repositories is found by codegraph's own resolution, never guessed:
-an import two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency
-on is a finding, never a link. Every answer says what it is "at least" of. `impact` also lists, apart from the tests
-the graph finds, each line where another test names a changed module in a string (`import_module("shared.models")`,
-`mock.patch("shared.models.Order")`): a string is read, never resolved, so these are to check. Search ranks by BM25
-over names, comments and docstrings with one step along the import graph, a test counting for half; measured on 150
-commits of three repositories, a changed file was in the top 10 for 99% of the commit messages
-(`.github/skills/rag-benchmark`).
+Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`. A consumer's pin says when a change reaches it: a folder (`path`,
+`editable`, a uv workspace member) at once; a git commit once the commit holds it, else on its next pin bump; a version
+from an index on a release. What crosses repositories is found by codegraph's own resolution, never guessed: an import
+two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency on is a
+finding, never a link. Every answer says what it is "at least" of. `impact` also lists, apart from the tests the graph
+finds, each line where another test names a changed module in a string (`import_module("shared.models")`,
+`mock.patch("shared.models.Order")`): a string is read, never resolved, so these are to check. Search ranks by BM25 over
+names, comments and docstrings with one step along the import graph, a test counting for half unless asked for
+(`--tests`), and a file defining a name the question spells exactly first; measured on 170 commits of three
+repositories, a changed file was in the top 10 for 98% of the commit messages, and a name asked for was its defining
+file's first for 100% of bare names (`.github/skills/rag-benchmark`).
 
 From a terminal, or an agent's shell (`--json` for records):
 
