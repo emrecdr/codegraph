@@ -32,17 +32,15 @@ with a paired bootstrap 95% interval.
 
 ## When a change lands
 
-- A change to ranking or to the index lands only where its interval is above zero, on both kinds of question, and
-  where `--tests` shows no loss beyond its interval.
+- A change to ranking or to the index lands only where its MRR interval is above zero on the kind of question it aims
+  at, and every other kind, `--tests` among them, loses nothing beyond its interval (its interval against the shipped
+  search holds zero, or is above it): the owner's reading of 2026-12-08, as a change aimed at names cannot gain on the
+  subjects, whose code words are taken out. A fix for a defect a probe shows, which the benchmark's questions never
+  reach, may land with no measured gain where it loses nothing (the owner's word of 2026-12-08, for the exact-name
+  tier's caps).
 - A new retriever (embeddings) lands only with 5 points of recall@10 on the subjects with the code words taken out,
   its interval above zero (the owner's gate of 2026-12-08).
 - Add the variant to `rankers()` in `benchmark.py`, run it, and cite the numbers in `search.py`'s docstring.
-
-**PROPOSAL, for the owner's decision** (not yet a rule): a change aimed at one kind of question lands where its MRR
-interval on that kind is above zero, and every other kind, `--tests` among them, loses nothing beyond its interval
-(the interval of its MRR against the shipped search holds zero, or is above it). The rule above asks for an interval
-above zero on both commit kinds, which a change aimed at names cannot meet: the subjects have their code words taken
-out, so it leaves them as they are (+0.000 [+0.000, +0.000]). The exact-name rule of 0.3.3 landed under this reading.
 
 ## Measured on 2026-12-08 (170 commits; 60 names and 60 tests per repository at HEAD; codegraph, adk_spec, adk_review)
 

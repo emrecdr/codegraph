@@ -114,9 +114,11 @@ single pick in a diamond is a known difference, amb #764).
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **Ranking is its own** (it is codegraph's caller), and measured: `.github/skills/rag-benchmark` replays the
-  repositories' history. A change to ranking lands only where its interval is above zero; embeddings, only with 5
-  points of recall@10 on questions with the code words taken out (the owner's gate). Its index holds the words of
-  names, comments and docstrings, no other text; snippets are read at the query.
+  repositories' history. A change to ranking lands only where its interval is above zero on the kind of question it aims
+  at, with no loss beyond its interval on the others (a defect fix the benchmark never reaches, with no loss: the
+  owner's word of 2026-12-08); embeddings, only with 5 points of recall@10 on questions with the code words taken out
+  (the owner's gate). Its index holds the words of names, comments and docstrings, no other text; snippets are read at
+  the query.
 
 ## Versioning
 

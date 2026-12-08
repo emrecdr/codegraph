@@ -75,7 +75,9 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
   crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it.
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
-  zero; embeddings only with 5 points of recall@10 on questions with the code words taken out.
+  zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark
+  never reaches, with no loss, as the owner allowed on 2026-12-08); embeddings only with 5 points of recall@10 on
+  questions with the code words taken out.
 
 ## Versioning
 
