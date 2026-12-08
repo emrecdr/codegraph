@@ -200,7 +200,10 @@ def _repaired(ignore: Path) -> None:
     with suppress(OSError):
         if held.st_size == 0:
             with os.fdopen(os.open(ignore, _FILL), "wb") as out:
-                out.write(_ALL)
+                # Asked again of the file opened: text written since the size was read was written over (review
+                # round 1 of 0.3.3)
+                if stat.S_ISREG((opened := os.fstat(out.fileno())).st_mode) and opened.st_size == 0:
+                    out.write(_ALL)
 
 
 def _replaced(temporary: str, target: Path) -> None:

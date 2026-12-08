@@ -1,7 +1,8 @@
 """Finding code by what a question says: BM25 over each file's words (its names, comments and docstrings) and over
 each definition's (its qualified name, twice, its module's and its docstring's), the second given one step along the
 graph, the two rankings fused (reciprocal rank fusion), a test file counting for half where the question asks for the
-code itself; the files that define a name the question spells as code first. Pure: words in, ranks out.
+code itself; the files that define a name the question spells as code first, where few do. Pure: words in, ranks
+out.
 
 Measured with `.github/skills/rag-benchmark` on 170 commits of codegraph, adk_spec and adk_review, each commit's
 message the question and the non-test files it changed the answer (the owner's decision of 2026-12-08): a changed
@@ -24,7 +25,10 @@ the defining file came first for 0.68 -> 1.00 of the names alone, 0.46 -> 0.82 o
 the same, but a test's half is taken after fusion, so fused, a name only a test defines came first for 11 of 156 such
 names, against 156 as a tier. Asked "which test checks that ..." (60 tests per repository), the test was in the top
 10 for none of them with tests at half, and first for 0.88 with `tests`: the command line's and the MCP tools' help
-says so. Ranking is this package's own: codegraph leaves it to its callers."""
+says so. A name more than `NAMED_FILES` files define is no tier (review round 1 of 0.3.3: `__init__` put twelve files
+first): on 172 commits, at most 1, 2 or 3 files took whole messages' MRR +0.009 [-0.002, +0.024], +0.007 [+0.000,
++0.019] and +0.000 against every defining file first, and left every other kind as it was, `--tests` too; 3 is kept,
+the largest that lost nothing. Ranking is this package's own: codegraph leaves it to its callers."""
 
 from __future__ import annotations
 
@@ -57,6 +61,9 @@ HOP = 0.5
 DEMOTED = 0.5
 #: Reciprocal rank fusion's constant, as in its paper (Cormack et al., 2009).
 FUSE_K = 60
+#: How many files may define a name the question spells as code for those files to come first (`defining`): the
+#: largest of 1, 2 and 3 that lost nothing on any kind of question (measured in the module's docstring).
+NAMED_FILES = 3
 #: A name as code spells it, its dotted parts too (`Graph.definition`).
 _NAME = re.compile(r"[^\W\d]\w*(?:\.[^\W\d]\w*)*")
 #: What tells a name from a word: an underscore, a capital after a lower-case letter (camelCase), or a dot.
@@ -109,6 +116,18 @@ def words_of_repo(repo: str, texts: Mapping[str, str], graph: Graph) -> Words:
 def question(text: str) -> list[str]:
     """A question's words, as code's are split, those that name nothing left out."""
     return [word for word in words_of(text) if word not in STOP]
+
+
+def defining(asked: Iterable[str], named: Mapping[str, Sequence[str]], most: int = NAMED_FILES) -> list[str]:
+    """The definitions each name of `asked` is exactly (`named`: `Workspace.named`), where at most `most` files define
+    it: a name many define says not which one is meant (review round 1 of 0.3.3: `__init__`, defined in twelve files,
+    put them all first and the file the question's words find out of the top 10)."""
+    found = []
+    for name in asked:
+        keys = named.get(name, ())
+        if len({file_of(key) for key in keys}) <= most:
+            found += keys
+    return found
 
 
 def names(text: str) -> tuple[str, ...]:

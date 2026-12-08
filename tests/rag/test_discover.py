@@ -380,3 +380,17 @@ def test_git_starts_by_its_full_path_with_no_stdin_and_by_posix_spawn_where_cpyt
         assert os.path.isabs(command[0])
     if subprocess._USE_POSIX_SPAWN:  # CPython's own rule: macOS, and glibc 2.24 or later
         assert spawned == [command[0]]
+
+
+def test_git_s_other_descriptors_are_closed_but_where_posix_spawn_starts_it_and_cannot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review round 1 of 0.3.3: where CPython never starts a program by posix_spawn (musl, FreeBSD, glibc before
+    2.24), it forks either way, and descriptors were left open on every system lacking `POSIX_SPAWN_CLOSEFROM`."""
+    monkeypatch.delattr(os, "POSIX_SPAWN_CLOSEFROM", raising=False)
+    monkeypatch.setattr(subprocess, "_USE_POSIX_SPAWN", False, raising=False)
+    assert discover._closes_fds()
+    monkeypatch.setattr(subprocess, "_USE_POSIX_SPAWN", True, raising=False)
+    assert not discover._closes_fds()
+    monkeypatch.setattr(os, "POSIX_SPAWN_CLOSEFROM", 0, raising=False)
+    assert discover._closes_fds()

@@ -122,6 +122,24 @@ def test_many_copies_of_a_deep_package_imported_ambiguously_build_in_time() -> N
     assert {one.status for one in g.imports} == {"ambiguous"}
 
 
+def test_many_copies_of_a_top_package_importing_its_own_modules_build_in_time() -> None:
+    """Review round 1 of 0.3.3: each import of a package's own module from inside it asked every other root's copy of
+    the package whether it extends its `__path__`, and every root that holds the name whether it is above the own one,
+    so 3,000 copies of `app`, 3 importers each, and 1,000 copies of `azure` extending it took 14.1 s; once a name now
+    (0.6 s, measured)."""
+    files = {f"copy{i}/app/__init__.py": "" for i in range(3_000)} | {f"copy{i}/app/x.py": "" for i in range(3_000)}
+    files |= {f"copy{i}/app/m{k}.py": "import app.x\n" for i in range(3_000) for k in range(3)}
+    files |= {f"sdk/p{i}/azure/__init__.py": "__path__ = []\n" for i in range(1_000)}
+    files |= {
+        f"sdk/p{i}/azure/m{i}_{k}.py": f"import azure.m{i}_{(k + 1) % 5}\n" for i in range(1_000) for k in range(5)
+    }
+    start = time.perf_counter()
+    g = build(files, commit="c")
+    assert time.perf_counter() - start < 5.0
+    assert g.importers("copy7/app/x.py") == tuple(f"copy7/app/m{k}.py" for k in range(3))
+    assert g.importers("sdk/p7/azure/m7_0.py") == ("sdk/p7/azure/m7_4.py",)
+
+
 def test_a_chain_of_packages_1000_deep_finds_its_own_top_once() -> None:
     """The simplify pass of 0.3.2: each import walked its importer's chain of packages up to the top, and 3,000 imports
     at the bottom of a chain 1,000 deep took 5.9 s; each package's top is found once now (0.28 s, measured)."""

@@ -122,6 +122,15 @@ class _Index:
         # agent's folder is, run from the folder above. Found once: walked at each import, 3,000 imports at the bottom
         # of a chain of packages 1,000 deep took 5.9 s, 0.28 s found once (the simplify pass, review round 1, 0.3.2).
         self.tops = {package: _first_package(trie, package) for package in self.packages}
+        # The roots whose copy of a top package may extend its `__path__` or was not read, by the package's name, for
+        # `_own_root`: asked of every other root's copy at each import, 1,000 copies of `azure` extending it, 5
+        # modules each, took 0.96 s, and 2,000 plain copies of `app`, 3 importers each, 5.73 s; 0.19 s and 0.27 s
+        # found once, here and by `_holding_roots` (review round 1 of 0.3.3).
+        self.open_tops: dict[str, set[_Parts]] = defaultdict(set)
+        for package in self.packages:
+            if package and self.tops[package] == len(package) and self._open(package):
+                self.open_tops[package[-1]].add(package[:-1])
+        self._holders: dict[_Parts, dict[int, set[_Parts]]] = {}
         self._bound: dict[str, dict[str, _Bound | None]] = {}
         self._followed: dict[tuple[str, str, int], _Found | None] = {}
         self._imported: dict[str, frozenset[str]] = {}
@@ -229,12 +238,22 @@ class _Index:
         if not top or folder[top - 1] != parts[0]:
             return None
         root = folder[: top - 1]
-        above = (self._root(one, parts) for one in self.by_tail.get(parts, ()))
-        if any(len(one) < len(root) and root[: len(one)] == one for one in above):
+        if any(root[:size] in held for size, held in self._holding_roots(parts).items() if size < len(root)):
             return None
-        others = (self.parts_of[one] for one in self.by_tail.get(parts[:1], ()) if self._root(one, parts[:1]) != root)
-        on_way = (root + parts[:depth] for depth in range(1, len(parts)))
-        return None if any(map(self._open, (*others, *on_way))) else root
+        opened = self.open_tops.get(parts[0], ())
+        if len(opened) > (root in opened):  # another root's copy
+            return None
+        return None if any(self._open(root + parts[:depth]) for depth in range(1, len(parts))) else root
+
+    def _holding_roots(self, parts: _Parts) -> dict[int, set[_Parts]]:
+        """The roots that hold `parts`, by their length, so that a root above the own one is asked once a length, not
+        once a copy: kept, as `_own_root` asks it at each import (review round 1 of 0.3.3, the copies it measured)."""
+        if (held := self._holders.get(parts)) is None:
+            held = self._holders[parts] = defaultdict(set)
+            for one in self.by_tail.get(parts, ()):
+                root = self._root(one, parts)
+                held[len(root)].add(root)
+        return held
 
     def _open(self, package: _Parts) -> bool:
         """Whether a package's folder may not be all of it: its `__init__.py` may extend its `__path__`, or was not

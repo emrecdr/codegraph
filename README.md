@@ -129,12 +129,13 @@ Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`. A consumer's pin says when 
 from an index on a release. What crosses repositories is found by codegraph's own resolution, never guessed: an import
 two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency on is a
 finding, never a link. Every answer says what it is "at least" of. `impact` also lists, apart from the tests the graph
-finds, each line where another test names a changed module in a string (`import_module("shared.models")`,
-`mock.patch("shared.models.Order")`): a string is read, never resolved, so these are to check. Search ranks by BM25 over
+finds, each other test that names a changed module by its dotted name in a string (`import_module("shared.models")`,
+`mock.patch("shared.models.Order")`), once, at its first such line, in each repository the change reaches and each
+whose pin names a changed one: a string is read, never resolved, so these are to check. Search ranks by BM25 over
 names, comments and docstrings with one step along the import graph, a test counting for half unless asked for
-(`--tests`), and a file defining a name the question spells exactly first; measured on 170 commits of three
-repositories, a changed file was in the top 10 for 98% of the commit messages, and a name asked for was its defining
-file's first for 100% of bare names (`.github/skills/rag-benchmark`).
+(`--tests`), and the files defining a name the question spells exactly first, where at most three do; measured on 170
+commits of three repositories, a changed file was in the top 10 for 98% of the commit messages, and a name asked for
+was its defining file's first for 100% of bare names (`.github/skills/rag-benchmark`).
 
 From a terminal, or an agent's shell (`--json` for records):
 

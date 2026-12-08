@@ -88,6 +88,24 @@ def test_an_empty_gitignore_is_filled_though_its_mode_cannot_be_changed(tmp_path
     assert ignore.read_bytes() == b"*\n"
 
 
+def test_text_written_into_an_empty_gitignore_before_it_is_filled_is_kept(tmp_path, monkeypatch) -> None:
+    """Review round 1 of 0.3.3: the fill was decided by the size read before the file was opened, and wrote over the
+    start of what was written between."""
+    (tmp_path / ".codegraph").mkdir()
+    ignore = tmp_path / ".codegraph" / ".gitignore"
+    ignore.write_bytes(b"")
+    opened = os.open
+
+    def written_first(path, flags, *args):
+        if os.fspath(path) == os.fspath(ignore) and not flags & os.O_CREAT:  # the fill's open, not a save's
+            ignore.write_bytes(b"# kept: graph.json\n")
+        return opened(path, flags, *args)
+
+    monkeypatch.setattr(os, "open", written_first)
+    save(graph(FILES), tmp_path)
+    assert ignore.read_bytes() == b"# kept: graph.json\n"
+
+
 def test_the_file_is_the_same_bytes_on_every_system(tmp_path) -> None:
     """UTF-8 with LF, as Windows would otherwise write CRLF in text mode: what one tool writes another reads alike."""
     held = graph({**FILES, "app/naïve.py": "x = 1\n"})

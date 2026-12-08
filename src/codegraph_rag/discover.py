@@ -42,10 +42,19 @@ _HOLDS: dict[tuple[Path, str, str], bool] = {}
 #: posix_spawn; a re-open with nothing changed, 0.087-0.093 s then 0.070-0.077 s, and an MCP call on 13 repositories
 #: 0.58-0.67 s then 0.16-0.18 s. Windows starts it as before, by its name.
 _PROGRAM = "git" if os.name == "nt" else shutil.which("git") or "git"
-#: Whether CPython closes git's other descriptors: only where posix_spawn can close them itself (glibc 2.34 and later),
-#: as asking it to elsewhere (macOS) makes CPython fork instead. git inherits a descriptor only where it was made
-#: inheritable, and Python makes none so (PEP 446); its stdin, stdout and stderr are /dev/null and two pipes.
-_CLOSE_FDS = os.name == "nt" or hasattr(os, "POSIX_SPAWN_CLOSEFROM")
+
+
+def _closes_fds() -> bool:
+    """Whether CPython is to close git's other descriptors: always, but where it starts git by posix_spawn and
+    posix_spawn cannot close them itself (macOS, glibc 2.24 to 2.33), as asking it to there makes CPython fork
+    instead. Where CPython never uses posix_spawn (musl, FreeBSD, glibc before 2.24: its
+    `subprocess._use_posix_spawn`) it forks either way, and closes them (review round 1 of 0.3.3: left open on every
+    system lacking `POSIX_SPAWN_CLOSEFROM`). git inherits a descriptor only where it was made inheritable, and Python
+    makes none so (PEP 446); its stdin, stdout and stderr are /dev/null and two pipes."""
+    return not getattr(subprocess, "_USE_POSIX_SPAWN", False) or hasattr(os, "POSIX_SPAWN_CLOSEFROM")
+
+
+_CLOSE_FDS = _closes_fds()
 #: Never a repository's own choice of program (its `core.fsmonitor`), and no lock or index written.
 _GIT = (_PROGRAM, "--no-optional-locks", "-c", "core.fsmonitor=false")
 #: A revision git may be given: never one that reads as an option (`--output=...` wrote any file, the code review of

@@ -129,3 +129,23 @@ def test_the_names_a_question_spells_are_those_written_as_code_or_the_whole_ques
     assert names("what does readFile do, and Graph.definition()") == ("Graph.definition", "readFile")
     assert names("`Workspace`?") == ("Workspace",)
     assert names("where is the workspace opened") == ()
+
+
+def test_a_name_many_files_define_puts_none_of_them_first(tmp_path: Path) -> None:
+    """Review round 1 of 0.3.3: `__init__`, which twelve classes define, put their twelve files first, and the file
+    the question's words find fell out of the top 10."""
+    files = {f"lib/kind{i}.py": f"class Kind{i}:\n    def __init__(self):\n        pass\n" for i in range(12)}
+    files["lib/store.py"] = 'def write_orders(orders):\n    """Write the orders to disk."""\n'
+    repo(tmp_path, "r", files)
+    workspace = Workspace.open(tmp_path)
+    assert find(workspace, "where are orders written to disk after __init__")[0].file == "r/lib/store.py"
+
+
+def test_a_hit_that_matches_no_word_of_the_question_says_no_words(tmp_path: Path) -> None:
+    """Review round 1 of 0.3.3: a file first for the name it defines may hold none of the question's words, and its
+    line ended "(words: )"."""
+    from codegraph_rag import render
+
+    repo(tmp_path, "r", {"lib/act.py": "def do_it():\n    pass\n"})
+    found = find(Workspace.open(tmp_path), "do_it")
+    assert render.hits(found) == "1. r/lib/act.py - do_it"

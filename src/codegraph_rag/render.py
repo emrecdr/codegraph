@@ -102,7 +102,9 @@ def hits(found: Sequence[Hit]) -> str:
     lines = []
     for hit in found:
         named = "; ".join(map(name_of, hit.definitions))
-        lines.append(f"{hit.rank}. {hit.file}{f' - {named}' if named else ''} (words: {', '.join(hit.matched)})")
+        # A file first for the name it defines may match no word: it read "(words: )" (review round 1 of 0.3.3)
+        words = f" (words: {', '.join(hit.matched)})" if hit.matched else ""
+        lines.append(f"{hit.rank}. {hit.file}{f' - {named}' if named else ''}{words}")
     return "\n".join(lines)
 
 

@@ -106,23 +106,29 @@ def rankers(repo: str, files: dict[str, str], graph: Graph) -> dict[str, Ranker]
             best[file_of(key)] = max(best.get(file_of(key), 0), len(asked & held))
         return search.ranked(best)
 
-    def unnamed(text: str) -> list[str]:
-        """The search before the names a question spells ranked first."""
-        hits = search.search(
-            search.question(text),
-            workspace.file_index,
-            workspace.definition_index,
-            workspace.near,
-            10_000,
-            demoted=workspace.tests,
-        )
-        return [hit.file for hit in hits]
+    def named_first(most: int) -> Ranker:
+        """The search with the names a question spells first where at most `most` files define one: 0, none first."""
+
+        def rank(text: str) -> list[str]:
+            hits = search.search(
+                search.question(text),
+                workspace.file_index,
+                workspace.definition_index,
+                workspace.near,
+                10_000,
+                demoted=workspace.tests,
+                named=search.defining(search.names(text), workspace.named, most),
+            )
+            return [hit.file for hit in hits]
+
+        return rank
 
     return {
         SHIPPED: lambda text: found(text, tests=False),
         "tests ranked as code (find --tests)": lambda text: found(text, tests=True),
         "plan: identifier words, plain count": plain,
-        "names not ranked first (before 0.3.3)": unnamed,
+        "names not ranked first (before 0.3.3)": named_first(0),
+        "names first, however many define them": named_first(len(files)),
     }
 
 

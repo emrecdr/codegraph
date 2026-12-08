@@ -142,6 +142,8 @@ def impact(
     repository holds (naming those it may be), or a commit given with two changed repositories, as a commit is one
     repository's."""
     _check(workspace, changes, commit)
+    # A repository given with no path is not changed: it read "the change is made here" (review round 1 of 0.3.3)
+    changes = {repo: paths for repo, paths in changes.items() if paths}
     changed = tuple(sorted(f"{repo}/{path}" for repo, paths in changes.items() for path in paths))
     named = {_definition(workspace, changes, one) for one in symbols}
     by_repo: dict[str, list[Reached]] = defaultdict(list)
@@ -159,7 +161,8 @@ def impact(
         tests = tuple(sorted(filter(_collected, covering)))
         mentioned = _mentioned(workspace, repo, own.get(repo, set()) | installed, tests)
         repos.append(RepoImpact(repo, reach, why, files, tests, mentioned))
-    return Impact(changed, tuple(repos), _unknown(workspace, by_repo, changes))
+    repos += _mentioned_alone(workspace, changes, installed, by_repo.keys() | changes.keys(), commit)
+    return Impact(changed, tuple(sorted(repos, key=lambda one: one.repo)), _unknown(workspace, by_repo, changes))
 
 
 def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | None:
@@ -200,7 +203,7 @@ def find(workspace: Workspace, text: str, limit: int = 10, *, tests: bool = Fals
         workspace.near,
         limit,
         demoted=demoted,
-        named=[key for name in search.names(text) for key in workspace.named.get(name, ())],
+        named=search.defining(search.names(text), workspace.named),
     )
 
 
@@ -454,8 +457,34 @@ def _reach(
     was asked alone, so a consumer taking one change now and another on the next pin bump read as the later)."""
     if repo in changes or not reached:
         return "changed", "the change is made here"
-    origins = sorted({repo_of(one.via[0].target) for one in reached})
-    return min((_reach_of(workspace, repo, one, commit) for one in origins), key=lambda one: _SOONEST.index(one[0]))
+    return _soonest(workspace, repo, {repo_of(one.via[0].target) for one in reached}, commit)
+
+
+def _soonest(workspace: Workspace, consumer: str, origins: Iterable[str], commit: str) -> tuple[str, str]:
+    """The soonest a change in one of `origins` reaches `consumer` (`_reach_of`)."""
+    reaches = (_reach_of(workspace, consumer, one, commit) for one in sorted(origins))
+    return min(reaches, key=lambda one: _SOONEST.index(one[0]))
+
+
+def _mentioned_alone(
+    workspace: Workspace,
+    changes: Mapping[str, Sequence[str]],
+    installed: Collection[str],
+    answered: Collection[str],
+    commit: str,
+) -> list[RepoImpact]:
+    """The repositories no import of the change reaches, each whose pin names a changed one, where a test names a
+    changed module in a string (`_mentioned`), with when the change reaches them: read only where an import reached,
+    a dependent whose tests load a module by its name alone was never listed (review round 1 of 0.3.3)."""
+    origins: dict[str, set[str]] = defaultdict(set)
+    for pin in workspace.pins:
+        if pin.dependency in changes and pin.consumer not in answered:
+            origins[pin.consumer].add(pin.dependency)
+    found = []
+    for repo, taken in sorted(origins.items()):
+        if mentioned := _mentioned(workspace, repo, installed, ()):
+            found.append(RepoImpact(repo, *_soonest(workspace, repo, taken, commit), (), (), mentioned))
+    return found
 
 
 def _reach_of(workspace: Workspace, consumer: str, origin: str, commit: str) -> tuple[str, str]:

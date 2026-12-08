@@ -591,3 +591,33 @@ def test_a_test_naming_a_module_twice_is_one_entry_and_a_one_word_module_is_neve
     repo(tmp_path, "lib", files)
     (found,) = impact(Workspace.open(tmp_path), {"lib": ["pkg/push.py", "config.py"]}).repos
     assert found.mentioned == ("lib/tests/test_a.py:3",)
+
+
+def test_a_dependent_whose_tests_load_a_changed_module_by_its_name_alone_is_listed(tmp_path: Path) -> None:
+    """Review round 1 of 0.3.3: tests were read only in a repository an import of the change reaches, so a dependent
+    whose tests import nothing of it and load a changed module by its name in a string was never listed."""
+    repo(tmp_path, "shared", SHARED)
+    pyproject = '[project]\nname = "plugin"\ndependencies = ["shared-lib"]\n\n[tool.uv.sources]\n'
+    files = {
+        "pyproject.toml": pyproject + 'shared-lib = { path = "../shared", editable = true }\n',
+        "plugin/__init__.py": "",
+        "tests/test_loads.py": 'import importlib\n\nMODELS = importlib.import_module("shared.models")\n',
+    }
+    repo(tmp_path, "plugin", files)
+    by_repo = {one.repo: one for one in impact(Workspace.open(tmp_path), {"shared": ["src/shared/models.py"]}).repos}
+    assert list(by_repo) == ["plugin", "shared"]
+    plugin = by_repo["plugin"]
+    assert (plugin.reach, plugin.files, plugin.tests) == ("now", (), ())
+    assert plugin.mentioned == ("plugin/tests/test_loads.py:3",)
+
+
+def test_a_repository_given_with_no_path_is_not_changed(tmp_path: Path) -> None:
+    """Review round 1 of 0.3.3: a repository given with no changed path read as changed, "the change is made here",
+    where its pin says when the change reaches it."""
+    shared = repo(tmp_path, "shared", SHARED)
+    pinned = git(shared, "rev-parse", "HEAD")
+    repo(tmp_path, "service", service(f"shared-lib @ git+https://example.invalid/shared@{pinned}"))
+    later = commit(shared, {"src/shared/models.py": "class Order:\n    pass\n"})
+    changes = {"shared": ["src/shared/models.py"], "service": []}
+    found = impact(Workspace.open(tmp_path), changes, commit=later)
+    assert {one.repo: one.reach for one in found.repos}["service"] == "on the next pin bump"

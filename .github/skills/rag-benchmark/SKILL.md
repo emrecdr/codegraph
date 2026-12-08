@@ -57,3 +57,9 @@ MRR, and the defining file or the test first (hit@1) for the questions at HEAD:
 
 hit@10 for the shipped search: 0.98 of the messages, 0.95 of the subjects. The plan's plain count answers the tests
 perfectly only because the question is the test's own name, which it alone weighs whole.
+
+A name comes first only where at most three files define it (review round 1 of 0.3.3: `__init__` put twelve files
+first). On 172 commits, against every defining file first, at most 1, 2 and 3 files gave the whole messages MRR +0.009
+[-0.002, +0.024], +0.007 [+0.000, +0.019] and +0.000, and left every other kind as it was, with `--tests` too (+0.010,
++0.007 and +0.000 on the messages); 3 is kept, the largest that lost nothing. `names first, however many define them`
+measures it again.
