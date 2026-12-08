@@ -50,3 +50,9 @@ def test_a_single_module_named_as_the_distribution() -> None:
 def test_the_manifest_names_the_roots_itself_and_a_broken_pyproject_falls_back_to_the_layout() -> None:
     assert exported("[broken", FILES, ["tool.py"]).packages == ("tool",)
     assert exported("[broken", FILES).packages == ("shop",)
+
+
+def test_a_build_table_of_the_wrong_shape_is_read_as_the_layout() -> None:
+    """The code review of 0.3.0: a table of the wrong shape raised AttributeError."""
+    assert exported('[tool]\nhatch = "x"\n', FILES).packages == ("shop",)
+    assert exported("[tool.hatch.build]\ntargets = 1\n", FILES).packages == ("shop",)

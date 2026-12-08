@@ -68,15 +68,18 @@ def test_a_link_is_never_followed(tmp_path: Path) -> None:
     assert source.unread == {"link.py": "a link, never followed"}
 
 
-def test_the_label_is_head_and_a_hash_of_what_was_read_where_the_tree_differs(tmp_path: Path) -> None:
+def test_the_label_is_head_and_a_hash_of_what_was_read(tmp_path: Path) -> None:
+    """The code review of 0.3.0: a label from `git status`, taken after the read, could name a clean tree for an edit
+    undone in between; the label is what was read, whatever git's status."""
     root = repo(tmp_path, "r", {"a.py": "x = 1\n"})
     member = members(tmp_path)[0][0]
     head = git(root, "rev-parse", "HEAD")
-    assert read(member).commit == head
+    clean = read(member).commit
     write(root, {"a.py": "x = 2\n"})
     edited = read(member).commit
-    write(root, {"a.py": "x = 3\n"})
-    assert edited.startswith(f"{head}+") and read(member).commit not in (edited, head)
+    write(root, {"a.py": "x = 1\n"})
+    assert clean.startswith(f"{head}+") and edited.startswith(f"{head}+")
+    assert edited != clean and read(member).commit == clean
 
 
 def test_git_says_whether_a_pin_holds_a_change_and_how_far_a_pin_is_behind(tmp_path: Path) -> None:
@@ -89,3 +92,71 @@ def test_git_says_whether_a_pin_holds_a_change_and_how_far_a_pin_is_behind(tmp_p
     assert contains(root, "0" * 40, pinned) is None
     assert drift(root, pinned, ("src/r/a.py",)) == (2, ("src/r/a.py",))
     assert drift(root, later, ("src/r/b.py",)) == (1, ())
+
+
+def test_a_rev_that_looks_like_an_option_never_reaches_git_as_one(tmp_path: Path) -> None:
+    """The code review of 0.3.0: a pin's rev, from a repository's own pyproject, became `git diff --output=...`."""
+    root = repo(tmp_path, "r", {"a.py": ""})
+    written = tmp_path / "pwned.txt"
+    assert drift(root, f"--output={written}", ()) == (None, None)
+    assert contains(root, f"--output={written}", "HEAD") is None
+    assert not written.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a hook runs by its shebang on POSIX alone")
+def test_reading_writes_nothing_in_a_repository_and_runs_none_of_its_hooks(tmp_path: Path) -> None:
+    """The code review of 0.3.0: `git status` rewrote `.git/index` and ran the repository's post-index-change hook."""
+    root = repo(tmp_path, "r", {"a.py": "x = 1\n"})
+    marker = tmp_path / "hook_ran"
+    hook = root / ".git" / "hooks" / "post-index-change"
+    hook.write_text(f"#!/bin/sh\ntouch {marker}\n")
+    hook.chmod(0o755)
+    index = root / ".git" / "index"
+    before = index.stat().st_mtime_ns
+    os.utime(root / "a.py", ns=(before + 10**9, before + 10**9))  # a stat git would refresh
+    read(members(tmp_path)[0][0])
+    assert not marker.exists()
+    assert index.stat().st_mtime_ns == before
+
+
+def test_the_label_is_what_was_read_and_what_the_manifest_withholds(tmp_path: Path) -> None:
+    """The code review of 0.3.0: the label ignored the manifest's `withhold`, so a cache kept a withheld file."""
+    repo(tmp_path, "r", {"a.py": "x = 1\n", "secret.py": "token = 1\n"})
+    member = members(tmp_path)[0][0]
+    plain = read(member)
+    withheld = read(type(member)(member.name, member.root, withhold=("secret.py",)))
+    assert plain.commit != withheld.commit and withheld.unread == {"secret.py": WITHHELD}
+    assert read(member).commit == plain.commit
+
+
+def test_a_pin_to_a_branch_is_asked_again_once_the_branch_moves(tmp_path: Path) -> None:
+    """The code review of 0.3.0: an answer kept for the process stood after the branch it named moved."""
+    root = repo(tmp_path, "r", {"a.py": ""})
+    git(root, "branch", "release")
+    change = commit(root, {"a.py": "x = 1\n"})
+    assert contains(root, change, "release") is False
+    git(root, "branch", "-f", "release", "main")
+    assert contains(root, change, "release") is True
+
+
+def test_drift_reads_a_repository_rooted_below_its_git_top(tmp_path: Path) -> None:
+    """The code review of 0.3.0: git printed paths from the top, the library's are from the repository's folder."""
+    top = repo(tmp_path, "mono", {"pkg/lib/a.py": "", "README.md": ""})
+    pinned = git(top, "rev-parse", "HEAD")
+    commit(top, {"pkg/lib/a.py": "x = 1\n"})
+    assert drift(top / "pkg", pinned, ("lib/a.py",)) == (1, ("lib/a.py",))
+
+
+def test_a_repository_git_refuses_is_a_finding_and_a_string_is_one_glob(tmp_path: Path) -> None:
+    """The code review of 0.3.0: a repository git would not read was dropped saying nothing; a `withhold` written as
+    a string was split into its characters."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (tmp_path / "not-a-repo").mkdir()
+    repo(workspace, "kept", {"a.py": ""})
+    manifest = '[[repo]]\nname = "lost"\npath = "../not-a-repo"\n\n[[repo]]\nname = "kept"\npath = "kept"\n'
+    (workspace / MANIFEST).write_text(manifest + 'withhold = "secret*.py"\n')
+    found, findings = members(workspace)
+    assert [one.name for one in found] == ["kept"]
+    assert found[0].withhold == ("secret*.py",)
+    assert [(one.kind, one.where) for one in findings] == [("skipped", "lost")]

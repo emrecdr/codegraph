@@ -18,14 +18,15 @@ LinkKind = Literal["imports", "inherits", "covers"]
 #: `undeclared`, a repository imported but not declared, which is never linked (which one the environment installs is
 #: not known); `unresolved`, an import of a dependency's package that reached no file; `duplicate`, two repositories
 #: with one distribution name, neither matched; `worktree`, a second working tree of a repository, skipped;
+#: `skipped`, a folder git would not read as a repository, left out;
 #: `unparsed`, files an answer could not read; `ambiguous`, a step that may go to one of several files.
-FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree", "unparsed", "ambiguous"]
+FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree", "skipped", "unparsed", "ambiguous"]
 
 
 @dataclass(frozen=True, slots=True, order=True)
 class Repo:
-    """A repository of the workspace: its folder's name, where it is, the commit its files were read at (with a hash
-    of their text where the working tree differs), its distribution's name (PEP 503, `""` where it has none), the
+    """A repository of the workspace: its folder's name, where it is, the label it was read at (HEAD's commit and a
+    hash of what was read), its distribution's name (PEP 503, `""` where it has none), the
     top-level packages it exports and the files under them, which are what another repository can import."""
 
     name: str
@@ -54,7 +55,8 @@ class Link:
     """One fact that crosses repositories, at the consumer's `line`: `source` a file (or, for `inherits`, a class) of
     the consumer, `target` the file it imports (or the base class) in another; `symbol` the definition an import
     reaches through re-exports, where known; where two or more files answer, `candidates` holds each and `target` is
-    empty, as codegraph never picks between them."""
+    empty, as codegraph never picks between them; `packages`, the `__init__.py` files Python runs on the way, so a
+    change to one reaches the import (the code review of 0.3.0)."""
 
     kind: LinkKind
     source: str
@@ -62,6 +64,7 @@ class Link:
     target: str
     symbol: str = ""
     candidates: tuple[str, ...] = ()
+    packages: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True, order=True)

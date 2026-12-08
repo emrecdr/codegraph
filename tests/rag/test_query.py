@@ -96,7 +96,9 @@ def test_the_cache_answers_alike_and_a_change_is_read_again(tmp_path: Path) -> N
     write(tmp_path / "service", {"service/api.py": "from service.orders import Big\nfrom shared.models import Order\n"})
     changed = Workspace.open(tmp_path)
     assert len(changed.links) == len(first.links) + 1
-    assert changed.repos["service"].commit.startswith(first.repos["service"].commit + "+")
+    head = first.repos["service"].commit.partition("+")[0]
+    assert changed.repos["service"].commit != first.repos["service"].commit
+    assert changed.repos["service"].commit.startswith(f"{head}+")
 
 
 def test_an_answer_says_what_it_is_at_least_of(tmp_path: Path) -> None:
@@ -142,3 +144,53 @@ def test_an_edit_elsewhere_leaves_a_consumer_s_links_as_kept(tmp_path: Path, mon
     write(tmp_path / "shared", {"src/shared/models.py": "class Order:\n    pass\n"})
     Workspace.open(tmp_path)
     assert built == ["service"]
+
+
+def test_a_changed_method_reaches_what_imports_its_class(tmp_path: Path) -> None:
+    """The code review of 0.3.0: an import binds the class, never its method, so naming the method lost them all."""
+    workspace = opened(tmp_path)
+    found = impact(workspace, {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order.total"])
+    reached = {one.file for repo in found.repos for one in repo.files}
+    assert {"service/service/orders.py", "service/service/api.py"} <= reached
+
+
+def test_a_definition_in_a_flat_layout_is_named_by_its_path_in_the_repository(tmp_path: Path) -> None:
+    """The code review of 0.3.0: `service/orders.py::Big`, in the repository `service`, read as a whole id."""
+    workspace = opened(tmp_path)
+    found = impact(workspace, {"service": ["service/orders.py"]}, symbols=["service/orders.py::Big"])
+    assert "service/service/api.py" in {one.file for one in found.repos[0].files}
+    with pytest.raises(ValueError, match="no definition"):
+        impact(workspace, {}, symbols=["x.py::f"])
+
+
+def test_a_change_to_a_dependency_s_package_reaches_who_imports_a_module_in_it(tmp_path: Path) -> None:
+    """The code review of 0.3.0: Python runs `shared/__init__.py` on the way to `shared.models`; a link held none."""
+    repo(tmp_path, "shared", SHARED)
+    files = {**service("shared-lib"), "service/orders.py": "from shared.models import Order\n"}
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    repo(tmp_path, "service", files)
+    found = impact(Workspace.open(tmp_path), {"shared": ["src/shared/__init__.py"]})
+    assert "service/service/orders.py" in {one.file for repo in found.repos for one in repo.files}
+
+
+def test_the_test_named_for_a_changed_file_is_among_its_tests(tmp_path: Path) -> None:
+    """The code review of 0.3.0: a changed file is no reached one, so its own `test_x.py` was left out."""
+    repo(tmp_path, "lib", {"pkg/__init__.py": "", "pkg/x.py": "", "tests/test_x.py": "def test(): pass\n"})
+    assert impact(Workspace.open(tmp_path), {"lib": ["pkg/x.py"]}).repos[0].tests == ("lib/tests/test_x.py",)
+
+
+def test_a_snippet_is_cut_at_the_lines_python_counts(tmp_path: Path) -> None:
+    """The code review of 0.3.0: `splitlines` also splits at a form feed and U+2028, which Python's lines do not."""
+    repo(tmp_path, "lib", {"core.py": 'X = "a\u2028b"\n\f\ndef frobnicate_widget():\n    return 1\n'})
+    entries, _ = context(Workspace.open(tmp_path), "frobnicate widget", limit=1)
+    assert entries[0].code.startswith("def frobnicate_widget():")
+
+
+def test_a_file_withheld_once_cached_is_gone_from_every_answer(tmp_path: Path) -> None:
+    """The code review of 0.3.0: the caches were keyed by the commit alone, so a file withheld afterwards stayed."""
+    repo(tmp_path, "shared", {**SHARED, "src/shared/secret.py": "def zanzibar_token():\n    pass\n"})
+    assert find(Workspace.open(tmp_path), "zanzibar")
+    (tmp_path / "codegraph-workspace.toml").write_text(
+        '[[repo]]\nname = "shared"\npath = "shared"\nwithhold = ["src/shared/secret.py"]\n'
+    )
+    assert find(Workspace.open(tmp_path), "zanzibar") == []

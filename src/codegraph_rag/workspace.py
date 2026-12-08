@@ -51,7 +51,9 @@ class Workspace:
         reading (the review of 0.3.0: a call reloaded every cache, about 1 s of 1.65 s)."""
         root = root.resolve()
         members, skipped = discover.members(root)
-        sources = [source for source in discover.read_all(members) if source.files or source.unread]
+        read = discover.read_all(members)
+        skipped += [Finding("skipped", one.member.name, 0, one.why) for one in read if one.why]
+        sources = [source for source in read if not source.why and (source.files or source.unread)]
         commits = {source.member.name: source.commit for source in sources}
         if previous is not None and {name: repo.commit for name, repo in previous.repos.items()} == commits:
             return previous
@@ -73,6 +75,11 @@ class Workspace:
     def tests(self) -> frozenset[str]:
         """The test files, by id, as codegraph's rule tells them."""
         return frozenset(f"{name}/{one.path}" for name, graph in self.graphs.items() for one in graph.files if one.test)
+
+    @cached_property
+    def definitions(self) -> frozenset[str]:
+        """Every definition's id."""
+        return frozenset(f"{name}/{one.id}" for name, graph in self.graphs.items() for one in graph.symbols)
 
     @cached_property
     def forward(self) -> dict[str, list[Hop]]:
@@ -122,7 +129,7 @@ def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], str, bo
                 yield f"{name}/{one.path}", one.line, {f"{name}/{f}" for f in files}, symbol, one.status == "ambiguous"
     for one in workspace.links:
         if one.kind == "imports":
-            files = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
+            files = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates, *one.packages} - {""}
             yield one.source, one.line, files, one.symbol, bool(one.candidates)
 
 
@@ -176,10 +183,9 @@ def _links(
     findings: set[Finding] = set(link.undeclared(repos, graphs, reached))
     for consumer in sorted(reached.keys() & graphs.keys()):
         key = {name: repos[name].commit for name in sorted({consumer, *reached[consumer]} & repos.keys())}
-        got = cache.load(root, f"{consumer}.links.json", key) if use_cache else None
-        if got is not None:
-            found = tuple(Link(one[0], one[1], one[2], one[3], one[4], tuple(one[5])) for one in got["links"])
-            missed = tuple(Finding(*one) for one in got["findings"])
+        kept = _kept(cache.load(root, f"{consumer}.links.json", key)) if use_cache else None
+        if kept is not None:
+            found, missed = kept
         else:
             found, missed = link.consumer_links(consumer, reached[consumer], repos, graphs, texts, unread)
             if use_cache:
@@ -188,3 +194,16 @@ def _links(
         links.update(found)
         findings.update(missed)
     return tuple(sorted(links)), tuple(sorted(findings))
+
+
+def _kept(got: dict | None) -> tuple[tuple[Link, ...], tuple[Finding, ...]] | None:
+    """A consumer's cached links and findings, or None where they do not read as this version writes them."""
+    if got is None:
+        return None
+    try:
+        links = tuple(
+            Link(one[0], one[1], one[2], one[3], one[4], tuple(one[5]), tuple(one[6])) for one in got["links"]
+        )
+        return links, tuple(Finding(*one) for one in got["findings"])
+    except KeyError, IndexError, TypeError:
+        return None

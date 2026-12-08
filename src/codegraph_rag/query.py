@@ -13,6 +13,7 @@ and through it every test reached every file)."""
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict, deque
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -28,6 +29,9 @@ NOW, ON_BUMP, ON_RELEASE, UNKNOWN = "now", "on the next pin bump", "on a release
 _ORDER = {NOW: 0, ON_BUMP: 1, ON_RELEASE: 2, UNKNOWN: 3}
 #: A snippet's most lines; the rest is said, not shown.
 SNIPPET_LINES = 60
+#: Where a line ends, as Python counts lines and codegraph's line numbers do: `str.splitlines` also splits at a form
+#: feed and U+2028, which shifted a snippet off its definition (the code review of 0.3.0).
+_LINE_END = re.compile(r"\r\n|\r|\n")
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -114,12 +118,13 @@ def impact(
     workspace: Workspace, changes: Mapping[str, Sequence[str]], *, symbols: Iterable[str] = (), commit: str = ""
 ) -> Impact:
     """What a change to `changes` (repository: paths in it) reaches; given `symbols` (definitions, `path::Name` in a
-    changed repository or a whole id), a first step counts only where it takes one of them, or a module whole; given
-    `commit` (the change, committed), whether a git pin holds it. `ValueError` for a repository not in the workspace."""
+    changed repository or a whole id), a first step counts only where it takes one of them, a definition inside one or
+    one that holds it, or a module whole; given `commit` (the change, committed), whether a git pin holds it.
+    `ValueError` for a repository not in the workspace, or a definition no changed repository holds."""
     for repo in changes:
         known(workspace, repo)
     changed = tuple(sorted(f"{repo}/{path}" for repo, paths in changes.items() for path in paths))
-    named = {one if repo_of(one) in workspace.repos else f"{next(iter(changes))}/{one}" for one in symbols}
+    named = {_definition(workspace, changes, one) for one in symbols}
     by_repo: dict[str, list[Reached]] = defaultdict(list)
     for one in _reached(workspace, changed, named).values():
         by_repo[repo_of(one.file)].append(one)
@@ -128,7 +133,10 @@ def impact(
         reach, why = _reach(workspace, repo, by_repo.get(repo, []), changes, commit)
         files = tuple(sorted(one for one in by_repo.get(repo, []) if one.file not in workspace.tests))
         covering = {one.file for one in by_repo.get(repo, []) if one.file in workspace.tests}
-        repos.append(RepoImpact(repo, reach, why, files, tuple(sorted(covering | _named_tests(workspace, files)))))
+        covering |= _named_tests(
+            workspace, [one.file for one in files] + [f"{repo}/{one}" for one in changes.get(repo, ())]
+        )
+        repos.append(RepoImpact(repo, reach, why, files, tuple(sorted(covering))))
     return Impact(changed, tuple(repos), _unknown(workspace, by_repo, changes))
 
 
@@ -192,6 +200,22 @@ def known(workspace: Workspace, repo: str) -> str:
     return repo
 
 
+def _definition(workspace: Workspace, changes: Mapping[str, Sequence[str]], given: str) -> str:
+    """A changed definition's id: `given` whole where a changed repository holds it so, else `given` in a changed
+    repository (`service/orders.py::Big` in the repository `service`, the code review of 0.3.0)."""
+    for repo in sorted(changes):
+        for candidate in (given, f"{repo}/{given}"):
+            if repo_of(candidate) == repo and candidate in workspace.definitions:
+                return candidate
+    raise ValueError(f"no definition {given!r} in {', '.join(sorted(changes)) or 'the changed repositories'}")
+
+
+def _takes(symbol: str, named: set[str]) -> bool:
+    """Whether an import that takes `symbol` takes a changed definition: it, one inside it (a method of a class it
+    takes), or one that holds it (an import binds the class, never its method: the code review of 0.3.0)."""
+    return symbol in named or any(one.startswith(f"{symbol}.") or symbol.startswith(f"{one}.") for one in named)
+
+
 def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) -> dict[str, Reached]:
     """Breadth first from the changed files, through importers; a test is reached, never gone through."""
     reached: dict[str, Reached] = {}
@@ -200,7 +224,7 @@ def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) ->
     while todo:
         here, via = todo.popleft()
         for hop in workspace.back.get(here, ()):
-            if hop.file in seen or (not via and symbols and hop.symbol and hop.symbol not in symbols):
+            if hop.file in seen or (not via and symbols and hop.symbol and not _takes(hop.symbol, symbols)):
                 continue
             seen.add(hop.file)
             chain = (*via, Step(hop.file, hop.line, here, _taken(hop.symbol, here), hop.ambiguous))
@@ -210,11 +234,11 @@ def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) ->
     return reached
 
 
-def _named_tests(workspace: Workspace, files: Iterable[Reached]) -> set[str]:
-    """The tests that name a reached file (`test_x.py` for `x.py`), inside its repository."""
+def _named_tests(workspace: Workspace, files: Iterable[str]) -> set[str]:
+    """The tests that name a file (`test_x.py` for `x.py`), a changed one or one reached, inside its repository."""
     found = set()
     for one in files:
-        repo, _, path = one.file.partition("/")
+        repo, _, path = one.partition("/")
         graph = workspace.graphs.get(repo)
         found |= {f"{repo}/{test}" for test in graph.tests_for(path)} if graph else set()
     return found
@@ -289,7 +313,7 @@ def _entry(workspace: Workspace, identifier: str, hits: Sequence[search.Hit]) ->
     graph = workspace.graphs.get(repo)
     if text is None or graph is None:
         return None
-    lines = text.splitlines()
+    lines = _LINE_END.split(text)
     held = next((one for one in graph.definition(qualname) if one.path == path and one.qualname == qualname), None)
     first, last = (held.first, held.last) if held else (1, min(len(lines), 30))
     shown = lines[first - 1 : min(last, first + SNIPPET_LINES - 1)]

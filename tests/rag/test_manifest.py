@@ -50,3 +50,18 @@ def test_no_pin_on_itself_or_on_a_distribution_no_repository_holds() -> None:
     config = '[project]\nname = "service"\ndependencies = ["service[extra]", "requests>=2"]\n'
     assert pins("service", config, None, DISTS) == ()
     assert pins("service", "[not toml", "[not toml", DISTS) == ()
+
+
+def test_tables_of_the_wrong_shape_are_read_as_none_never_a_crash() -> None:
+    """The code review of 0.3.0: one repository's pyproject of the wrong shape stopped the whole workspace."""
+    assert pins("service", '[project]\nname = "service"\noptional-dependencies = ["x"]\n', None, DISTS) == ()
+    assert pins("service", 'project = "service"\n', None, DISTS) == ()
+    config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n[tool.uv]\nsources = ["x"]\n'
+    assert pins("service", config, None, DISTS) == (Pin("service", "shared", "index", "", ""),)
+
+
+def test_sources_given_by_marker_say_the_pin_is_not_known() -> None:
+    """The code review of 0.3.0: uv's list of sources, one by marker, read as a version from an index."""
+    config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n[tool.uv.sources]\n'
+    config += 'shared-lib = [{ path = "../shared", marker = "sys_platform == \'linux\'" }, { git = "https://x" }]\n'
+    assert pins("service", config, None, DISTS) == (Pin("service", "shared", "url", "several sources, by marker", ""),)

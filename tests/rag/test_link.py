@@ -101,4 +101,5 @@ def test_a_withheld_dependency_file_is_reached_and_says_at_least() -> None:
         ON_SHARED,
         unread={"shared": {"src/shared/models.py": "holds a secret"}},
     )
-    assert links == (Link("imports", "app/app/run.py", 1, "shared/src/shared/models.py", ""),)
+    on_the_way = ("shared/src/shared/__init__.py",)  # Python runs the package on the way
+    assert links == (Link("imports", "app/app/run.py", 1, "shared/src/shared/models.py", "", (), on_the_way),)

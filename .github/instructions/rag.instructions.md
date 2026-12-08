@@ -9,8 +9,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   codegraph_rag.
 - All I/O is in `discover.py` (git, and reading the repositories' files) and `cache.py`
   (`<workspace>/.codegraph/rag.*.json`, written by `codegraph.store`'s rules). The repositories are read, never written;
-  git runs with `core.fsmonitor` off; a link is never followed. Every other module is pure: text and graphs in, records
-  out.
+  git runs with no optional lock and `core.fsmonitor` off, never as `git status`, and no revision reaches it as an
+  option; a link is never followed. Every other module is pure: text and graphs in, records out.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: two of codegraph's
   golden cases answer otherwise. Only `link.consumer_links` builds under prefixes, and keeps only what crosses
   repositories.

@@ -58,19 +58,30 @@ def exported(pyproject: str | None, paths: Iterable[str], given: Sequence[str] =
 
 
 def _configured(config: Mapping[str, Any]) -> list[str]:
-    """The roots the build configuration names, the first backend that names any."""
-    tool = config.get("tool", {})
-    hatch = tool.get("hatch", {}).get("build", {}).get("targets", {}).get("wheel", {}).get("packages")
+    """The roots the build configuration names, the first backend that names any; a table of another shape is none
+    (the code review of 0.3.0: one raised AttributeError, and the whole workspace with it)."""
+    hatch = _at(config, "tool", "hatch", "build", "targets", "wheel", "packages")
     if isinstance(hatch, list):
         return [one.strip("/") for one in hatch if isinstance(one, str)]
-    poetry = tool.get("poetry", {}).get("packages")
+    poetry = _at(config, "tool", "poetry", "packages")
     if isinstance(poetry, list):
         return [_poetry_root(one) for one in poetry if isinstance(one, dict) and isinstance(one.get("include"), str)]
-    if config.get("build-system", {}).get("build-backend") == "uv_build":
-        backend = tool.get("uv", {}).get("build-backend", {})
-        name = backend.get("module-name") or _module_name(config)
-        return [_joined(str(backend.get("module-root", "src")), str(name))] if name else []
-    return _setuptools(tool.get("setuptools", {}))
+    if _at(config, "build-system", "build-backend") == "uv_build":
+        name = _at(config, "tool", "uv", "build-backend", "module-name") or _module_name(config)
+        root = _at(config, "tool", "uv", "build-backend", "module-root")
+        return [_joined(root if isinstance(root, str) else "src", str(name))] if name else []
+    setuptools = _at(config, "tool", "setuptools")
+    return _setuptools(setuptools) if isinstance(setuptools, dict) else []
+
+
+def _at(config: Mapping[str, Any], *keys: str) -> Any:
+    """The value at `keys`, each a table's key, or None where one is missing or no table."""
+    held: Any = config
+    for key in keys:
+        if not isinstance(held, dict):
+            return None
+        held = held.get(key)
+    return held
 
 
 def _poetry_root(entry: Mapping[str, Any]) -> str:
@@ -79,7 +90,8 @@ def _poetry_root(entry: Mapping[str, Any]) -> str:
 
 def _setuptools(setuptools: Mapping[str, Any]) -> list[str]:
     """setuptools' explicit `packages` and `py-modules`, under `package-dir`'s root; `find` is read as the layout."""
-    folder = setuptools.get("package-dir", {}).get("", "") if isinstance(setuptools.get("package-dir"), dict) else ""
+    folder = _at(setuptools, "package-dir", "")
+    folder = folder if isinstance(folder, str) else ""
     packages = setuptools.get("packages")
     roots = [_joined(folder, name.split(".")[0]) for name in packages] if isinstance(packages, list) else []
     modules = setuptools.get("py-modules")
@@ -103,7 +115,8 @@ def _laid_out(python: Sequence[str], config: Mapping[str, Any]) -> list[str]:
 
 def _module_name(config: Mapping[str, Any]) -> str:
     """The import name a distribution's own name gives, as the build backends derive it: `my-tool` is `my_tool`."""
-    return str(config.get("project", {}).get("name", "")).replace("-", "_").replace(".", "_")
+    name = _at(config, "project", "name")
+    return name.replace("-", "_").replace(".", "_") if isinstance(name, str) else ""
 
 
 def _joined(folder: str, name: str) -> str:

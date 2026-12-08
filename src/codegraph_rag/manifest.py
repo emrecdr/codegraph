@@ -13,6 +13,7 @@ import tomllib
 from collections.abc import Iterator, Mapping
 from typing import Any
 
+from .discover import table
 from .model import Pin, PinKind
 from .packages import parsed
 
@@ -29,7 +30,7 @@ def normalized(name: str) -> str:
 
 def dist_name(pyproject: str | None) -> str:
     """The repository's own distribution name, normalized; `""` where it declares none."""
-    name = parsed(pyproject).get("project", {}).get("name", "")
+    name = table(parsed(pyproject).get("project")).get("name", "")
     return normalized(name) if isinstance(name, str) else ""
 
 
@@ -41,7 +42,8 @@ def pins(consumer: str, pyproject: str | None, uv_lock: str | None, dists: Mappi
     declared = [(name, group, url) for name, group, url in _declared(config) if dists.get(name, consumer) != consumer]
     if not declared:
         return ()  # the lock is read only where a repository is declared (0.22 s of an open, the review of 0.3.0)
-    sources = {normalized(key): value for key, value in config.get("tool", {}).get("uv", {}).get("sources", {}).items()}
+    uv = table(table(config.get("tool")).get("uv"))
+    sources = {normalized(key): value for key, value in table(uv.get("sources")).items()}
     locked = _locked(uv_lock)
     found = set()
     for name, group, url in declared:
@@ -52,10 +54,10 @@ def pins(consumer: str, pyproject: str | None, uv_lock: str | None, dists: Mappi
 
 def _declared(config: Mapping[str, Any]) -> Iterator[tuple[str, str, str]]:
     """Each requirement as (normalized name, group, direct URL or `""`)."""
-    project = config.get("project", {})
+    project = table(config.get("project"))
     groups: list[tuple[str, Any]] = [("", project.get("dependencies", []))]
-    groups += [(f"extra:{key}", value) for key, value in project.get("optional-dependencies", {}).items()]
-    groups += [(f"group:{key}", value) for key, value in config.get("dependency-groups", {}).items()]
+    groups += [(f"extra:{key}", value) for key, value in table(project.get("optional-dependencies")).items()]
+    groups += [(f"group:{key}", value) for key, value in table(config.get("dependency-groups")).items()]
     for group, requirements in groups:
         for requirement in requirements if isinstance(requirements, list) else []:
             # A group may include another (`{include-group = "dev"}`): its requirements are read under their own.
@@ -91,7 +93,11 @@ def _lock_source(package: Mapping[str, Any], source: Mapping[str, Any]) -> tuple
 
 
 def _sourced(source: object) -> tuple[PinKind, str] | None:
-    """A `[tool.uv.sources]` entry: a git repository at a commit, tag or branch; a folder; a workspace member."""
+    """A `[tool.uv.sources]` entry: a git repository at a commit, tag or branch; a folder; a workspace member. A list
+    of them, one by marker, is no one pin: which applies depends on the platform, so it is said, never picked (the
+    code review of 0.3.0: it read as a version from an index)."""
+    if isinstance(source, list) and source:
+        return "url", "several sources, by marker"
     if not isinstance(source, dict):
         return None
     if "git" in source:

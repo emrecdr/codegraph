@@ -76,3 +76,14 @@ def test_an_answer_too_long_is_cut_at_a_line_and_says_so() -> None:
     cut = bounded(text)
     assert len(cut) <= LIMIT and cut.endswith("more characters left out: ask a narrower question")
     assert bounded("short") == "short"
+
+
+def test_the_workspace_of_a_repository_with_a_submodule_is_still_the_folder_above_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The code review of 0.3.0: a submodule's `.git` file at the repository's top made the repository the workspace."""
+    app = editable(tmp_path) / "service"
+    (app / "vendor").mkdir()
+    (app / "vendor" / ".git").write_text("gitdir: ../.git/modules/vendor\n")
+    monkeypatch.chdir(app)
+    assert workspace_root(None) == tmp_path.resolve()

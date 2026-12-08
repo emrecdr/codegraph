@@ -31,15 +31,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def workspace_root(given: Path | None) -> Path:
-    """The workspace: the folder given; else the current one where a repository is in it; else the folder above the
-    repository the current folder is in."""
+    """The workspace: the folder given; else the folder above the repository the current folder is in; else the
+    current folder (the code review of 0.3.0: a submodule's `.git` at a repository's top made the repository the
+    workspace, when its children were asked first)."""
     if given is not None:
         return given.resolve()
     here = Path.cwd()
-    if any((child / ".git").exists() for child in here.iterdir() if child.is_dir()):
-        return here
     top = discover.git(here, "rev-parse", "--show-toplevel")
-    return Path(top.strip()).parent if top else here
+    return Path(top.strip()).resolve().parent if top else here.resolve()
 
 
 def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:

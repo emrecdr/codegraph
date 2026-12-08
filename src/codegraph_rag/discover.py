@@ -1,6 +1,9 @@
 """Finding the workspace's repositories and reading them: with `cache`, the package's only I/O. Each repository is
 read, never written: its Python files as git lists them (tracked, and untracked but not ignored), its pyproject.toml
-and uv.lock. git runs with `core.fsmonitor` off, so no repository's own configuration runs a program of its choosing.
+and uv.lock. git runs with no optional lock and `core.fsmonitor` off, and never as `git status`, which rewrites the
+index and runs the repository's own hooks and filters (the code review of 0.3.0): no repository's configuration runs a
+program of its choosing, and nothing in a repository is written. A revision a repository names (a pin) never reaches
+git as an option.
 
 Zero configuration: every child folder of the workspace that is a git working tree is a repository, named by its
 folder; a second working tree of one already found is skipped (the review of the plan: `adk_review-adk2151`, a
@@ -11,6 +14,7 @@ exports, and leaves folders out."""
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
@@ -28,8 +32,13 @@ MANIFEST = "codegraph-workspace.toml"
 WITHHELD = "withheld by the workspace manifest"
 #: Each definite answer of `contains`, by repository, change and pin.
 _HOLDS: dict[tuple[Path, str, str], bool] = {}
-#: Never a repository's own choice of program: a repository's `core.fsmonitor` runs one at `git status`.
-_GIT = ("git", "-c", "core.fsmonitor=false")
+#: Never a repository's own choice of program (its `core.fsmonitor`), and no lock or index written.
+_GIT = ("git", "--no-optional-locks", "-c", "core.fsmonitor=false")
+#: A revision git may be given: never one that reads as an option (`--output=...` wrote any file, the code review of
+#: 0.3.0), nor one holding a space or a NUL.
+_REVISION = re.compile(r"[^-\s\0][^\s\0]*")
+#: A whole commit id, SHA-1 or SHA-256: the only revisions whose answers are kept, as a branch or a tag moves.
+_COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _GIT_TIMEOUT_S = 120
 #: How many repositories are read at once: git and the disk, not Python, are what a read waits on (measured on 20
 #: repositories: 105 git calls one after another took 1.6 s of a 4.5 s open from the cache).
@@ -58,12 +67,13 @@ class Source:
     unread: dict[str, str] = field(default_factory=dict)
     pyproject: str | None = None
     uv_lock: str | None = None
+    why: str = ""
 
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
     """The workspace's repositories, by name, and the working trees skipped."""
     config = workspace_config(root)
-    excluded = {name for name in config.get("workspace", {}).get("exclude", []) if isinstance(name, str)}
+    excluded = set(strings(table(config.get("workspace")).get("exclude")))
     found: dict[str, Member] = {}
     skipped: list[Finding] = []
     seen: dict[str, str] = {}
@@ -73,13 +83,19 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
         commons = list(pool.map(_common_dir, children))
     for child, common in zip(children, commons, strict=True):
         if common is None:
+            skipped.append(Finding("skipped", child.name, 0, "git cannot read it as a repository"))
             continue
         if (first := seen.setdefault(common, child.name)) != child.name:
             skipped.append(Finding("worktree", child.name, 0, f"a second working tree of {first}, skipped"))
             continue
         found[child.name] = Member(child.name, child)
-    for entry in config.get("repo", []):
-        if member := _listed(root, entry):
+    for entry in config.get("repo", []) if isinstance(config.get("repo"), list) else []:
+        if (member := _listed(root, entry)) is None:
+            continue
+        if _common_dir(member.root) is None:
+            skipped.append(Finding("skipped", member.name, 0, "git cannot read it as a repository"))
+            found.pop(member.name, None)
+        else:
             found[member.name] = member
     return [found[name] for name in sorted(found)], skipped
 
@@ -106,15 +122,19 @@ def workspace_config(root: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
     try:
-        return tomllib.loads(path.read_text(encoding="utf-8"))
+        return table(tomllib.loads(path.read_text(encoding="utf-8")))
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path} does not parse: {exc}") from exc
 
 
 def read(member: Member) -> Source:
-    """A repository's files as git lists them, and the label they were read at: HEAD's commit, with a hash of what
-    was read where the working tree differs from it, so a cache of unsaved work never stands for other work."""
-    listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard") or ""
+    """A repository's files as git lists them, and the label they were read at: HEAD's commit and a hash of what was
+    read and of what the manifest withholds or names, so a cache stands only for what this read holds (the code review
+    of 0.3.0: a label from `git status`, taken after the read, named an edit undone in between, and ignored a file
+    withheld since). `why` says why it could not be read, where git refused it."""
+    listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    if listed is None:
+        return Source(member, "", why="git could not list its files")
     files: dict[str, str] = {}
     unread: dict[str, str] = {}
     for path in sorted({path for path in listed.split("\0") if path.endswith(PYTHON)}):
@@ -127,38 +147,36 @@ def read(member: Member) -> Source:
         else:
             unread[path] = text.why
     pyproject, uv_lock = _plain_text(member.root / "pyproject.toml"), _plain_text(member.root / "uv.lock")
-    head, changed = _state(member.root)
-    commit = head if not changed else f"{head}+{_digest(files, unread, pyproject, uv_lock)}"
-    return Source(member, commit, files, unread, pyproject, uv_lock)
-
-
-def _state(root: Path) -> tuple[str, bool]:
-    """HEAD's commit (`none` in a repository with no commit) and whether the working tree differs from it, from one
-    `git status`."""
-    status = git(root, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal") or ""
-    entries = [entry for entry in status.split("\0") if entry]
-    head = next((entry.split()[2] for entry in entries if entry.startswith("# branch.oid ")), "none")
-    return ("none" if head == "(initial)" else head), any(not entry.startswith("#") for entry in entries)
+    head = (git(member.root, "rev-parse", "--verify", "-q", "HEAD") or "none").strip()
+    settings = "\0".join([*member.withhold, "\1", *member.packages])
+    return Source(
+        member, f"{head}+{_digest(files, unread, pyproject, uv_lock, settings)}", files, unread, pyproject, uv_lock
+    )
 
 
 def contains(root: Path, change: str, pin: str) -> bool | None:
     """Whether the commit `pin` holds the commit `change` in the repository at `root`; None where git knows either
     not (a pin to a commit never fetched here). A definite answer is kept: commits do not change, and an impact asks
     once a step (the review of 0.3.0: 10 asks, 6 of them distinct, about 8 ms each)."""
+    if not _REVISION.fullmatch(change) or not _REVISION.fullmatch(pin):
+        return None
     if (held := _HOLDS.get((root, change, pin))) is not None:
         return held
     done = _run(root, "merge-base", "--is-ancestor", change, pin)
     if done is None or done.returncode not in (0, 1):
         return None
-    _HOLDS[(root, change, pin)] = done.returncode == 0
+    if _COMMIT.fullmatch(change) and _COMMIT.fullmatch(pin):  # a branch or a tag moves: asked again each time
+        _HOLDS[(root, change, pin)] = done.returncode == 0
     return done.returncode == 0
 
 
 def drift(root: Path, pin: str, library: tuple[str, ...]) -> tuple[int | None, tuple[str, ...] | None]:
     """How many commits HEAD is past `pin`, and which of the library's files differ between them; None where git
     cannot say."""
+    if not _REVISION.fullmatch(pin):
+        return None, None
     behind = git(root, "rev-list", "--count", f"{pin}..HEAD")
-    changed = git(root, "diff", "--name-only", "-z", pin, "HEAD")
+    changed = git(root, "diff", "--relative", "--name-only", "-z", pin, "HEAD")  # paths from the repository's folder
     count = int(behind) if behind and behind.strip().isdigit() else None
     files = None if changed is None else tuple(sorted(set(changed.split("\0")) & set(library)))
     return count, files
@@ -224,6 +242,17 @@ def _listed(root: Path, entry: object) -> Member | None:
     name, path = entry.get("name"), entry.get("path")
     if not isinstance(name, str) or not isinstance(path, str) or "/" in name or "\\" in name or name in ("", ".", ".."):
         return None
-    withhold = tuple(glob for glob in entry.get("withhold", []) if isinstance(glob, str))
-    packages = tuple(given for given in entry.get("packages", []) if isinstance(given, str))
-    return Member(name, (root / path).resolve(), withhold, packages)
+    return Member(name, (root / path).resolve(), strings(entry.get("withhold")), strings(entry.get("packages")))
+
+
+def table(value: object) -> dict[str, Any]:
+    """A TOML table, or none where the value is of another shape: one repository's file of the wrong shape never
+    stops the workspace (the code review of 0.3.0)."""
+    return value if isinstance(value, dict) else {}
+
+
+def strings(value: object) -> tuple[str, ...]:
+    """A list of strings, a lone string as one (`withhold = "secret/*.py"` was split into its characters)."""
+    if isinstance(value, str):
+        return (value,)
+    return tuple(one for one in value if isinstance(one, str)) if isinstance(value, list) else ()
