@@ -13,12 +13,13 @@ from pathlib import PurePosixPath
 from typing import Any
 
 from codegraph import looks_like_test
+from codegraph.extract import PYTHON
+from codegraph.model import stem_of
 
 #: Folders at a repository's top that hold no library, whatever they contain.
 NOT_LIBRARY = frozenset(
     {"tests", "test", "docs", "doc", "scripts", "examples", "example", "benchmarks", "build", "dist"}
 )
-_PYTHON = (".py", ".pyi")
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,13 +44,13 @@ def parsed(pyproject: str | None) -> dict[str, Any]:
 def exported(pyproject: str | None, paths: Iterable[str], given: Sequence[str] = ()) -> Exported:
     """What the repository with these files exports. `given` (the workspace manifest's `packages`) names the roots
     itself, as paths in the repository: a package's folder (`src/shared`) or a module's file (`tool.py`)."""
-    python = sorted(path for path in paths if path.endswith(_PYTHON))
+    python = sorted(path for path in paths if path.endswith(PYTHON))
     config = parsed(pyproject)
     roots = list(given) or _configured(config) or _laid_out(python, config)
     found: dict[str, set[str]] = {}
     for root in sorted(set(roots)):
-        name = PurePosixPath(root).stem if root.endswith(_PYTHON) else PurePosixPath(root).name
-        under = [root] if root.endswith(_PYTHON) else [path for path in python if path.startswith(f"{root}/")]
+        name = stem_of(root) if root.endswith(PYTHON) else PurePosixPath(root).name
+        under = [root] if root.endswith(PYTHON) else [path for path in python if path.startswith(f"{root}/")]
         files = {path for path in under if path in python and not looks_like_test(path)}
         if name.isidentifier() and files:
             found.setdefault(name, set()).update(files)
@@ -67,9 +68,7 @@ def _configured(config: Mapping[str, Any]) -> list[str]:
         return [_poetry_root(one) for one in poetry if isinstance(one, dict) and isinstance(one.get("include"), str)]
     if config.get("build-system", {}).get("build-backend") == "uv_build":
         backend = tool.get("uv", {}).get("build-backend", {})
-        name = backend.get("module-name") or config.get("project", {}).get("name", "").replace("-", "_").replace(
-            ".", "_"
-        )
+        name = backend.get("module-name") or _module_name(config)
         return [_joined(str(backend.get("module-root", "src")), str(name))] if name else []
     return _setuptools(tool.get("setuptools", {}))
 
@@ -98,8 +97,13 @@ def _laid_out(python: Sequence[str], config: Mapping[str, Any]) -> list[str]:
     tops = {path.split("/")[0] for path in python if path.count("/") == 1 and path.endswith("/__init__.py")}
     if found := sorted(name for name in tops if name not in NOT_LIBRARY):
         return found
-    module = str(config.get("project", {}).get("name", "")).replace("-", "_").replace(".", "_")
-    return [f"{module}.py"] if f"{module}.py" in python else []
+    module = _module_name(config)
+    return [f"{module}.py"] if module and f"{module}.py" in python else []
+
+
+def _module_name(config: Mapping[str, Any]) -> str:
+    """The import name a distribution's own name gives, as the build backends derive it: `my-tool` is `my_tool`."""
+    return str(config.get("project", {}).get("name", "")).replace("-", "_").replace(".", "_")
 
 
 def _joined(folder: str, name: str) -> str:

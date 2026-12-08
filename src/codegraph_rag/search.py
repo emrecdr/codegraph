@@ -22,11 +22,13 @@ import tokenize
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import PurePosixPath
 
 from codegraph import Graph
 from codegraph.extract import _parsed  # the parse that silences the parser's warnings, one rule for both packages
+from codegraph.model import module_parts
 from codegraph.words import words_of
+
+from .model import file_of
 
 #: Words a question holds that name nothing in code.
 _STOP_WORDS = (
@@ -66,20 +68,20 @@ class Hit:
 def words_of_repo(repo: str, texts: Mapping[str, str], graph: Graph) -> Words:
     """The words of a repository's parsed files and of its definitions."""
     parsed = {one.path for one in graph.files if one.parsed}
-    docs: dict[str, str] = {}
+    docs: dict[tuple[str, int], str] = {}
     files: dict[str, Bag] = {}
     for path in sorted(parsed & texts.keys()):
         tree, _why = _parsed(texts[path])
-        found = _docstrings(tree, path) if tree else {}
-        docs.update(found)
+        found = _docstrings(tree) if tree else {}
+        docs.update({(path, line): doc for line, doc in found.items()})
         bag = Counter(_lexical(texts[path]))
         bag.update(word for doc in found.values() for word in words_of(doc))
         files[f"{repo}/{path}"] = dict(bag)
     definitions = {}
     for symbol in graph.symbols:
         bag = Counter(list(words_of(symbol.qualname)) * 2)
-        bag.update(_path_words(symbol.path))
-        bag.update(words_of(docs.get(symbol.id, "")))
+        bag.update(_module_words(symbol.path))
+        bag.update(words_of(docs.get((symbol.path, symbol.first), "")))
         definitions[f"{repo}/{symbol.id}"] = dict(bag)
     return Words(files, definitions)
 
@@ -152,18 +154,18 @@ def search(
     by_definition = definitions.scores(words)
     best: dict[str, float] = {}
     for key, score in by_definition.items():
-        file = key.partition("::")[0]
+        file = file_of(key)
         best[file] = max(best.get(file, 0.0), score)
     stepped = {
         file: best.get(file, 0.0) + HOP * max((best.get(other, 0.0) for other in near.get(file, ())), default=0.0)
         for file in best.keys() | {other for file in best for other in near.get(file, ())}
     }
     scores = fused(ranked(files.scores(words)), ranked(stepped))
-    lowered = set(demoted)
+    lowered = demoted if isinstance(demoted, set | frozenset) else set(demoted)
     order = ranked({file: score * (DEMOTED if file in lowered else 1.0) for file, score in scores.items()})[:limit]
     per_file: dict[str, list[str]] = defaultdict(list)
     for key in ranked(by_definition):
-        per_file[key.partition("::")[0]].append(key)
+        per_file[file_of(key)].append(key)
     asked = set(words)
     return [
         Hit(rank, file, tuple(per_file.get(file, ())[:3]), tuple(sorted(asked & files.holds(file))))
@@ -183,19 +185,18 @@ def _lexical(text: str) -> list[str]:
     return found
 
 
-def _docstrings(tree: ast.Module, path: str) -> dict[str, str]:
-    """Each docstring, by the id codegraph gives its definition (`path::Class.method`), the module's by the path."""
-    found = {path: ast.get_docstring(tree) or ""}
-    todo: list[tuple[ast.AST, str]] = [(tree, "")]
-    while todo:  # an explicit stack, as codegraph walks: no recursion over input
-        node, prefix = todo.pop()
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-                qualname = f"{prefix}{child.name}"
-                found[f"{path}::{qualname}"] = ast.get_docstring(child) or ""
-                todo.append((child, f"{qualname}."))
+def _docstrings(tree: ast.Module) -> dict[int, str]:
+    """Each docstring by the first line of what it documents, as codegraph's `Symbol.first` is (its first
+    decorator's, else its own), the module's at 0: every definition, in an `if` or a `try` too (the review of 0.3.0:
+    a walk of definitions' bodies alone left those without their words). `ast.walk` keeps no recursion over input."""
+    found = {0: ast.get_docstring(tree) or ""}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) and (doc := ast.get_docstring(node)):
+            found[min([node.lineno, *(one.lineno for one in node.decorator_list)])] = doc
     return found
 
 
-def _path_words(path: str) -> list[str]:
-    return [word for part in PurePosixPath(path).with_suffix("").parts for word in words_of(part)]
+def _module_words(path: str) -> list[str]:
+    """A module's words, a package's by its folder, never `init`, which matched every package's definitions
+    (codegraph's measured reason, `Graph.matching`)."""
+    return [word for part in module_parts(path) for word in words_of(part)]

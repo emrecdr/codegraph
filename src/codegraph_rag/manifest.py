@@ -4,7 +4,7 @@ lock first, as it is what an install takes. Pure: text in, pins out.
 
 A pin says how a change reaches the consumer: a folder (`path`, `editable`, a uv `workspace` member) takes the
 dependency as it is on disk, so a change reaches it at once; a git commit takes it at that commit, so a change
-reaches it only once the commit holds it (`workspace.reaches`); a version from an index, on a release."""
+reaches it only once the commit holds it (`query`, by `discover.contains`); a version from an index, on a release."""
 
 from __future__ import annotations
 
@@ -36,18 +36,17 @@ def dist_name(pyproject: str | None) -> str:
 def pins(consumer: str, pyproject: str | None, uv_lock: str | None, dists: Mapping[str, str]) -> tuple[Pin, ...]:
     """The consumer's pins on the repositories `dists` names (normalized distribution name: repository), one a
     declaring group, each by the lock where it holds the dependency, else by `[tool.uv.sources]`, else by a direct
-    URL, else as a version from an index. Its own distribution is no dependency of its own."""
+    URL, else as a version from an index. Its own distribution, which `dists` names for it, is no dependency."""
     config = parsed(pyproject)
-    own = dist_name(pyproject)
+    declared = [(name, group, url) for name, group, url in _declared(config) if dists.get(name, consumer) != consumer]
+    if not declared:
+        return ()  # the lock is read only where a repository is declared (0.22 s of an open, the review of 0.3.0)
     sources = {normalized(key): value for key, value in config.get("tool", {}).get("uv", {}).get("sources", {}).items()}
     locked = _locked(uv_lock)
     found = set()
-    for name, group, url in _declared(config):
-        repo = dists.get(name)
-        if repo is None or repo == consumer or name == own:
-            continue
+    for name, group, url in declared:
         kind, rev = locked.get(name) or _sourced(sources.get(name)) or _from_url(url)
-        found.add(Pin(consumer, repo, kind, rev, group))
+        found.add(Pin(consumer, dists[name], kind, rev, group))
     return tuple(sorted(found))
 
 

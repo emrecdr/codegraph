@@ -17,8 +17,9 @@ LinkKind = Literal["imports", "inherits", "covers"]
 #: What could not be followed, each said rather than dropped, so every answer is "at least":
 #: `undeclared`, a repository imported but not declared, which is never linked (which one the environment installs is
 #: not known); `unresolved`, an import of a dependency's package that reached no file; `duplicate`, two repositories
-#: with one distribution name, neither matched; `worktree`, a second working tree of a repository, skipped.
-FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree"]
+#: with one distribution name, neither matched; `worktree`, a second working tree of a repository, skipped;
+#: `unparsed`, files an answer could not read; `ambiguous`, a step that may go to one of several files.
+FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree", "unparsed", "ambiguous"]
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -81,5 +82,11 @@ def repo_of(identifier: str) -> str:
 
 
 def file_of(identifier: str) -> str:
-    """The file an id names: a definition's `<repo>/<path>`, or the file id itself."""
-    return identifier.partition("::")[0]
+    """The file a definition's id names, all before its last `::`, as codegraph splits it (a qualified name holds
+    none, a path may: the audit of codegraph 0.2.11); a file's id itself."""
+    return identifier.rpartition("::")[0] or identifier
+
+
+def name_of(identifier: str) -> str:
+    """A definition's qualified name, all after its id's last `::`; `""` for a file's id."""
+    return identifier.rpartition("::")[2] if "::" in identifier else ""

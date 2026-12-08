@@ -7,7 +7,7 @@ import asyncio
 from pathlib import Path
 
 import pytest
-from rag_helpers import SHARED, repo, service
+from rag_helpers import editable, repo
 
 pytest.importorskip("mcp")
 
@@ -20,11 +20,7 @@ def text_of(result: object) -> str:
 
 
 def test_six_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
-    repo(tmp_path, "shared", SHARED)
-    files = service("shared-lib")
-    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
-    repo(tmp_path, "service", files)
-    server = build_server(tmp_path)
+    server = build_server(editable(tmp_path))
 
     async def asked() -> tuple[list[str], str, str]:
         tools = await server.list_tools()
@@ -45,5 +41,5 @@ def test_a_repository_not_in_the_workspace_is_a_tool_error(tmp_path: Path) -> No
     async def asked() -> None:
         await server.call_tool("dependents", {"repo": "elsewhere"})
 
-    with pytest.raises(Exception, match="No repository 'elsewhere'"):
+    with pytest.raises(Exception, match="no repository 'elsewhere'"):
         asyncio.run(asked())

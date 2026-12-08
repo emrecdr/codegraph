@@ -12,7 +12,7 @@ for agents"); every answer is text, under 24,000 characters, saying what it left
 from __future__ import annotations
 
 import argparse
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated
 
@@ -40,24 +40,27 @@ the question's words (a function's, a class's, a module's, synonyms): word searc
 def build_server(root: Path) -> MCPServer:
     """The server for the workspace at `root`, with its six tools."""
     server = MCPServer(name="codegraph", instructions=INSTRUCTIONS)
+    held: list[Workspace] = []
 
     def opened() -> Workspace:
-        return Workspace.open(root)
+        """The workspace read now: the one held where every repository was read at the same commits."""
+        workspace = Workspace.open(root, previous=held[0] if held else None)
+        held[:] = [workspace]
+        return workspace
 
     @server.tool(
         description="The repositories, the dependencies between them, and what could not be followed.",
         annotations=READS,
     )
     def workspace() -> str:
-        held = opened()
-        return render.bounded(f"{render.repos(held)}\n\nFindings:\n{render.findings(held.findings)}")
+        workspace = opened()
+        return render.bounded(f"{render.repos(workspace)}\n\nFindings:\n{render.findings(workspace.findings)}")
 
     @server.tool(
         description="Who depends on a repository, by which pin, and how far behind each pin is.", annotations=READS
     )
     def dependents(repo: Annotated[str, Field(description="A repository's name, as `workspace` lists it")]) -> str:
-        held = opened()
-        found, undeclared = query.dependents(held, _known(held, repo))
+        found, undeclared = _asked(query.dependents, opened(), repo)
         return render.bounded(render.dependents(repo, found, undeclared))
 
     @server.tool(
@@ -72,10 +75,9 @@ def build_server(root: Path) -> MCPServer:
         ] = None,
         commit: Annotated[str, Field(description="The change's commit, where it is committed")] = "",
     ) -> str:
-        held = opened()
-        name = _known(held, repo)
-        named = [one if one.startswith(f"{name}/") else f"{name}/{one}" for one in symbols or ()]
-        return render.bounded(render.impact(query.impact(held, {name: paths}, symbols=named, commit=commit)))
+        changes = {repo: paths}
+        found = _asked(query.impact, opened(), changes, symbols=symbols or (), commit=commit)
+        return render.bounded(render.impact(found))
 
     @server.tool(description="The chain of imports from one file or definition to another.", annotations=READS)
     def import_path(
@@ -112,10 +114,13 @@ def main(argv: Sequence[str] | None = None) -> None:
     build_server(workspace_root(args.root)).run("stdio")
 
 
-def _known(workspace: Workspace, repo: str) -> str:
-    if repo not in workspace.repos:
-        raise ToolError(f"No repository {repo!r}; the workspace holds {', '.join(workspace.repos)}.")
-    return repo
+def _asked[**P, T](question: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """A query's answer; a question asked wrongly (a repository not in the workspace) a tool error the agent reads,
+    never a crash."""
+    try:
+        return question(*args, **kwargs)
+    except ValueError as exc:
+        raise ToolError(str(exc)) from exc
 
 
 if __name__ == "__main__":

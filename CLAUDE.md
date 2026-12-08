@@ -102,7 +102,7 @@ single pick in a diamond is a known difference, amb #764).
 ## codegraph_rag
 
 - **Reads the workspace's repositories, never writes them.** Files as git lists them, git run with `core.fsmonitor`
-  off, a link never followed; it writes only `<workspace>/.codegraph/rag/`, by `codegraph.store`'s rules. A second
+  off, a link never followed; it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A second
   working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O.
 - **Each repository's own graph is built as it is, never under its name**: two golden cases answer otherwise under a
   `<repo>/` prefix. What crosses repositories comes from one more build, a consumer with its dependencies' library

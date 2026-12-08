@@ -48,13 +48,14 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
         case "repos":
             return workspace.repos, render.repos(workspace), DONE
         case "dependents":
-            repo = _known(workspace, args.repo)
-            found, undeclared = query.dependents(workspace, repo)
-            return {"dependents": found, "undeclared": undeclared}, render.dependents(repo, found, undeclared), DONE
+            found, undeclared = query.dependents(workspace, args.repo)
+            return (
+                {"dependents": found, "undeclared": undeclared},
+                render.dependents(args.repo, found, undeclared),
+                DONE,
+            )
         case "impact":
-            repo = _known(workspace, args.repo)
-            symbols = [one if one.startswith(f"{repo}/") else f"{repo}/{one}" for one in args.symbol]
-            found = query.impact(workspace, {repo: args.paths}, symbols=symbols, commit=args.commit)
+            found = query.impact(workspace, {args.repo: args.paths}, symbols=args.symbol, commit=args.commit)
             return found, render.impact(found), DONE
         case "path":
             steps = query.path(workspace, args.source, args.target)
@@ -68,12 +69,6 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
             return {"entries": entries, "left_out": left}, render.context(entries, left), DONE
         case _:
             return workspace.findings, render.findings(workspace.findings), DONE
-
-
-def _known(workspace: Workspace, repo: str) -> str:
-    if repo not in workspace.repos:
-        raise ValueError(f"no repository {repo!r} in {workspace.root}; there are {', '.join(workspace.repos)}")
-    return repo
 
 
 def _parser() -> argparse.ArgumentParser:

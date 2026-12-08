@@ -23,15 +23,18 @@ from collections.abc import Callable
 from pathlib import Path
 
 from codegraph import build, looks_like_test
+from codegraph.extract import PYTHON
+from codegraph.model import module_parts
 from codegraph.words import words_of
-from codegraph_rag import search
-from codegraph_rag.search import _path_words
+from codegraph_rag import query, search
+from codegraph_rag.model import file_of
+from codegraph_rag.workspace import Workspace
 
 MAX_FILES = 12
 #: The search as `find` and `context` run it, which every other method is weighed against.
 SHIPPED = "shipped (find, context)"
 CODE = re.compile(r"`[^`]*`|\S*[_.(]\S*|\b[a-z]+[A-Z]\w*\b|\b[A-Z][a-z]+[A-Z]\w*\b")
-Ranker = Callable[[list[str]], list[str]]
+Ranker = Callable[[str], list[str]]
 
 
 def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
@@ -41,7 +44,7 @@ def git(root: Path, *args: str, data: bytes | None = None) -> bytes:
 def files_at(root: Path, ref: str) -> dict[str, str]:
     """The Python files at `ref`, from git's objects."""
     listed = git(root, "ls-tree", "-r", "-z", "--name-only", ref).decode().split("\0")
-    names = [name for name in listed if name.endswith((".py", ".pyi"))]
+    names = [name for name in listed if name.endswith(PYTHON)]
     if not names:
         return {}
     out = git(root, "cat-file", "--batch", data="".join(f"{ref}:{name}\n" for name in names).encode())
@@ -57,35 +60,33 @@ def files_at(root: Path, ref: str) -> dict[str, str]:
 
 
 def rankers(repo: str, files: dict[str, str]) -> dict[str, Ranker]:
-    """Each method to compare, ready to rank the files of this snapshot."""
+    """Each method to compare, ready to rank the files of this snapshot: the shipped ones through `query.find` itself,
+    on a workspace of this one repository, so what is measured is what ships."""
     graph = build(files, commit="benchmark")
-    words = search.words_of_repo(repo, files, graph)
-    near: dict[str, set[str]] = defaultdict(set)
-    for one in graph.imports:
-        for other in {one.target, one.symbol.partition("::")[0]} - {"", one.path}:
-            if one.local:
-                near[f"{repo}/{one.path}"].add(f"{repo}/{other}")
-                near[f"{repo}/{other}"].add(f"{repo}/{one.path}")
-    by_file, by_definition = search.Index(words.files), search.Index(words.definitions)
-    tests = frozenset(f"{repo}/{one.path}" for one in graph.files if one.test)
-    identifiers = {  # the plan's own: a definition's qualified name and module, no docstring
-        f"{repo}/{one.id}": {*words_of(one.qualname), *_path_words(one.path)} for one in graph.symbols
+    words = {repo: search.words_of_repo(repo, files, graph)}
+    workspace = Workspace(Path(repo), {}, {repo: graph}, {repo: files}, (), (), (), words)
+    identifiers = {  # the plan's own: a definition's qualified name and its module, no docstring
+        f"{repo}/{one.id}": {
+            *words_of(one.qualname),
+            *(word for part in module_parts(one.path) for word in words_of(part)),
+        }
+        for one in graph.symbols
     }
 
-    def shipped(question: list[str], demoted: frozenset[str] = tests) -> list[str]:
-        return [hit.file for hit in search.search(question, by_file, by_definition, near, 10_000, demoted=demoted)]
+    def found(text: str, tests: bool) -> list[str]:
+        return [hit.file for hit in query.find(workspace, text, limit=10_000, tests=tests)]
 
-    def plain(question: list[str]) -> list[str]:
+    def plain(text: str) -> list[str]:
         """The plan's search: identifier words, a plain count, a file by its best definition."""
+        asked = set(search.question(text))
         best: dict[str, float] = {}
         for key, held in identifiers.items():
-            file = key.partition("::")[0]
-            best[file] = max(best.get(file, 0), len(set(question) & held))
+            best[file_of(key)] = max(best.get(file_of(key), 0), len(asked & held))
         return search.ranked(best)
 
     return {
-        SHIPPED: shipped,
-        "tests ranked as code (find --tests)": lambda question: shipped(question, frozenset()),
+        SHIPPED: lambda text: found(text, tests=False),
+        "tests ranked as code (find --tests)": lambda text: found(text, tests=True),
         "plan: identifier words, plain count": plain,
     }
 
@@ -117,9 +118,8 @@ def main() -> None:
             methods = rankers(root.name, files)
             subject = CODE.sub(" ", message.splitlines()[0])
             for kind, text in (("whole message", message), ("subject, code words taken out", subject)):
-                question = search.question(text)
                 for name, rank in methods.items():
-                    rows[kind][name].append(_scores(rank(question), answer))
+                    rows[kind][name].append(_scores(rank(text), answer))
         print(f"{root.name}: {used} commits", file=sys.stderr)
     _report(rows)
 

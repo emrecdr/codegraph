@@ -65,3 +65,14 @@ def test_ranks_are_the_same_however_ties_fall() -> None:
     assert scores["a"] == scores["b"]
     assert ranked(scores) == ["a", "b"]
     assert ranked({"x": 0.0, "y": 1.0}) == ["y"]
+
+
+def test_a_definition_in_an_if_or_a_try_has_its_docstring_s_words() -> None:
+    """The review of 0.3.0: a walk of definitions' bodies alone left these without their words."""
+    files = {
+        "m.py": 'import sys\nif sys.version_info >= (3, 14):\n    class Engine:\n        """A turbine."""\n'
+        'try:\n    @staticmethod\n    def run():\n        """A quasar."""\nexcept ImportError:\n    pass\n'
+    }
+    words = words_of_repo("r", files, build(files, commit="c"))
+    assert "turbine" in words.definitions["r/m.py::Engine"]
+    assert "quasar" in words.definitions["r/m.py::run"]

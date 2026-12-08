@@ -5,22 +5,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from rag_helpers import SHARED, commit, git, repo, service, write
+import pytest
+from rag_helpers import SHARED, commit, editable, git, repo, service, write
 
-from codegraph_rag import Step, Workspace, context, dependents, find, impact, path
+from codegraph_rag import Step, Workspace, context, dependents, find, impact, link, path
 from codegraph_rag.cache import folder_of
 
 
-def editable(tmp_path: Path) -> Workspace:
-    repo(tmp_path, "shared", SHARED)
-    files = service("shared-lib")
-    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
-    repo(tmp_path, "service", files)
-    return Workspace.open(tmp_path)
+def opened(tmp_path: Path) -> Workspace:
+    return Workspace.open(editable(tmp_path))
 
 
 def test_a_change_reaches_a_consumer_at_once_through_an_editable_source(tmp_path: Path) -> None:
-    found = impact(editable(tmp_path), {"shared": ["src/shared/models.py"]})
+    found = impact(opened(tmp_path), {"shared": ["src/shared/models.py"]})
     by_repo = {one.repo: one for one in found.repos}
     assert (by_repo["shared"].reach, by_repo["service"].reach) == ("changed", "now")
     files = {one.file: one for one in by_repo["service"].files}
@@ -65,7 +62,7 @@ def test_a_first_step_counts_only_where_it_takes_a_changed_definition(tmp_path: 
 
 
 def test_how_one_file_reaches_another_across_repositories(tmp_path: Path) -> None:
-    workspace = editable(tmp_path)
+    workspace = opened(tmp_path)
     assert path(workspace, "service/service/api.py", "shared/src/shared/models.py::Order") == (
         Step("service/service/api.py", 1, "service/service/orders.py", "service/service/orders.py::Big"),
         Step("service/service/orders.py", 1, "shared/src/shared/models.py", "shared/src/shared/models.py::Order"),
@@ -74,7 +71,7 @@ def test_how_one_file_reaches_another_across_repositories(tmp_path: Path) -> Non
 
 
 def test_a_question_finds_the_definition_and_hands_its_code(tmp_path: Path) -> None:
-    workspace = editable(tmp_path)
+    workspace = opened(tmp_path)
     assert find(workspace, "customer order total", 1)[0].definitions[0] == "shared/src/shared/models.py::Order"
     entries, left = context(workspace, "customer order total", limit=1)
     assert entries[0].lines == "shared/src/shared/models.py:1-5"
@@ -92,8 +89,8 @@ def test_each_repository_s_own_graph_is_built_as_it_is_never_under_its_name(tmp_
 
 
 def test_the_cache_answers_alike_and_a_change_is_read_again(tmp_path: Path) -> None:
-    first = editable(tmp_path)
-    assert (folder_of(tmp_path) / "service.graph.json").is_file()
+    first = opened(tmp_path)
+    assert (folder_of(tmp_path) / "rag.service.graph.json").is_file()
     again = Workspace.open(tmp_path)
     assert (again.pins, again.links, again.findings) == (first.pins, first.links, first.findings)
     write(tmp_path / "service", {"service/api.py": "from service.orders import Big\nfrom shared.models import Order\n"})
@@ -107,6 +104,41 @@ def test_an_answer_says_what_it_is_at_least_of(tmp_path: Path) -> None:
     repo(tmp_path, "loose", {"run.py": "import shared.models\n"})
     workspace = Workspace.open(tmp_path)
     unknown = impact(workspace, {"shared": ["src/shared/models.py"]}).unknown
-    assert any("shared: 1 file(s) not parsed" in one for one in unknown)
-    assert any(one.startswith("loose/run.py:1: imports shared.models") for one in unknown)
-    assert dependents(workspace, "shared")[1] == (unknown[-1],)
+    assert [(one.kind, one.where) for one in unknown] == [("unparsed", "shared"), ("undeclared", "loose/run.py")]
+    assert "1 file(s) not parsed, e.g. src/shared/broken.py" in unknown[0].detail
+    assert dependents(workspace, "shared")[1] == (unknown[1],)
+
+
+def test_a_definition_is_named_in_its_repository_and_a_repository_not_there_is_refused(tmp_path: Path) -> None:
+    repo(
+        tmp_path,
+        "r",
+        {"m.py": "def f(): pass\ndef g(): pass\n", "a.py": "from m import f\n", "b.py": "from m import g\n"},
+    )
+    workspace = Workspace.open(tmp_path)
+    assert [one.file for one in impact(workspace, {"r": ["m.py"]}, symbols=["m.py::g"]).repos[0].files] == ["r/b.py"]
+    with pytest.raises(ValueError, match="no repository 'nope'"):
+        impact(workspace, {"nope": ["m.py"]})
+
+
+def test_a_workspace_read_at_the_same_commits_is_the_one_held(tmp_path: Path) -> None:
+    first = Workspace.open(editable(tmp_path))
+    assert Workspace.open(tmp_path, previous=first) is first
+    write(tmp_path / "shared", {"src/shared/models.py": "class Order:\n    pass\n"})
+    assert Workspace.open(tmp_path, previous=first) is not first
+
+
+def test_an_edit_elsewhere_leaves_a_consumer_s_links_as_kept(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review of 0.3.0: links keyed by every repository's commit made an edit anywhere rebuild every consumer's."""
+    editable(tmp_path)
+    repo(tmp_path, "other", {"other.py": ""})
+    Workspace.open(tmp_path)
+    built: list[str] = []
+    real = link.consumer_links
+    monkeypatch.setattr(link, "consumer_links", lambda consumer, *rest: built.append(consumer) or real(consumer, *rest))
+    write(tmp_path / "other", {"other.py": "x = 1\n"})
+    Workspace.open(tmp_path)
+    assert built == []
+    write(tmp_path / "shared", {"src/shared/models.py": "class Order:\n    pass\n"})
+    Workspace.open(tmp_path)
+    assert built == ["service"]

@@ -53,19 +53,11 @@ def save(graph: Graph, root: Path) -> Path:
     not flushed to the disk first: a power cut may leave the file short, which a reader refuses and builds again
     (adk-review's view: a cache is not worth the cost). `StoreError` where it could not be written; the graph there
     before stands then."""
-    import tempfile  # a writer's alone: 6 ms of every caller's import otherwise (measured)
-
     target = _target(root)
     try:
         # A lone surrogate, as a path or a label decoded with `surrogateescape` holds, is no UTF-8: refused before
         # anything is made (the Graphify audit: UnicodeEncodeError escaped the StoreError promised).
-        data = (graph.to_json() + "\n").encode("utf-8")
-        target.parent.mkdir(exist_ok=True)
-        _ignored(target.parent)
-        with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".graph.", delete_on_close=False) as out:
-            out.write(data)
-            out.close()
-            _replaced(out.name, target)
+        _write(target, (graph.to_json() + "\n").encode("utf-8"))
     except (OSError, UnicodeError) as exc:  # OSError also where Windows says another process holds it past every try
         raise StoreError(f"{target} could not be written ({exc}); the graph there stands") from exc
     return target
@@ -76,7 +68,37 @@ def load(root: Path, *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYT
     from another: the label compared whole, so a graph of unsaved work (`abc123+dirty`) never stands for `abc123`
     (adk-review's conditions, amb #731). `StoreError` where the folder or the file is a link, the file is past
     `max_bytes`, cannot be read, or is no graph this version of the library wrote."""
-    target = _target(root)
+    return _load_at(_target(root), commit, max_bytes)
+
+
+def _write(target: Path, data: bytes) -> None:
+    """`data` put at `target`, whole or not at all, in a folder that ignores itself; codegraph_rag's caches are kept
+    by it too (one set of rules for both packages, the review of 0.3.0)."""
+    import tempfile  # a writer's alone: 6 ms of every caller's import otherwise (measured)
+
+    target.parent.mkdir(exist_ok=True)
+    _ignored(target.parent)
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{target.stem}.", delete_on_close=False) as out:
+        out.write(data)
+        out.close()
+        _replaced(out.name, target)
+
+
+def _load_at(target: Path, commit: str | None, max_bytes: int) -> Graph | None:
+    """The graph at `target`, as `load` reads it."""
+    data = _read(target, commit, max_bytes)
+    if data is None:
+        return None
+    try:
+        graph = Graph.from_json(data.decode("utf-8"))
+    except (ValueError, RecursionError, MemoryError) as exc:  # nested too deep, or too big, for the JSON parser
+        raise StoreError(f"{target} does not read as a graph of this library ({exc}): build it again") from exc
+    return None if commit is not None and graph.commit != commit else graph
+
+
+def _read(target: Path, commit: str | None, max_bytes: int) -> bytes | None:
+    """The file's bytes; None where there is none, or, given `commit`, where its first bytes name another (0.1 ms,
+    not the 1.45 s of a 70 MB graph read whole, measured)."""
     try:
         with _opened(target, max_bytes) as held:
             if commit is not None and _said(held.read(_FIRST_BYTES)) not in (None, commit):
@@ -89,11 +111,7 @@ def load(root: Path, *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYT
         raise StoreError(f"{target} could not be read ({exc})") from exc
     if len(data) > max_bytes:
         raise StoreError(f"{target} holds more than the {max_bytes:,} bytes a reader takes")
-    try:
-        graph = Graph.from_json(data.decode("utf-8"))
-    except (ValueError, RecursionError, MemoryError) as exc:  # nested too deep, or too big, for the JSON parser
-        raise StoreError(f"{target} does not read as a graph of this library ({exc}): build it again") from exc
-    return None if commit is not None and graph.commit != commit else graph
+    return data
 
 
 def _opened(target: Path, max_bytes: int) -> BinaryIO:

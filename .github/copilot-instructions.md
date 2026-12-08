@@ -65,9 +65,9 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
 
 ## codegraph_rag: its own invariants
 
-- It reads the workspace's repositories and never writes them (files as git lists them, git with `core.fsmonitor`
-  off, no link followed); it writes only `<workspace>/.codegraph/rag/`, by `codegraph.store`'s rules. All its I/O is
-  in `discover.py` and `cache.py`; a second working tree of a repository is skipped.
+- It reads the workspace's repositories and never writes them (files as git lists them, git with `core.fsmonitor` off,
+  no link followed); it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. All its I/O is in
+  `discover.py` and `cache.py`; a second working tree of a repository is skipped.
 - Each repository's own graph is built as it is, never under its name (two golden cases answer otherwise under a
   prefix); what crosses repositories comes from one more build of a consumer with its dependencies' library files.
 - Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a test

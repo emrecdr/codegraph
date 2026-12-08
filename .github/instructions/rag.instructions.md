@@ -7,11 +7,13 @@ applyTo: "src/codegraph_rag/**/*.py"
 - Standard library and codegraph alone, but `mcp_server.py`, the optional extra `codegraph[mcp]` (`mcp` at the version
   codegraph, adk-spec and adk-review share). `tests/rag/test_boundaries.py` checks it, and that codegraph never imports
   codegraph_rag.
-- All I/O is in `discover.py` (git, and reading the repositories' files) and `cache.py` (`<workspace>/.codegraph/rag/`,
-  written by `codegraph.store`'s rules). The repositories are read, never written; git runs with `core.fsmonitor`
-  off; a link is never followed. Every other module is pure: text and graphs in, records out.
+- All I/O is in `discover.py` (git, and reading the repositories' files) and `cache.py`
+  (`<workspace>/.codegraph/rag.*.json`, written by `codegraph.store`'s rules). The repositories are read, never written;
+  git runs with `core.fsmonitor` off; a link is never followed. Every other module is pure: text and graphs in, records
+  out.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: two of codegraph's
-  golden cases answer otherwise. Only `link.crossing` builds under prefixes, and keeps only what crosses repositories.
+  golden cases answer otherwise. Only `link.consumer_links` builds under prefixes, and keeps only what crosses
+  repositories.
 - Never guess: two repositories that answer an import stay `ambiguous`; an undeclared import is a `Finding`, never a
   `Link`; a test crosses by import (`via == "imports"`), never by its name; a git pin holds a change only where git
   says its commit holds it. An answer says what it is "at least" of.

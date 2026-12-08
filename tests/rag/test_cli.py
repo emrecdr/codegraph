@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 import pytest
-from rag_helpers import SHARED, repo, service
+from rag_helpers import editable
 
 from codegraph_rag.cli import DONE, NONE, USAGE, main, workspace_root
 from codegraph_rag.render import LIMIT, bounded
@@ -14,11 +14,7 @@ from codegraph_rag.render import LIMIT, bounded
 
 @pytest.fixture
 def workspace(tmp_path: Path) -> Path:
-    repo(tmp_path, "shared", SHARED)
-    files = service("shared-lib")
-    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
-    repo(tmp_path, "service", files)
-    return tmp_path
+    return editable(tmp_path)
 
 
 def run(workspace: Path, capsys: pytest.CaptureFixture[str], *args: str) -> tuple[int, str]:

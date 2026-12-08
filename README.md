@@ -103,8 +103,8 @@ unparsed, with why; one whose path git would not list is never an import's targe
 
 `codegraph_rag`, in the same distribution, answers questions about a workspace: a folder of git repositories (every
 child folder that is one, a second working tree of one skipped), with an optional `codegraph-workspace.toml` that adds
-repositories found elsewhere, withholds files and leaves folders out. It reads the repositories, never writes them,
-and keeps its caches in `<workspace>/.codegraph/rag/`.
+repositories found elsewhere, withholds files and leaves folders out. It reads the repositories, never writes them, and
+keeps its caches in `<workspace>/.codegraph/rag.*.json`.
 
 ```python
 from pathlib import Path
@@ -140,5 +140,9 @@ As an MCP server, with the optional extra `codegraph[mcp]` (six read-only tools;
 server starts, and no tool names another folder):
 
 ```json
-{"mcpServers": {"codegraph": {"command": "python", "args": ["-m", "codegraph_rag.mcp_server", "--root", "/path/to/work"]}}}
+{
+  "mcpServers": {
+    "codegraph": {"command": "python", "args": ["-m", "codegraph_rag.mcp_server", "--root", "/path/to/work"]}
+  }
+}
 ```

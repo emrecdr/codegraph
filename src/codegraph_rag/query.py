@@ -14,12 +14,12 @@ and through it every test reached every file)."""
 from __future__ import annotations
 
 from collections import defaultdict, deque
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from . import discover, search
-from .model import Finding, Pin, file_of, repo_of
+from .model import Finding, Pin, file_of, name_of, repo_of
 from .workspace import Workspace
 
 #: How each kind of pin takes a change, worst last: a change that crosses a pin it does not reach yet, reaches what
@@ -52,7 +52,7 @@ class Reached:
     via: tuple[Step, ...]
 
 
-@dataclass(frozen=True, slots=True, order=True)
+@dataclass(frozen=True, slots=True)
 class RepoImpact:
     """What a change reaches in one repository, when (`reach`: `changed`, `now`, `on the next pin bump`, `on a
     release`, `unknown`, with why), and the tests that reach those files."""
@@ -66,12 +66,15 @@ class RepoImpact:
 
 @dataclass(frozen=True, slots=True)
 class Impact:
+    """What a change reaches, by repository, and what the answer is "at least" of: files not parsed on the way, steps
+    that may go another way, and imports of a changed repository with no dependency declared, never followed."""
+
     changed: tuple[str, ...]
     repos: tuple[RepoImpact, ...]
-    unknown: tuple[str, ...]
+    unknown: tuple[Finding, ...]
 
 
-@dataclass(frozen=True, slots=True, order=True)
+@dataclass(frozen=True, slots=True)
 class Dependent:
     """A repository that depends on another, as its pin says; for a git pin, how many commits the dependency's HEAD
     is past it and which of its library files differ since (None where git cannot say)."""
@@ -94,36 +97,38 @@ class Entry:
     neighbours: tuple[str, ...]
 
 
-def dependents(workspace: Workspace, repo: str) -> tuple[tuple[Dependent, ...], tuple[str, ...]]:
+def dependents(workspace: Workspace, repo: str) -> tuple[tuple[Dependent, ...], tuple[Finding, ...]]:
     """Who declares a dependency on `repo`, and who imports it with none declared (never linked, said)."""
+    known(workspace, repo)
     found = []
     for pin in sorted(one for one in workspace.pins if one.dependency == repo):
         behind, changed = None, None
-        if pin.kind == "git" and pin.rev and repo in workspace.repos:
+        if pin.kind == "git" and pin.rev:
             behind, changed = discover.drift(_root(workspace, repo), pin.rev, workspace.repos[repo].library)
         found.append(Dependent(pin.consumer, pin.kind, pin.rev, pin.group, behind, changed))
-    undeclared = tuple(_said(one) for one in workspace.findings if one.kind == "undeclared" and one.about == repo)
+    undeclared = tuple(one for one in workspace.findings if one.kind == "undeclared" and one.about == repo)
     return tuple(found), undeclared
 
 
 def impact(
     workspace: Workspace, changes: Mapping[str, Sequence[str]], *, symbols: Iterable[str] = (), commit: str = ""
 ) -> Impact:
-    """What a change to `changes` (repository: paths in it) reaches; given `symbols` (definition ids), a first step
-    counts only where it takes one of them, or a module whole; given `commit` (the change, committed), whether a git
-    pin holds it."""
+    """What a change to `changes` (repository: paths in it) reaches; given `symbols` (definitions, `path::Name` in a
+    changed repository or a whole id), a first step counts only where it takes one of them, or a module whole; given
+    `commit` (the change, committed), whether a git pin holds it. `ValueError` for a repository not in the workspace."""
+    for repo in changes:
+        known(workspace, repo)
     changed = tuple(sorted(f"{repo}/{path}" for repo, paths in changes.items() for path in paths))
-    tests = workspace.tests
-    reached = _reached(workspace, changed, set(symbols), tests)
+    named = {one if repo_of(one) in workspace.repos else f"{next(iter(changes))}/{one}" for one in symbols}
     by_repo: dict[str, list[Reached]] = defaultdict(list)
-    for one in reached.values():
+    for one in _reached(workspace, changed, named).values():
         by_repo[repo_of(one.file)].append(one)
     repos = []
-    for repo in sorted(by_repo | {repo_of(one): [] for one in changed}):
+    for repo in sorted(by_repo.keys() | changes.keys()):
         reach, why = _reach(workspace, repo, by_repo.get(repo, []), changes, commit)
-        files = tuple(sorted(one for one in by_repo.get(repo, []) if one.file not in tests))
-        covering = {one.file for one in by_repo.get(repo, []) if one.file in tests} | _named_tests(workspace, files)
-        repos.append(RepoImpact(repo, reach, why, files, tuple(sorted(covering))))
+        files = tuple(sorted(one for one in by_repo.get(repo, []) if one.file not in workspace.tests))
+        covering = {one.file for one in by_repo.get(repo, []) if one.file in workspace.tests}
+        repos.append(RepoImpact(repo, reach, why, files, tuple(sorted(covering | _named_tests(workspace, files)))))
     return Impact(changed, tuple(repos), _unknown(workspace, by_repo, changes))
 
 
@@ -131,15 +136,14 @@ def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | N
     """The shortest chain of imports from the file `source` (or a definition's) to the file `target` (or a
     definition's); None where there is none."""
     start, goal = file_of(source), file_of(target)
-    onward = _edges(workspace, forward=True)
     came: dict[str, Step | None] = {start: None}
     todo = deque([start])
     while todo and goal not in came:
         here = todo.popleft()
-        for there, line, symbol, ambiguous in onward.get(here, ()):
-            if there not in came:
-                came[there] = Step(here, line, there, _taken(symbol, there), ambiguous)
-                todo.append(there)
+        for hop in workspace.forward.get(here, ()):
+            if hop.file not in came:
+                came[hop.file] = Step(here, hop.line, hop.file, _taken(hop.symbol, hop.file), hop.ambiguous)
+                todo.append(hop.file)
     if goal not in came:
         return None
     chain = []
@@ -153,7 +157,7 @@ def find(workspace: Workspace, text: str, limit: int = 10, *, tests: bool = Fals
     """The files a question names, best first, with their best definitions; a test counting for half, unless `tests`
     ranks tests as code."""
     words = search.question(text)
-    demoted = () if tests else workspace.tests
+    demoted = frozenset() if tests else workspace.tests
     return search.search(
         words, workspace.file_index, workspace.definition_index, workspace.near, limit, demoted=demoted
     )
@@ -181,51 +185,28 @@ def context(
     return entries, left
 
 
-def _edges(workspace: Workspace, *, forward: bool) -> dict[str, list[tuple[str, int, str, bool]]]:
-    """Each file's imports (`forward`) or importers, with the line, the definition taken and whether it is one of
-    several answers: inside each repository, and across them by the links."""
-    found: dict[str, list[tuple[str, int, str, bool]]] = defaultdict(list)
-    for importer, line, imported, symbol, ambiguous in _imports(workspace):
-        for one in sorted(imported - {importer}):
-            key, value = (importer, one) if forward else (one, importer)
-            found[key].append((value, line, symbol, ambiguous))
-    return found
+def known(workspace: Workspace, repo: str) -> str:
+    """The repository's name, where the workspace holds it; `ValueError` otherwise, naming those it holds."""
+    if repo not in workspace.repos:
+        raise ValueError(f"no repository {repo!r} in {workspace.root}; there are {', '.join(workspace.repos)}")
+    return repo
 
 
-def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], str, bool]]:
-    """Every import that reaches a file, by ids: the file it names, the file of the definition it takes, the packages
-    it runs on the way, or each file that may answer it."""
-    for name, graph in sorted(workspace.graphs.items()):
-        for one in graph.imports:
-            if one.status in ("local", "ambiguous"):
-                files = {one.target, file_of(one.symbol), *one.packages, *one.candidates} - {""}
-                symbol = f"{name}/{one.symbol}" if one.symbol else ""
-                yield f"{name}/{one.path}", one.line, {f"{name}/{f}" for f in files}, symbol, one.status == "ambiguous"
-    for one in workspace.links:
-        if one.kind == "imports":
-            files = {one.target, file_of(one.symbol), *one.candidates} - {""}
-            yield one.source, one.line, files, one.symbol, bool(one.candidates)
-
-
-def _reached(
-    workspace: Workspace, changed: Sequence[str], symbols: set[str], tests: frozenset[str]
-) -> dict[str, Reached]:
+def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) -> dict[str, Reached]:
     """Breadth first from the changed files, through importers; a test is reached, never gone through."""
-    back = _edges(workspace, forward=False)
     reached: dict[str, Reached] = {}
-    todo: deque[tuple[str, int, tuple[Step, ...]]] = deque((file, 0, ()) for file in changed)
+    todo: deque[tuple[str, tuple[Step, ...]]] = deque((file, ()) for file in changed)
     seen = set(changed)
     while todo:
-        here, hops, via = todo.popleft()
-        for there, line, symbol, ambiguous in sorted(back.get(here, ())):
-            first = hops == 0 and symbols
-            if there in seen or (first and symbol and symbol not in symbols):
+        here, via = todo.popleft()
+        for hop in workspace.back.get(here, ()):
+            if hop.file in seen or (not via and symbols and hop.symbol and hop.symbol not in symbols):
                 continue
-            seen.add(there)
-            chain = (*via, Step(there, line, here, _taken(symbol, here), ambiguous))
-            reached[there] = Reached(there, hops + 1, chain)
-            if there not in tests:
-                todo.append((there, hops + 1, chain))
+            seen.add(hop.file)
+            chain = (*via, Step(hop.file, hop.line, here, _taken(hop.symbol, here), hop.ambiguous))
+            reached[hop.file] = Reached(hop.file, len(chain), chain)
+            if hop.file not in workspace.tests:
+                todo.append((hop.file, chain))
     return reached
 
 
@@ -285,37 +266,38 @@ def _pin_reach(workspace: Workspace, pin: Pin, commit: str) -> tuple[str, str]:
 
 def _unknown(
     workspace: Workspace, by_repo: Mapping[str, list[Reached]], changes: Mapping[str, Sequence[str]]
-) -> tuple[str, ...]:
-    """What the answer is "at least" of: unparsed files in the repositories it reaches, steps that may go another
-    way, and imports of a changed repository with no dependency declared, which are never followed."""
+) -> tuple[Finding, ...]:
+    """What the answer is "at least" of, as findings."""
     found = []
-    for repo in sorted(by_repo | changes.keys()):
-        graph = workspace.graphs.get(repo)
-        unparsed = graph.unparsed() if graph else ()
-        if unparsed:
-            found.append(f"{repo}: {len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})")
+    for repo in sorted(by_repo.keys() | changes.keys()):
+        if unparsed := workspace.graphs[repo].unparsed():
+            detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
+            found.append(Finding("unparsed", repo, 0, detail))
     steps = {step for reached in by_repo.values() for one in reached for step in one.via if step.ambiguous}
-    found += [f"{step.source}:{step.line} may import {step.target}, one of several answers" for step in sorted(steps)]
-    found += [_said(one) for one in workspace.findings if one.kind == "undeclared" and one.about in changes]
+    found += [
+        Finding("ambiguous", step.source, step.line, f"may import {step.target}, one of several answers")
+        for step in sorted(steps)
+    ]
+    found += [one for one in workspace.findings if one.kind == "undeclared" and one.about in changes]
     return tuple(found)
 
 
 def _entry(workspace: Workspace, identifier: str, hits: Sequence[search.Hit]) -> Entry | None:
-    repo, _, rest = identifier.partition("/")
-    path, _, qualname = rest.partition("::")
+    repo, file = repo_of(identifier), file_of(identifier)
+    path, qualname = file.partition("/")[2], name_of(identifier)
     text = workspace.texts.get(repo, {}).get(path)
     graph = workspace.graphs.get(repo)
     if text is None or graph is None:
         return None
     lines = text.splitlines()
-    held = next((one for one in graph.symbols if one.path == path and one.qualname == qualname), None)
+    held = next((one for one in graph.definition(qualname) if one.path == path and one.qualname == qualname), None)
     first, last = (held.first, held.last) if held else (1, min(len(lines), 30))
     shown = lines[first - 1 : min(last, first + SNIPPET_LINES - 1)]
     more = last - first + 1 - len(shown)
     code = "\n".join(shown) + (f"\n# ... {more} more line(s)" if more > 0 else "")
     ranked = {hit.file: hit.rank for hit in hits}
-    near = sorted(workspace.near.get(f"{repo}/{path}", ()), key=lambda one: (ranked.get(one, len(ranked) + 1), one))
-    return Entry(identifier, f"{repo}/{path}:{first}-{last}", code, tuple(near[:4]))
+    near = sorted(workspace.near.get(file, ()), key=lambda one: (ranked.get(one, len(ranked) + 1), one))
+    return Entry(identifier, f"{file}:{first}-{last}", code, tuple(near[:4]))
 
 
 def _taken(symbol: str, file: str) -> str:
@@ -325,7 +307,3 @@ def _taken(symbol: str, file: str) -> str:
 
 def _root(workspace: Workspace, repo: str) -> Path:
     return Path(workspace.repos[repo].root)
-
-
-def _said(finding: Finding) -> str:
-    return f"{finding.where}:{finding.line}: {finding.detail}" if finding.line else f"{finding.where}: {finding.detail}"

@@ -18,13 +18,16 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from codegraph.extract import PYTHON
+
 from .model import Finding
 
 #: The workspace's optional manifest, at its top.
 MANIFEST = "codegraph-workspace.toml"
 #: Why a file is listed and not read, in the package's own words.
 WITHHELD = "withheld by the workspace manifest"
-_PYTHON = (".py", ".pyi")
+#: Each definite answer of `contains`, by repository, change and pin.
+_HOLDS: dict[tuple[Path, str, str], bool] = {}
 #: Never a repository's own choice of program: a repository's `core.fsmonitor` runs one at `git status`.
 _GIT = ("git", "-c", "core.fsmonitor=false")
 _GIT_TIMEOUT_S = 120
@@ -59,7 +62,7 @@ class Source:
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
     """The workspace's repositories, by name, and the working trees skipped."""
-    config = manifest(root)
+    config = workspace_config(root)
     excluded = {name for name in config.get("workspace", {}).get("exclude", []) if isinstance(name, str)}
     found: dict[str, Member] = {}
     skipped: list[Finding] = []
@@ -97,7 +100,7 @@ def _common_dir(child: Path) -> str | None:
     return found.strip() if found is not None else None
 
 
-def manifest(root: Path) -> dict[str, Any]:
+def workspace_config(root: Path) -> dict[str, Any]:
     """The workspace's manifest, or none: a manifest that does not parse is an error the person must see."""
     path = root / MANIFEST
     if not path.is_file():
@@ -114,7 +117,7 @@ def read(member: Member) -> Source:
     listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard") or ""
     files: dict[str, str] = {}
     unread: dict[str, str] = {}
-    for path in sorted({path for path in listed.split("\0") if path.endswith(_PYTHON)}):
+    for path in sorted({path for path in listed.split("\0") if path.endswith(PYTHON)}):
         if any(PurePosixPath(path).full_match(glob) for glob in member.withhold):
             unread[path] = WITHHELD
         elif (text := _text(member.root / path)) is None:
@@ -140,9 +143,15 @@ def _state(root: Path) -> tuple[str, bool]:
 
 def contains(root: Path, change: str, pin: str) -> bool | None:
     """Whether the commit `pin` holds the commit `change` in the repository at `root`; None where git knows either
-    not (a pin to a commit never fetched here)."""
+    not (a pin to a commit never fetched here). A definite answer is kept: commits do not change, and an impact asks
+    once a step (the review of 0.3.0: 10 asks, 6 of them distinct, about 8 ms each)."""
+    if (held := _HOLDS.get((root, change, pin))) is not None:
+        return held
     done = _run(root, "merge-base", "--is-ancestor", change, pin)
-    return None if done is None or done.returncode not in (0, 1) else done.returncode == 0
+    if done is None or done.returncode not in (0, 1):
+        return None
+    _HOLDS[(root, change, pin)] = done.returncode == 0
+    return done.returncode == 0
 
 
 def drift(root: Path, pin: str, library: tuple[str, ...]) -> tuple[int | None, tuple[str, ...] | None]:

@@ -6,21 +6,23 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import asdict, is_dataclass
+from dataclasses import asdict
 from typing import Any
 
-from .model import Finding
+from .model import Finding, name_of
 from .query import Dependent, Entry, Impact, Step
 from .search import Hit
 from .workspace import Workspace
 
 #: The most characters an answer holds.
 LIMIT = 24_000
+#: What a search that found nothing says: word search finds what the code says.
+NOTHING = "Nothing found. Try the names the code may use: a function's, a class's, a module's."
 
 
 def as_json(value: Any) -> str:
     """Any answer as JSON, its records as objects, keys sorted."""
-    return json.dumps(_plain(value), indent=1, sort_keys=True)
+    return json.dumps(value, indent=1, sort_keys=True, default=asdict)
 
 
 def bounded(text: str, limit: int = LIMIT) -> str:
@@ -44,7 +46,7 @@ def repos(workspace: Workspace) -> str:
     return "\n".join(lines)
 
 
-def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[str]) -> str:
+def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[Finding]) -> str:
     lines = [f"{len(found)} repositories depend on {repo}:"]
     for one in found:
         line = f"- {one.repo}, by {one.kind}{f' at {one.rev[:12]}' if one.rev else ''}{_group(one.group)}"
@@ -53,7 +55,7 @@ def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[str])
             line += f"; {repo}'s HEAD is {one.behind} commit(s) past the pin; library files changed since: {changed}"
         lines.append(line)
     if undeclared:
-        lines += ["", "Imported with no dependency declared (never linked):", *(f"- {one}" for one in undeclared)]
+        lines += ["", "Imported with no dependency declared (never linked):", *(f"- {said(one)}" for one in undeclared)]
     return "\n".join(lines)
 
 
@@ -64,7 +66,7 @@ def impact(found: Impact) -> str:
         lines += [f"  {one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
         lines += [f"  test {test}" for test in repo.tests]
     if found.unknown:
-        lines += ["", "At least: what this answer could not follow", *(f"- {one}" for one in found.unknown)]
+        lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
     return "\n".join(lines)
 
 
@@ -78,17 +80,17 @@ def path(source: str, target: str, steps: Sequence[Step] | None) -> str:
 
 def hits(found: Sequence[Hit]) -> str:
     if not found:
-        return "Nothing found. Try the names the code may use: a function's, a class's, a module's."
+        return NOTHING
     lines = []
     for hit in found:
-        named = "; ".join(one.partition("::")[2] for one in hit.definitions)
+        named = "; ".join(map(name_of, hit.definitions))
         lines.append(f"{hit.rank}. {hit.file}{f' - {named}' if named else ''} (words: {', '.join(hit.matched)})")
     return "\n".join(lines)
 
 
 def context(entries: Sequence[Entry], left: int) -> str:
     if not entries:
-        return "Nothing found. Try the names the code may use: a function's, a class's, a module's."
+        return NOTHING
     parts = []
     for entry in entries:
         near = f"\nnear: {', '.join(entry.neighbours)}" if entry.neighbours else ""
@@ -100,7 +102,12 @@ def context(entries: Sequence[Entry], left: int) -> str:
 def findings(found: Sequence[Finding]) -> str:
     if not found:
         return "No findings: every import of a workspace repository was followed."
-    return "\n".join(f"- {one.kind}: {one.where}{f':{one.line}' if one.line else ''}: {one.detail}" for one in found)
+    return "\n".join(f"- {one.kind}: {said(one)}" for one in found)
+
+
+def said(finding: Finding) -> str:
+    """A finding in a line: where, at which line, and what."""
+    return f"{finding.where}{f':{finding.line}' if finding.line else ''}: {finding.detail}"
 
 
 def _chain(via: Sequence[Step]) -> str:
@@ -112,7 +119,7 @@ def _chain(via: Sequence[Step]) -> str:
 
 def _step(step: Step) -> str:
     """`a.py:3 takes Order from b.py`, or `a.py:3 imports b.py`, as the step binds a definition or a module."""
-    taken = step.takes.partition("::")[2]
+    taken = name_of(step.takes)
     did = f"takes {taken} from" if taken else "imports"
     return f"{step.source}:{step.line} {did} {step.target}{_maybe(step.ambiguous)}"
 
@@ -123,13 +130,3 @@ def _maybe(ambiguous: bool) -> str:
 
 def _group(group: str) -> str:
     return f" ({group.replace(':', ' ')})" if group else ""
-
-
-def _plain(value: Any) -> Any:
-    if is_dataclass(value) and not isinstance(value, type):
-        return asdict(value)
-    if isinstance(value, list | tuple):
-        return [_plain(one) for one in value]
-    if isinstance(value, dict):
-        return {key: _plain(one) for key, one in value.items()}
-    return value

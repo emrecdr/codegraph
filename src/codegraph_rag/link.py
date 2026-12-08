@@ -53,22 +53,31 @@ def crossing(
 ) -> tuple[tuple[Link, ...], tuple[Finding, ...]]:
     """The links that cross the workspace's repositories, and what could not be followed."""
     reached = dependencies(pins)
-    exporters: dict[str, set[str]] = defaultdict(set)
-    for repo in repos.values():
-        for package in repo.packages:
-            exporters[package].add(repo.name)
     links: set[Link] = set()
-    findings: set[Finding] = set(_undeclared(graphs, exporters, reached))
-    for consumer in sorted(reached):
-        if consumer not in graphs or not reached[consumer]:
-            continue
-        sources, withheld = _closure(consumer, reached[consumer], repos, texts, unread)
-        both = build(sources, commit=CLOSURE, unread=withheld)
-        exported = {package for name in reached[consumer] for package in repos[name].packages}
-        found, missed = _harvested(consumer, graphs[consumer], both, exported)
-        links |= found
-        findings |= missed
+    findings: set[Finding] = set(undeclared(repos, graphs, reached))
+    for consumer in sorted(reached.keys() & graphs.keys()):
+        found, missed = consumer_links(consumer, reached[consumer], repos, graphs, texts, unread)
+        links.update(found)
+        findings.update(missed)
     return tuple(sorted(links)), tuple(sorted(findings))
+
+
+def consumer_links(
+    consumer: str,
+    others: set[str],
+    repos: Mapping[str, Repo],
+    graphs: Mapping[str, Graph],
+    texts: Mapping[str, Mapping[str, str]],
+    unread: Mapping[str, Mapping[str, str]],
+) -> tuple[tuple[Link, ...], tuple[Finding, ...]]:
+    """What crosses from one consumer to the repositories it depends on (`others`): its own build with their library
+    files, so a change elsewhere in the workspace leaves it standing (the review of 0.3.0: an edit anywhere rebuilt
+    every consumer's, 3.2 s of a 5.1 s open)."""
+    sources, withheld = _closure(consumer, others, repos, texts, unread)
+    both = build(sources, commit=CLOSURE, unread=withheld)
+    exported = {package for name in others for package in repos[name].packages}
+    links, missed = _harvested(consumer, graphs[consumer], both, exported)
+    return tuple(sorted(links)), tuple(sorted(missed))
 
 
 def _closure(
@@ -121,11 +130,15 @@ def _crossing_import(consumer: str, one: Import) -> Link | None:
     return None
 
 
-def _undeclared(
-    graphs: Mapping[str, Graph], exporters: Mapping[str, set[str]], reached: Mapping[str, set[str]]
+def undeclared(
+    repos: Mapping[str, Repo], graphs: Mapping[str, Graph], reached: Mapping[str, set[str]]
 ) -> list[Finding]:
     """A consumer's imports of a package another repository exports, with no dependency declared on it: one finding
     for each pair, at the first such import, with how many there are."""
+    exporters: dict[str, set[str]] = defaultdict(set)
+    for repo in repos.values():
+        for package in repo.packages:
+            exporters[package].add(repo.name)
     seen: dict[tuple[str, str], list[Import]] = defaultdict(list)
     for consumer, graph in graphs.items():
         for one in graph.imports:

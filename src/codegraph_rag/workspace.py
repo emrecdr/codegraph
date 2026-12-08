@@ -1,20 +1,33 @@
 """A workspace of repositories, opened: each read (`discover`), its graph and words built or taken from the cache
 (`cache`), its exports and pins read (`packages`, `manifest`), the links between them found (`link`), and the
-search indexes made (`search`). The queries are `query.py`'s; `Workspace` holds what they read."""
+search indexes made (`search`). The queries are `query.py`'s; `Workspace` holds what they read, and the import edges
+both `query` and `search` follow, made once."""
 
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import astuple, dataclass, field
 from functools import cached_property
 from pathlib import Path
+from typing import NamedTuple
 
 from codegraph import Graph, build
 
 from . import cache, discover, link, search
 from .manifest import dist_name, pins
-from .model import Finding, Link, Pin, Repo
+from .model import Finding, Link, Pin, Repo, file_of
 from .packages import exported
+
+
+class Hop(NamedTuple):
+    """One import from a file's side: the file at its other end, the line, the definition it takes (an id, `""`
+    where it takes none) and whether it is one of several files that answer."""
+
+    file: str
+    line: int
+    symbol: str
+    ambiguous: bool
 
 
 @dataclass(frozen=True)
@@ -32,18 +45,24 @@ class Workspace:
     words: dict[str, search.Words] = field(repr=False)
 
     @classmethod
-    def open(cls, root: Path, *, use_cache: bool = True) -> Workspace:
-        """The workspace at `root`: every repository in it (and those its manifest names), read now."""
+    def open(cls, root: Path, *, use_cache: bool = True, previous: Workspace | None = None) -> Workspace:
+        """The workspace at `root`: every repository in it (and those its manifest names), read now; `previous`
+        itself where every repository was read at the same commit as then, so a server asked again pays only for
+        reading (the review of 0.3.0: a call reloaded every cache, about 1 s of 1.65 s)."""
         root = root.resolve()
         members, skipped = discover.members(root)
         sources = [source for source in discover.read_all(members) if source.files or source.unread]
+        commits = {source.member.name: source.commit for source in sources}
+        if previous is not None and {name: repo.commit for name, repo in previous.repos.items()} == commits:
+            return previous
         graphs = {source.member.name: _graph(root, source, use_cache) for source in sources}
-        texts = {source.member.name: source.files for source in sources}
-        words = {name: _words(root, name, source, graphs[name], use_cache) for name, source in _named(sources)}
+        words = {source.member.name: _words(root, source, graphs[source.member.name], use_cache) for source in sources}
         repos, duplicates = _repos(sources)
         dists = {repo.dist: repo.name for repo in repos.values() if repo.dist and repo.dist not in duplicates}
         held = tuple(p for source in sources for p in pins(source.member.name, source.pyproject, source.uv_lock, dists))
-        links, found = _links(root, repos, graphs, texts, sources, held, use_cache)
+        texts = {source.member.name: source.files for source in sources}
+        unread = {source.member.name: source.unread for source in sources}
+        links, found = _links(root, repos, graphs, texts, unread, held, use_cache)
         named = tuple(
             Finding("duplicate", dist, 0, f"{', '.join(names)} share it; none is matched")
             for dist, names in sorted(duplicates.items())
@@ -56,26 +75,31 @@ class Workspace:
         return frozenset(f"{name}/{one.path}" for name, graph in self.graphs.items() for one in graph.files if one.test)
 
     @cached_property
+    def forward(self) -> dict[str, list[Hop]]:
+        """Each file's imports, inside its repository and across: one list, which `back`, `near` and the queries
+        all read (the review of 0.3.0: three versions of it disagreed)."""
+        found: dict[str, list[Hop]] = defaultdict(list)
+        for importer, line, files, symbol, ambiguous in _imports(self):
+            found[importer] += [Hop(file, line, symbol, ambiguous) for file in sorted(files - {importer})]
+        return dict(found)
+
+    @cached_property
+    def back(self) -> dict[str, list[Hop]]:
+        """Each file's importers: `forward` read the other way."""
+        found: dict[str, list[Hop]] = defaultdict(list)
+        for importer, hops in self.forward.items():
+            for hop in hops:
+                found[hop.file].append(Hop(importer, hop.line, hop.symbol, hop.ambiguous))
+        return dict(found)
+
+    @cached_property
     def near(self) -> dict[str, set[str]]:
-        """Each file's neighbours, both ways: what it imports (and the files of the definitions it takes), what
-        imports it, the tests that import it, across repositories too."""
+        """Each file's neighbours, both ways, for search's one step along the graph."""
         found: dict[str, set[str]] = defaultdict(set)
-        pairs = [
-            (f"{name}/{one.path}", f"{name}/{other}")
-            for name, graph in self.graphs.items()
-            for one in graph.imports
-            if one.local
-            for other in {one.target, one.symbol.partition("::")[0]} - {""}
-        ]
-        pairs += [
-            (one.source.partition("::")[0], other.partition("::")[0])
-            for one in self.links
-            for other in {one.target, one.symbol, *one.candidates} - {""}
-        ]
-        for first, second in pairs:
-            if first != second:
-                found[first].add(second)
-                found[second].add(first)
+        for importer, hops in self.forward.items():
+            for hop in hops:
+                found[importer].add(hop.file)
+                found[hop.file].add(importer)
         return dict(found)
 
     @cached_property
@@ -87,8 +111,19 @@ class Workspace:
         return search.Index({key: bag for words in self.words.values() for key, bag in words.definitions.items()})
 
 
-def _named(sources: list[discover.Source]) -> list[tuple[str, discover.Source]]:
-    return [(source.member.name, source) for source in sources]
+def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], str, bool]]:
+    """Every import that reaches a file, by ids: the file it names, the file of the definition it takes, the packages
+    it runs on the way, or each file that may answer it."""
+    for name, graph in sorted(workspace.graphs.items()):
+        for one in graph.imports:
+            if one.status in ("local", "ambiguous"):
+                files = {one.target, file_of(one.symbol) if one.symbol else "", *one.packages, *one.candidates} - {""}
+                symbol = f"{name}/{one.symbol}" if one.symbol else ""
+                yield f"{name}/{one.path}", one.line, {f"{name}/{f}" for f in files}, symbol, one.status == "ambiguous"
+    for one in workspace.links:
+        if one.kind == "imports":
+            files = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
+            yield one.source, one.line, files, one.symbol, bool(one.candidates)
 
 
 def _graph(root: Path, source: discover.Source, use_cache: bool) -> Graph:
@@ -101,7 +136,8 @@ def _graph(root: Path, source: discover.Source, use_cache: bool) -> Graph:
     return graph
 
 
-def _words(root: Path, name: str, source: discover.Source, graph: Graph, use_cache: bool) -> search.Words:
+def _words(root: Path, source: discover.Source, graph: Graph, use_cache: bool) -> search.Words:
+    name = source.member.name
     if use_cache and (held := cache.load(root, f"{name}.words.json", source.commit)) is not None:
         return search.Words(held["files"], held["definitions"])
     words = search.words_of_repo(name, source.files, graph)
@@ -129,19 +165,26 @@ def _links(
     repos: dict[str, Repo],
     graphs: dict[str, Graph],
     texts: dict[str, dict[str, str]],
-    sources: list[discover.Source],
+    unread: dict[str, dict[str, str]],
     held: tuple[Pin, ...],
     use_cache: bool,
 ) -> tuple[tuple[Link, ...], tuple[Finding, ...]]:
-    """The links, from the cache where every repository was read at the commit they were found at."""
-    key = {name: repo.commit for name, repo in sorted(repos.items())}
-    if use_cache and (got := cache.load(root, "links.json", key)) is not None:
-        links = tuple(Link(one[0], one[1], one[2], one[3], one[4], tuple(one[5])) for one in got["links"])
-        return links, tuple(Finding(*one) for one in got["findings"])
-    unread = {source.member.name: source.unread for source in sources}
-    links, findings = link.crossing(repos, graphs, texts, unread, held)
-    if use_cache:
-        cache.save(
-            root, "links.json", key, {"links": list(map(astuple, links)), "findings": list(map(astuple, findings))}
-        )
-    return links, findings
+    """The links and what could not be followed: each consumer's from the cache where it and every repository it
+    depends on were read at the commits they were found at, else built again; the undeclared imports always (2 ms)."""
+    reached = link.dependencies(held)
+    links: set[Link] = set()
+    findings: set[Finding] = set(link.undeclared(repos, graphs, reached))
+    for consumer in sorted(reached.keys() & graphs.keys()):
+        key = {name: repos[name].commit for name in sorted({consumer, *reached[consumer]} & repos.keys())}
+        got = cache.load(root, f"{consumer}.links.json", key) if use_cache else None
+        if got is not None:
+            found = tuple(Link(one[0], one[1], one[2], one[3], one[4], tuple(one[5])) for one in got["links"])
+            missed = tuple(Finding(*one) for one in got["findings"])
+        else:
+            found, missed = link.consumer_links(consumer, reached[consumer], repos, graphs, texts, unread)
+            if use_cache:
+                value = {"links": list(map(astuple, found)), "findings": list(map(astuple, missed))}
+                cache.save(root, f"{consumer}.links.json", key, value)
+        links.update(found)
+        findings.update(missed)
+    return tuple(sorted(links)), tuple(sorted(findings))

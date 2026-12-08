@@ -66,3 +66,12 @@ def service(dependency: str) -> dict[str, str]:
         "tests/test_models.py": "import service.orders\n",
         "tests/test_shared.py": "import shared.models\n",
     }
+
+
+def editable(workspace: Path) -> Path:
+    """A workspace of shared and a service that takes it as an editable folder: a change reaches it at once."""
+    repo(workspace, "shared", SHARED)
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    repo(workspace, "service", files)
+    return workspace
