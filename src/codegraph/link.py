@@ -1171,7 +1171,10 @@ class _Fixtures:
     from where it is defined, where pytest reads them from the requesting test, so a test module's override of a fixture
     a conftest.py fixture requests is not reached through it; `usefixtures` and `parametrize` are read by their names
     alone, `pytest_plugins` and `request.getfixturevalue` not at all, nor pytest's `python_functions` and
-    `python_classes` options: `test*` and `Test*` are its defaults."""
+    `python_classes` options: `test*` and `Test*` are its defaults. A parameter of a `unittest.TestCase` method is read
+    as a request, which pytest never passes: 140 unresolved in the standard library, whose own helpers fill such
+    parameters, none in codegraph, adk-spec, adk-review, arjancodes-examples, netlens, adk_audit or task-service
+    (measured for 0.4.0). The limit of a fixture's own requests met none of those seven's 44 (measured)."""
 
     def __init__(self, index: _Index, graph: Graph, facts: Sequence[FileFacts]) -> None:
         self.index = index

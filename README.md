@@ -161,8 +161,10 @@ nothing; a name no fixture here answers is `unresolved`, a plugin's or one `pyte
 followed. An autouse fixture is one use by each test module's own code in its scope, at line 1, or by a test class:
 a use by a test module's or class's own code stands for every test in it. So `callers` of a fixture are the tests and
 fixtures that request it, and `used_by(..., tests=True, transitive=True)` walks through a conftest.py fixture to them,
-as it walks every test file's code with `tests`. A limit, which none of seven repositories meets: a fixture's own
-requests are read from where it is defined, where pytest reads them from each test using it. Measured on 40 commits
+as it walks every test file's code with `tests`. Limits: a fixture's own requests are read from where it is defined,
+where pytest reads them from each test using it (none of seven repositories differs); and a parameter of a `test*`
+method of a `unittest.TestCase` class is read as a request, which pytest never passes (140 unresolved in the
+standard library, whose helpers fill such parameters; none in the seven). Measured on 40 commits
 each of seven repositories, the test files changed with a commit or its next three that impact reaches by definition
 rose from 84% to 90% in adk-spec, 80% to 86% in adk-review and 43% to 74% in task-service, and stayed in four.
 
