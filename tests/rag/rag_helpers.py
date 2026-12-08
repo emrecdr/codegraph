@@ -1,0 +1,68 @@
+"""Workspaces of real git repositories in a temporary folder: discovery, commit labels, pins and the cache all ask
+git, so the tests give them git. A repository's files are inline text, as codegraph's own tests give theirs."""
+
+from __future__ import annotations
+
+import subprocess
+from pathlib import Path
+
+#: An author for test commits, so no machine's own configuration is needed (CI's runners have none).
+_AUTHOR = ("-c", "user.name=codegraph tests", "-c", "user.email=tests@codegraph.invalid", "-c", "commit.gpgsign=false")
+
+
+def git(root: Path, *args: str) -> str:
+    done = subprocess.run(["git", *_AUTHOR, "-C", str(root), *args], capture_output=True, check=True)
+    return done.stdout.decode().strip()
+
+
+def repo(workspace: Path, name: str, files: dict[str, str], *, commit: bool = True) -> Path:
+    """A repository `name` in the workspace holding `files`, committed unless told otherwise."""
+    root = workspace / name
+    root.mkdir(parents=True)
+    git(root, "init", "-q", "-b", "main")
+    write(root, files)
+    if commit:
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "files")
+    return root
+
+
+def write(root: Path, files: dict[str, str]) -> None:
+    for path, text in files.items():
+        target = root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode())
+
+
+def commit(root: Path, files: dict[str, str], message: str = "change") -> str:
+    """Commit `files` written over the repository's own; the new commit."""
+    write(root, files)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", message)
+    return git(root, "rev-parse", "HEAD")
+
+
+SHARED = {
+    "pyproject.toml": '[project]\nname = "Shared_Lib"\n\n[tool.hatch.build.targets.wheel]\npackages = ["src/shared"]\n',
+    "src/shared/__init__.py": '"""The shared library."""\nfrom .models import Order\n',
+    "src/shared/models.py": (
+        'class Order:\n    """A customer order, with its lines and total."""\n\n'
+        "    def total(self):\n        return 0\n"
+    ),
+    "src/shared/tests/test_inside.py": "from shared.models import Order\n",
+    "tests/test_models.py": "from shared.models import Order\n",
+}
+
+
+def service(dependency: str) -> dict[str, str]:
+    """A consumer of shared-lib, declared as `dependency` (a PEP 508 requirement)."""
+    return {
+        "pyproject.toml": f'[project]\nname = "service"\ndependencies = ["{dependency}"]\n',
+        "service/__init__.py": "",
+        "service/orders.py": "from shared import Order\n\n\nclass Big(Order):\n    pass\n",
+        "service/api.py": "from service.orders import Big\n",
+        "tests/test_orders.py": "from service.orders import Big\n",
+        # Named for shared's models.py, but imports none of it: no link (a name alone crosses no repository).
+        "tests/test_models.py": "import service.orders\n",
+        "tests/test_shared.py": "import shared.models\n",
+    }

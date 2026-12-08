@@ -1,0 +1,111 @@
+"""`python -m codegraph_rag`: the workspace's questions from a terminal, or from an agent's shell (the owner's choice
+of 2026-12-08: a command line beside the Python API, standard library only, and an MCP server as an optional extra).
+
+The workspace is the folder given with `-C`, else the current one where it holds repositories, else the folder that
+holds the repository the current folder is in: run from inside a repository, the workspace is it and its siblings."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from . import discover, query, render
+from .workspace import Workspace
+
+#: Exit codes: an answer; a question with no answer (no chain of imports); a question asked wrongly.
+DONE, NONE, USAGE = 0, 1, 2
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    try:
+        workspace = Workspace.open(workspace_root(args.workspace), use_cache=not args.no_cache)
+        value, text, code = answer(workspace, args)
+    except ValueError as exc:  # a manifest that does not parse, a repository not in the workspace
+        print(f"codegraph_rag: {exc}", file=sys.stderr)
+        return USAGE
+    print(render.as_json(value) if args.json else render.bounded(text))
+    return code
+
+
+def workspace_root(given: Path | None) -> Path:
+    """The workspace: the folder given; else the current one where a repository is in it; else the folder above the
+    repository the current folder is in."""
+    if given is not None:
+        return given.resolve()
+    here = Path.cwd()
+    if any((child / ".git").exists() for child in here.iterdir() if child.is_dir()):
+        return here
+    top = discover.git(here, "rev-parse", "--show-toplevel")
+    return Path(top.strip()).parent if top else here
+
+
+def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
+    """The answer to the command `args` names: as records, as text, and the exit code."""
+    match args.command:
+        case "repos":
+            return workspace.repos, render.repos(workspace), DONE
+        case "dependents":
+            repo = _known(workspace, args.repo)
+            found, undeclared = query.dependents(workspace, repo)
+            return {"dependents": found, "undeclared": undeclared}, render.dependents(repo, found, undeclared), DONE
+        case "impact":
+            repo = _known(workspace, args.repo)
+            symbols = [one if one.startswith(f"{repo}/") else f"{repo}/{one}" for one in args.symbol]
+            found = query.impact(workspace, {repo: args.paths}, symbols=symbols, commit=args.commit)
+            return found, render.impact(found), DONE
+        case "path":
+            steps = query.path(workspace, args.source, args.target)
+            return steps, render.path(args.source, args.target, steps), DONE if steps is not None else NONE
+        case "find":
+            hits = query.find(workspace, " ".join(args.text), limit=args.limit, tests=args.tests)
+            return hits, render.hits(hits), DONE
+        case "context":
+            text = " ".join(args.text)
+            entries, left = query.context(workspace, text, limit=args.limit, budget=args.budget, tests=args.tests)
+            return {"entries": entries, "left_out": left}, render.context(entries, left), DONE
+        case _:
+            return workspace.findings, render.findings(workspace.findings), DONE
+
+
+def _known(workspace: Workspace, repo: str) -> str:
+    if repo not in workspace.repos:
+        raise ValueError(f"no repository {repo!r} in {workspace.root}; there are {', '.join(workspace.repos)}")
+    return repo
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="python -m codegraph_rag",
+        description="Questions about several repositories' Python code: who depends on what, what a change reaches, "
+        "how one file reaches another, and where a question's answer is in the code.",
+    )
+    parser.add_argument("-C", "--workspace", type=Path, help="the folder that holds the repositories")
+    parser.add_argument("--json", action="store_true", help="answer as JSON")
+    parser.add_argument("--no-cache", action="store_true", help="read and build everything again; write no cache")
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("repos", help="the repositories, what each exports, and the dependencies between them")
+    commands.add_parser("dependents", help="who depends on a repository, and how far behind its pins are").add_argument(
+        "repo"
+    )
+    impact = commands.add_parser("impact", help="what a change to files in a repository reaches, here and elsewhere")
+    impact.add_argument("repo")
+    impact.add_argument("paths", nargs="+", help="the changed files, by path in the repository")
+    impact.add_argument("--symbol", action="append", default=[], help="a changed definition: path::Name (repeat)")
+    impact.add_argument("--commit", default="", help="the change's commit, to tell whether each pin holds it")
+    path = commands.add_parser("path", help="the chain of imports from one file (or definition) to another")
+    path.add_argument("source", help="repo/path, or repo/path::Name")
+    path.add_argument("target", help="repo/path, or repo/path::Name")
+    find = commands.add_parser("find", help="the files and definitions a question names, best first")
+    find.add_argument("text", nargs="+")
+    find.add_argument("--limit", type=int, default=10)
+    find.add_argument("--tests", action="store_true", help="rank tests as code (by default a test counts for half)")
+    context = commands.add_parser("context", help="the code a question names, as snippets for a model")
+    context.add_argument("text", nargs="+")
+    context.add_argument("--limit", type=int, default=8, help="how many files to take definitions from")
+    context.add_argument("--budget", type=int, default=12_000, help="the most characters of code")
+    context.add_argument("--tests", action="store_true", help="rank tests as code (by default a test counts for half)")
+    commands.add_parser("findings", help="what could not be followed: undeclared imports, skipped copies")
+    return parser

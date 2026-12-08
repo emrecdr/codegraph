@@ -1,0 +1,150 @@
+"""The links that cross repositories, by codegraph's own resolution: no resolver of this package's.
+
+Each repository's own graph is built alone, its paths as they are: it answers everything inside the repository. Under
+a `<repo>/` prefix two of codegraph's 58 golden cases answer otherwise, as a few rules look at the repository's top
+(a module that shadows the standard library's; library code's own root), so the prefix is never used for that.
+
+Each consumer is then built once more, with the library files of every repository it depends on, directly or through
+another (the closure: a re-export in one dependency of another's definition is followed only with both), every path
+under its repository's name. Of that graph only what crosses is kept: an import the consumer's own graph found
+outside the repository that now reaches another repository's file; a class's base in another repository; a test that
+imports another repository's file (never one matched by its name alone: `test_models.py` would match any repository's
+`models.py`). Two repositories that both answer stay `ambiguous`, never one picked. An import of a package a
+workspace repository exports, with no dependency declared, is a finding and never a link: which copy the consumer's
+environment installs is not known. Pure: graphs and text in, links out."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+
+from codegraph import Graph, Import, build
+
+from .model import Finding, Link, Pin, Repo, repo_of
+
+#: The commit label of a consumer's graph with its dependencies: never kept, only read for what crosses.
+CLOSURE = "workspace-closure"
+
+
+def dependencies(pins: Sequence[Pin]) -> dict[str, set[str]]:
+    """Each consumer's dependencies in the workspace, direct and through others."""
+    direct: dict[str, set[str]] = defaultdict(set)
+    for pin in pins:
+        direct[pin.consumer].add(pin.dependency)
+    found: dict[str, set[str]] = {}
+    for consumer in sorted(direct):
+        reached: set[str] = set()
+        todo = [consumer]
+        while todo:
+            for other in sorted(direct.get(todo.pop(), ())):
+                if other not in reached and other != consumer:
+                    reached.add(other)
+                    todo.append(other)
+        found[consumer] = reached
+    return found
+
+
+def crossing(
+    repos: Mapping[str, Repo],
+    graphs: Mapping[str, Graph],
+    texts: Mapping[str, Mapping[str, str]],
+    unread: Mapping[str, Mapping[str, str]],
+    pins: Sequence[Pin],
+) -> tuple[tuple[Link, ...], tuple[Finding, ...]]:
+    """The links that cross the workspace's repositories, and what could not be followed."""
+    reached = dependencies(pins)
+    exporters: dict[str, set[str]] = defaultdict(set)
+    for repo in repos.values():
+        for package in repo.packages:
+            exporters[package].add(repo.name)
+    links: set[Link] = set()
+    findings: set[Finding] = set(_undeclared(graphs, exporters, reached))
+    for consumer in sorted(reached):
+        if consumer not in graphs or not reached[consumer]:
+            continue
+        sources, withheld = _closure(consumer, reached[consumer], repos, texts, unread)
+        both = build(sources, commit=CLOSURE, unread=withheld)
+        exported = {package for name in reached[consumer] for package in repos[name].packages}
+        found, missed = _harvested(consumer, graphs[consumer], both, exported)
+        links |= found
+        findings |= missed
+    return tuple(sorted(links)), tuple(sorted(findings))
+
+
+def _closure(
+    consumer: str,
+    others: set[str],
+    repos: Mapping[str, Repo],
+    texts: Mapping[str, Mapping[str, str]],
+    unread: Mapping[str, Mapping[str, str]],
+) -> tuple[dict[str, str], dict[str, str]]:
+    """The consumer's files and its dependencies' library files, each under its repository's name."""
+    sources = {f"{consumer}/{path}": text for path, text in texts[consumer].items()}
+    withheld = {f"{consumer}/{path}": why for path, why in unread.get(consumer, {}).items()}
+    for name in sorted(others):
+        library = set(repos[name].library)
+        sources |= {f"{name}/{path}": text for path, text in texts[name].items() if path in library}
+        withheld |= {f"{name}/{path}": why for path, why in unread.get(name, {}).items() if path in library}
+    return sources, withheld
+
+
+def _harvested(consumer: str, own: Graph, both: Graph, exported: set[str]) -> tuple[set[Link], set[Finding]]:
+    """What crosses in the consumer's graph with its dependencies, checked against its own graph's answers."""
+    prefix = f"{consumer}/"
+    alone = {(one.path, one.line, one.module, one.name): one.status for one in own.imports}
+    links: set[Link] = set()
+    missed: set[Finding] = set()
+    for one in both.imports:
+        if not one.path.startswith(prefix):
+            continue
+        key = (one.path.removeprefix(prefix), one.line, one.module, one.name)
+        if alone.get(key) != "external":
+            continue  # the repository's own answer stands
+        if link := _crossing_import(consumer, one):
+            links.add(link)
+        elif one.status in ("external", "unresolved") and _top(one) in exported:
+            missed.add(Finding("unresolved", one.path, one.line, f"imports {_written(one)}, which reaches no file"))
+    for base in both.inherits:
+        if base.symbol.startswith(prefix) and base.target and repo_of(base.target) != consumer:
+            links.add(Link("inherits", base.symbol, base.line, base.target))
+    for test in both.covers:
+        if test.test.startswith(prefix) and repo_of(test.target) != consumer and test.via == "imports":
+            links.add(Link("covers", test.test, 0, test.target))
+    return links, missed
+
+
+def _crossing_import(consumer: str, one: Import) -> Link | None:
+    if one.status == "local" and repo_of(one.target) != consumer:
+        return Link("imports", one.path, one.line, one.target, one.symbol)
+    if one.status == "ambiguous" and any(repo_of(other) != consumer for other in one.candidates):
+        return Link("imports", one.path, one.line, "", "", one.candidates)
+    return None
+
+
+def _undeclared(
+    graphs: Mapping[str, Graph], exporters: Mapping[str, set[str]], reached: Mapping[str, set[str]]
+) -> list[Finding]:
+    """A consumer's imports of a package another repository exports, with no dependency declared on it: one finding
+    for each pair, at the first such import, with how many there are."""
+    seen: dict[tuple[str, str], list[Import]] = defaultdict(list)
+    for consumer, graph in graphs.items():
+        for one in graph.imports:
+            if one.status != "external" or one.module.startswith("."):
+                continue
+            for other in exporters.get(_top(one), ()):
+                if other != consumer and other not in reached.get(consumer, set()):
+                    seen[(consumer, other)].append(one)
+    found = []
+    for (consumer, other), imports in sorted(seen.items()):
+        first = min(imports, key=lambda one: (one.path, one.line))
+        detail = f"imports {_written(first)} ({len(imports)} in all), which {other} exports, with no dependency on it"
+        found.append(Finding("undeclared", f"{consumer}/{first.path}", first.line, detail, other))
+    return found
+
+
+def _top(one: Import) -> str:
+    return one.module.lstrip(".").split(".")[0] if one.module.lstrip(".") else one.name.split(".")[0]
+
+
+def _written(one: Import) -> str:
+    return f"{one.module}.{one.name}" if one.name and one.module else one.module or one.name

@@ -1,0 +1,85 @@
+"""What a workspace holds: its repositories, the pins between them, the links that cross them, and what could not be
+followed. Plain frozen records, like codegraph's own, every tuple sorted. A file is named `<repo>/<path>` and a
+definition `<repo>/<path>::<qualname>`, the repository's folder name first: the ids of the graph codegraph builds of
+the repositories side by side, which is how cross-repository links are found (`link.py`)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+#: How a consumer takes a dependency: a git commit, a folder (`path`, `editable`, a uv `workspace` member), a version
+#: from an index, or a URL that is none of these.
+PinKind = Literal["git", "path", "editable", "workspace", "index", "url"]
+#: What crosses: a file's import of another repository's file, a class's base in another repository, a test that
+#: imports another repository's file.
+LinkKind = Literal["imports", "inherits", "covers"]
+#: What could not be followed, each said rather than dropped, so every answer is "at least":
+#: `undeclared`, a repository imported but not declared, which is never linked (which one the environment installs is
+#: not known); `unresolved`, an import of a dependency's package that reached no file; `duplicate`, two repositories
+#: with one distribution name, neither matched; `worktree`, a second working tree of a repository, skipped.
+FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree"]
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Repo:
+    """A repository of the workspace: its folder's name, where it is, the commit its files were read at (with a hash
+    of their text where the working tree differs), its distribution's name (PEP 503, `""` where it has none), the
+    top-level packages it exports and the files under them, which are what another repository can import."""
+
+    name: str
+    root: str
+    commit: str
+    dist: str = ""
+    packages: tuple[str, ...] = ()
+    library: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Pin:
+    """A consumer's declared dependency on another repository of the workspace: how (`kind`) and at what (`rev`: the
+    commit a lock or URL names, a folder, or a version), and in which group (`""` for `[project].dependencies`,
+    `extra:<name>`, `group:<name>`)."""
+
+    consumer: str
+    dependency: str
+    kind: PinKind
+    rev: str = ""
+    group: str = ""
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Link:
+    """One fact that crosses repositories, at the consumer's `line`: `source` a file (or, for `inherits`, a class) of
+    the consumer, `target` the file it imports (or the base class) in another; `symbol` the definition an import
+    reaches through re-exports, where known; where two or more files answer, `candidates` holds each and `target` is
+    empty, as codegraph never picks between them."""
+
+    kind: LinkKind
+    source: str
+    line: int
+    target: str
+    symbol: str = ""
+    candidates: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Finding:
+    """What could not be followed, where (a repository's name or an id) and at which line (0 for none), in the
+    library's own words, and the other repository it is about, where there is one (`undeclared`: the exporter)."""
+
+    kind: FindingKind
+    where: str
+    line: int
+    detail: str
+    about: str = ""
+
+
+def repo_of(identifier: str) -> str:
+    """The repository an id names: its first part."""
+    return identifier.partition("/")[0]
+
+
+def file_of(identifier: str) -> str:
+    """The file an id names: a definition's `<repo>/<path>`, or the file id itself."""
+    return identifier.partition("::")[0]

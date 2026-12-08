@@ -1,0 +1,52 @@
+"""What a repository exports: by its build configuration, else by its layout, never its tests (the review of the
+plan: a dependency's tests in a graph of two repositories answered the consumer's own imports)."""
+
+from __future__ import annotations
+
+from codegraph_rag.packages import exported
+
+FILES = ["src/shop/__init__.py", "src/shop/core.py", "src/shop/tests/test_core.py", "tests/test_x.py", "tool.py"]
+
+
+def test_hatch_s_packages_name_the_roots_and_a_package_s_own_tests_are_left_out() -> None:
+    held = exported('[tool.hatch.build.targets.wheel]\npackages = ["src/shop"]\n', FILES)
+    assert held.packages == ("shop",)
+    assert held.library == ("src/shop/__init__.py", "src/shop/core.py")
+
+
+def test_setuptools_packages_under_package_dir_and_its_modules() -> None:
+    config = '[tool.setuptools]\npackages = ["shop", "shop.sub"]\npy-modules = ["tool"]\n'
+    config += '[tool.setuptools.package-dir]\n"" = "src"\n'
+    held = exported(config, [*FILES, "src/tool.py"])
+    assert held.packages == ("shop", "tool")
+    assert "src/tool.py" in held.library
+
+
+def test_poetry_s_include_from() -> None:
+    held = exported('[tool.poetry]\npackages = [{include = "shop", from = "src"}]\n', FILES)
+    assert held.packages == ("shop",)
+
+
+def test_uv_s_own_backend_takes_the_project_s_name_under_src() -> None:
+    config = '[project]\nname = "shop"\n[build-system]\nbuild-backend = "uv_build"\n'
+    assert exported(config, FILES).packages == ("shop",)
+
+
+def test_the_layout_takes_a_namespace_package_under_src() -> None:
+    held = exported(None, ["src/acme/tools/run.py", "src/tests/test_run.py", "docs/conf.py"])
+    assert held.packages == ("acme",)
+    assert held.library == ("src/acme/tools/run.py",)
+
+
+def test_the_layout_takes_top_level_packages_but_never_tests_docs_or_scripts() -> None:
+    files = ["shop/__init__.py", "shop/a.py", "tests/__init__.py", "docs/__init__.py", "scripts/__init__.py"]
+    assert exported("", files).packages == ("shop",)
+
+
+def test_a_single_module_named_as_the_distribution() -> None:
+    assert exported('[project]\nname = "my-tool"\n', ["my_tool.py", "setup.py"]).packages == ("my_tool",)
+
+
+def test_the_manifest_names_the_roots_itself_and_a_broken_pyproject_falls_back_to_the_layout() -> None:
+    assert exported("[broken", FILES, ["tool.py"]).packages == ("tool",)
+    assert exported("[broken", FILES).packages == ("shop",)

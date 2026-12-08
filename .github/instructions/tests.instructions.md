@@ -15,3 +15,6 @@ applyTo: "tests/**/*.py"
 - The timed tests in tests/test_golden.py come from measured limits (a cycle of 3,000 imports, a path 1,000 folders
   deep, star imports passing names to each other): keep their bound at 5 s.
 - tests/ is not type-checked by pyrefly, but ruff checks and formats it.
+- `tests/rag/` holds codegraph_rag's tests: real git repositories made in `tmp_path` by `rag_helpers.py` (discovery,
+  commit labels, pins and the cache all ask git), their files inline text. `test_mcp.py` runs where the `mcp` extra
+  is installed (`uv sync --locked --all-extras`), and is skipped where it is not.

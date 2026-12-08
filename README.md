@@ -98,3 +98,47 @@ Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter 
 separator. Line endings (LF, CRLF as git checks files out on Windows, a lone CR) and a byte-order mark are read as
 Python reads them. A file of another language, one that does not parse, or one whose path git would not list is listed
 unparsed, with why; one whose path git would not list is never an import's target either.
+
+## Several repositories at once: codegraph_rag
+
+`codegraph_rag`, in the same distribution, answers questions about a workspace: a folder of git repositories (every
+child folder that is one, a second working tree of one skipped), with an optional `codegraph-workspace.toml` that adds
+repositories found elsewhere, withholds files and leaves folders out. It reads the repositories, never writes them,
+and keeps its caches in `<workspace>/.codegraph/rag/`.
+
+```python
+from pathlib import Path
+
+from codegraph_rag import Workspace, context, dependents, find, impact, path
+
+workspace = Workspace.open(Path("~/work").expanduser())
+dependents(workspace, "shared")  # who declares shared, by which pin, how far behind its HEAD each pin is
+impact(workspace, {"shared": ["src/shared/models.py"]})  # what the change reaches here and in each consumer, and when
+impact(workspace, {"shared": ["src/shared/models.py"]}, commit=sha)  # whether each git pin already holds the change
+path(workspace, "service/service/api.py", "shared/src/shared/models.py::Order")  # import by import, with lines
+find(workspace, "where are orders written to disk")  # files and their definitions, best first
+context(workspace, "where are orders written to disk")  # the definitions' code, lines and neighbours, for a model
+```
+
+Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`. A consumer's pin says when a change reaches it: a folder
+(`path`, `editable`, a uv workspace member) at once; a git commit once the commit holds it, else on its next pin bump;
+a version from an index on a release. What crosses repositories is found by codegraph's own resolution, never guessed:
+an import two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency
+on is a finding, never a link. Every answer says what it is "at least" of. Search ranks by BM25 over names, comments
+and docstrings with one step along the import graph, a test counting for half; measured on 150 commits of three
+repositories, a changed file was in the top 10 for 99% of the commit messages (`.github/skills/rag-benchmark`).
+
+From a terminal, or an agent's shell (`--json` for records):
+
+```bash
+python -m codegraph_rag -C ~/work repos
+python -m codegraph_rag impact shared src/shared/models.py --commit abc1234
+python -m codegraph_rag context "where are orders written to disk"
+```
+
+As an MCP server, with the optional extra `codegraph[mcp]` (six read-only tools; the workspace is fixed when the
+server starts, and no tool names another folder):
+
+```json
+{"mcpServers": {"codegraph": {"command": "python", "args": ["-m", "codegraph_rag.mcp_server", "--root", "/path/to/work"]}}}
+```

@@ -1,7 +1,7 @@
 [project]
 name = "codegraph"
-version = "0.2.14"
-description = "A small, deterministic graph of a Python repository's code, from its text, with the standard library's ast: no dependency, and no I/O but the graph kept in .codegraph/."
+version = "0.3.0"
+description = "A small, deterministic graph of a Python repository's code, from its text, with the standard library's ast; and codegraph_rag, questions about several repositories at once from those graphs. No dependency."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
 dependencies = []
@@ -10,8 +10,12 @@ dependencies = []
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
+[project.optional-dependencies]
+# The MCP server of codegraph_rag, at the version the three repositories share (adk-spec pins the same).
+mcp = ["mcp==2.3.0"]
+
 [tool.hatch.build.targets.wheel]
-packages = ["src/codegraph"]
+packages = ["src/codegraph", "src/codegraph_rag"]
 
 [dependency-groups]
 dev = ["pytest>=8.0", "ruff==0.17.6", "pyrefly==1.5.2"]

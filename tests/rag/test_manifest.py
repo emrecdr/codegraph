@@ -1,0 +1,52 @@
+"""A consumer's pins on the workspace's repositories: the lock first, as an install takes it, then
+`[tool.uv.sources]`, then a direct URL, else a version from an index."""
+
+from __future__ import annotations
+
+from codegraph_rag.manifest import dist_name, normalized, pins
+from codegraph_rag.model import Pin
+
+DISTS = {"shared-lib": "shared", "service": "service"}
+SHA = "5210f12ccb5c47e1a2975dd969a64960e0abc04a"
+
+
+def test_names_compare_as_pep_503_says() -> None:
+    assert normalized("Shared_Lib") == normalized("shared.lib") == "shared-lib"
+    assert dist_name('[project]\nname = "Shared_Lib"\n') == "shared-lib"
+
+
+def test_a_direct_git_url_pins_its_rev_and_a_group_is_said() -> None:
+    config = f'[project]\nname = "service"\ndependencies = ["shared_lib @ git+https://host/shared@{SHA}"]\n'
+    config += '[dependency-groups]\ndev = ["Shared-Lib>=1", {include-group = "other"}]\n'
+    assert pins("service", config, None, DISTS) == (
+        Pin("service", "shared", "git", SHA, ""),
+        Pin("service", "shared", "index", "", "group:dev"),
+    )
+
+
+def test_the_lock_s_resolved_commit_wins_over_the_requirement() -> None:
+    config = '[project]\nname = "service"\ndependencies = ["shared-lib @ git+https://host/shared@main"]\n'
+    lock = (
+        f'[[package]]\nname = "shared-lib"\nversion = "1"\nsource = {{ git = "https://host/shared?rev=main#{SHA}" }}\n'
+    )
+    assert pins("service", config, lock, DISTS) == (Pin("service", "shared", "git", SHA, ""),)
+
+
+def test_an_editable_source_and_an_index_version_from_the_lock() -> None:
+    config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n'
+    config += '[tool.uv.sources]\nshared-lib = {path = "../shared", editable = true}\n'
+    assert pins("service", config, None, DISTS) == (Pin("service", "shared", "editable", "../shared", ""),)
+    lock = '[[package]]\nname = "shared-lib"\nversion = "1.4.2"\nsource = { registry = "https://pypi.org/simple" }\n'
+    assert pins("service", config, lock, DISTS) == (Pin("service", "shared", "index", "1.4.2", ""),)
+
+
+def test_a_workspace_member_and_an_extra() -> None:
+    config = '[project]\nname = "service"\n[project.optional-dependencies]\nall = ["shared-lib"]\n'
+    config += "[tool.uv.sources]\nshared-lib = { workspace = true }\n"
+    assert pins("service", config, None, DISTS) == (Pin("service", "shared", "workspace", "", "extra:all"),)
+
+
+def test_no_pin_on_itself_or_on_a_distribution_no_repository_holds() -> None:
+    config = '[project]\nname = "service"\ndependencies = ["service[extra]", "requests>=2"]\n'
+    assert pins("service", config, None, DISTS) == ()
+    assert pins("service", "[not toml", "[not toml", DISTS) == ()

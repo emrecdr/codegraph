@@ -10,12 +10,18 @@ tree) and **adk-review** (reads git objects at a commit, and parses on several t
 public API; adk-spec also imports `extract.PYTHON`, `model.stem_of`, `model.module_parts` and `words.words_of`
 directly (`adk_spec/workspace/`), so keep those four as they are or tell adk-spec.
 
+`codegraph_rag` (`src/codegraph_rag`, in the same distribution) answers questions about several repositories at once,
+from codegraph's graphs: who depends on a repository and at which pin; what a change reaches, in its repository and in
+every one that depends on it, and whether now or only on the next pin bump; how one file reaches another; and where
+the code a question names is, as snippets to hand a model. It has a Python API, `python -m codegraph_rag`, and an MCP
+server, the optional extra `codegraph[mcp]` (the owner's choices of 2026-12-08). codegraph never imports it.
+
 ## Commands
 
 Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
-uv sync --locked                                       # dev deps exactly as locked
+uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
 uv run pytest -q                                       # whole suite, a second or so
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
@@ -33,6 +39,7 @@ uv run ruff check . && uv run ruff format --check . \
 - pyrefly skips `tests/`, and runs a second time against the Windows target.
 - ruff: line length 120, McCabe complexity ≤ 10. Split a function rather than raise the limit.
 - `[tool.uv] exclude-newer = "P3D"`: uv takes no release younger than three days. Keep it when bumping dev deps.
+- `--all-extras` installs `mcp`, which the type check of `codegraph_rag/mcp_server.py` and `tests/rag/test_mcp.py` need.
 
 ## Architecture
 
@@ -92,13 +99,32 @@ single pick in a diamond is a known difference, amb #764).
   tests in test_golden.py) come from adk-review's measurements, and the star imports' from the audit of v0.2:
   `_follow` keeps each answer by module, name and depth, so names passed on star to star are looked for once each.
 
+## codegraph_rag
+
+- **Reads the workspace's repositories, never writes them.** Files as git lists them, git run with `core.fsmonitor`
+  off, a link never followed; it writes only `<workspace>/.codegraph/rag/`, by `codegraph.store`'s rules. A second
+  working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O.
+- **Each repository's own graph is built as it is, never under its name**: two golden cases answer otherwise under a
+  `<repo>/` prefix. What crosses repositories comes from one more build, a consumer with its dependencies' library
+  files (`link.py`), and only what crosses is kept.
+- **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a
+  repository with no dependency declared is a finding, never a link; a test crosses by import, never by its name; a
+  change reaches a git pin only once the pin's commit holds it.
+- **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
+  repositories share). `tests/rag/test_boundaries.py` holds both directions.
+- **Ranking is its own** (it is codegraph's caller), and measured: `.github/skills/rag-benchmark` replays the
+  repositories' history. A change to ranking lands only where its interval is above zero; embeddings, only with 5
+  points of recall@10 on questions with the code words taken out (the owner's gate). Its index holds the words of
+  names, comments and docstrings, no other text; snippets are read at the query.
+
 ## Versioning
 
 - `SCHEMA` (model.py): bump it when the JSON shape changes; `from_json` refuses any other schema.
 - `VERSION` (model.py): bump it when extraction or linking gives different facts under the same schema, since callers
-  key caches by it and a stored graph is refused by it. `pyproject.toml`'s `version` holds the same string
-  (test_serial.py checks the two agree), and `uv.lock` records it: change both, then run `uv lock`, or CI's
-  `uv sync --locked` fails.
+  key caches by it and a stored graph is refused by it. It is the distribution's version too, so a release of
+  `codegraph_rag` alone bumps it: a caller's saved graph rebuilds once (0.27 s for adk-spec, measured).
+  `pyproject.toml`'s `version` holds the same string (test_serial.py checks the two agree), and `uv.lock` records it:
+  change both, then run `uv lock`, or CI's `uv sync --locked` fails.
 - `from_json` reads a record only with exactly its fields, each of its annotated type, and turns a JSON list back
   into a tuple by the annotation (`_record`, `_typed`): a new field's type must be one `_typed` knows. A field that
   names a file goes in `_NAMING`, so a graph naming anything but its own files at paths git lists is refused. It
@@ -168,8 +194,8 @@ a version-number change unless it forces code to change. GitHub Copilot follows 
   `persist-credentials: false`; uv at a release the pinned setup-uv holds a checksum for. Python, uv, the cooldown and
   every tool or package the three share stay at one version in codegraph, adk-spec and adk-review (the owner's rule):
   a move is agreed on amb and made in all three. Dependabot proposes moves weekly, three days after a release.
-- GitHub Copilot is supported beside Claude Code: `.github/copilot-instructions.md` states this file's rules (change
-  the two together), `.github/instructions/` holds path-specific rules (source, tests, the golden file, workflows),
-  `.github/agents/` a developer and a reviewer, `.github/skills/` the procedures (validate-change, with its
-  `corpus_diff.py`; add-golden-case; cpython-ground-truth; simplify; code-review; release), and
+- GitHub Copilot is supported beside Claude Code: `.github/copilot-instructions.md` states this file's rules (change the
+  two together), `.github/instructions/` holds path-specific rules (the two packages' source, tests, the golden file,
+  workflows), `.github/agents/` a developer and a reviewer, `.github/skills/` the procedures (validate-change, with its
+  `corpus_diff.py`; rag-benchmark; add-golden-case; cpython-ground-truth; simplify; code-review; release), and
   `.github/workflows/copilot-setup-steps.yml` the cloud agent's environment.

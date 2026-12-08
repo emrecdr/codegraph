@@ -11,13 +11,18 @@ library's `ast` alone. Two tools sit on top of it: **adk-spec** (reads the files
 adk-spec also imports `extract.PYTHON`, `model.stem_of`, `model.module_parts` and `words.words_of` directly: keep
 those as they are.
 
+`codegraph_rag` (`src/codegraph_rag`, the same distribution) answers questions about several repositories at once
+from codegraph's graphs: who depends on a repository and at which pin, what a change reaches across them and when,
+how one file reaches another, and where the code a question names is. It has a Python API, `python -m codegraph_rag`
+and an MCP server, the optional extra `codegraph[mcp]`. codegraph never imports it.
+
 ## Commands
 
 Python 3.14 only, managed with uv. The gate CI runs on Windows, Ubuntu and macOS; run all of it before calling a
 change done:
 
 ```bash
-uv sync --locked
+uv sync --locked --all-extras                         # the MCP extra too: the type check and its tests need it
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
@@ -58,11 +63,25 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements are walked with explicit stacks.
 
+## codegraph_rag: its own invariants
+
+- It reads the workspace's repositories and never writes them (files as git lists them, git with `core.fsmonitor`
+  off, no link followed); it writes only `<workspace>/.codegraph/rag/`, by `codegraph.store`'s rules. All its I/O is
+  in `discover.py` and `cache.py`; a second working tree of a repository is skipped.
+- Each repository's own graph is built as it is, never under its name (two golden cases answer otherwise under a
+  prefix); what crosses repositories comes from one more build of a consumer with its dependencies' library files.
+- Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a test
+  crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it.
+- Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
+- Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
+  zero; embeddings only with 5 points of recall@10 on questions with the code words taken out.
+
 ## Versioning
 
 `SCHEMA` (model.py) changes with the JSON's shape. `VERSION` (model.py) changes whenever extraction or linking gives
-different facts; `pyproject.toml`'s `version` holds the same string (a test checks the two agree); run `uv lock`
-after changing it, or CI's `uv sync --locked` fails. `Graph.from_json` refuses a graph whose records do not hold
+different facts, and with each release of `codegraph_rag` (it is the distribution's version too);
+`pyproject.toml`'s `version` holds the same string (a test checks the two agree); run `uv lock` after changing it,
+or CI's `uv sync --locked` fails. `Graph.from_json` refuses a graph whose records do not hold
 together as `link` makes them (`_as_written`): a new rule a record follows goes there too.
 
 ## Before a branch merges into main
