@@ -36,14 +36,13 @@ import tokenize
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from functools import cached_property
 
 from codegraph import Graph
 from codegraph.extract import _parsed  # the parse that silences the parser's warnings, one rule for both packages
 from codegraph.model import module_parts
 from codegraph.words import words_of
 
-from .model import file_of, name_of
+from .model import file_of
 
 #: Words a question holds that name nothing in code.
 _STOP_WORDS = (
@@ -139,18 +138,6 @@ class Index:
         """The words `key`'s bag holds."""
         return set(self._bags.get(key, {}))
 
-    @cached_property
-    def named(self) -> dict[str, tuple[str, ...]]:
-        """The keys by each definition's qualified name and by its last part (`Graph.definition`, `definition`), for
-        keys `<repo>/<path>::<qualname>`, in their sorted order: a name a question spells is looked up exactly. Built
-        once, at its first use."""
-        found: dict[str, list[str]] = defaultdict(list)
-        for key in sorted(self._bags):
-            qualname = name_of(key)
-            for name in {qualname, qualname.rpartition(".")[2]} - {""}:
-                found[name].append(key)
-        return {name: tuple(keys) for name, keys in found.items()}
-
     def scores(self, words: Iterable[str]) -> dict[str, float]:
         """Each key's score for the words: summed in the words' sorted order, so the floats, and the ties they
         break, are the same in every process (a set's order is the hash seed's)."""
@@ -190,12 +177,13 @@ def search(
     limit: int,
     *,
     demoted: Collection[str] = (),
-    names: Iterable[str] = (),
+    named: Iterable[str] = (),
 ) -> list[Hit]:
     """The files the words find, best first, each with its best definitions: the file ranking fused with the
     definitions' ranking by file, after one step along the graph (`near`: each file's neighbours). A file in
-    `demoted` counts for `DEMOTED` of its score. The files that define one of `names` exactly (`Index.named`) come
-    first, a test among them too, and in each file those definitions."""
+    `demoted` counts for `DEMOTED` of its score. The files that define one of `named` (the definitions a name the
+    question spells as code is exactly: `names`, looked up in `Workspace.named`) come first, a test among them too,
+    and in each file those definitions."""
     by_definition = definitions.scores(words)
     best: dict[str, float] = {}
     for key, score in by_definition.items():
@@ -208,16 +196,18 @@ def search(
     scores = fused(ranked(files.scores(words)), ranked(stepped))
     lowered = demoted if isinstance(demoted, set | frozenset) else set(demoted)
     weighed = {file: score * (DEMOTED if file in lowered else 1.0) for file, score in scores.items()}
-    named = sorted(
-        {key for name in names for key in definitions.named.get(name, ())},
-        key=lambda key: (-by_definition.get(key, 0.0), key),
-    )
-    first = {file_of(key) for key in named}
-    tier = sorted(first, key=lambda file: (-weighed.get(file, 0.0), file))
-    rest = [file for file in ranked(weighed) if file not in first]
-    order = [*tier, *rest][: max(limit, 0)]  # a negative limit sliced from the end (an outside review, F7)
+    exact = sorted(set(named), key=lambda key: (-by_definition.get(key, 0.0), key))
+    first = {file_of(key) for key in exact}
+    order = sorted(  # the named files, then the rest by score, those that scored nothing left out as `ranked` does
+        (file for file in weighed.keys() | first if file in first or weighed[file] > 0),
+        key=lambda file: (file not in first, -weighed.get(file, 0.0), file),
+    )[: max(limit, 0)]  # a negative limit sliced from the end (an outside review, F7)
+    # Only the definitions of the files answered: grouped over all, 2.40 ms a question on average (median 0.32 ms),
+    # 0.74 ms so (0.13 ms), on 666 questions of a workspace of 20 repositories (the simplify pass over 0.3.3).
+    shown = set(order)
+    scored = {key: score for key, score in by_definition.items() if file_of(key) in shown}
     per_file: dict[str, list[str]] = defaultdict(list)
-    for key in dict.fromkeys([*named, *ranked(by_definition)]):
+    for key in dict.fromkeys([*exact, *ranked(scored)]):
         per_file[file_of(key)].append(key)
     asked = set(words)
     return [

@@ -29,15 +29,17 @@ _PAUSE_S = 0.05
 #: Creates the file or fails, never following a link to a file it would create (both reviews of v0.2); binary on
 #: Windows, where an fd is text and would write CRLF.
 _NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
-#: How an empty `.gitignore` is opened to be filled: never through a link, and never waiting on a pipe put in its
-#: place since it was checked, as `_READ` never does (the v0.2.5 audit's hang).
-_FILL = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+#: How a file that is there is opened, to be read or filled: never through a link, which a file swapped for one after
+#: the check would be, and never waiting, which opening a named pipe put in its place does until its other end opens
+#: (the audit of v0.2.5: `load` hung there for good); binary on Windows. POSIX's alone, the first two; Windows refuses
+#: a link by `_refuse_link` and has no such pipe.
+_THERE = getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+#: How an empty `.gitignore` is opened to be filled.
+_FILL = os.O_WRONLY | _THERE
 #: What the folder's own `.gitignore` says: everything in it.
 _ALL = b"*\n"
-#: How the graph is opened to be read: never through a link, which a file swapped for one after the check would be,
-#: and never waiting, which opening a named pipe for reading does, until something writes to it (the audit of v0.2.5:
-#: `load` hung there for good). POSIX's alone; Windows refuses a link by `_refuse_link` and has no such pipe.
-_READ = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+#: How the graph is opened to be read.
+_READ = os.O_RDONLY | _THERE
 #: How a graph `to_json` wrote opens, its keys sorted: the commit first. Read from the first bytes alone, another
 #: commit costs 0.1 ms, not the 1.45 s of a 70 MB graph read whole (measured).
 _OPENING = b'{"commit":'

@@ -24,8 +24,8 @@ from pathlib import Path, PurePosixPath
 
 from codegraph import Graph
 from codegraph.extract import PYTHON, _parsed
-from codegraph.link import _first_package, _trie  # how codegraph reads a module's roots: one rule for both packages
-from codegraph.model import listable, module_parts, stem_of
+from codegraph.link import _first_package, _packages_of, _trie  # how link reads roots: one rule for both packages
+from codegraph.model import module_parts
 
 from . import discover, search
 from .manifest import LOCKED
@@ -73,7 +73,8 @@ class Reached:
 class RepoImpact:
     """What a change reaches in one repository, when (`reach`: `changed`, `now`, `on the next pin bump`, `on a
     release`, `unknown`, with why), and the tests that reach those files; apart, never among them, `mentioned`: each
-    `<repo>/<path>:<line>` where a test the graph does not list names a changed module in a string (`_mentioned`)."""
+    test the graph does not list that names a changed module in a string, as `<repo>/<path>:<line>` at its first such
+    line (`_mentioned`)."""
 
     repo: str
     reach: str
@@ -146,6 +147,7 @@ def impact(
     by_repo: dict[str, list[Reached]] = defaultdict(list)
     for one in _reached(workspace, changed, named).values():
         by_repo[repo_of(one.file)].append(one)
+    own, installed = _changed_modules(workspace, changes)
     repos = []
     for repo in sorted(by_repo.keys() | changes.keys()):
         reach, why = _reach(workspace, repo, by_repo.get(repo, []), changes, commit)
@@ -155,7 +157,8 @@ def impact(
             workspace, [one.file for one in files] + [f"{repo}/{one}" for one in changes.get(repo, ())]
         )
         tests = tuple(sorted(filter(_collected, covering)))
-        repos.append(RepoImpact(repo, reach, why, files, tests, _mentioned(workspace, repo, changes, tests)))
+        mentioned = _mentioned(workspace, repo, own.get(repo, set()) | installed, tests)
+        repos.append(RepoImpact(repo, reach, why, files, tests, mentioned))
     return Impact(changed, tuple(repos), _unknown(workspace, by_repo, changes))
 
 
@@ -166,7 +169,7 @@ def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | N
     for one, given in ((start, source), (goal, target)):  # a misspelt id is no answer of "no chain" (round 3)
         if one not in workspace.files:  # said as written, never cut at a `::` its name holds (0.3.1, round 2)
             roots = {f"{name}/": Path(repo.root) for name, repo in workspace.repos.items()}
-            found = [*_like(_forms(given, roots), workspace.files), *_named(given, workspace.definitions)]
+            found = [*_like(given, roots, workspace.files), *_named(workspace, given)]
             raise _no_file(given, "the workspace", "give repo/path, as `workspace` lists repositories", found)
     came: dict[str, Step | None] = {start: None}
     todo = deque([start])
@@ -197,7 +200,7 @@ def find(workspace: Workspace, text: str, limit: int = 10, *, tests: bool = Fals
         workspace.near,
         limit,
         demoted=demoted,
-        names=search.names(text),
+        named=[key for name in search.names(text) for key in workspace.named.get(name, ())],
     )
 
 
@@ -239,14 +242,15 @@ def _definition(workspace: Workspace, changes: Mapping[str, Sequence[str]], give
                 if file_of(candidate).partition("/")[2] not in changes[repo]:
                     raise ValueError(f"{given!r} is not in a changed file of {repo}")
                 return candidate
-    found = _named(given, (one for one in workspace.definitions if repo_of(one) in changes))
+    found = [one for one in _named(workspace, given) if repo_of(one) in changes]
     raise ValueError(f"no definition {given!r} in {', '.join(sorted(changes))}{_did_you_mean(found)}")
 
 
 def _check(workspace: Workspace, changes: Mapping[str, Sequence[str]], commit: str) -> None:
-    """Refuses a change asked wrongly: of no file (it answered "A change to :", reaching nothing), committed in two
-    repositories, in a repository not in the workspace, or of a path its repository does not hold, which reached
-    nothing (the code review of 0.3.0, round 2), naming the files it may be."""
+    """Refuses a change asked wrongly, as `impact` says, each rule from where it was found: a change to no file
+    answered "A change to :", reaching nothing (on taking Graphify's near-miss refusals, 0.3.3); a commit asked of two
+    repositories read `unknown` in the one that lacks it (the simplify pass of 0.3.3); a repository the workspace
+    lacks is `known`'s (0.3.0); and a path its repository lacks reached nothing (the code review of 0.3.0, round 2)."""
     if not any(changes.values()):  # a repository with none beside one with a change is no error (round 1 of 0.3.3)
         raise ValueError("give at least one changed file, by its path in the repository: a change to none reaches none")
     if commit and sum(1 for paths in changes.values() if paths) > 1:  # a commit is one repository's
@@ -255,8 +259,8 @@ def _check(workspace: Workspace, changes: Mapping[str, Sequence[str]], commit: s
         held = {one.path for one in workspace.graphs[known(workspace, repo)].files}
         for path in paths:
             if path not in held:
-                forms = _forms(path, {"": Path(workspace.repos[repo].root)}, repo)
-                raise _no_file(path, repo, "give the path in the repository, as git lists it", _like(forms, held))
+                found = _like(path, {"": Path(workspace.repos[repo].root)}, held, repo)
+                raise _no_file(path, repo, "give the path in the repository, as git lists it", found)
 
 
 def _no_file(given: str, where: str, advice: str, found: Sequence[str]) -> ValueError:
@@ -270,12 +274,14 @@ def _no_file(given: str, where: str, advice: str, found: Sequence[str]) -> Value
     return ValueError(f"no file {given!r} in {where}: {advice}{_did_you_mean(found)}")
 
 
-def _forms(given: str, roots: Mapping[str, Path], repo: str = "") -> list[str]:
-    """The paths a file given loosely may be, most exact first: itself less a leading `./`; an absolute path under a
-    repository's folder, as its prefix in `roots` and the path below; less `repo/`, for a path in `repo` given as an
-    id; and a dotted module's two files (`a.b`: `a/b.py`, `a/b/__init__.py`). Each is matched whole or as the end of
-    a path, so a path given without its repository or its first folders is found: of 4,175 paths in the owner's
-    workspace of 20 repositories, 31 are in two or more, so 99% have one candidate (measured before this change)."""
+def _like(given: str, roots: Mapping[str, Path], names: Iterable[str], repo: str = "") -> list[str]:
+    """The names a file given loosely may be, each form's sorted, the most exact form's first. Its forms: itself less
+    a leading `./`; an absolute path under a repository's folder, as its prefix in `roots` and the path below; less
+    `repo/`, for a path in `repo` given as an id; and a dotted module's two files (`a.b`: `a/b.py`, `a/b/__init__.py`;
+    identifiers joined by dots, no Python file's extension: README.md is one too, its two files are none of a
+    repository's, and it is said to be no Python file). Each is matched whole or as the end of a path after a `/`, so
+    a path given without its repository or its first folders is found: of 4,175 paths in the owner's workspace of 20
+    repositories, 31 are in two or more, so 99% have one candidate (measured before this rule)."""
     plain = given
     while plain.startswith("./"):
         plain = plain.removeprefix("./")
@@ -288,18 +294,8 @@ def _forms(given: str, roots: Mapping[str, Path], repo: str = "") -> list[str]:
         ]
     if repo:
         forms += [one.removeprefix(f"{repo}/") for one in forms if one.startswith(f"{repo}/")]
-    return forms + [one.replace(".", "/") + end for one in forms if _module(one) for end in (".py", "/__init__.py")]
-
-
-def _module(written: str) -> bool:
-    """Whether a name given may be a dotted module's (`shared.models`): identifiers joined by dots, no `/`, no Python
-    file's extension. README.md is one too; its two files are none of a repository's, and it is said to be no Python
-    file."""
-    return not written.endswith(PYTHON) and all(part.isidentifier() for part in written.split("."))
-
-
-def _like(forms: Sequence[str], names: Iterable[str]) -> list[str]:
-    """The names each form is, or ends after a `/`: the most exact form's first, each form's sorted."""
+    modules = [one for one in forms if not one.endswith(PYTHON) and all(part.isidentifier() for part in one.split("."))]
+    forms += [one.replace(".", "/") + end for one in modules for end in (".py", "/__init__.py")]
     ordered = sorted(names)
     found: dict[str, None] = {}
     for form in forms:
@@ -307,11 +303,10 @@ def _like(forms: Sequence[str], names: Iterable[str]) -> list[str]:
     return list(found)
 
 
-def _named(given: str, definitions: Iterable[str]) -> list[str]:
+def _named(workspace: Workspace, given: str) -> tuple[str, ...]:
     """The definitions whose qualified name, or its last part, is the name `given` ends with, after its last `::`
-    (`Order`; `total` for `Order.total`), sorted."""
-    name = given.rpartition("::")[2]
-    return sorted(one for one in definitions if name in (name_of(one), name_of(one).rpartition(".")[2]))
+    (`Order`; `total` for `Order.total`), sorted (`Workspace.named`)."""
+    return workspace.named.get(given.rpartition("::")[2], ())
 
 
 def _did_you_mean(found: Sequence[str]) -> str:
@@ -378,56 +373,67 @@ def _named_tests(workspace: Workspace, files: Iterable[str]) -> set[str]:
     return found
 
 
-def _mentioned(
-    workspace: Workspace, repo: str, changes: Mapping[str, Sequence[str]], listed: Collection[str]
-) -> tuple[str, ...]:
-    """Each test of `repo` that names a changed file's module in a string its code uses (`_naming`), as `id:line` at
-    its first such line (one a test, not one a mention: adk-review's test_failures.py names `adk_review.push` 20
-    times), sorted; none in a test the graph lists already, nor in `conftest.py`, which no runner collects. Graphify's
-    `cmd_callers` lists what a text search finds and the graph lacks under a heading of its own, never in the graph's
-    answer: a string is read, never resolved, so these are tests to check. Only the changed files' names, not those
-    of the files the change reaches; in another repository, only those of a changed repository's library, the files
-    installed under them. Replayed on adk-review's history (568 commits changing code and tests), it found 10 of the
-    32 changed tests `impact` missed, each an `importlib.import_module("...")`, and listed 11 tests the commit did not
-    change, 8 of them using the module; on adk-spec's, none found and none listed; 15-117 ms per module, as a test is
-    parsed only where its text holds a name."""
-    names: set[str] = set()
-    for origin, paths in changes.items():
-        library = set(workspace.repos[origin].library)
-        names |= _import_names(workspace.graphs[origin], [one for one in paths if origin == repo or one in library])
+def _mentioned(workspace: Workspace, repo: str, names: Collection[str], listed: Collection[str]) -> tuple[str, ...]:
+    """Each test of `repo` that names one of the changed modules `names` in a string its code uses (`_naming`), as
+    `id:line` at its first such line (one a test, not one a mention: adk-review's test_failures.py names
+    `adk_review.push` 20 times), sorted; none in a test the graph lists already, nor in `conftest.py`, which no runner
+    collects. Graphify's `cmd_callers` lists what a text search finds and the graph lacks under a heading of its own,
+    never in the graph's answer: a string is read, never resolved, so these are tests to check. Replayed on
+    adk-review's history (568 commits changing code and tests), it found 10 of the 32 changed tests `impact` missed,
+    each an `importlib.import_module("...")`, and listed 11 tests the commit did not change, 8 of them using the
+    module; on adk-spec's, none found and none listed; 15-117 ms per module, as a test is parsed only where its text
+    holds a name."""
     texts = workspace.texts.get(repo, {})
     found: dict[str, int] = {}
     for test in workspace.tests:
         if repo_of(test) != repo or test in listed or not _collected(test):
             continue
         text = texts.get(test.partition("/")[2], "")
-        if any(name in text for name in names) and (lines := _naming(text, names)):  # parsed where a name is in it
-            found[test] = min(lines)
+        if any(name in text for name in names) and (line := _naming(text, names)) is not None:  # parsed where named
+            found[test] = line
     return tuple(f"{test}:{line}" for test, line in sorted(found.items()))
 
 
-def _import_names(graph: Graph, paths: Iterable[str]) -> set[str]:
+def _changed_modules(
+    workspace: Workspace, changes: Mapping[str, Sequence[str]]
+) -> tuple[dict[str, set[str]], set[str]]:
+    """The changed files' modules (`_import_names`), found once for every repository an answer holds: each changed
+    repository's, which its own tests may name, and those of the changed repositories' libraries, the files installed
+    under them, which any repository's tests may name. Only the changed files' names, not those of the files the
+    change reaches."""
+    own: dict[str, set[str]] = {}
+    installed: set[str] = set()
+    for origin, paths in changes.items():
+        library = set(workspace.repos[origin].library)
+        names = _import_names(workspace.graphs[origin], paths)
+        own[origin] = set(names.values())
+        installed |= {name for path, name in names.items() if path in library}
+    return own, installed
+
+
+def _import_names(graph: Graph, paths: Iterable[str]) -> dict[str, str]:
     """The dotted name Python imports each file by: from the top of its chain of packages, as codegraph's link reads
-    roots, so `src/shared/models.py` is `shared.models`. Dotted names alone: a module in a plain folder, `config`,
-    would match any test's string "config" (on joining 0.3.3: every case of the measured gain was dotted). None for a
-    file below a tree's top that is a package: it is imported under the name of the folder that holds the tree."""
-    python = [one.path for one in graph.files if one.path.endswith(PYTHON) and listable(one.path)]
-    trie = _trie({PurePosixPath(one).parent.parts for one in python if stem_of(one) == "__init__"})
-    found = set()
+    roots (`link._packages_of`), so `src/shared/models.py` is `shared.models`. Dotted names alone: a module in a plain
+    folder, `config`, would match any test's string "config" (on joining 0.3.3: every case of the measured gain was
+    dotted). None for a file below a tree's top that is a package: it is imported under the name of the folder that
+    holds the tree."""
+    trie = _trie(_packages_of(one.path for one in graph.files))
+    found = {}
     for path in paths:
         parts = module_parts(path)
         if path.endswith(PYTHON) and (top := _first_package(trie, parts)) and len(parts) - top >= 1:
-            found.add(".".join(parts[top - 1 :]))
+            found[path] = ".".join(parts[top - 1 :])
     return found
 
 
-def _naming(text: str, names: Collection[str]) -> set[int]:
-    """The lines of a file's strings that name one of the modules, or one under it (`pkg.push`, `pkg.push.run`), never
-    an entry point (`pkg.push:run`). A string that is a statement alone, a docstring among them, does nothing, so it
-    is no use of a module; `ast.walk` meets the statement before its string, and keeps no recursion over input."""
+def _naming(text: str, names: Collection[str]) -> int | None:
+    """The first line of a file's strings that names one of the modules, or one under it (`pkg.push`, `pkg.push.run`),
+    never an entry point (`pkg.push:run`); None where none does. A string that is a statement alone, a docstring among
+    them, does nothing, so it is no use of a module; `ast.walk` meets the statement before its string, and keeps no
+    recursion over input."""
     tree, _why = _parsed(text)
     if tree is None:
-        return set()
+        return None
     alone: set[ast.expr] = set()
     found = set()
     for node in ast.walk(tree):
@@ -437,7 +443,7 @@ def _naming(text: str, names: Collection[str]) -> set[int]:
             value = node.value
             if ":" not in value and any(value == name or value.startswith(f"{name}.") for name in names):
                 found.add(node.lineno)
-    return found
+    return min(found, default=None)
 
 
 def _reach(

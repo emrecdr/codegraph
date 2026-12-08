@@ -57,7 +57,7 @@ from __future__ import annotations
 import sys
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
 
@@ -100,7 +100,7 @@ class _Index:
         # A file at a path git never lists is listed, never read, and no import's answer: `/abs/a.py` answered
         # `import a` (the audit of v0.2), and a tool reading a target would have read outside the project.
         python = sorted((path for path in self.facts if path.endswith(PYTHON) and listable(path)), key=_precedence)
-        self.packages = {PurePosixPath(path).parent.parts for path in python if stem_of(path) == "__init__"}
+        self.packages = _packages_of(python)
         self.exact: dict[_Parts, str] = {module_parts(path): path for path in python}  # the last, by precedence
         # Each file's parts, `module_parts` kept: asked of every dotted import's answer, it made `link` 8% slower on
         # the standard library (the simplify pass of #13 and #14).
@@ -674,6 +674,17 @@ def _precedence(path: str) -> tuple[int, str]:
     """Which of two files naming one module wins, the last of this order: a stub, the module, the package."""
     name = PurePosixPath(path).name
     return ({"__init__.py": 3, "__init__.pyi": 1}.get(name, 0 if path.endswith(".pyi") else 2), path)
+
+
+def _packages_of(paths: Iterable[str]) -> set[_Parts]:
+    """The folders that are packages: each holding an `__init__` among the Python files at paths git lists, which
+    alone link reads. One rule for link and for codegraph_rag's module names (`query._import_names`, the simplify pass
+    of 0.3.3: it derived them by hand)."""
+    return {
+        PurePosixPath(path).parent.parts
+        for path in paths
+        if path.endswith(PYTHON) and stem_of(path) == "__init__" and listable(path)
+    }
 
 
 def _trie(packages: set[_Parts]) -> dict:

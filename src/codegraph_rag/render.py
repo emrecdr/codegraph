@@ -16,6 +16,10 @@ from .workspace import Workspace
 
 #: The most characters an answer holds.
 LIMIT = 24_000
+#: The room an answer's text has: `LIMIT` less room for the line that says what was left out.
+_ROOM = LIMIT - 200
+#: The room a definition cut to fit an answer keeps for the line that says how much of it was cut, and its fence.
+_CUT_LINE = 100
 #: What a search that found nothing says: word search finds what the code says.
 NOTHING = "Nothing found. Try the names the code may use: a function's, a class's, a module's."
 
@@ -30,8 +34,8 @@ def bounded(text: str) -> str:
     caller can ask for one too small to say it in (an outside review of 0.3.0, F7)."""
     if len(text) <= LIMIT:
         return text
-    cut = text.rfind("\n", 0, LIMIT - 200)
-    kept = text[: cut if cut > 0 else LIMIT - 200]
+    cut = text.rfind("\n", 0, _ROOM)
+    kept = text[: cut if cut > 0 else _ROOM]
     return f"{kept}\n... {len(text) - len(kept):,} more characters left out: ask a narrower question"
 
 
@@ -70,7 +74,7 @@ def impact(found: Impact) -> str:
     lines = [f"A change to {', '.join(found.changed)}:", ""]
     lines += [
         f"{repo.repo}: {repo.reach} ({repo.why}); {len(repo.files)} file(s), {len(repo.tests)} test(s)"
-        + (f", {count} more named in a string" if (count := len(_files_of(repo.mentioned))) else "")
+        + (f", {len(repo.mentioned)} more named in a string" if repo.mentioned else "")
         for repo in found.repos
     ]
     if found.unknown:
@@ -82,11 +86,6 @@ def impact(found: Impact) -> str:
         if repo.mentioned:
             lines += ["  named in a string, not imported (check them):", *(f"    {one}" for one in repo.mentioned)]
     return "\n".join(lines)
-
-
-def _files_of(mentioned: Sequence[str]) -> set[str]:
-    """The files of `path:line` mentions: a line holds no colon, a path may."""
-    return {one.rpartition(":")[0] for one in mentioned}
 
 
 def path(source: str, target: str, steps: Sequence[Step] | None) -> str:
@@ -119,11 +118,12 @@ def context(entries: Sequence[Entry], left: int) -> str:
     for at, entry in enumerate(entries):
         near = f"\nnear: {', '.join(entry.neighbours)}" if entry.neighbours else ""
         head, code = f"## {entry.definition} ({entry.lines}){near}\n```python\n", entry.code
-        if parts and size + len(head) + len(code) + 6 > LIMIT - 200:  # room for the line that says what was left out
+        cost = len(head) + len(code) + 6  # its closing fence, and the blank line before the next
+        if parts and size + cost > _ROOM:
             left += len(entries) - at
             break
-        if len(head) + len(code) + 6 > LIMIT - 200:  # one definition longer than an answer: its start, said
-            keep = LIMIT - 300 - len(head)
+        if cost > _ROOM:  # one definition longer than an answer: its start, said
+            keep = _ROOM - _CUT_LINE - len(head)
             code = f"{code[:keep]}\n# ... {len(code) - keep:,} more character(s) of this definition"
         part = f"{head}{code}\n```"
         parts.append(part)

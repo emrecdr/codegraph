@@ -16,7 +16,7 @@ from codegraph import Graph, build
 
 from . import cache, discover, link, search
 from .manifest import dist_name, pins
-from .model import Finding, Link, Pin, Repo, file_of
+from .model import Finding, Link, Pin, Repo, file_of, name_of
 from .packages import exported
 
 
@@ -89,6 +89,18 @@ class Workspace:
     def definitions(self) -> frozenset[str]:
         """Every definition's id."""
         return frozenset(f"{name}/{one.id}" for name, graph in self.graphs.items() for one in graph.symbols)
+
+    @cached_property
+    def named(self) -> dict[str, tuple[str, ...]]:
+        """The definitions by qualified name and by its last part (`Graph.definition`, `definition`), each name's
+        sorted: one lookup for the names a question spells as code (`query.find`) and a refusal's candidates (the
+        simplify pass of 0.3.3: a refusal scanned every definition again)."""
+        found: dict[str, list[str]] = defaultdict(list)
+        for key in sorted(self.definitions):
+            qualname = name_of(key)
+            for name in {qualname, qualname.rpartition(".")[2]} - {""}:
+                found[name].append(key)
+        return {name: tuple(keys) for name, keys in found.items()}
 
     @cached_property
     def forward(self) -> dict[str, list[Hop]]:

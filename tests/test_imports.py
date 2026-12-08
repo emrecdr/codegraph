@@ -806,43 +806,28 @@ def test_a_package_on_the_way_that_extends_its_path_leaves_it_as_before() -> Non
     assert (held.status, held.target) == ("local", "proj2/app/plugins/extra.py")
 
 
-def test_a_top_package_that_extends_its_path_leaves_its_own_name_as_before() -> None:
-    """An outside audit of 0.3.2, against CPython 3.14: with two copies of `azure` that extend `__path__`, proj1's
-    `azure/blob.py` runs as `azure.blob` under whichever copy's `__init__.py` is first on the path, so its
-    `from azure import X` binds proj1's or proj2's; it read as proj1's, as the package the import names was not asked
-    whether it extends its path. Likewise where proj1's `__init__.py` was not read. Plain copies keep the rule."""
-    extends = "__path__ = __import__('pkgutil').extend_path(__path__, __name__)\nX = 1\n"
-    importer = "proj1/azure/blob.py"
-    for top in (extends, "(\n"):
-        files = {"proj1/azure/__init__.py": top, "proj2/azure/__init__.py": extends, importer: "from azure import X\n"}
-        (held,) = _imports(graph(files), importer)
-        assert (held.status, held.candidates) == ("ambiguous", ("proj1/azure/__init__.py", "proj2/azure/__init__.py"))
-    plain = {
-        "proj1/azure/__init__.py": "X = 1\n",
-        "proj2/azure/__init__.py": "X = 2\n",
-        importer: "from azure import X\n",
-    }
-    (held,) = _imports(graph(plain), importer)
-    assert (held.status, held.symbol) == ("local", "proj1/azure/__init__.py::X")
-
-
-def test_which_copy_runs_is_its_parent_s_path_s_to_say() -> None:
-    """Review round 1 of 0.3.3, against CPython 3.14: the package a name ends in was asked whether it extends its own
-    `__path__`, which says nothing of which copy is imported; another copy of the top that extends it may hold the
-    file. Own extends, the other plain: proj1's alone (proj2 first, `azure.blob` is no module); own plain, the other
-    extends: either; own `app.plugins` extends, the other plain: proj1's alone (proj2 first, `app.m` is no module)."""
+def test_which_copy_of_a_top_package_runs_is_for_the_other_copy_s_path_to_say() -> None:
+    """Against CPython 3.14: proj1's `azure/blob.py` runs as `azure.blob` under whichever copy of `azure` is first on
+    the path, so its `from azure import X` binds proj1's, or proj2's where proj2's copy extends its `__path__` to take
+    proj1's folder; where proj2's is plain and first, `azure.blob` is no module. It read as proj1's where both extend
+    or proj1's was not read, as the package the import names was not asked whether it extends its path (an outside
+    audit of 0.3.2); then that package alone was asked, which says nothing of which copy is imported (review round 1
+    of 0.3.3). The golden file holds these cases, and a package below the top (`app.plugins`)."""
     extends = "__path__ = __import__('pkgutil').extend_path(__path__, __name__)\n"
+    unread = "(\n"
     importer = "proj1/azure/blob.py"
-    for own, other, answer in ((extends, "", "local"), ("", extends, "ambiguous")):
+    rows = (  # proj1's copy, proj2's, the answer
+        (extends, extends, "ambiguous"),
+        (unread, extends, "ambiguous"),
+        (extends, "", "local"),
+        ("", extends, "ambiguous"),
+        ("", "", "local"),
+    )
+    for own, other, answer in rows:
         files = {"proj1/azure/__init__.py": own + "X = 1\n", "proj2/azure/__init__.py": other + "X = 2\n"}
         (held,) = _imports(graph({**files, importer: "from azure import X\n"}), importer)
+        if answer == "ambiguous":
+            assert held.candidates == ("proj1/azure/__init__.py", "proj2/azure/__init__.py"), (own, other)
+        else:
+            assert held.symbol == "proj1/azure/__init__.py::X", (own, other)
         assert held.status == answer, (own, other)
-    files = {
-        "proj1/app/__init__.py": "",
-        "proj2/app/__init__.py": "",
-        "proj1/app/plugins/__init__.py": extends + "R = 1\n",
-        "proj2/app/plugins/__init__.py": "R = 2\n",
-        "proj1/app/m.py": "from app.plugins import R\n",
-    }
-    (held,) = _imports(graph(files), "proj1/app/m.py")
-    assert (held.status, held.symbol) == ("local", "proj1/app/plugins/__init__.py::R")

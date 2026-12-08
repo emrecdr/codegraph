@@ -27,13 +27,12 @@ import random
 import re
 import subprocess
 import sys
-import warnings
 from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
 
 from codegraph import Graph, build, looks_like_test
-from codegraph.extract import PYTHON
+from codegraph.extract import PYTHON, _parsed
 from codegraph.model import module_parts
 from codegraph.words import words_of
 from codegraph_rag import query, search
@@ -221,13 +220,11 @@ def asks_for_a_test(repo: str, graph: Graph, files: dict[str, str], rng: random.
 
 
 def _test_functions(text: str) -> list[tuple[str, str]]:
-    """Each test function's name and docstring, as pytest collects them (`test` first), in a class too."""
-    with warnings.catch_warnings():  # an invalid escape in the file is the file's, not the benchmark's
-        warnings.simplefilter("ignore")
-        try:
-            tree = ast.parse(text)
-        except SyntaxError, RecursionError, MemoryError:
-            return []
+    """Each test function's name and docstring, as pytest collects them (`test` first), in a class too; parsed as
+    codegraph parses, its warnings silenced without `catch_warnings`, which changes them for the whole process."""
+    tree, _why = _parsed(text)
+    if tree is None:
+        return []
     return [
         (node.name, ast.get_docstring(node) or "")
         for node in ast.walk(tree)

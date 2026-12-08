@@ -485,31 +485,29 @@ def test_a_test_naming_a_changed_module_in_a_string_is_listed_apart_from_the_gra
 def test_a_module_is_named_from_the_top_of_its_packages_and_in_a_consumer_s_tests(tmp_path: Path) -> None:
     """The name Python imports a file by, as codegraph reads roots: `src/shared/models.py` is `shared.models`, never
     `src.shared.models`; a consumer's test names it so too, as the library is installed."""
-    files = {**SHARED, "tests/test_loaded.py": 'import importlib\n\nimportlib.import_module("src.shared.models")\n'}
-    repo(tmp_path, "shared", files)
-    taker = service("shared-lib")
-    taker["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
-    taker["tests/test_loaded.py"] = 'import importlib\n\nMODELS = importlib.import_module("shared.models")\n'
-    repo(tmp_path, "service", taker)
+    editable(tmp_path)
+    loaded = "tests/test_loaded.py"
+    commit(tmp_path / "shared", {loaded: 'import importlib\n\nimportlib.import_module("src.shared.models")\n'})
+    commit(tmp_path / "service", {loaded: 'import importlib\n\nMODELS = importlib.import_module("shared.models")\n'})
     by_repo = {one.repo: one for one in impact(Workspace.open(tmp_path), {"shared": ["src/shared/models.py"]}).repos}
     assert by_repo["shared"].mentioned == ()
     assert by_repo["service"].mentioned == ("service/tests/test_loaded.py:3",)
 
 
 def test_tests_named_in_a_string_are_rendered_apart_after_the_tests_and_counted() -> None:
-    """Read from text, never from the graph: under a label of their own after the graph's tests, and counted by file
-    in the summary, which stays first."""
+    """Read from text, never from the graph: under a label of their own after the graph's tests, and counted in the
+    summary, which stays first. One line per test, as `impact` gives them."""
     from codegraph_rag import render
     from codegraph_rag.query import Impact, RepoImpact
 
     lib = RepoImpact("lib", "changed", "the change is made here", (), ("lib/tests/test_push.py",), ("lib/t/a.py:5",))
-    other = RepoImpact("other", "now", "a folder", (), (), ("other/tests/b.py:2", "other/tests/b.py:9"))
+    other = RepoImpact("other", "now", "a folder", (), (), ("other/tests/b.py:2", "other/tests/c.py:9"))
     text = render.impact(Impact(("lib/pkg/push.py",), (lib, other), ()))
     assert "lib: changed (the change is made here); 0 file(s), 1 test(s), 1 more named in a string" in text
-    assert "other: now (a folder); 0 file(s), 0 test(s), 1 more named in a string" in text
+    assert "other: now (a folder); 0 file(s), 0 test(s), 2 more named in a string" in text
     assert text.endswith(
         "\nlib:\n  test lib/tests/test_push.py\n  named in a string, not imported (check them):\n    lib/t/a.py:5\n"
-        "\nother:\n  named in a string, not imported (check them):\n    other/tests/b.py:2\n    other/tests/b.py:9"
+        "\nother:\n  named in a string, not imported (check them):\n    other/tests/b.py:2\n    other/tests/c.py:9"
     )
 
 
