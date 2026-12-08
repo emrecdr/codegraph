@@ -1020,6 +1020,30 @@
         ],
         "src/company/foo/__init__.py": []
       }
+    },
+    {
+      "name": "library code takes its own package's copy over another copy in the tree",
+      "from": "codegraph's limit #22, re-measured on the owner's workspace (338 imports, 2026-12-08), against CPython 3.14: proj1's tables.py runs as app.database.tables only with proj1's app imported, and takes proj1's engine; with proj2 first it never runs (No module named 'app.database.tables')",
+      "files": {
+        "proj1/app/__init__.py": "",
+        "proj1/app/database/__init__.py": "",
+        "proj1/app/database/engine.py": "engine = 1\n",
+        "proj1/app/database/tables.py": "from app.database.engine import engine\n",
+        "proj2/app/__init__.py": "",
+        "proj2/app/database/__init__.py": "",
+        "proj2/app/database/engine.py": "engine = 2\n"
+      },
+      "importers": {
+        "proj1/app/database/engine.py": [
+          "proj1/app/database/tables.py"
+        ],
+        "proj2/app/database/engine.py": []
+      },
+      "symbols": {
+        "proj1/app/database/tables.py": [
+          "proj1/app/database/engine.py::engine"
+        ]
+      }
     }
   ]
 }

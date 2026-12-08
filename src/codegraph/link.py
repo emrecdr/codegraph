@@ -14,6 +14,10 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   a folder above it read as importing nothing). A single name is never looked for above, and library code inside a
   package keeps its roots: in a package's plain folder, `import openai.types` read a test fixture as the one file;
 - a name of the standard library lands only on a file at the top of the tree, which stands in for it;
+- library code runs as part of its package only where its own package is the one imported, so a dotted name whose
+  first part names the top of the importer's own chain of packages reads from that package's root: another copy of
+  the package in the tree is never the answer, and a module its own copy lacks is none (CPython raises ImportError;
+  338 imports of the owner's workspace read ambiguous before, 0.3.2);
 - where two files answer, the import is ambiguous, each file listed as a candidate, and never picked among;
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
 - a name a package binds itself, a definition, a name it imports or one a star import may pass on, is the package's
@@ -184,6 +188,8 @@ class _Index:
         folder = PurePosixPath(importer).parent
         below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
         library = folder.parts in self.packages or below
+        if library and (copy := self._own_copy(folder.parts, parts)) is not None:
+            return copy
         if not library:  # first on the path: a script's folder, or a test's
             if (own := folder.parts + parts) in self.exact:
                 return self._reached({self.exact[own]}, parts)  # adk-review measured
@@ -196,6 +202,23 @@ class _Index:
         if not found and (above := self._above(importer, folder, parts, below)) is not None:
             found = self._reached(self._past_folders(folder.parts, parts, {self.exact[above + parts]}, library), parts)
         return found
+
+    def _own_copy(self, folder: _Parts, parts: _Parts) -> set[str] | None:
+        """Where a dotted name's first part names the top of the importer's own chain of packages, the one file its own
+        package's root gives, or none: library code runs as part of its package only where its own package is the one
+        imported, so another copy of the package in the tree is never the answer, and a module its own copy lacks is
+        none (Python raises ImportError). None where the rule says nothing: the importer's folder is no package, or the
+        name is another's. Limit #22, re-measured on the owner's workspace: 338 imports read ambiguous, 334 of them in
+        a repository of projects that each hold an `app` (2026-12-08, against CPython 3.14)."""
+        if not folder or folder not in self.packages:  # a top-level `__init__.py` makes the top a package of no name
+            return None
+        top = len(folder)
+        while top > 1 and folder[: top - 1] in self.packages:
+            top -= 1
+        if folder[top - 1] != parts[0]:
+            return None
+        whole = folder[: top - 1] + parts
+        return self._reached({self.exact[whole]}, parts) if whole in self.exact else set()
 
     def _past_folders(self, folder: _Parts, parts: _Parts, found: set[str], library: bool) -> set[str]:
         """What library code in `folder` can import of `found`. Its package at the tree's top runs only with the top on

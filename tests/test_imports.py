@@ -685,3 +685,45 @@ def test_a_star_chain_however_deep_binds_a_name_again_and_stars_of_each_other_en
     assert (held.target, held.symbol) == ("pkg/__init__.py", "")
     deep = {**chain, "d.py": "def f(): pass\nfrom e import *\n", "e.py": "def f(): pass\n", "z.py": "from a import f\n"}
     assert [one.symbol for one in _imports(graph(deep), "z.py")] == [""]
+
+
+TWO_PROJECTS = {
+    "proj1/app/__init__.py": "",
+    "proj1/app/database/__init__.py": "",
+    "proj1/app/database/engine.py": "engine = 1\n",
+    "proj2/app/__init__.py": "",
+    "proj2/app/database/__init__.py": "",
+    "proj2/app/database/engine.py": "engine = 2\n",
+}
+
+
+def test_library_code_takes_its_own_package_s_copy_over_another_in_the_tree() -> None:
+    """Limit #22, re-measured on the owner's workspace (338 imports: 334 in arjancodes-examples, a repository of
+    projects that each hold an `app`), against CPython 3.14: a file runs as part of its package only where its own
+    package is the one imported, so `app.database.engine` is its own copy; it read as ambiguous between the two."""
+    files = {**TWO_PROJECTS, "proj1/app/database/tables.py": "from app.database.engine import engine\nimport app\n"}
+    first, whole = _imports(graph(files), "proj1/app/database/tables.py")
+    assert (first.status, first.target, first.symbol) == (
+        "local",
+        "proj1/app/database/engine.py",
+        "proj1/app/database/engine.py::engine",
+    )
+    assert (whole.status, whole.target) == ("local", "proj1/app/__init__.py")
+
+
+def test_its_own_copy_lacking_the_module_takes_none_of_another_copy_s() -> None:
+    """Python imports its own `app` and raises there: another copy's `app.cache` is never the answer."""
+    files = {**TWO_PROJECTS, "proj2/app/cache.py": "", "proj1/app/database/tables.py": "import app.cache\n"}
+    (held,) = _imports(graph(files), "proj1/app/database/tables.py")
+    assert (held.status, held.target, held.candidates) == ("external", "", ())
+
+
+def test_another_package_s_copies_and_a_script_s_imports_stay_as_they_were() -> None:
+    """The rule is the importer's own package's alone: two copies of another stay ambiguous, and a script outside any
+    package reads by its own folder, as before."""
+    files = {**TWO_PROJECTS, "proj1/lib/__init__.py": "", "proj1/lib/m.py": "import app.database.engine\n"}
+    (held,) = _imports(graph(files), "proj1/lib/m.py")
+    assert held.status == "ambiguous"
+    files = {**TWO_PROJECTS, "proj1/run.py": "import app.database.engine\n"}
+    (held,) = _imports(graph(files), "proj1/run.py")
+    assert (held.status, held.target) == ("local", "proj1/app/database/engine.py")
