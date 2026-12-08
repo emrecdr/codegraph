@@ -12,7 +12,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from . import discover, query, render
+from . import clones, discover, query, render
 from .workspace import Workspace
 
 #: Exit codes: an answer; a question with no answer (no chain of imports); a question asked wrongly.
@@ -26,6 +26,10 @@ TESTS = (
     "rank tests as code: without it a test ranks after the code that matches, so set it when asking which test "
     "checks something"
 )
+
+
+#: What `--tests` does for the questions of copies, and the MCP tools' `tests`.
+COPIES_IN_TESTS = "count the tests' code too: without it, code in tests is left out"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -87,8 +91,25 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
             text = " ".join(args.text)
             entries, left = query.context(workspace, text, limit=args.limit, budget=args.budget, tests=args.tests)
             return {"entries": entries, "left_out": left}, render.context(entries, left), DONE
+        case "duplicates" | "similar" | "duplicate-groups":
+            return _clone_answer(workspace, args)
         case _:
             return workspace.findings, render.findings(workspace.findings), DONE
+
+
+def _clone_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
+    """The copies a clone command asks for, apart from `answer` (its branches passed the limit once both the
+    connections and the clones commands joined)."""
+    match args.command:
+        case "duplicates":
+            found = clones.duplicates(workspace, args.target, tests=args.tests)
+            return found, render.duplicates(found), DONE
+        case "similar":
+            leads = clones.similar(workspace, args.definition, limit=args.limit, tests=args.tests)
+            return leads, render.similar(args.definition, leads), DONE
+        case _:
+            groups = clones.duplicate_groups(workspace, tests=args.tests)
+            return groups, render.groups(groups), DONE
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -130,4 +151,18 @@ def _parser() -> argparse.ArgumentParser:
     context.add_argument("--budget", type=int, default=12_000, help="the most characters of code")
     context.add_argument("--tests", action="store_true", help=TESTS)
     commands.add_parser("findings", help="what could not be followed: undeclared imports, skipped copies")
+    _clone_commands(commands)
     return parser
+
+
+def _clone_commands(commands: argparse._SubParsersAction) -> None:
+    """The questions of copies and of similar code (`clones.py`)."""
+    duplicates = commands.add_parser("duplicates", help="the copies of a definition's, a file's or a folder's code")
+    duplicates.add_argument("target", help="repo/path::Name, repo/path, or a folder: repo/folder or repo")
+    duplicates.add_argument("--tests", action="store_true", help=COPIES_IN_TESTS)
+    similar = commands.add_parser("similar", help="the definitions like one, by their words and imports, as leads")
+    similar.add_argument("definition", help="repo/path::Name")
+    similar.add_argument("--limit", type=int, default=10)
+    similar.add_argument("--tests", action="store_true", help=COPIES_IN_TESTS)
+    groups = commands.add_parser("duplicate-groups", help="every group of exact and of renamed copies")
+    groups.add_argument("--tests", action="store_true", help=COPIES_IN_TESTS)

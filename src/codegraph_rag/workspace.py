@@ -10,7 +10,7 @@ from collections.abc import Iterator
 from dataclasses import astuple, dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
 
 from codegraph import Graph, build
 
@@ -19,6 +19,9 @@ from .docs import Citation, citations
 from .manifest import dist_name, pins
 from .model import Finding, Link, Pin, Repo, file_of, name_of
 from .packages import exported
+
+if TYPE_CHECKING:
+    from .clones import Clones
 
 
 class Hop(NamedTuple):
@@ -48,6 +51,8 @@ class Workspace:
     findings: tuple[Finding, ...]
     words: dict[str, search.Words] = field(repr=False)
     docs: dict[str, tuple[Citation, ...]] = field(default_factory=dict, repr=False)
+    #: Whether its questions may read and write the caches (`clones`): `open`'s own; one made by hand writes none.
+    use_cache: bool = field(default=False, repr=False)
 
     @classmethod
     def open(cls, root: Path, *, use_cache: bool = True, previous: Workspace | None = None) -> Workspace:
@@ -77,7 +82,8 @@ class Workspace:
             for dist, names in sorted(duplicates.items())
         )
         cited = {one.member.name: _cited(root, one, graphs[one.member.name], use_cache, previous) for one in sources}
-        return cls(root, repos, graphs, texts, held, links, tuple(sorted({*skipped, *named, *found})), words, cited)
+        findings = tuple(sorted({*skipped, *named, *found}))
+        return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache)
 
     @cached_property
     def tests(self) -> frozenset[str]:
@@ -138,6 +144,14 @@ class Workspace:
                 found[importer].add(hop.file)
                 found[hop.file].add(importer)
         return dict(found)
+
+    @cached_property
+    def clones(self) -> Clones:
+        """Every definition's fingerprints, for the questions of copies and of similar code: from the cache, or made
+        at the first such question, which is the only one that pays for them."""
+        from .clones import Clones  # imported here: clones.py asks query.py, which imports this module
+
+        return Clones(self)
 
     @cached_property
     def file_index(self) -> search.Index:

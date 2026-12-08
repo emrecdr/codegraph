@@ -114,7 +114,18 @@ writes them, and keeps its caches in `<workspace>/.codegraph/rag.*.json`.
 ```python
 from pathlib import Path
 
-from codegraph_rag import Workspace, connections, context, dependents, find, impact, path
+from codegraph_rag import (
+    Workspace,
+    connections,
+    context,
+    dependents,
+    duplicate_groups,
+    duplicates,
+    find,
+    impact,
+    path,
+    similar,
+)
 
 workspace = Workspace.open(Path("~/work").expanduser())
 dependents(workspace, "shared")  # who declares shared, by which pin, how far behind its HEAD each pin is
@@ -124,6 +135,9 @@ path(workspace, "service/service/api.py", "shared/src/shared/models.py::Order") 
 connections(workspace, "shared/src/shared/models.py::Order")  # every connection, typed, both ways, across repositories
 find(workspace, "where are orders written to disk")  # files and their definitions, best first
 context(workspace, "where are orders written to disk")  # the definitions' code, lines and neighbours, for a model
+duplicates(workspace, "shared/src/shared")  # its code's copies elsewhere: exact, renamed or near, per other folder
+duplicate_groups(workspace)  # every group of exact and of renamed copies, a class's methods folded into it
+similar(workspace, "shared/src/shared/models.py::Order")  # definitions like it, by words and imports, with scores
 ```
 
 Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`. A consumer's pin says when a change reaches it: a folder (`path`,
@@ -153,6 +167,19 @@ where at most three do; measured on 170 commits of three repositories, a changed
 commit messages, and a name asked for was its defining file's first for 100% of bare names
 (`.github/skills/rag-benchmark`).
 
+Copies are leads with scores, never links. `duplicates` takes a definition (a class with its methods), a file or a
+folder, and finds each of its functions, methods and classes another holds `exact` (the same code: docstrings,
+comments, formatting and decorators aside), `renamed` (the same code under other names and literals) or `near` (80% or
+more of its 5-node pieces of tree in common, the share given), a file or folder rolled up per other file or folder ("7
+of 8 definitions are in ..."); code in tests only with `tests=True` (`--tests`). A definition is compared from 2
+statements of logic for an exact copy and 3 for the others, a class's field declarations not counted, as smaller ones
+matched any other of their form. `similar` ranks definitions by the words of their names and docstrings fused with the
+imports both use (where it uses 3 or more). Measured on four repositories: exact groups 27 of 29 real copies and none
+false, renamed 6 of 9 outside the tests, near about half, similar's top 3 a quarter relevant. Each definition's two
+8-byte hashes, size and imported names are cached per repository beside the graph, never its text (the renamed hash
+reduces a literal to its type); near copies are found in memory at the first question that asks, one more parse of
+each file (6.6 s and 155 MB for 25,500 definitions in 20 repositories), never kept.
+
 From a terminal, or an agent's shell (`--json` for records):
 
 ```bash
@@ -160,9 +187,11 @@ python -m codegraph_rag -C ~/work repos
 python -m codegraph_rag impact shared src/shared/models.py --commit abc1234
 python -m codegraph_rag connections shared/src/shared/models.py::Order
 python -m codegraph_rag context "where are orders written to disk"
+python -m codegraph_rag duplicates shared/src/shared --tests
+python -m codegraph_rag similar shared/src/shared/models.py::Order
 ```
 
-As an MCP server, with the optional extra `codegraph[mcp]` (seven read-only tools; the workspace is fixed when the
+As an MCP server, with the optional extra `codegraph[mcp]` (ten read-only tools; the workspace is fixed when the
 server starts, and no tool names another folder):
 
 ```json

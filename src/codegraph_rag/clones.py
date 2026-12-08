@@ -1,0 +1,647 @@
+"""Duplicates and similar code across the workspace's repositories, each a lead with its score, never a link (as
+codegraph never guesses, a copy is a finding to read, not a fact the graph holds):
+
+- `duplicates`: the definitions of a definition, a file or a folder that another holds the same (`exact`: the same
+  code, its names too), the same under other names and literals (`renamed`), or of the same shape for at least
+  `NEAR` of its pieces (`near`), a file or a folder rolled up per other file or folder;
+- `duplicate_groups`: every group of exact and of renamed copies, a class's methods folded into the class;
+- `similar`: the definitions like one, ranked by the words codegraph_rag indexes for each (its name's, twice, its
+  module's and its docstring's: BM25) fused with the imports its body uses (`IMPORTS` or more), with their scores.
+
+Each function, method and class codegraph lists is read from its tree, never from its text: two 8-byte blake2b hashes
+of its body (`exact`, its names and literals kept; `renamed`, its names numbered by first appearance and its literals
+reduced to their type, so no secret reaches even a hash), its docstrings, comments, formatting and decorators left
+out, the name it is defined by too; its size in statements of logic, a class's field declarations not counted; and
+the names its body loads that an import or a definition of its file binds. Those are kept per repository with the
+other caches (`cache.py`), keyed by the commit label it was read at; no text of the code. A near copy is found from
+each definition's 5-node pieces of its tree, read again from the text the workspace holds at the first question that
+asks for one (one parse of each file), and held in memory, never kept.
+
+Measured by a prototype on the owner's three repositories (codegraph, adk_spec, adk_review) and arjancodes-examples,
+each group read: exact groups at `EXACT_FLOOR` statements or more 27 of 29 real copies, none false; renamed groups at
+`RENAMED_FLOOR` or more, outside the tests, 6 of 9 (below it, a pair of two statements matched any other pair of the
+same form); near pairs at `NEAR` or more about half real outside the tests, and a class of field declarations alone
+matched every other record, hence their not counting; similar leads, 26% relevant among the top 3. Measured again
+on this module over the owner's workspace of 20 repositories (2026-12-08): the 298 before/after pairs of
+arjancodes-examples identical in text hash alike, and the 206 of them above the floor are each found; fingerprints
+take 1.4 s for adk_review's 3,560 definitions (one more parse of each file), 0.6 MB of JSON, 11-13 s for the
+workspace's 38,500, once a commit; the near pieces 6.6 s and 155 MB for its 25,500 definitions of 3 statements or
+more, 4.5 s of it parsing again, at the first question that asks; after it, an answer takes 0.01-0.05 s."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import math
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from fractions import Fraction
+from functools import cached_property
+from pathlib import Path
+from typing import TYPE_CHECKING, Literal
+
+from codegraph import Graph
+from codegraph.extract import _blocks, _parsed  # how codegraph walks a module's statements: one rule for both
+from codegraph.words import words_of
+
+from . import cache, query, search
+from .model import Finding, file_of, name_of, repo_of
+
+if TYPE_CHECKING:
+    from .workspace import Workspace
+
+How = Literal["exact", "renamed", "near"]
+
+#: The fewest statements of logic an exact copy has, and a renamed or a near one: below them, any two small
+#: definitions of one form matched (measured in the module's docstring).
+EXACT_FLOOR = 2
+RENAMED_FLOOR = 3
+#: The share of two definitions' pieces they hold in common (Jaccard) for a near copy; exact, as a fraction.
+NEAR = Fraction(4, 5)
+#: Nodes to a piece of a tree, a piece repeated counted as often as it is.
+PIECE = 5
+#: The fewest imported names a definition uses for their overlap to rank leads; with fewer, words alone rank them.
+IMPORTS = 3
+#: How many leads each ranking gives the fusion.
+RANKED = 50
+#: The strongest first: how a pair of definitions is matched is said once, by the strongest.
+_ORDER: dict[str, int] = {"exact": 0, "renamed": 1, "near": 2}
+#: The groups `duplicate_groups` makes, each kind at its floor.
+_FLOORS: tuple[tuple[How, int], ...] = (("exact", EXACT_FLOOR), ("renamed", RENAMED_FLOOR))
+
+#: A node's fields that are no code: its context, a type comment, a literal's `u` prefix, a t-string's own text (its
+#: field's tree is read), and its decorators, wiring rather than logic (`@pytest.fixture` on a helper otherwise the
+#: same, measured).
+_SKIPPED = frozenset({"ctx", "type_comment", "kind", "str", "decorator_list"})
+_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+#: A class body's declarations, `x: int`, `x = 1`, `...`, `pass`: a record's shape, no logic.
+_DECLARATIONS = (ast.AnnAssign, ast.Assign, ast.Pass, ast.Expr)
+#: Literals that say what code does, kept in the renamed hash and a piece.
+_KEPT = (bool, type(None), type(...))
+
+
+@dataclass(frozen=True, slots=True)
+class Print:
+    """A definition's fingerprint: its two hashes (hex), its statements of logic, and the names its body loads that
+    its file binds by an import or a definition."""
+
+    exact: str
+    renamed: str
+    size: int
+    names: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Clone:
+    """A definition of the asked place, and another it matches: `how` (`exact`, `renamed`, `near`), and `score`, 1
+    for the first two, the share of pieces in common for a near copy."""
+
+    definition: str
+    other: str
+    how: How
+    score: float
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Share:
+    """How many of the asked place's `of` definitions large enough to compare have a copy in `place`."""
+
+    place: str
+    matched: int
+    of: int
+
+
+@dataclass(frozen=True, slots=True)
+class Duplicates:
+    """The copies of the asked place's definitions (`compared`: those large enough), a class's methods folded into
+    the class where the two classes are copies; for a file, how many have one in each other file, for a folder, in
+    each other folder; and what the answer is "at least" of: the files not parsed."""
+
+    asked: str
+    compared: int
+    clones: tuple[Clone, ...]
+    shares: tuple[Share, ...]
+    unknown: tuple[Finding, ...]
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class CloneGroup:
+    """Definitions that are copies of one another, `how` (`exact` or `renamed`), of `statements` of logic each."""
+
+    how: How
+    statements: int
+    members: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Groups:
+    """Every group of copies, the largest code first, and the files not parsed."""
+
+    groups: tuple[CloneGroup, ...]
+    unknown: tuple[Finding, ...]
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Lead:
+    """A definition like the one asked about, at `rank` (1 first): its fused `score`, and its two parts, the BM25
+    score of its words and the weighted share of the imports both use (0 where that ranking does not hold it)."""
+
+    rank: int
+    definition: str
+    score: float
+    words: float
+    imports: float
+
+
+def duplicates(workspace: Workspace, target: str, *, tests: bool = False) -> Duplicates:
+    """The copies of `target`'s definitions across the workspace: `target` a definition's id (a class with its
+    methods), a file's (`repo/path`) or a folder's (`repo/folder`, or a repository); copies in tests only where
+    `tests`, as are a folder's own tests. `ValueError` for a target the workspace does not hold, naming those it may
+    be."""
+    held = workspace.clones
+    asked, place = _asked(workspace, target)
+    keys = [key for key in held.under(asked, place) if tests or place != "folder" or not held.test(key)]
+    compared = [key for key in keys if held.prints[key].size >= EXACT_FLOOR]
+    found = [one for key in compared for one in held.clones_of(key, tests)]
+    pairs = {(one.definition, one.other) for one in found}
+    inside = set(compared)  # a pair inside the asked place is said once
+    kept = tuple(
+        one for one in found if not _folded(one, pairs) and (one.other not in inside or one.definition < one.other)
+    )
+    return Duplicates(asked, len(compared), kept, _shares(found, asked, place, len(compared)), held.unknown())
+
+
+def duplicate_groups(workspace: Workspace, *, tests: bool = False) -> Groups:
+    """Every group of exact copies, and of renamed ones that are no exact group, the definitions in tests only where
+    `tests`; a group whose every member is inside a class of a group of its kind is folded into it."""
+    held = workspace.clones
+    found: list[CloneGroup] = []
+    for how, floor in _FLOORS:
+        by_hash: dict[str, list[str]] = defaultdict(list)
+        for key, one in sorted(held.prints.items()):
+            if one.size >= floor and (tests or not held.test(key)):
+                by_hash[one.exact if how == "exact" else one.renamed].append(key)
+        groups = [keys for keys in by_hash.values() if len(keys) > 1]
+        if how == "renamed":  # an exact group is said once, as exact
+            groups = [keys for keys in groups if len({held.prints[key].exact for key in keys}) > 1]
+        grouped = {key for keys in groups for key in keys}
+        found += [
+            CloneGroup(how, held.prints[keys[0]].size, tuple(keys))
+            for keys in groups
+            if not all(_outer(key) & grouped for key in keys)
+        ]
+    found.sort(key=lambda one: (-one.statements, _ORDER[one.how], one.members))
+    return Groups(tuple(found), held.unknown())
+
+
+def similar(workspace: Workspace, definition: str, *, limit: int = 10, tests: bool = False) -> tuple[Lead, ...]:
+    """The definitions like `definition`, best first: its name's and its docstring's words against every other's
+    (BM25 over the words codegraph_rag indexes), fused (reciprocal rank) with the share of the imports both use,
+    weighed by how rare each is, where it uses `IMPORTS` or more; none in its own file, and none in a test unless
+    `tests`. Leads to read, never links."""
+    held = workspace.clones
+    key = _definition(workspace, definition)
+    allowed = {one for one in held.prints if file_of(one) != file_of(key) and (tests or not held.test(one))}
+    asked = [*words_of(name_of(key)), *words_of(held.docstring(key))]
+    by_words = {one: score for one, score in workspace.definition_index.scores(asked).items() if one in allowed}
+    by_imports = held.overlap(key, allowed) if len(held.uses[key]) >= IMPORTS else {}
+    rankings = [search.ranked(scores)[:RANKED] for scores in (by_words, by_imports) if scores]
+    fused = sorted(search.fused(*rankings).items(), key=lambda one: (-one[1], one[0]))[: max(limit, 0)]
+    return tuple(
+        Lead(rank, one, score, by_words.get(one, 0.0), by_imports.get(one, 0.0))
+        for rank, (one, score) in enumerate(fused, 1)
+    )
+
+
+class Clones:
+    """A workspace's fingerprints, joined: every definition's, by id, and by each hash; its near pieces made at the
+    first question that asks for them."""
+
+    def __init__(self, workspace: Workspace) -> None:
+        self._workspace = workspace
+        self.prints: dict[str, Print] = {}
+        for name, graph in sorted(workspace.graphs.items()):
+            held = prints(workspace.root, name, workspace.texts.get(name, {}), graph, workspace.use_cache)
+            self.prints.update((f"{name}/{key}", one) for key, one in sorted(held.items()))
+        self._exact: dict[str, list[str]] = defaultdict(list)
+        self._renamed: dict[str, list[str]] = defaultdict(list)
+        for key, one in self.prints.items():
+            self._exact[one.exact].append(key)
+            self._renamed[one.renamed].append(key)
+
+    def test(self, key: str) -> bool:
+        return file_of(key) in self._workspace.tests
+
+    def under(self, asked: str, place: str) -> list[str]:
+        """The definitions of the asked place: a definition and those inside it, a file's, or a folder's."""
+        if place == "definition":
+            return [key for key in self.prints if key == asked or key.startswith(f"{asked}.")]
+        if place == "file":
+            return [key for key in self.prints if file_of(key) == asked]
+        return [key for key in self.prints if file_of(key).startswith(f"{asked}/")]
+
+    def clones_of(self, key: str, tests: bool) -> list[Clone]:
+        """The definitions `key` matches, each by its strongest kind, none inside it or holding it."""
+        one = self.prints[key]
+        found: dict[str, Clone] = {}
+        if one.size >= EXACT_FLOOR:
+            found |= {other: Clone(key, other, "exact", 1.0) for other in self._exact[one.exact]}
+        if one.size >= RENAMED_FLOOR:
+            for other in self._renamed[one.renamed]:
+                found.setdefault(other, Clone(key, other, "renamed", 1.0))
+            for other, score in self.near.like(key):
+                found.setdefault(other, Clone(key, other, "near", score))
+        kept = (one for other, one in found.items() if not _related(key, other) and (tests or not self.test(other)))
+        return sorted(kept, key=lambda one: (_ORDER[one.how], -one.score, one.other))
+
+    @cached_property
+    def near(self) -> Near:
+        """Every definition of `RENAMED_FLOOR` statements or more, by its pieces: each file read again once."""
+        wanted = {key for key, one in self.prints.items() if one.size >= RENAMED_FLOOR}
+        return Near(dict(_shapes(self._workspace.graphs, self._workspace.texts, wanted)))
+
+    @cached_property
+    def uses(self) -> dict[str, frozenset[str]]:
+        """What each definition's body uses: the definition an import takes, the file it binds, or the module outside
+        the repository it names (`ext:` its dotted name), or a definition of its own file."""
+        bound = _bound(self._workspace.graphs)
+        found = {}
+        for key, one in self.prints.items():
+            names = bound.get(file_of(key), {})
+            found[key] = frozenset(names[name] for name in one.names if name in names)
+        return found
+
+    @cached_property
+    def holders(self) -> dict[str, list[str]]:
+        """The definitions that use each use."""
+        found: dict[str, list[str]] = defaultdict(list)
+        for key, uses in self.uses.items():
+            for use in sorted(uses):
+                found[use].append(key)
+        return dict(found)
+
+    @cached_property
+    def weights(self) -> dict[str, float]:
+        """How rare each use is: its inverse document frequency over every definition."""
+        return {use: math.log(len(self.uses) / len(keys)) for use, keys in self.holders.items()}
+
+    def overlap(self, key: str, allowed: Collection[str]) -> dict[str, float]:
+        """Each other definition's share of the uses both hold, each use weighed by how rare it is, summed in sorted
+        order so the floats are the same in every process."""
+        mine = self.uses[key]
+        found = {}
+        for other in sorted({other for use in mine for other in self.holders[use]} & set(allowed)):
+            theirs = self.uses[other]
+            union = sum(self.weights[use] for use in sorted(mine | theirs))
+            shared = sum(self.weights[use] for use in sorted(mine & theirs))
+            if union > 0 and shared > 0:
+                found[other] = shared / union
+        return found
+
+    def docstring(self, key: str) -> str:
+        """A definition's docstring, read from the text the workspace holds."""
+        repo, path = repo_of(key), file_of(key).partition("/")[2]
+        tree, _why = _parsed(self._workspace.texts.get(repo, {}).get(path, ""))
+        if tree is None:
+            return ""
+        for qualname, node in _definitions(tree):
+            if f"{file_of(key)}::{qualname}" == key:
+                return ast.get_docstring(node) or ""
+        return ""
+
+    def unknown(self) -> tuple[Finding, ...]:
+        """The files not parsed in each repository, whose code no answer compares."""
+        found = []
+        for name, graph in sorted(self._workspace.graphs.items()):
+            if unparsed := graph.unparsed():
+                detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
+                found.append(Finding("unparsed", name, 0, detail))
+        return tuple(found)
+
+
+class Near:
+    """Each definition's pieces, as a bag (a piece repeated counted as often), and an index of the rarest of them:
+    a pair whose Jaccard is `NEAR` or more holds one of the rarest pieces of each (prefix filtering, so none is
+    missed), and each candidate's Jaccard is counted exactly."""
+
+    def __init__(self, shapes: Mapping[str, Sequence[str]]) -> None:
+        numbers: dict[object, int] = {}
+        self.keys = sorted(shapes)
+        self.sets = [_pieces(shapes[key], numbers) for key in self.keys]
+        self.at = {key: at for at, key in enumerate(self.keys)}
+        held = Counter(piece for pieces in self.sets for piece in pieces)
+        rank = {piece: at for at, piece in enumerate(sorted(held, key=lambda piece: (held[piece], piece)))}
+        self.rarest = [sorted(pieces, key=rank.__getitem__)[: _prefix(len(pieces))] for pieces in self.sets]
+        self.index: dict[int, list[int]] = defaultdict(list)
+        for at, rarest in enumerate(self.rarest):
+            for piece in rarest:
+                self.index[piece].append(at)
+
+    def like(self, key: str) -> Iterator[tuple[str, float]]:
+        """Every other definition whose pieces are `NEAR` or more the same as `key`'s, with that share."""
+        at = self.at.get(key)
+        if at is None:
+            return
+        mine = self.sets[at]
+        candidates = {other for piece in self.rarest[at] for other in self.index[piece]}
+        for other in sorted(candidates - {at}):
+            theirs = self.sets[other]
+            if not (NEAR * len(theirs) <= len(mine) and NEAR * len(mine) <= len(theirs)):
+                continue
+            shared = len(mine & theirs)
+            if Fraction(shared, len(mine) + len(theirs) - shared) >= NEAR:
+                yield self.keys[other], shared / (len(mine) + len(theirs) - shared)
+
+
+def prints(root: Path, repo: str, texts: Mapping[str, str], graph: Graph, use_cache: bool) -> dict[str, Print]:
+    """A repository's fingerprints by definition id (`path::qualname`): from the cache where it holds them for the
+    graph's commit label, else made and kept there."""
+    name = f"{repo}.clones.json"
+    held = cache.load(root, name, graph.commit) if use_cache else None
+    if held is not None and (kept := _kept(held.get("definitions"))) is not None:
+        return kept
+    found = prints_of_repo(texts, graph)
+    if use_cache:
+        value = {key: [one.exact, one.renamed, one.size, list(one.names)] for key, one in found.items()}
+        cache.save(root, name, graph.commit, {"definitions": value})
+    return found
+
+
+def prints_of_repo(texts: Mapping[str, str], graph: Graph) -> dict[str, Print]:
+    """Every function's, method's and class's fingerprint in the repository's parsed files, by id."""
+    listed: dict[str, set[str]] = defaultdict(set)
+    for one in graph.symbols:
+        if one.kind != "variable":
+            listed[one.path].add(one.id)
+    bound = _bound_names(graph)
+    firsts = {one.id: one.first for one in graph.symbols}
+    found = {}
+    for path in sorted(listed.keys() & texts.keys()):
+        tree, _why = _parsed(texts[path])
+        if tree is None:
+            continue
+        for qualname, node in _definitions(tree):
+            key = f"{path}::{qualname}"
+            if key in listed[path] and key not in found and _first(node) == firsts[key]:
+                found[key] = _print(node, bound.get(path, frozenset()))
+    return found
+
+
+def _print(root: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, bound: frozenset[str]) -> Print:
+    """A definition's fingerprint, its tree walked once with an explicit stack (no recursion over input): pre-order,
+    each node's children closed, so two trees hash alike only where they are alike."""
+    exact, renamed = hashlib.blake2b(digest_size=8), hashlib.blake2b(digest_size=8)
+    numbers: dict[str, int] = {}
+    loaded: set[str] = set()
+    size = 0
+    stack: list[tuple[ast.AST | None, bool]] = [(root, False)]
+    while stack:
+        node, in_class = stack.pop()
+        if node is None:
+            exact.update(b")\x1f")
+            renamed.update(b")\x1f")
+            continue
+        children, scalars = _read(node)
+        spelled, numbered = _labels(node, scalars, node is root, numbers)
+        exact.update(spelled.encode("utf-8", "surrogatepass") + b"\x1f")
+        renamed.update(numbered.encode("utf-8", "surrogatepass") + b"\x1f")
+        if isinstance(node, ast.stmt) and node is not root and not (in_class and isinstance(node, _DECLARATIONS)):
+            size += 1
+        if isinstance(node, ast.Name) and node.id in bound and isinstance(node.ctx, ast.Load):
+            loaded.add(node.id)
+        stack.append((None, False))
+        held = isinstance(node, ast.ClassDef)
+        stack.extend((child, held) for child in reversed(children))
+    return Print(exact.hexdigest(), renamed.hexdigest(), size, tuple(sorted(loaded)))
+
+
+def _read(node: ast.AST) -> tuple[list[ast.AST], list[tuple[str, object]]]:
+    """A node's children that are its code, in order, and its other fields: never its decorators, nor a
+    definition's docstring; where a list of nodes has a hole (`{**a}`'s key, a keyword argument with no default),
+    where it is, as a field, so `{**a, **b}` and `{a: b}` differ."""
+    children: list[ast.AST] = []
+    scalars: list[tuple[str, object]] = []
+    for field in node._fields:
+        if field in _SKIPPED:
+            continue
+        value = getattr(node, field, None)
+        if isinstance(value, ast.AST):
+            children.append(value)
+        elif isinstance(value, list) and any(isinstance(one, ast.AST) for one in value):
+            if field == "body" and isinstance(node, _DEFINITIONS) and _is_docstring(value[0]):
+                value = value[1:]
+            children.extend(one for one in value if isinstance(one, ast.AST))
+            if None in value:
+                scalars.append((field, "".join("_" if one is None else "n" for one in value)))
+        else:
+            scalars.append((field, value))
+    return children, scalars
+
+
+def _labels(node: ast.AST, scalars: list[tuple[str, object]], root: bool, numbers: dict[str, int]) -> tuple[str, str]:
+    """A node's label as each hash reads it: its type and its fields that are no node; names spelled, or numbered by
+    first appearance (an attribute's apart from a variable's: `.x` and `x`); literals as written, or by their type
+    alone; the name a definition is defined by left out, as a copy may be named anew."""
+    exact, renamed = [type(node).__name__], [type(node).__name__]
+    for field, value in scalars:
+        if root and field == "name":
+            continue
+        if isinstance(node, ast.Constant):
+            exact.append(repr(value))
+            renamed.append(repr(value) if isinstance(value, _KEPT) else type(value).__name__)
+        elif isinstance(value, str) or (isinstance(value, list) and value):  # a name, or names (`global a, b`)
+            spelled = [value] if isinstance(value, str) else [str(one) for one in value]
+            exact.append(",".join(spelled))
+            renamed.append(",".join(f"#{numbers.setdefault(_named(field, one), len(numbers))}" for one in spelled))
+        else:  # a number (`level`, `conversion`), None, or an empty list
+            exact.append(repr(value))
+            renamed.append(repr(value))
+    return "\x1e".join(exact), "\x1e".join(renamed)
+
+
+def _named(field: str, name: str) -> str:
+    return f".{name}" if field == "attr" else name
+
+
+def _is_docstring(node: ast.AST) -> bool:
+    return isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+
+
+def _shape(root: ast.AST) -> list[str]:
+    """A definition's tree as a near copy reads it: each node's type, a literal's type (or the literal, for those
+    `_KEPT`), pre-order; no name."""
+    found: list[str] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Constant):
+            value = node.value
+            found.append(repr(value) if isinstance(value, _KEPT) else f"Constant:{type(value).__name__}")
+        else:
+            found.append(type(node).__name__)
+        stack.extend(reversed(_read(node)[0]))
+    return found
+
+
+def _pieces(shape: Sequence[str], numbers: dict[object, int]) -> frozenset[int]:
+    """A shape's runs of `PIECE` nodes as a bag: each piece, and each piece with its repeat's count (so three fields
+    and six differ), numbered in the order the workspace's definitions are read, so every process numbers them
+    alike, and each number one object every set holding it shares: 155 MB held for the 25,495 definitions of the
+    owner's workspace, against 223 MB with a number made for each set (measured)."""
+    seen: Counter[int] = Counter()
+    found = set()
+    for at in range(max(1, len(shape) - PIECE + 1)):
+        piece = numbers.setdefault(tuple(shape[at : at + PIECE]), len(numbers))
+        seen[piece] += 1
+        found.add(numbers.setdefault((piece, seen[piece]), len(numbers)))
+    return frozenset(found)
+
+
+def _prefix(size: int) -> int:
+    """How many of a set's rarest pieces any set `NEAR` or more like it shares one of."""
+    return size - math.ceil(NEAR * size) + 1
+
+
+def _shapes(
+    graphs: Mapping[str, Graph], texts: Mapping[str, Mapping[str, str]], wanted: set[str]
+) -> Iterator[tuple[str, list[str]]]:
+    """Each wanted definition's shape, its file parsed once."""
+    files: dict[str, set[str]] = defaultdict(set)
+    for key in wanted:
+        files[file_of(key)].add(key)
+    firsts = {f"{repo}/{one.id}": one.first for repo, graph in graphs.items() for one in graph.symbols}
+    for file in sorted(files):
+        repo, _, path = file.partition("/")
+        tree, _why = _parsed(texts.get(repo, {}).get(path, ""))
+        if tree is None:
+            continue
+        for qualname, node in _definitions(tree):
+            key = f"{file}::{qualname}"
+            if key in files[file] and _first(node) == firsts[key]:
+                files[file].discard(key)
+                yield key, _shape(node)
+
+
+def _definitions(tree: ast.Module) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]]:
+    """Each function and class a module or a class defines, with its qualified name, as codegraph walks them: in an
+    `if`, a `try`, a loop or a `with` too, never inside a function."""
+    stack: list[tuple[ast.stmt, str]] = [(one, "") for one in reversed(tree.body)]
+    while stack:
+        node, prefix = stack.pop()
+        if isinstance(node, _DEFINITIONS):
+            yield f"{prefix}{node.name}", node
+            if isinstance(node, ast.ClassDef):
+                stack.extend((one, f"{prefix}{node.name}.") for one in reversed(node.body))
+        else:
+            stack.extend((one, prefix) for one in reversed(_blocks(node)))
+
+
+def _first(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> int:
+    """A definition's first line, its first decorator's, as codegraph's `Symbol.first`: of two defined by one name (a
+    property and its setter), the one codegraph keeps."""
+    return min([node.lineno, *(one.lineno for one in node.decorator_list)])
+
+
+def _bound_names(graph: Graph) -> dict[str, frozenset[str]]:
+    """The names each file binds by an import or a definition at its top: those a body's use may be resolved by."""
+    found: dict[str, set[str]] = defaultdict(set)
+    for one in graph.imports:
+        found[one.path].add(one.bound)
+    for one in graph.symbols:
+        if one.kind in ("function", "class"):
+            found[one.path].add(one.qualname)
+    return {path: frozenset(names) for path, names in found.items()}
+
+
+def _bound(graphs: Mapping[str, Graph]) -> dict[str, dict[str, str]]:
+    """What each name a file binds is, by file id: the definition an import takes, else the file it names, else the
+    module outside the repository (`ext:` its dotted name); a definition of the file itself. Of two imports of one
+    name, the first."""
+    found: dict[str, dict[str, str]] = defaultdict(dict)
+    for repo, graph in sorted(graphs.items()):
+        for one in graph.imports:
+            if one.symbol or one.target:
+                use = f"{repo}/{one.symbol or one.target}"
+            else:
+                use = f"ext:{'.'.join(part for part in (one.module, one.name) if part)}"
+            found[f"{repo}/{one.path}"].setdefault(one.bound, use)
+        for one in graph.symbols:
+            if one.kind in ("function", "class"):
+                found[f"{repo}/{one.path}"].setdefault(one.qualname, f"{repo}/{one.id}")
+    return found
+
+
+def _kept(value: object) -> dict[str, Print] | None:
+    """A repository's cached fingerprints, or None where they do not read as this version writes them."""
+    if not isinstance(value, dict):
+        return None
+    found = {}
+    for key, one in value.items():
+        if not (isinstance(one, list) and len(one) == 4 and isinstance(key, str)):
+            return None
+        exact, renamed, size, names = one
+        typed = isinstance(exact, str) and isinstance(renamed, str) and type(size) is int
+        if not (typed and isinstance(names, list) and all(isinstance(name, str) for name in names)):
+            return None
+        found[key] = Print(exact, renamed, size, tuple(names))
+    return found
+
+
+def _asked(workspace: Workspace, target: str) -> tuple[str, str]:
+    """The asked place and what it is (`definition`, `file`, `folder`); `ValueError` naming what it may be."""
+    if target in workspace.files:
+        return target, "file"
+    folder = target.rstrip("/")
+    if folder and any(one.startswith(f"{folder}/") for one in workspace.files):
+        return folder, "folder"
+    return _definition(workspace, target), "definition"
+
+
+def _definition(workspace: Workspace, given: str) -> str:
+    """A function's, method's or class's id; `ValueError` naming those it may be, as `query.path` does: a file's
+    definitions, where it names a file, those its name is, and the files it may be."""
+    held = workspace.clones.prints
+    if given in held:
+        return given
+    file = file_of(given)
+    found = [one for one in held if file_of(one) == file] if file in workspace.files else []
+    found += [one for one in query._named(workspace, given) if one in held and one not in found]
+    roots = {f"{name}/": Path(repo.root) for name, repo in workspace.repos.items()}
+    found += [one for one in query._like(file, roots, workspace.files) if one != file]
+    raise ValueError(
+        f"no function or class {given!r} in the workspace: give repo/path::Name, a file's repo/path or a folder"
+        f"{query._did_you_mean(found)}"
+    )
+
+
+def _related(key: str, other: str) -> bool:
+    """Whether one of two definitions holds the other (a class and its method), or they are one."""
+    return key == other or other.startswith(f"{key}.") or key.startswith(f"{other}.")
+
+
+def _outer(key: str) -> set[str]:
+    """The definitions that hold `key`: `a.py::A` and `a.py::A.B` for `a.py::A.B.f`."""
+    file, _, qualname = key.rpartition("::")
+    parts = qualname.split(".")
+    return {f"{file}::{'.'.join(parts[:at])}" for at in range(1, len(parts))}
+
+
+def _folded(clone: Clone, pairs: set[tuple[str, str]]) -> bool:
+    """Whether a match is one of two classes' that match, a method into its class."""
+    return any((outer, other) in pairs for outer in _outer(clone.definition) for other in _outer(clone.other))
+
+
+def _shares(found: Sequence[Clone], asked: str, place: str, compared: int) -> tuple[Share, ...]:
+    """For a file, how many of its compared definitions have a copy in each other file; for a folder, in each other
+    folder (the folder that holds the copy), none inside it."""
+    if place == "definition":
+        return ()
+    held: dict[str, set[str]] = defaultdict(set)
+    for one in found:
+        other = file_of(one.other)
+        where = other if place == "file" else other.rpartition("/")[0]
+        if where != asked and not where.startswith(f"{asked}/"):
+            held[where].add(one.definition)
+    ranked = sorted(held.items(), key=lambda one: (-len(one[1]), one[0]))
+    return tuple(Share(where, len(keys), compared) for where, keys in ranked)

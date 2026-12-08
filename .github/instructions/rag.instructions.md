@@ -26,5 +26,7 @@ applyTo: "src/codegraph_rag/**/*.py"
 - An answer stays under `render.LIMIT` characters and says what it left out. An MCP tool never takes a folder: the
   workspace is the one the server was started for.
 - Deterministic: every record tuple sorted, BM25 summed in the words' sorted order, ties broken by id.
+- Copies (`clones.py`) are leads with scores, never links; its cache holds hashes, sizes and imported names, never
+  source text (the renamed hash reduces a literal to its type); near copies are made in memory, never kept.
 - McCabe complexity at most 10, line length 120. Docstrings say why, and cite the measurement or decision behind a
   rule.

@@ -6,7 +6,7 @@ version the three repositories share, as an optional extra; never a server writt
 The workspace is the one the server was started for, and no tool names another: an agent misled by text it read could
 otherwise point the server at any folder of the person's (adk-spec's MCP server, after its outside audit). Each call
 reads the workspace again, from the cache where nothing changed (1.5 s for 20 repositories, measured), so an answer is
-never older than the call. Seven tools, each a few words for the agent to choose by (Anthropic's "Writing effective
+never older than the call. Ten tools, each a few words for the agent to choose by (Anthropic's "Writing effective
 tools for agents"); every answer is text, under 24,000 characters, saying what it left out."""
 
 from __future__ import annotations
@@ -21,8 +21,8 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from . import query, render
-from .cli import TESTS, workspace_root
+from . import clones, query, render
+from .cli import COPIES_IN_TESTS, TESTS, workspace_root
 from .workspace import Workspace
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
@@ -34,7 +34,8 @@ depends on it, with the chain of imports and the tests, and whether each consume
 next pin bump; dependents and import_path answer who depends on a repository and how one file reaches another;
 connections lists every connection of a file, definition, folder or repository, typed, both ways and across
 repositories (imports with the definition each takes, importers, tests, bases, subclasses, overrides); workspace
-lists the repositories, their dependencies and what could not be followed.
+lists the repositories, their dependencies and what could not be followed; duplicates, duplicate_groups and
+similar_code give copies of code and code like a definition, as leads with scores, never as links.
 Ids are repo/path and repo/path::Name."""
 
 
@@ -47,7 +48,7 @@ MATCHES = (
 
 
 def build_server(root: Path) -> MCPServer:
-    """The server for the workspace at `root`, with its seven tools."""
+    """The server for the workspace at `root`, with its ten tools."""
     server = MCPServer(name="codegraph", instructions=INSTRUCTIONS)
     held: list[Workspace] = []
 
@@ -129,7 +130,43 @@ def build_server(root: Path) -> MCPServer:
         entries, left = query.context(opened(), question, limit=limit, budget=budget, tests=tests)
         return render.bounded(render.context(entries, left))
 
+    _clone_tools(server, opened)
     return server
+
+
+def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:
+    """The questions of copies and of similar code (`clones.py`)."""
+
+    @server.tool(
+        description="The copies of a definition's, a file's or a folder's code across the workspace: exact, renamed "
+        "or near, each with its score, a file or folder rolled up per other file or folder.",
+        annotations=READS,
+    )
+    def duplicates(
+        target: Annotated[str, Field(description="repo/path::Name, repo/path, or a folder: repo/folder or repo")],
+        tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False,
+    ) -> str:
+        return render.bounded(render.duplicates(_asked(clones.duplicates, opened(), target, tests=tests)))
+
+    @server.tool(
+        description="Every group of exact and of renamed copies in the workspace, the largest code first.",
+        annotations=READS,
+    )
+    def duplicate_groups(tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False) -> str:
+        return render.bounded(render.groups(clones.duplicate_groups(opened(), tests=tests)))
+
+    @server.tool(
+        description="The definitions like one, ranked by the words of names and docstrings fused with the imports "
+        "both use, with scores: leads to read, never links.",
+        annotations=READS,
+    )
+    def similar_code(
+        definition: Annotated[str, Field(description="repo/path::Name")],
+        limit: Annotated[int, Field(description="How many leads", ge=1, le=50)] = 10,
+        tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False,
+    ) -> str:
+        leads = _asked(clones.similar, opened(), definition, limit=limit, tests=tests)
+        return render.bounded(render.similar(definition, leads))
 
 
 def main(argv: Sequence[str] | None = None) -> None:

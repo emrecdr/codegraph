@@ -11,6 +11,7 @@ from typing import Any
 
 from codegraph.extract import PYTHON
 
+from .clones import EXACT_FLOOR, Duplicates, Groups, Lead
 from .model import Finding, file_of, name_of, repo_of
 from .query import WRITTEN, Connections, Dependent, Edge, Entry, Impact, Step
 from .search import Hit
@@ -173,6 +174,50 @@ def context(entries: Sequence[Entry], left: int) -> str:
     return "\n\n".join(parts) + tail
 
 
+def duplicates(found: Duplicates) -> str:
+    """The roll-up first, each other file or folder by how many of the asked place's definitions it copies, then each
+    copy, then what the answer could not read: `bounded` cuts at the end."""
+    if not found.compared:
+        return f"{found.asked}: no function or class of {EXACT_FLOOR} or more statements of logic to compare."
+    lines = [
+        f"{found.asked}: {found.compared} definition(s) of {EXACT_FLOOR} or more statements of logic compared; "
+        "each copy is a lead to read, never a link."
+    ]
+    lines += [f"{one.matched} of {one.of} definitions are in {one.place}" for one in found.shares]
+    if found.clones:
+        lines += ["", "Copies (exact: the same code; renamed: under other names and literals; near: the share of its "]
+        lines[-1] += "shape in common), a class's methods folded into it:"
+        lines += [f"- {one.definition} ~ {one.other}: {_how(one.how, one.score)}" for one in found.clones]
+    else:
+        lines += ["", "No copy found."]
+    return "\n".join(lines + _at_least(found.unknown))
+
+
+def similar(asked: str, leads: Sequence[Lead]) -> str:
+    if not leads:
+        return f"Leads like {asked}: none found. Its name, docstring and imports match no other definition's."
+    lines = [
+        f"Leads like {asked}, best first: the words of names and docstrings, fused with the imports both use; "
+        "leads to read, never links."
+    ]
+    lines += [
+        f"{one.rank}. {one.definition} (score {one.score:.4f}: words {one.words:.2f}, imports {one.imports:.2f})"
+        for one in leads
+    ]
+    return "\n".join(lines)
+
+
+def groups(found: Groups) -> str:
+    if not found.groups:
+        return "\n".join(["No group of copies found.", *_at_least(found.unknown)])
+    lines = [
+        f"{len(found.groups)} group(s) of copies, the largest code first (exact: the same code; renamed: under other "
+        "names and literals), a class's methods folded into it:"
+    ]
+    lines += [f"- {one.how}, {one.statements} statement(s): {', '.join(one.members)}" for one in found.groups]
+    return "\n".join(lines + _at_least(found.unknown))
+
+
 def findings(found: Sequence[Finding]) -> str:
     if not found:
         return "No findings: every import of a workspace repository was followed."
@@ -182,6 +227,14 @@ def findings(found: Sequence[Finding]) -> str:
 def said(finding: Finding) -> str:
     """A finding in a line: where, at which line, and what."""
     return f"{finding.where}{f':{finding.line}' if finding.line else ''}: {finding.detail}"
+
+
+def _how(how: str, score: float) -> str:
+    return f"near, {score:.2f}" if how == "near" else how
+
+
+def _at_least(unknown: Sequence[Finding]) -> list[str]:
+    return ["", "At least: what this answer could not read", *(f"- {said(one)}" for one in unknown)] if unknown else []
 
 
 def _chain(via: Sequence[Step]) -> str:

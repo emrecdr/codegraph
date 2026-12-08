@@ -14,9 +14,9 @@ those as they are.
 `codegraph_rag` (`src/codegraph_rag`, the same distribution) answers questions about several repositories at once
 from codegraph's graphs: who depends on a repository and at which pin, what a change reaches across them and when,
 how one file reaches another, every connection of a file, a definition, a folder or a repository, typed and both ways
-(`connections`, whose list of groups is where more kinds slot in), and where the code a question names is, each
-snippet with the tests that reach its file. It has a Python API, `python -m codegraph_rag` and an MCP server, the
-optional extra `codegraph[mcp]`. codegraph never imports it.
+(`connections`, whose list of groups is where more kinds slot in), where the code a question names is, each snippet
+with the tests that reach its file, and which code is copied or alike. It has a Python API, `python -m codegraph_rag`
+and an MCP server, the optional extra `codegraph[mcp]`. codegraph never imports it.
 
 ## Commands
 
@@ -84,6 +84,12 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
   never reaches, with no loss, as the owner allowed on 2026-12-08); embeddings only with 5 points of recall@10 on
   questions with the code words taken out. A document's words never enter the index (tried for 0.4.0: 0.047 of MRR
   lost); `impact` lists the documents naming the changed code apart (`RepoImpact.docs`).
+- Copies are leads with scores, never links (`clones.py`: `duplicates`, `duplicate_groups`, `similar`). Its cache,
+  `rag.<repo>.clones.json`, holds per function, method and class two 8-byte hashes of its tree (`exact`; `renamed`,
+  names numbered and literals reduced to their type), its statements of logic and the names its body loads that its
+  file binds: no source text. Near copies (Jaccard of 5-node pieces at 4/5 or more, found by prefix filtering, so
+  none is missed) are made in memory at the first question that asks, never kept. Floors and thresholds are the
+  prototype's measurements (`clones.py`'s docstring); tests are compared only when asked.
 
 ## Versioning
 

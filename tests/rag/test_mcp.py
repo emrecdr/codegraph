@@ -1,4 +1,4 @@
-"""The MCP server, where its optional extra is installed: seven read-only tools over the workspace it was started
+"""The MCP server, where its optional extra is installed: ten read-only tools over the workspace it was started
 for, each answering in text, and a repository not in the workspace a tool error, never a crash."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ def text_of(result: object) -> str:
     return "\n".join(getattr(block, "text", "") for block in getattr(result, "content", ()))
 
 
-def test_seven_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
+def test_ten_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
     server = build_server(editable(tmp_path))
 
     async def asked() -> tuple[list[str], str, str, str]:
@@ -30,7 +30,18 @@ def test_seven_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None
         return sorted(tool.name for tool in tools), text_of(found), text_of(reached), text_of(joined)
 
     names, found, reached, joined = asyncio.run(asked())
-    assert names == ["code_context", "connections", "dependents", "find_code", "impact", "import_path", "workspace"]
+    assert names == [
+        "code_context",
+        "connections",
+        "dependents",
+        "duplicate_groups",
+        "duplicates",
+        "find_code",
+        "impact",
+        "import_path",
+        "similar_code",
+        "workspace",
+    ]
     assert found.startswith("1. shared/src/shared/models.py - Order")
     assert "service: now" in reached
     assert "subclasses: 1 (1 across repositories)" in joined

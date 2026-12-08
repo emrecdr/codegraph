@@ -14,9 +14,10 @@ directly (`adk_spec/workspace/`), so keep those four as they are or tell adk-spe
 from codegraph's graphs: who depends on a repository and at which pin; what a change reaches, in its repository and in
 every one that depends on it, and whether now or only on the next pin bump; how one file reaches another; every
 connection of a file, a definition, a folder or a repository, typed and both ways (`connections`, whose list of groups
-is where more kinds slot in); and where the code a question names is, as snippets to hand a model, each with the tests
-that reach its file. It has a Python API, `python -m codegraph_rag`, and an MCP server, the optional extra
-`codegraph[mcp]` (the owner's choices of 2026-12-08). codegraph never imports it.
+is where more kinds slot in); where the code a question names is, as snippets to hand a model, each with the tests
+that reach its file; and which code is copied or alike, as leads with scores. It has a Python API,
+`python -m codegraph_rag`, and an MCP server, the optional extra `codegraph[mcp]` (the owner's choices of 2026-12-08).
+codegraph never imports it.
 
 ## Commands
 
@@ -125,6 +126,12 @@ single pick in a diamond is a known difference, amb #764).
   (the owner's gate). Its index holds the words of names, comments and docstrings, no other text; snippets are read at
   the query. A document's words never enter it (tried for 0.4.0: 0.047 of MRR lost); `impact` lists the documents
   naming the changed code apart (`RepoImpact.docs`), as it lists the tests naming a module in a string.
+- **Copies are leads with scores, never links** (`clones.py`: `duplicates`, `duplicate_groups`, `similar`). Its cache,
+  `rag.<repo>.clones.json`, holds per function, method and class two 8-byte hashes of its tree (`exact`; `renamed`,
+  names numbered and literals reduced to their type), its statements of logic and the names its body loads that its
+  file binds: no source text. Near copies (Jaccard of 5-node pieces at 4/5 or more, found by prefix filtering, so
+  none is missed) are made in memory at the first question that asks, never kept. Floors and thresholds are the
+  prototype's measurements (`clones.py`'s docstring); tests are compared only when asked.
 
 ## Versioning
 
