@@ -19,6 +19,7 @@ def build(
     commit: str,
     tests: Callable[[str], bool] = looks_like_test,
     unread: Mapping[str, str] | None = None,
+    extracted: Mapping[str, FileFacts] | None = None,
 ) -> Graph:
     """The graph of `sources`, each file's text by its path as git lists it (relative, `/`-separated), at `commit`,
     an opaque label (a commit, or HEAD with a mark for uncommitted work). `tests` says which files are tests. A path
@@ -27,9 +28,16 @@ def build(
     `unread` holds the files the caller lists but will not give, each with its words for why ("holds a private key,
     which is never shown"): each is listed unparsed with them and never read, its text ignored where `sources` holds it
     too, so an import of it still resolves to it, and every answer still says "at least". Left out, such a file read as
-    no file at all, an import of it as outside the repository (adk-spec, amb #755, #756)."""
+    no file at all, an import of it as outside the repository (adk-spec, amb #755, #756).
+
+    `extracted` holds the facts a caller kept of some of the files, each what `extract(path, text)` gives for its text
+    in `sources` (a cache of them, keyed as extract.py says): each is taken as it is, never checked, and the other files
+    are extracted. codegraph_rag keeps them so, and links every file again (0.4.0)."""
     withheld = unread or {}
-    facts = [extract(path, sources[path]) for path in sorted(sources) if path not in withheld]
+    held = extracted or {}
+    facts = [
+        held[path] if path in held else extract(path, sources[path]) for path in sorted(sources) if path not in withheld
+    ]
     facts += [_withheld(path, why) for path, why in sorted(withheld.items())]
     return link(facts, commit=commit, tests=tests)
 

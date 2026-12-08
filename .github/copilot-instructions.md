@@ -37,10 +37,12 @@ ruff: line length 120, McCabe complexity at most 10: split a function rather tha
 
 ## Architecture
 
-`build(sources, commit=, tests=, unread=)` runs two stages over the files sorted by path:
+`build(sources, commit=, tests=, unread=, extracted=)` runs two stages over the files sorted by path:
 
 1. `extract(path, text)` (extract.py): one file alone gives `FileFacts`: symbols (a method's `self.x` attributes
    among them), imports and bases as written, a literal `__all__`. A cache keys it by path, text and `VERSION`.
+   `facts_of(path, text, tree)` is every step after the parse, for a caller that parsed already (codegraph_rag);
+   `build`'s `extracted` takes facts a caller kept as they are. A new fact goes in `facts_of`.
 2. `link(facts, commit, tests)` (link.py): resolves each import to a file and, through re-exports, to a definition;
    resolves bases; derives `Covers`.
 
@@ -70,8 +72,15 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
 - It reads the workspace's repositories and never writes them (files as git lists them, git with no optional lock,
   `core.fsmonitor` off and never as `git status`, `git log` never checking a signature, as a repository's
   `log.showSignature` runs its own `gpg.program`, no revision read as an option, no link followed); it writes only
-  `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. All its I/O is in `discover.py` and `cache.py`; a
-  second working tree of a repository is skipped. Markdown files are read too, by the same rules, for `docs.py` alone.
+  `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. All its I/O is in `discover.py` and `cache.py`
+  (`records.py` starts its pool's processes); a second working tree of a repository is skipped. Markdown files are
+  read too, by the same rules, for `docs.py` alone.
+- A file is parsed once, and only where its text changed (`records.py`): one record of facts and words per file, kept
+  in `rag.<repo>.files.json` by path and text hash under `VERSION`, Python's version and the hash of `records.MAKERS`'
+  source (a module the record's code imports goes there), checked field by field at each read; a repository is
+  always linked whole. Many records are made on a spawn pool (one process per 1 MB up to the CPUs, 61 at most on
+  Windows), else here: below two processes or 20 files, and where the pool cannot start or breaks. Its processes
+  print nothing (the MCP server's stdout).
 - Each repository's own graph is built as it is, never under its name (two golden cases answer otherwise under a
   prefix); what crosses repositories comes from one more build of a consumer with its dependencies' library files.
 - Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a test

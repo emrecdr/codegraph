@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import ast
+
 import pytest
 from conftest import graph
 
 from codegraph import build
+from codegraph.extract import extract, facts_of
 
 SOURCE = '''\
 """A module docstring that must never reach the graph."""
@@ -280,3 +283,21 @@ def test_a_name_unpacked_from_a_nested_or_starred_target_is_defined() -> None:
     module's own."""
     g = build({"m.py": "(a, (b, *c)) = (1, (2, 3, 4))\nclass K:\n    x, *y = 1, 2\n"}, commit="c")
     assert sorted(one.qualname for one in g.symbols) == ["K", "K.x", "K.y", "a", "b", "c"]
+
+
+def test_the_facts_of_a_tree_parsed_already_are_extract_s_and_build_takes_facts_held() -> None:
+    """codegraph_rag parses each file once for its facts and its words (0.4.0): the facts from a tree a caller parsed,
+    its text as `extract` parses it, a byte-order mark taken off, are `extract`'s; and `build` takes the facts a caller
+    holds (its record cache) as they are, extracting the others."""
+    files = {
+        "m.py": SOURCE,
+        "crlf.py": "class K:\r\n    def h(self):\r\n        self.x = 1\r\n",
+        "bom.py": "\ufeffdef g(): pass\n",
+    }
+    for path, text in files.items():
+        read = text.removeprefix("\ufeff")
+        assert facts_of(path, read, ast.parse(read)) == extract(path, text), path
+    held = extract("a.py", "y = 1\n")
+    g = build({"a.py": "x = 1\n", "b.py": "from a import y\n"}, commit="c", extracted={"a.py": held})
+    assert [one.id for one in g.symbols] == ["a.py::y"]
+    assert [one.symbol for one in g.imports] == ["a.py::y"]

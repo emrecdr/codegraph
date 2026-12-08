@@ -11,8 +11,11 @@ applyTo: "src/codegraph_rag/**/*.py"
   (`<workspace>/.codegraph/rag.*.json`, written by `codegraph.store`'s rules). The repositories are read, never written;
   git runs with no optional lock and `core.fsmonitor` off, never as `git status`, `git log` with
   `--no-show-signature`, and no revision reaches it as an option; a link is never followed. Every other module is pure:
-  text and graphs in, records out. Markdown files are read for `docs.py` alone: their code spans and links to Python
-  files become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost).
+  text and graphs in, records out; `records.py` alone starts processes, its pool's, which print nothing (they share
+  the MCP server's stdout). Markdown files are read for `docs.py` alone: their code spans and links to Python files
+  become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost).
+- A file's record (`records.py`) is its facts and words from one parse, kept by path and text hash under `VERSION`,
+  Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in `MAKERS`.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: two of codegraph's
   golden cases answer otherwise. Only `link.consumer_links` builds under prefixes, and keeps only what crosses
   repositories.

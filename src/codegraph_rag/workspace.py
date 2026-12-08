@@ -5,6 +5,7 @@ search indexes made (`search`), and each repository's documents linked to its co
 
 from __future__ import annotations
 
+import sys
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import astuple, dataclass, field
@@ -14,7 +15,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from codegraph import Graph, build
 
-from . import cache, discover, link, search
+from . import cache, discover, link, records, search
 from .docs import Citation, citations
 from .manifest import dist_name, pins
 from .model import Finding, Link, Pin, Repo, file_of, name_of
@@ -69,7 +70,7 @@ class Workspace:
         commits = {source.member.name: source.commit for source in sources}
         if previous is not None and _same(previous, commits, skipped):
             return previous
-        built = {source.member.name: _built(root, source, use_cache, previous) for source in sources}
+        built = _built(root, sources, use_cache, previous)
         graphs = {name: graph for name, (graph, _) in built.items()}
         words = {name: held for name, (_, held) in built.items()}
         repos, duplicates = _repos(sources)
@@ -199,39 +200,102 @@ def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str
 
 
 def _built(
+    root: Path, sources: list[discover.Source], use_cache: bool, previous: Workspace | None
+) -> dict[str, tuple[Graph, search.Words]]:
+    """Each repository's graph and words, as held (`_held`), else built from its files' records: each from the record
+    cache where the file's text is the one it was made from, the others made at once for every repository, on a pool
+    where they are many (`records.made`), and the repository linked whole again. Measured for 0.4.0 on four clones of
+    2,432 files: a re-open after one edit, 3.3-4.7 s then 0.9-1.3 s; after a checkout that changed 82 files, 4.4-4.5 s
+    then 1.4 s (records.py)."""
+    built: dict[str, tuple[Graph, search.Words]] = {}
+    wanted: list[discover.Source] = []
+    for source in sources:
+        if (held := _held(root, source, use_cache, previous)) is not None:
+            built[source.member.name] = held
+        else:
+            wanted.append(source)
+    key = _records_key() if use_cache and wanted else None
+    kept = {source.member.name: _records_kept(root, source, key) for source in wanted}
+    work = [(one, path) for one in wanted for path in _recorded(one) if path not in kept[one.member.name][0]]
+    fresh = records.made([(path, source.files[path]) for source, path in work])
+    for (source, path), one in zip(work, fresh, strict=True):
+        kept[source.member.name][0][path] = ([records.digest(source.files[path]), records.written(one)], one)
+    for source in wanted:
+        held, whole = kept[source.member.name]
+        built[source.member.name] = _linked(root, source, held, key, whole)
+    return built
+
+
+def _held(
     root: Path, source: discover.Source, use_cache: bool, previous: Workspace | None
-) -> tuple[Graph, search.Words]:
-    """A repository's graph and words: `previous`'s own where it read the repository at the same label, the key the
-    disk cache trusts too (HEAD, a hash of what was read, and what the manifest says of it), so a re-open after one
-    edit builds only the edited repository and loads nothing else; else from the cache, or built. Measured for 0.3.3
-    on four repositories of 2,430 files, an edit of one file and a re-open: in codegraph, 0.74-0.77 s then 0.46-0.49
-    s; in adk_spec, 1.20-1.23 s then 0.94-0.95 s, the rest building the edited repository again, and its links."""
+) -> tuple[Graph, search.Words] | None:
+    """A repository's graph and words as held: `previous`'s own where it read the repository at the same label, the key
+    the disk cache trusts too (HEAD, a hash of what was read, and what the manifest says of it), so a re-open after one
+    edit builds only the edited repository and loads nothing else; else the disk cache's, the graph and the words both.
+    Measured for 0.3.3 on four repositories of 2,430 files, an edit of one file and a re-open: in codegraph, 0.74-0.77
+    s then 0.46-0.49 s; in adk_spec, 1.20-1.23 s then 0.94-0.95 s, the rest building the edited repository again, and
+    its links."""
     name = source.member.name
     if previous is not None and name in previous.repos and previous.repos[name].commit == source.commit:
         return previous.graphs[name], previous.words[name]
-    graph = _graph(root, source, use_cache)
-    return graph, _words(root, source, graph, use_cache)
-
-
-def _graph(root: Path, source: discover.Source, use_cache: bool) -> Graph:
-    name = source.member.name
-    if use_cache and (held := cache.load_graph(root, name, source.commit)) is not None:
-        return held
-    graph = build(source.files, commit=source.commit, unread=source.unread)
-    if use_cache:
-        cache.save_graph(root, name, graph)
-    return graph
-
-
-def _words(root: Path, source: discover.Source, graph: Graph, use_cache: bool) -> search.Words:
-    name = source.member.name
-    held = cache.load(root, f"{name}.words.json", source.commit) if use_cache else None
+    if not use_cache or (graph := cache.load_graph(root, name, source.commit)) is None:
+        return None
+    held = cache.load(root, f"{name}.words.json", source.commit)
     if held is not None and _bags(held.get("files")) and _bags(held.get("definitions")):
-        return search.Words(held["files"], held["definitions"])  # a record of another shape is built again (round 2)
-    words = search.words_of_repo(name, source.files, graph)
-    if use_cache:
+        return graph, search.Words(held["files"], held["definitions"])  # a record of another shape is built again
+    return None
+
+
+#: A record as the cache holds it, `[digest, written]`, and as read.
+_Kept = dict[str, tuple[list, records.Record]]
+
+
+def _records_key() -> dict[str, str] | None:
+    """What the record cache is kept under, beside `VERSION`: Python's version, whose parser makes the facts, and the
+    hash of the source of the code that makes a record; None, and no record kept, where that cannot be read."""
+    made_by = cache.source_hash(records.MAKERS)
+    return None if made_by is None else {"python": sys.version, "source": made_by}
+
+
+def _recorded(source: discover.Source) -> list[str]:
+    """The files a repository's records are of: every file read, never one withheld."""
+    return [path for path in sorted(source.files) if path not in source.unread]
+
+
+def _records_kept(root: Path, source: discover.Source, key: dict[str, str] | None) -> tuple[_Kept, bool]:
+    """The repository's records the cache holds for the texts read now, each read back as written (`records.read`):
+    one of another text, or that does not read so, is made again; and whether they are every file's and all the cache
+    holds, so that it is not written again."""
+    held = (cache.load(root, f"{source.member.name}.files.json", key) if key is not None else None) or {}
+    kept: _Kept = {}
+    for path in _recorded(source) if held else ():
+        got = held.get(path)
+        if not (isinstance(got, list) and len(got) == 2 and got[0] == records.digest(source.files[path])):
+            continue
+        if (one := records.read(path, got[1])) is not None:
+            kept[path] = (got, one)
+    return kept, len(kept) == len(held) == len(_recorded(source))
+
+
+def _linked(
+    root: Path, source: discover.Source, kept: _Kept, key: dict[str, str] | None, whole: bool
+) -> tuple[Graph, search.Words]:
+    """The repository's graph, linked whole from its records, and its words; kept in the caches where they are used,
+    the records only where the cache did not hold them all (`whole`): a commit that touched no Python file writes
+    none."""
+    name = source.member.name
+    held = {path: one for path, (_written, one) in kept.items()}
+    graph = build(
+        source.files, commit=source.commit, unread=source.unread, extracted={p: r.facts for p, r in held.items()}
+    )
+    words = records.words_of(name, held, graph)
+    if key is not None:
+        cache.save_graph(root, name, graph)
         cache.save(root, f"{name}.words.json", source.commit, {"files": words.files, "definitions": words.definitions})
-    return words
+    if key is not None and not whole:
+        entries = {path: entry for path, (entry, _one) in sorted(kept.items())}
+        cache.save(root, f"{name}.files.json", key, entries, compact=True)
+    return graph, words
 
 
 def _cited(

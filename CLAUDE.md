@@ -51,7 +51,10 @@ uv run ruff check . && uv run ruff format --check . \
 1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, an attribute a method sets on its
    object among them, imports and bases as written, a literal `__all__`). It depends on nothing but the path and
    text, so a caller may cache it by path, text and `VERSION`, never by text alone: each definition's id holds its
-   path. It does **not** decide whether a file is a test; that is kept out of the facts on purpose.
+   path. It does **not** decide whether a file is a test; that is kept out of the facts on purpose. `facts_of(path,
+   text, tree)` is its every step after the parse, for a caller that parsed the file already (codegraph_rag, which
+   reads its words from the same tree), and `build(..., extracted={path: facts})` takes facts a caller kept as they
+   are: a new fact goes in `facts_of`, so both get it.
 2. **`link(facts, commit, tests)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves each
    import to a file and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases, and
    derives `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`).
@@ -108,8 +111,9 @@ single pick in a diamond is a known difference, amb #764).
   `core.fsmonitor` off, never as `git status` (which writes the index and runs hooks), `git log` never checking a
   signature (a repository's `log.showSignature` runs its own `gpg.program`), a revision never read as an option, a link
   never followed; it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A
-  second working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O. Markdown files are
-  read too, by the same rules, for `docs.py` alone.
+  second working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O (`cache.source_hash`
+  reads the package's own modules); `records.py` starts its pool's processes. Markdown files are read too, by the same
+  rules, for `docs.py` alone.
 - **Each repository's own graph is built as it is, never under its name**: two golden cases answer otherwise under a
   `<repo>/` prefix. What crosses repositories comes from one more build, a consumer with its dependencies' library
   files (`link.py`), and only what crosses is kept.
@@ -122,6 +126,15 @@ single pick in a diamond is a known difference, amb #764).
   graph's files or tests, as the tests naming a module in a string are.
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
+- **A file is parsed once, and only where its text changed** (`records.py`, 0.4.0): one parse gives a record, its
+  facts (`facts_of`), its words and each definition's. `rag.<repo>.files.json` keeps each by path with a hash of its
+  text, under `VERSION`, Python's version and a hash of the source of `records.MAKERS`, the modules that make a record
+  (a module the record's code imports goes there: test_records checks); each record is checked field by field at each
+  read, and one that does not read so is made again. A repository is always linked whole, from every file's record.
+  Many records are made on a pool of processes, started by spawn, one per 1 MB of text up to the CPUs (61 at most on
+  Windows); here below two or below 20 files, and where the pool cannot start or breaks (no semaphore, a process
+  killed, a main module with no `__main__` guard). Its processes print nothing: they share the MCP server's stdout.
+  `test_records.py` holds records against `build` and `words_of_repo`, through the cache's JSON too.
 - **Ranking is its own** (it is codegraph's caller), and measured: `.github/skills/rag-benchmark` replays the
   repositories' history. A change to ranking lands only where its interval is above zero on the kind of question it aims
   at, with no loss beyond its interval on the others (a defect fix the benchmark never reaches, with no loss: the

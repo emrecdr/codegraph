@@ -4,6 +4,7 @@ the same trees. The Graphify audit: such a test found a class read as its own pa
 
 from __future__ import annotations
 
+import ast
 import hashlib
 import json
 import os
@@ -15,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from codegraph import Graph, build, looks_like_test
-from codegraph.extract import extract
+from codegraph.extract import extract, facts_of
 from codegraph.link import link
 
 FOLDERS = ("", "pkg/", "pkg/sub/", "app/", "src/pkg/", "tests/", "lib/")
@@ -70,6 +71,9 @@ def _holds(files: dict[str, str], seed: int) -> None:
     assert all((one.status == "ambiguous") == (len(one.candidates) >= 2) for one in g.imports), seed
     assert all(one.path in g.importers(one.target, tests=True) for one in g.imports if one.local), seed
     facts = [extract(path, text) for path, text in files.items()]
+    assert [facts_of(path, text, ast.parse(text)) for path, text in files.items()] == facts, seed
+    held = dict(zip(files, facts, strict=True))
+    assert build(files, commit="c", extracted=held).to_json() == g.to_json(), seed
     random.Random(seed).shuffle(facts)
     assert link(facts, commit="c", tests=looks_like_test).to_json() == g.to_json(), seed
     beside = build({**files, "notes.md": "# x\n", "/abs/core.py": "A = 1\n", "a/../util.py": "B = 1\n"}, commit="c")

@@ -43,6 +43,11 @@ A file the caller lists but will not give, as one holding a private key, is pass
 `build(sources, commit=sha, unread={"app/keys.py": "holds a private key"})`: listed unparsed with them, never read, its
 text ignored where `sources` holds it too, so an import of it still resolves to it.
 
+A caller that keeps each file's facts (`codegraph.extract.extract(path, text)`, which depend on the path, the text and
+`VERSION` alone) passes those it kept, `build(sources, commit=sha, extracted={path: facts})`, and only the other files
+are parsed; every file is linked again. One that parses a file for its own reasons too gets the same facts from its
+tree, `facts_of(path, text, tree)` (the text with a byte-order mark taken off, as `extract` parses it).
+
 The graph may be kept where every tool looks for it, `.codegraph/graph.json` under the project, a folder that
 ignores itself (`store` is the library's only I/O; `build` reads nothing):
 
@@ -109,7 +114,11 @@ child folder that is one, a second working tree of one skipped), with an optiona
 repositories first (found elsewhere, or a child folder under another name), each with the files it withholds and what it
 exports, and leaves folders out; every folder left out is said. A repository it names inside another is read by it
 alone: the outer repository's imports into it are not followed, and a finding says so. It reads the repositories, never
-writes them, and keeps its caches in `<workspace>/.codegraph/rag.*.json`.
+writes them, and keeps its caches in `<workspace>/.codegraph/rag.*.json`: each repository's graph and words, and each
+file's facts and words, so a re-open parses only the files whose text changed. A first open parses the files on a pool
+of processes where they hold more than 2 MB of text: a script that calls `Workspace.open` needs the usual
+`if __name__ == "__main__":` guard to use it (without one the files are parsed in its own process, as Python's
+multiprocessing explains on stderr).
 
 ```python
 from pathlib import Path

@@ -78,6 +78,14 @@ def extract(path: str, text: str) -> FileFacts:
     tree, why = _parsed(text)
     if tree is None:
         return FileFacts(File(path, test=False, parsed=False, why=why))
+    return facts_of(path, text, tree)
+
+
+def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
+    """What `extract` gives for a file it parses, from the tree a caller parsed already: `text` as `extract` parses it,
+    a byte-order mark taken off, and `tree` its parse. A caller that reads more of the same tree parses each file once:
+    codegraph_rag's words, which, with a walk of statements alone for the docstrings, took 20 repositories' graphs and
+    words from 18.7-19.5 s of CPU to 11.9-12.7 s (measured for 0.4.0)."""
     walker = _Walker(path, _LINE_END.split(text) if "\r" in text else text.split("\n"))  # str.split: 5x faster
     walker.walk(tree)
     main = walker.main or stem_of(path) == "__main__"
