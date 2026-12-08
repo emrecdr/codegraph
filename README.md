@@ -101,7 +101,8 @@ may (the package a name ends in is never asked: its parent's `__path__` says whi
 package; the importing file's own folder for a script outside any package and for a test, unless a `sys.path` edit's
 folder holds the name too; a dotted name no root answers from the nearest folder above that holds it, for a file whose
 own folder is no package and for a test; never a pick where several answer, each listed in `candidates`, nor
-another folder's submodule for a module the tree holds once, nor any submodule of a module that is no package (`a.py` beside a folder `a/`), however it is imported; a package over a module of the same name; a
+another folder's submodule for a module the tree holds once, nor any submodule of a module that is no package
+(`a.py` beside a folder `a/`), however it is imported; a package over a module of the same name; a
 name a package binds itself (a definition, a name it imports, another module it imports under that name, or one a star
 import may pass on) over its submodule of that name, as `from unittest import main` is the function, and never the
 submodule where the package was not read; every package's `__init__.py` on the way, never the importing file's own.
@@ -183,9 +184,7 @@ exports, and leaves folders out; every folder left out is said. A repository it 
 alone: the outer repository's imports into it are not followed, and a finding says so. It reads the repositories, never
 writes them, and keeps its caches in `<workspace>/.codegraph/rag.*.json`: each repository's graph and words, and each
 file's facts and words, so a re-open parses only the files whose text changed. A first open parses the files on a pool
-of processes where they hold more than 2 MB of text: a script that calls `Workspace.open` needs the usual
-`if __name__ == "__main__":` guard to use it (without one the files are parsed in its own process, as Python's
-multiprocessing explains on stderr).
+of Python's interpreters where they hold more than 2 MB of text.
 
 ```python
 from pathlib import Path
@@ -284,7 +283,7 @@ statements of logic for an exact copy and 3 for the others, a class's field decl
 matched any other of their form. `similar` ranks definitions by the words of their names and docstrings fused with the
 imports both use (where it uses 3 or more). Measured on four repositories: exact groups 27 of 29 real copies and none
 false, renamed 6 of 9 outside the tests, near about half, similar's top 3 a quarter relevant. Each definition's two
-8-byte hashes, size and imported names are cached per repository beside the graph, never its text (the renamed hash
+8-byte hashes, size and imported names are cached by file beside the graph, never its text (the renamed hash
 reduces a literal to its type); near copies are found in memory at the first question that asks, one more parse of
 each file (6.6 s and 155 MB for 25,500 definitions in 20 repositories), never kept.
 

@@ -52,12 +52,12 @@ uv run ruff check . && uv run ruff format --check . \
 1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, an attribute a method sets on its
    object among them, imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where
    built from `__file__`, syspath.py, and the names each definition's code uses, with where Python's scopes bind
-   them, uses.py). It depends on nothing but the path and
-   text, so a caller may cache it by path, text and `VERSION`, never by text alone: each definition's id holds its
-   path. It does **not** decide whether a file is a test; that is kept out of the facts on purpose. `facts_of(path,
-   text, tree)` is its every step after the parse, for a caller that parsed the file already (codegraph_rag, which
-   reads its words from the same tree), and `build(..., extracted={path: facts})` takes facts a caller kept as they
-   are: a new fact goes in `facts_of`, so both get it.
+   them, uses.py). It depends on nothing but the path and text, so a caller may cache it by path, text and
+   `VERSION`, never by text alone: each definition's id holds its path. It does **not** decide whether a file is a
+   test; that is kept out of the facts on purpose. `facts_of(path, text, tree)` is its every step after the parse,
+   for a caller that parsed the file already (codegraph_rag, which reads its words from the same tree), and
+   `build(..., extracted={path: facts})` takes facts a caller kept as they are: a new fact goes in `facts_of`, so
+   both get it.
 2. **`link(facts, commit, tests, roots)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves
    each import to a file and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases,
    and derives `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`). `roots` are
@@ -75,11 +75,11 @@ rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`, from uses.py
 is one use by each test module's own code in its scope, or by a test class, standing for every test in it.
 `callers`, `callees`, `overrides` and `used_by` answer the owner's questions: who calls this, what does it call, what
 is it connected to, what does a change affect, `used_by` with `tests` walking through a conftest.py fixture to the
-tests that request it; `uses_of` gives the records `used_by` reads, each saying how. words.py splits identifiers on case and underscores
-for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`,
-`path_of`; agreed with adk-review, amb #721-#725): a folder that ignores itself, written whole or not at all, never
-through a link, read only from a regular file, up to a cap and only as this version wrote it, every failure a
-`StoreError`.
+tests that request it; `uses_of` gives the records `used_by` reads, each saying how. words.py splits identifiers on
+case and underscores for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools
+look (`save`, `load`, `path_of`; agreed with adk-review, amb #721-#725): a folder that ignores itself, written whole or
+not at all, never through a link, read only from a regular file, up to a cap and only as this version wrote it, every
+failure a `StoreError`.
 
 ### Import resolution
 
@@ -102,10 +102,11 @@ ask, kept in this one file; each such case's `from` names a real call.
 ## Invariants
 
 - **No network or runtime dependency** (`dependencies = []`), **and no I/O but `store`'s.** `build` reads no file;
-  callers pass text, the configuration's too (`config`). `store` imports `tempfile` inside its writer, so a caller that never saves does not pay for it.
-  Paths are as git lists them (relative, `/`-separated); any other path is listed unparsed, never read, and never an
-  import's or a test's target (link indexes listable paths alone). A file the caller withholds, `build(..., unread=
-  {path: why})`, is listed unparsed with the caller's words and never read, so an import of it still resolves to it.
+  callers pass text, the configuration's too (`config`). `store` imports `tempfile` inside its writer, so a caller
+  that never saves does not pay for it. Paths are as git lists them (relative, `/`-separated); any other path is
+  listed unparsed, never read, and never an import's or a test's target (link indexes listable paths alone). A file
+  the caller withholds, `build(..., unread={path: why})`, is listed unparsed with the caller's words and never read,
+  so an import of it still resolves to it.
 - **No source text in the graph** beyond identifiers, paths and 1-based line numbers. That includes `File.why`: it
   is in the library's own words, because the parser's message can quote a character of the file, or, for a file the
   caller withholds, the caller's words, never the file's text. A base that is no name is written by its callee,
@@ -148,8 +149,9 @@ ask, kept in this one file; each such case's `from` names a real call.
   signature (a repository's `log.showSignature` runs its own `gpg.program`), a revision never read as an option, a link
   never followed; it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A
   second working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O (`cache.source_hash`
-  reads the package's own modules); `records.py` starts its pool's processes. Markdown files are read too, by the same
-  rules, for `docs.py` alone.
+  reads the package's own modules); `records.py` starts its pool's interpreters. Markdown files are read too, by the
+  same rules, for `docs.py` alone, under a label of their own (`Source.docs_label`): a document edited alone is linked
+  again, and nothing else is built again.
 - **Each repository's own graph is built as it is, never under its name**: two golden cases answer otherwise under a
   `<repo>/` prefix; its pyproject.toml and setup.py go to `build` as `config`. What crosses repositories comes from
   one more build, a consumer with its dependencies' library files (`link.py`), each dependency's package roots
@@ -158,26 +160,23 @@ ask, kept in this one file; each such case's `from` names a real call.
   repository with no dependency declared is a finding, never a link; a test crosses by import, never by its name; a
   change reaches a git pin only once the pin's commit holds it; an id that names nothing exactly is refused with what
   it may be, never taken; a document's code span, or link to a Python file, links to its own repository's code only
-  where it names exactly one definition or file, with Graphify's guards for prose words (`docs.py`). What history
-  says (the files that usually change with a change, `RepoImpact.changed_with`) is listed apart, never among the
-  graph's files or tests, as the tests naming a module in a string are.
+  where it names exactly one definition or file, with Graphify's guards for prose words (`docs.py`). What is read
+  from text or from history is listed apart, never among the graph's files or tests: the tests naming a changed
+  module in a string (`RepoImpact.mentioned`), the documents naming the changed code (`docs`) and the files that
+  usually change with it (`changed_with`).
 - **Calls and uses across repositories** (`calls.py`): a consumer's use that its own graph found outside the repository
   or resolved nowhere, and that its build with its dependencies resolves into another repository, is kept as codegraph's
   `Use` under workspace ids (`Workspace.uses`), in `rag.<consumer>.links.json` beside the links, read back field by
   field (a record of another shape, or a cache without uses, is linked again); a use its own graph answers stands, and
   two repositories that answer stay `ambiguous`. Inside a repository, who may run or use a definition is what its
-  graph's `used_by` and `callers` give, never a reading of this package's (a kind the core adds flows in as it is); only
-  what crosses is read here: a dispatching use's overrides and a class call's `__init__`, by `lookup` and `overrides`
-  over the links' bases too. A call no graph resolves is never an edge nor a caller: it is counted in what an answer is
-  at least of, and, where its name as written ends in the asked definition's, listed apart as a `PossibleCall`, in the
-  files the answer by file or by definition lists, the rest counted. `impact` given definitions adds, beside the answer
-  by file (kept as it was), the definitions that may run or use them, transitively and across repositories, with each
-  chain, and the tests that reach them (`_by_definition`): replayed on 223 commits of three repositories that change a
-  function's body, it lists 56-68% fewer code files and 24-34% fewer tests than the answer by file, at about its
-  precision, and holds 0.09-0.16 fewer of the tests the commit or its next three changed and 0.15-0.49 fewer of the code
-  files: 97% of those it leaves out hold no resolved use of the code the change runs and no unresolved call named like
-  it (one piece of work, not code that runs the change), and 30 of the 48 tests it left out in adk-review reach it
-  through a call no graph resolves.
+  graph's `uses_of` gives, each record saying how, never a reading of this package's (a kind the core adds flows in as
+  it is); only what crosses is read here: a dispatching use's overrides and a class call's `__init__`, by `lookup` and
+  `overrides` over the links' bases too. A call no graph resolves is never an edge nor a caller: it is counted in what
+  an answer is at least of, and, where its name as written ends in the asked definition's, listed apart as a
+  `PossibleCall`, in the files the answer by file or by definition lists, the rest counted. `impact` given definitions
+  adds, beside the answer by file (kept as it was), the definitions that may run or use them, transitively and across
+  repositories, with each chain, and the tests that reach them: narrower than the answer by file, and never in its
+  place, as replayed on history (`query._by_definition`).
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **A file is parsed once, and only where its text changed** (`records.py`, 0.4.0): one parse gives a record, its
@@ -185,23 +184,24 @@ ask, kept in this one file; each such case's `from` names a real call.
   text, under `VERSION`, Python's version and a hash of the source of `records.MAKERS`, the modules that make a record
   (a module the record's code imports goes there: test_records checks); each record is checked field by field at each
   read, and one that does not read so is made again. A repository is always linked whole, from every file's record.
-  Many records are made on a pool of processes, started by spawn, one per 1 MB of text up to the CPUs (61 at most on
-  Windows); here below two or below 20 files, and where the pool cannot start or breaks (no semaphore, a process
-  killed, a main module with no `__main__` guard). Its processes print nothing: they share the MCP server's stdout.
+  Many records are made on a pool of interpreters (Python 3.14's `InterpreterPoolExecutor`: threads, each with a GIL
+  of its own), one per 1 MB of text up to the CPUs; here below two or below 20 files, and where the pool cannot start
+  or breaks. A worker imports `records` alone, never the main module, so a script needs no `__main__` guard. Its
+  workers print nothing: they share the MCP server's stdout.
   `test_records.py` holds records against `build` and `words_of_repo`, through the cache's JSON too.
 - **Ranking is its own** (it is codegraph's caller), and measured: `.github/skills/rag-benchmark` replays the
   repositories' history. A change to ranking lands only where its interval is above zero on the kind of question it aims
   at, with no loss beyond its interval on the others (a defect fix the benchmark never reaches, with no loss: the
   owner's word of 2026-12-08); embeddings, only with 5 points of recall@10 on questions with the code words taken out
   (the owner's gate). Its index holds the words of names, comments and docstrings, no other text; snippets are read at
-  the query. A document's words never enter it (tried for 0.4.0: 0.047 of MRR lost); `impact` lists the documents
-  naming the changed code apart (`RepoImpact.docs`), as it lists the tests naming a module in a string.
+  the query. A document's words never enter it (tried for 0.4.0: 0.047 of MRR lost).
 - **Copies are leads with scores, never links** (`clones.py`: `duplicates`, `duplicate_groups`, `similar`). Its cache,
   `rag.<repo>.clones.json`, holds per function, method and class two 8-byte hashes of its tree (`exact`; `renamed`,
-  names numbered and literals reduced to their type), its statements of logic and the names its body loads that its
-  file binds: no source text. Near copies (Jaccard of 5-node pieces at 4/5 or more, found by prefix filtering, so
-  none is missed) are made in memory at the first question that asks, never kept. Floors and thresholds are the
-  prototype's measurements (`clones.py`'s docstring); tests are compared only when asked.
+  names numbered and literals reduced to their type), its statements of logic and the names its body loads that its file
+  binds, by file and the hash of its text, as the records are: no source text. Near copies (Jaccard of 5-node pieces at
+  4/5 or more, found by prefix filtering, so none is missed) are made in memory at the first question that asks, never
+  kept. Floors and thresholds are the prototype's measurements (`clones.py`'s docstring); tests are compared only when
+  asked.
 
 ## Versioning
 

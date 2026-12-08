@@ -9,11 +9,11 @@ applyTo: "src/codegraph_rag/**/*.py"
   codegraph_rag.
 - All I/O is in `discover.py` (git, and reading the repositories' files) and `cache.py`
   (`<workspace>/.codegraph/rag.*.json`, written by `codegraph.store`'s rules). The repositories are read, never written;
-  git runs with no optional lock and `core.fsmonitor` off, never as `git status`, `git log` with
-  `--no-show-signature`, and no revision reaches it as an option; a link is never followed. Every other module is pure:
-  text and graphs in, records out; `records.py` alone starts processes, its pool's, which print nothing (they share
-  the MCP server's stdout). Markdown files are read for `docs.py` alone: their code spans and links to Python files
-  become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost).
+  git runs with no optional lock and `core.fsmonitor` off, never as `git status`, `git log` with `--no-show-signature`,
+  and no revision reaches it as an option; a link is never followed. Every other module is pure: text and graphs in,
+  records out; `records.py` alone starts a pool, of interpreters, whose workers print nothing (they share the MCP
+  server's stdout). Markdown files are read for `docs.py` alone: their code spans and links to Python files become
+  `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost).
 - A file's record (`records.py`) is its facts and words from one parse, kept by path and text hash under `VERSION`,
   Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in `MAKERS`.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: two of codegraph's
@@ -24,8 +24,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   says its commit holds it. A document's code span or link to a Python file counts only where it names exactly one
   definition or file, with Graphify's guards for prose words. An answer says what it is "at least" of. What history
   says (`RepoImpact.changed_with`) is listed apart, never among the graph's files or tests.
-- Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `used_by` and `callers` give, with the
-  record that says how; never copy their rule here (a kind the core adds, a pytest fixture, must flow in unchanged).
+- Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `uses_of` gives, each record saying
+  how; never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged).
   Only what crosses repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own
   graph found the use outside or nowhere), overrides and a class call's `__init__` across repositories. A call no
   graph resolves is counted in an answer's "at least" and, named like the asked definition, listed apart as a

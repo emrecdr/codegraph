@@ -60,10 +60,10 @@ layout's tests read their package as outside.
 
 model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Covers`, `Use`) inside `Graph`, whose
 queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `callers`,
-`callees`, `overrides`, `used_by`, `uses_of`, `unparsed`) build their indexes lazily. A `Use` is a name a definition's code uses
-(`user` its qualified name, empty for the module's own code), with what it reaches as an import's `status` says:
-`symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override may run instead. A `fixture` use is a
-pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule checked with its
+`callees`, `overrides`, `used_by`, `uses_of`, `unparsed`) build their indexes lazily. A `Use` is a name a definition's
+code uses (`user` its qualified name, empty for the module's own code), with what it reaches as an import's `status`
+says: `symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override may run instead. A `fixture`
+use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule checked with its
 `--fixtures-per-test` (link.py's `_Fixtures`); an autouse fixture is one use by each test module's own code in its
 scope, or by a test class, standing for every test in it. store.py keeps a graph at `<root>/.codegraph/graph.json`:
 the library's only I/O.
@@ -75,8 +75,8 @@ calls too, `callers` and `callees` per definition id, each such case's `from` na
 ## Invariants: never break these
 
 - No network, no runtime dependency (`dependencies = []`), no I/O but `store`'s: callers pass text, the
-  configuration's too (`config`). Paths are as git lists them:
-  relative, `/`-separated; any other path is listed unparsed and is no import's target.
+  configuration's too (`config`). Paths are as git lists them: relative, `/`-separated; any other path is listed
+  unparsed and is no import's target.
 - No source text in the graph beyond identifiers, paths and 1-based line numbers: `File.why` is the library's or the
   caller's words, a base that is no name is written `callee()` or `<expression>`, a callee that is none so too
   (`make().run`, `job.items[].run`), and a string read only where it is a dotted name.
@@ -100,14 +100,15 @@ calls too, `callers` and `callees` per definition id, each such case's `from` na
   `core.fsmonitor` off and never as `git status`, `git log` never checking a signature, as a repository's
   `log.showSignature` runs its own `gpg.program`, no revision read as an option, no link followed); it writes only
   `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. All its I/O is in `discover.py` and `cache.py`
-  (`records.py` starts its pool's processes); a second working tree of a repository is skipped. Markdown files are
-  read too, by the same rules, for `docs.py` alone.
+  (`records.py` starts its pool's interpreters); a second working tree of a repository is skipped. Markdown files are
+  read too, by the same rules, for `docs.py` alone, under a label of their own: a document edited alone is linked
+  again, and nothing else is built again.
 - A file is parsed once, and only where its text changed (`records.py`): one record of facts and words per file, kept
   in `rag.<repo>.files.json` by path and text hash under `VERSION`, Python's version and the hash of `records.MAKERS`'
   source (a module the record's code imports goes there), checked field by field at each read; a repository is
-  always linked whole. Many records are made on a spawn pool (one process per 1 MB up to the CPUs, 61 at most on
-  Windows), else here: below two processes or 20 files, and where the pool cannot start or breaks. Its processes
-  print nothing (the MCP server's stdout).
+  always linked whole. Many records are made on a pool of interpreters (`InterpreterPoolExecutor`, one per 1 MB up
+  to the CPUs), else here: below two workers or 20 files, and where the pool cannot start or breaks. A worker imports
+  `records` alone, never the main module, and prints nothing (the MCP server's stdout).
 - Each repository's own graph is built as it is, never under its name (two golden cases answer otherwise under a
   prefix), its pyproject.toml and setup.py passed as `config`; what crosses repositories comes from one more build of a
   consumer with its dependencies' library files, their package roots `installed` on its path.
@@ -115,31 +116,31 @@ calls too, `callers` and `callees` per definition id, each such case's `from` na
   crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it; an id that names
   nothing exactly is refused with what it may be, never taken; a document's code span, or link to a Python file,
   links to its own repository's code only where it names exactly one definition or file, with Graphify's guards for
-  prose words (`docs.py`). What history says (`RepoImpact.changed_with`, the files that usually change with a change)
-  is listed apart, never among the graph's files or tests.
+  prose words (`docs.py`). What is read from text or from history is listed apart, never among the graph's files or
+  tests: the tests naming a changed module in a string (`RepoImpact.mentioned`), the documents naming the changed
+  code (`docs`) and the files that usually change with it (`changed_with`).
 - Calls and uses across repositories (`calls.py`): a consumer's use its own graph found outside or resolved nowhere,
   that its build with its dependencies resolves into another repository, is kept as codegraph's `Use` under workspace
   ids, in `rag.<consumer>.links.json` beside the links, read back field by field; its own graph's answer stands, and two
-  repositories that answer stay ambiguous. Inside a repository, who may run or use a definition is what `used_by` and
-  `callers` give, never a reading of this package's; only what crosses is read here (overrides and a class call's
-  `__init__` across repositories). A call no graph resolves is never an edge nor a caller: counted in what an answer is
-  at least of, and, named like the asked definition, listed apart as a `PossibleCall`. `impact` given definitions adds
-  the answer by definition beside the answer by file, which stays as it was: replayed on 223 commits of three
-  repositories, 56-68% fewer code files and 24-34% fewer tests at about the same precision, holding 0.09-0.16 fewer of
-  the tests and 0.15-0.49 fewer of the code files that changed then or in the next three commits (97% of those code
-  files hold no resolved use of the code the change runs and no unresolved call named like it).
+  repositories that answer stay ambiguous. Inside a repository, who may run or use a definition is what `uses_of` gives,
+  each record saying how, never a reading of this package's; only what crosses is read here (overrides and a class
+  call's `__init__` across repositories). A call no graph resolves is never an edge nor a caller: counted in what an
+  answer is at least of, and, named like the asked definition, listed apart as a `PossibleCall`. `impact` given
+  definitions adds the answer by definition beside the answer by file, which stays as it was: narrower, and never in its
+  place, as replayed on history (`query._by_definition`).
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark
   never reaches, with no loss, as the owner allowed on 2026-12-08); embeddings only with 5 points of recall@10 on
   questions with the code words taken out. A document's words never enter the index (tried for 0.4.0: 0.047 of MRR
-  lost); `impact` lists the documents naming the changed code apart (`RepoImpact.docs`).
+  lost).
 - Copies are leads with scores, never links (`clones.py`: `duplicates`, `duplicate_groups`, `similar`). Its cache,
   `rag.<repo>.clones.json`, holds per function, method and class two 8-byte hashes of its tree (`exact`; `renamed`,
-  names numbered and literals reduced to their type), its statements of logic and the names its body loads that its
-  file binds: no source text. Near copies (Jaccard of 5-node pieces at 4/5 or more, found by prefix filtering, so
-  none is missed) are made in memory at the first question that asks, never kept. Floors and thresholds are the
-  prototype's measurements (`clones.py`'s docstring); tests are compared only when asked.
+  names numbered and literals reduced to their type), its statements of logic and the names its body loads that its file
+  binds, by file and the hash of its text, as the records are: no source text. Near copies (Jaccard of 5-node pieces at
+  4/5 or more, found by prefix filtering, so none is missed) are made in memory at the first question that asks, never
+  kept. Floors and thresholds are the prototype's measurements (`clones.py`'s docstring); tests are compared only when
+  asked.
 
 ## Versioning
 
