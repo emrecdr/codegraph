@@ -462,6 +462,57 @@ def test_a_definition_longer_than_an_answer_keeps_its_start_and_what_is_left_out
     assert text.endswith("1 more definition(s) left out for the size budget.")
 
 
+def test_a_test_naming_a_changed_module_in_a_string_is_listed_apart_from_the_graph_s(tmp_path: Path) -> None:
+    """Graphify's `cmd_callers` lists what a text search finds and the graph lacks apart: a test that imports the module
+    by its name in a string (`importlib.import_module`, `mock.patch`). Never a docstring, an entry point `mod:attr`, a
+    module the change only reaches, a longer name, or a test the graph lists already."""
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/push.py": "def run():\n    pass\n",
+        "pkg/cli.py": "from pkg.push import run\n",
+        "tests/test_loaded.py": 'import importlib\n\n\ndef test_run():\n    importlib.import_module("pkg.push")\n',
+        "tests/test_patched.py": 'from unittest import mock\n\n\n@mock.patch("pkg.push.run")\ndef test_run(run): ...\n',
+        "tests/test_said.py": '"""pkg.push"""\n\n\ndef test_doc():\n    """pkg.push.run"""\n',
+        "tests/test_other.py": 'ENTRY = "pkg.push:run"\nREACHED = "pkg.cli"\nLONGER = "pkg.pusher"\n',
+        "tests/test_imported.py": 'import pkg.push\n\nNAME = "pkg.push"\n',
+    }
+    repo(tmp_path, "lib", files)
+    (found,) = impact(Workspace.open(tmp_path), {"lib": ["pkg/push.py"]}).repos
+    assert found.tests == ("lib/tests/test_imported.py",)
+    assert found.mentioned == ("lib/tests/test_loaded.py:5", "lib/tests/test_patched.py:4")
+
+
+def test_a_module_is_named_from_the_top_of_its_packages_and_in_a_consumer_s_tests(tmp_path: Path) -> None:
+    """The name Python imports a file by, as codegraph reads roots: `src/shared/models.py` is `shared.models`, never
+    `src.shared.models`; a consumer's test names it so too, as the library is installed."""
+    files = {**SHARED, "tests/test_loaded.py": 'import importlib\n\nimportlib.import_module("src.shared.models")\n'}
+    repo(tmp_path, "shared", files)
+    taker = service("shared-lib")
+    taker["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    taker["tests/test_loaded.py"] = 'import importlib\n\nMODELS = importlib.import_module("shared.models")\n'
+    repo(tmp_path, "service", taker)
+    by_repo = {one.repo: one for one in impact(Workspace.open(tmp_path), {"shared": ["src/shared/models.py"]}).repos}
+    assert by_repo["shared"].mentioned == ()
+    assert by_repo["service"].mentioned == ("service/tests/test_loaded.py:3",)
+
+
+def test_tests_named_in_a_string_are_rendered_apart_after_the_tests_and_counted() -> None:
+    """Read from text, never from the graph: under a label of their own after the graph's tests, and counted by file
+    in the summary, which stays first."""
+    from codegraph_rag import render
+    from codegraph_rag.query import Impact, RepoImpact
+
+    lib = RepoImpact("lib", "changed", "the change is made here", (), ("lib/tests/test_push.py",), ("lib/t/a.py:5",))
+    other = RepoImpact("other", "now", "a folder", (), (), ("other/tests/b.py:2", "other/tests/b.py:9"))
+    text = render.impact(Impact(("lib/pkg/push.py",), (lib, other), ()))
+    assert "lib: changed (the change is made here); 0 file(s), 1 test(s), 1 more named in a string" in text
+    assert "other: now (a folder); 0 file(s), 0 test(s), 1 more named in a string" in text
+    assert text.endswith(
+        "\nlib:\n  test lib/tests/test_push.py\n  named in a string, not imported (check them):\n    lib/t/a.py:5\n"
+        "\nother:\n  named in a string, not imported (check them):\n    other/tests/b.py:2\n    other/tests/b.py:9"
+    )
+
+
 def test_a_commit_with_an_empty_second_repository_is_one_repository_s(tmp_path: Path) -> None:
     """Review round 1 of 0.3.3: the check counted repositories, not those with a change."""
     shared = repo(tmp_path, "shared", SHARED)

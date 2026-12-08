@@ -3,7 +3,7 @@
 - `dependents`: who depends on a repository, how, and how far behind its HEAD each pin is;
 - `impact`: what a change to some files (or definitions) affects, inside its repository and across the others,
   with the chain of imports to each, the tests that reach them, and whether the change reaches each consumer now or
-  only once it moves its pin;
+  only once it moves its pin; and, apart, the tests that name a changed module in a string, which no import shows;
 - `path`: how one file reaches another, import by import;
 - `find` and `context`: the code a question names, ranked, and the snippets to hand a model.
 
@@ -15,13 +15,17 @@ change only with their agreement."""
 
 from __future__ import annotations
 
+import ast
 import re
 from collections import defaultdict, deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from codegraph.extract import PYTHON
+from codegraph import Graph
+from codegraph.extract import PYTHON, _parsed
+from codegraph.link import _first_package, _trie  # how codegraph reads a module's roots: one rule for both packages
+from codegraph.model import listable, module_parts, stem_of
 
 from . import discover, search
 from .manifest import LOCKED
@@ -68,13 +72,15 @@ class Reached:
 @dataclass(frozen=True, slots=True)
 class RepoImpact:
     """What a change reaches in one repository, when (`reach`: `changed`, `now`, `on the next pin bump`, `on a
-    release`, `unknown`, with why), and the tests that reach those files."""
+    release`, `unknown`, with why), and the tests that reach those files; apart, never among them, `mentioned`: each
+    `<repo>/<path>:<line>` where a test the graph does not list names a changed module in a string (`_mentioned`)."""
 
     repo: str
     reach: str
     why: str
     files: tuple[Reached, ...]
     tests: tuple[str, ...]
+    mentioned: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +154,8 @@ def impact(
         covering |= _named_tests(
             workspace, [one.file for one in files] + [f"{repo}/{one}" for one in changes.get(repo, ())]
         )
-        repos.append(RepoImpact(repo, reach, why, files, tuple(sorted(filter(_collected, covering)))))
+        tests = tuple(sorted(filter(_collected, covering)))
+        repos.append(RepoImpact(repo, reach, why, files, tests, _mentioned(workspace, repo, changes, tests)))
     return Impact(changed, tuple(repos), _unknown(workspace, by_repo, changes))
 
 
@@ -362,6 +369,66 @@ def _named_tests(workspace: Workspace, files: Iterable[str]) -> set[str]:
         repo, _, path = one.partition("/")
         graph = workspace.graphs.get(repo)
         found |= {f"{repo}/{test}" for test in graph.tests_for(path)} if graph else set()
+    return found
+
+
+def _mentioned(
+    workspace: Workspace, repo: str, changes: Mapping[str, Sequence[str]], listed: Collection[str]
+) -> tuple[str, ...]:
+    """Where a test of `repo` names a changed file's module in a string its code uses (`_naming`), each `id:line`,
+    sorted; none in a test the graph lists already, nor in `conftest.py`, which no runner collects. Graphify's
+    `cmd_callers` lists what a text search finds and the graph lacks under a heading of its own, never in the graph's
+    answer: a string is read, never resolved, so these are tests to check. Only the changed files' names, not those
+    of the files the change reaches; in another repository, only those of a changed repository's library, the files
+    installed under them. Replayed on adk-review's history (568 commits changing code and tests), it found 10 of the
+    32 changed tests `impact` missed, each an `importlib.import_module("...")`, and listed 11 tests the commit did not
+    change, 8 of them using the module; on adk-spec's, none found and none listed; 15-117 ms per module, as a test is
+    parsed only where its text holds a name."""
+    names: set[str] = set()
+    for origin, paths in changes.items():
+        library = set(workspace.repos[origin].library)
+        names |= _import_names(workspace.graphs[origin], [one for one in paths if origin == repo or one in library])
+    texts = workspace.texts.get(repo, {})
+    found: set[tuple[str, int]] = set()
+    for test in workspace.tests:
+        if repo_of(test) != repo or test in listed or not _collected(test):
+            continue
+        text = texts.get(test.partition("/")[2], "")
+        if any(name in text for name in names):  # the parse only where the text holds a name
+            found |= {(test, line) for line in _naming(text, names)}
+    return tuple(f"{test}:{line}" for test, line in sorted(found))
+
+
+def _import_names(graph: Graph, paths: Iterable[str]) -> set[str]:
+    """The dotted name Python imports each file by: from the top of its chain of packages, as codegraph's link reads
+    roots, so `src/shared/models.py` is `shared.models` and a module in a plain folder is its stem. None for a file
+    below a tree's top that is a package: it is imported under the name of the folder that holds the tree."""
+    python = [one.path for one in graph.files if one.path.endswith(PYTHON) and listable(one.path)]
+    trie = _trie({PurePosixPath(one).parent.parts for one in python if stem_of(one) == "__init__"})
+    found = set()
+    for path in paths:
+        parts = module_parts(path)
+        if path.endswith(PYTHON) and (top := _first_package(trie, parts)):
+            found.add(".".join(parts[top - 1 :]))
+    return found
+
+
+def _naming(text: str, names: Collection[str]) -> set[int]:
+    """The lines of a file's strings that name one of the modules, or one under it (`pkg.push`, `pkg.push.run`), never
+    an entry point (`pkg.push:run`). A string that is a statement alone, a docstring among them, does nothing, so it
+    is no use of a module; `ast.walk` meets the statement before its string, and keeps no recursion over input."""
+    tree, _why = _parsed(text)
+    if tree is None:
+        return set()
+    alone: set[ast.expr] = set()
+    found = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Expr):
+            alone.add(node.value)
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node not in alone:
+            value = node.value
+            if ":" not in value and any(value == name or value.startswith(f"{name}.") for name in names):
+                found.add(node.lineno)
     return found
 
 

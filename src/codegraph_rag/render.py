@@ -65,19 +65,28 @@ def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[Findi
 def impact(found: Impact) -> str:
     """Every repository's summary and what the answer is at least of first, the files and tests after: `bounded` cuts
     at the end, where a later repository and the "at least" were (an outside audit of 0.3.2: 300 files reached in
-    one repository cut both)."""
+    one repository cut both). The tests that name a changed module in a string come last, under their own label, as
+    they are read from text, not from the graph."""
     lines = [f"A change to {', '.join(found.changed)}:", ""]
     lines += [
         f"{repo.repo}: {repo.reach} ({repo.why}); {len(repo.files)} file(s), {len(repo.tests)} test(s)"
+        + (f", {count} more named in a string" if (count := len(_files_of(repo.mentioned))) else "")
         for repo in found.repos
     ]
     if found.unknown:
         lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
-    for repo in (one for one in found.repos if one.files or one.tests):
+    for repo in (one for one in found.repos if one.files or one.tests or one.mentioned):
         lines += ["", f"{repo.repo}:"]
         lines += [f"  {one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
         lines += [f"  test {test}" for test in repo.tests]
+        if repo.mentioned:
+            lines += ["  named in a string, not imported (check them):", *(f"    {one}" for one in repo.mentioned)]
     return "\n".join(lines)
+
+
+def _files_of(mentioned: Sequence[str]) -> set[str]:
+    """The files of `path:line` mentions: a line holds no colon, a path may."""
+    return {one.rpartition(":")[0] for one in mentioned}
 
 
 def path(source: str, target: str, steps: Sequence[Step] | None) -> str:
