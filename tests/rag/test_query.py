@@ -621,3 +621,27 @@ def test_a_repository_given_with_no_path_is_not_changed(tmp_path: Path) -> None:
     changes = {"shared": ["src/shared/models.py"], "service": []}
     found = impact(Workspace.open(tmp_path), changes, commit=later)
     assert {one.repo: one.reach for one in found.repos}["service"] == "on the next pin bump"
+
+
+def test_a_string_names_a_module_only_as_dotted_names_or_an_f_string_s_prefix() -> None:
+    """An outside audit of 0.3.3's develop: any string starting with `pkg.push.` counted, prose too ("pkg.push. failed
+    to load", "pkg.push..oops"); a dotted name under it, or an f-string's part before its first field
+    (`f"pkg.push.{name}"`, a module loaded by name), still does, and an entry point (`pkg.push.run:main`) does not."""
+    from codegraph_rag.query import _naming
+
+    named = {"pkg.push"}
+    assert _naming('m = "pkg.push. failed to load"\nn = "pkg.push..oops"\n', named) is None
+    assert _naming('e = "pkg.push.run:main"\n', named) is None
+    assert _naming('a = 1\nm = f"pkg.push.{name}"\n', named) == 2
+    assert _naming('a = 1\nb = 2\nm = "pkg.push.run"\n', named) == 3
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a folder linked to another needs privileges on Windows")
+def test_an_absolute_path_through_a_link_is_named_as_the_file_it_is(tmp_path: Path) -> None:
+    """An outside audit of 0.3.3's develop: the workspace is read at its real path, so a path given through a link
+    (macOS's /var for /private/var) matched no repository's folder and named no candidate."""
+    root = editable(tmp_path / "real")
+    (tmp_path / "via").symlink_to(root, target_is_directory=True)
+    workspace = Workspace.open(root)
+    with pytest.raises(ValueError, match=r"did you mean: src/shared/models\.py"):
+        impact(workspace, {"shared": [str(tmp_path / "via" / "shared" / "src" / "shared" / "models.py")]})

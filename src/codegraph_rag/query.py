@@ -290,10 +290,14 @@ def _like(given: str, roots: Mapping[str, Path], names: Iterable[str], repo: str
         plain = plain.removeprefix("./")
     forms = [plain]
     if (written := Path(plain)).is_absolute():  # Path, not PurePosixPath: `C:\work\x.py` is one on Windows
+        # as given, and as the real path, since the workspace is read at its own (macOS's /var is /private/var: an
+        # outside audit of 0.3.3's develop); only to match it to a repository's folder, never to read through it
+        seen = (written, written.resolve())
         forms += [
-            f"{prefix}{written.relative_to(root).as_posix()}"
+            f"{prefix}{one.relative_to(root).as_posix()}"
             for prefix, root in roots.items()
-            if written.is_relative_to(root)
+            for one in dict.fromkeys(seen)
+            if one.is_relative_to(root)
         ]
     if repo:
         forms += [one.removeprefix(f"{repo}/") for one in forms if one.startswith(f"{repo}/")]
@@ -438,15 +442,31 @@ def _naming(text: str, names: Collection[str]) -> int | None:
     if tree is None:
         return None
     alone: set[ast.expr] = set()
+    fields: set[ast.expr] = set()  # an f-string's literal parts: `f"pkg.push.{name}"` loads a module under pkg.push
     found = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.Expr):
             alone.add(node.value)
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) and node not in alone:
-            value = node.value
-            if ":" not in value and any(value == name or value.startswith(f"{name}.") for name in names):
-                found.add(node.lineno)
+        elif isinstance(node, ast.JoinedStr):
+            fields.update(node.values)
+        elif (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node not in alone
+            and any(_names_module(node.value, name, node in fields) for name in names)
+        ):
+            found.add(node.lineno)
     return min(found, default=None)
+
+
+def _names_module(value: str, name: str, field: bool) -> bool:
+    """Whether a string is the module's dotted name or one under it, dotted identifiers alone: prose starting with it
+    ("pkg.push. failed to load") is no use of it, nor an entry point (`pkg.push.run:main`); an f-string's literal part
+    may end in the dot before its field (an outside audit of 0.3.3's develop)."""
+    if value == name:
+        return True
+    rest = value.removeprefix(f"{name}.")
+    return rest != value and ((field and not rest) or all(part.isidentifier() for part in rest.split(".")))
 
 
 def _reach(

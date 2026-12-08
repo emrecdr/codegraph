@@ -18,13 +18,15 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   so a dotted name whose first part names its top package (its first, through plain folders) reads from that
   package's root: another copy of the package in the tree is never the answer, and a module its own copy lacks is
   none (CPython raises ImportError; 283 imports of the owner's workspace read ambiguous before, 0.3.2). Not where a
-  root above the own one holds the name, as the file may run from there as part of a namespace package, nor where a
-  package on the way in its own copy, or the one it names, may extend its `__path__` (`pkgutil.extend_path`,
-  `__path__.append`, `pkg_resources.declare_namespace`: each root's folder of its name is then one package) or was
-  not read, nor below a tree's top that is a package. Limit: a package named as a module of the standard library
-  reads its own imports of that name as the standard library's, though run under that name Python takes its own
-  (`calendar`), since a module Python imports at startup (`os`, `abc` in CPython 3.14) is the standard library's
-  however the file runs;
+  root above the own one holds the name, as the file may run from there as part of a namespace package, nor where
+  another root's copy of the top may extend its `__path__` (`pkgutil.extend_path`, `__path__.append`,
+  `pkg_resources.declare_namespace`: each root's folder of its name is then one package) or was not read, as the
+  file may run under that copy's `__init__.py`, nor, for a module under the top, where the own copy of a package on
+  the way may extend it or was not read; which copy of a package runs is its parent's `__path__`'s to say, so the
+  package a dotted name ends in is not asked (review round 1 of 0.3.3), nor below a tree's top that is a package.
+  Limit: a package named as a module of the standard library reads its own imports of that name as the standard
+  library's, though run under that name Python takes its own (`calendar`), since a module Python imports at startup
+  (`os`, `abc` in CPython 3.14) is the standard library's however the file runs;
 - where two files answer, the import is ambiguous, each file listed as a candidate, and never picked among;
 - one module named by two files is the package's `__init__.py`, as Python imports it, then the `.py`, then a stub;
 - a name a package binds itself, a definition, a name it imports or one a star import may pass on, is the package's
