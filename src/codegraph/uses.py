@@ -135,7 +135,14 @@ class _Walk:
         self.scopes: list[_Scope] = []
         self.users: list[str] = []
         self.typed: list[bool] = []
+        #: Each name loaded, seven entries a load (`_named`'s arguments), flat: a tuple a load outlived the walk, and
+        #: each such object is one the collector counts (with the resolver's own, 340 collections to develop's 120 for
+        #: a module of 40,000 classes, 280 without them; measured for 0.4.0). The rare others, `super()` and
+        #: `Cls().m`, a tuple each.
+        self.named: list = []
         self.loads: list[tuple] = []
+        #: Each dotted name loaded, one tuple a name however often it is loaded: a module names the same few many times.
+        self.chains: dict[tuple[str, ...], tuple[str, ...]] = {}
         self.uses: list[RawUse] = []
         self.functions: list[_Scope] = []
         self.handlers: dict[type, Callable[..., None]] = {
@@ -182,8 +189,10 @@ class _Walk:
             self.top |= bound
             self.loose |= bound
         self.loose -= self.defined
-        resolve = (self._named, self._super, self._made)
-        found = [one for tag, *held in self.loads if (one := resolve[tag](*held)) is not None]
+        held = self.named
+        found = [one for at in range(0, len(held), 7) if (one := self._named(*held[at : at + 7])) is not None]
+        resolve = (self._super, self._made)
+        found += [one for tag, *rest in self.loads if (one := resolve[tag](*rest)) is not None]
         return list(dict.fromkeys([*found, *self.uses]))
 
     def _one(self, node: ast.AST, scope: _Scope, user: str, typed: bool) -> None:
@@ -370,11 +379,11 @@ class _Walk:
             return
         if isinstance(root, ast.Call) and members and (callee := _chain(root.func)) is not None:
             if callee == ("super",):
-                self.loads.append((1, scope, members, node.lineno, kind, user, f"super().{written}"))
+                self.loads.append((0, scope, members, node.lineno, kind, user, f"super().{written}"))
                 self._push([*root.args, *(one.value for one in root.keywords)], scope, user, False)
             else:
                 name = f"{'.'.join(callee)}().{written}"
-                self.loads.append((2, scope, callee, members, node.lineno, kind, user, name))
+                self.loads.append((1, scope, callee, members, node.lineno, kind, user, name))
                 self._one(root, scope, user, False)
             return
         if kind == "call" and not isinstance(root, _LITERALS):  # a literal's method is Python's own
@@ -464,7 +473,8 @@ class _Walk:
     def _load(
         self, scope: _Scope, chain: tuple[str, ...], line: int, kind: UseKind, user: str, name: str, *, call: bool
     ) -> None:
-        self.loads.append((0, scope, chain[:PARTS], line, kind, user, name, call))
+        chain = self.chains.setdefault(chain[:PARTS], chain[:PARTS])
+        self.named += (scope, chain, line, kind, user, name, call)
 
     def _named(
         self, scope: _Scope, chain: tuple[str, ...], line: int, kind: UseKind, user: str, name: str, call: bool

@@ -74,7 +74,7 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
 from __future__ import annotations
 
 import sys
-from bisect import bisect_left
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
@@ -180,6 +180,7 @@ class _Index:
         self._plain_at: dict[str, int] = {}
         self._rebinding: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
         self._lines: dict[str, dict[str, list[int]]] = {}
+        self._ones: dict[tuple[str, int, _Parts, int], tuple[Status, str]] = {}
 
     def resolve(self, path: str, raw: RawImport) -> Import:
         named = _dotted(raw.module)
@@ -225,7 +226,16 @@ class _Index:
         return Inherit(own, base.line, base.base, "" if target == own else target)
 
     def one(self, importer: str, level: int, parts: _Parts, line: int = _EVERY) -> tuple[Status, str]:
-        """The one file a module's dotted parts name from `importer`, `level` dots before them, at `line`."""
+        """The one file a module's dotted parts name from `importer`, `level` dots before them, at `line`. Kept by what
+        it asks: a module's bindings (`_bindings`) ask again what its imports asked, and a use of an imported name asks
+        for them, so each import was resolved twice (calls and uses, 0.4.0: 40,000 imports of one module took 4.9-6.5
+        s to build, against 2.0-3.0 s before uses, on a machine at load 23)."""
+        key = (importer, level, parts, line)
+        if (held := self._ones.get(key)) is None:
+            held = self._ones[key] = self._one(importer, level, parts, line)
+        return held
+
+    def _one(self, importer: str, level: int, parts: _Parts, line: int) -> tuple[Status, str]:
         if level:
             folder = PurePosixPath(importer).parent.parts
             if level - 1 > len(folder):
@@ -893,23 +903,27 @@ class _Uses:
         self.index = index
         self.graph = graph
         self.kinds = graph._kinds
-        self.bases = {(one.symbol, one.line, one.base): one.target for one in graph.inherits}
-        # Each name an import binds, at the module's top or at a function's line, and the records it resolved to: why
-        # a name bound to nothing here reaches nothing is said by them, outside the repository or ambiguous.
-        self.binders: dict[tuple[str, int, str], list[Import]] = defaultdict(list)
-        for one in graph.imports:
-            if one.name != "*":
-                self.binders[one.path, one.line if one.lazy else 0, one.bound].append(one)
-        self.raws = {(path, raw.line, raw.bound): raw for path, held in index.facts.items() for raw in held.imports}
+        # Each class's base by a string of its class, line and name: a string is no object the collector counts, as a
+        # tuple key an `Inherit` is (measured for 0.4.0, as for `binders` below).
+        self.bases = {f"{one.symbol}\0{one.line}\0{one.base}": one.target for one in graph.inherits}
+        # Each file's imports by the line and the name they bind, made at a file's first use that asks: made for every
+        # file at once, a key and a list an import, 40,000 imports of one module no use asked of made the garbage
+        # collector run more than develop's whole build did (measured for 0.4.0).
+        self.binders: dict[str, dict[tuple[int, str], list[Import]]] = {}
+        self.raws: dict[str, dict[tuple[int, str], RawImport]] = {}
         self.done: dict[tuple, tuple[_Reach, ...]] = {}
 
     def all(self, facts: Sequence[FileFacts]) -> tuple[Use, ...]:
-        """Every use, once, in `Use`'s order, sorted by its fields as a tuple: a dataclass's own `__lt__` is Python's,
-        and sorting 100,000 uses by it took 0.5 s of a build's 3.5 (measured)."""
-        found = {use for one in facts for raw in one.uses for use in self.of(one.file.path, raw)}
-        return tuple(sorted(found, key=_fields_of))
+        """Every use, once, in `Use`'s order: each a tuple of its fields, kept once and sorted, then made a `Use`, as a
+        dataclass orders by that tuple. A dataclass's own `__hash__` and `__lt__` are Python's: sorting 100,000 uses
+        by them took 0.5 s of a build's 3.5, and hashing 40,000 more than a tenth of their link (measured)."""
+        found = {row for one in facts for raw in one.uses for row in self.of(one.file.path, raw)}
+        return tuple(Use(*row) for row in sorted(found))
 
-    def of(self, path: str, raw: RawUse) -> list[Use]:
+    def of(self, path: str, raw: RawUse) -> list[tuple]:
+        """The fields of each `Use` a use's name makes, as `Use` takes them."""
+        if raw.kind == "base" and (held := self.bases.get(f"{path}::{raw.user}\0{raw.line}\0{raw.name}")):
+            return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", held, (), False)]  # `Inherit`'s
         key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at)
         if (reached := self.done.get(key)) is None:
             reached = self.done[key] = tuple(self._reach(path, raw))
@@ -917,7 +931,7 @@ class _Uses:
             reached = self._as_inherited(path, raw, reached)
         elif raw.members and raw.kind != "call":  # an object's member no class here is known to hold, read: as an
             reached = tuple(one for one in reached if one[0] != "unresolved")  # untyped local's, no use
-        return [Use(path, raw.user, raw.line, raw.name, raw.kind, *one) for one in reached]
+        return [(path, raw.user, raw.line, raw.name, raw.kind, *one) for one in reached]
 
     def _reach(self, path: str, raw: RawUse) -> list[_Reach]:
         match raw.root:
@@ -943,7 +957,7 @@ class _Uses:
     def _top(self, path: str, chain: tuple[str, ...], *, builtin: bool) -> _Place | _Reach | None:
         """A name of the module's top: `import a.b` binds `a.b` as well as `a`, read first; else what `_follow` finds,
         the module's own definition, an import's or a star's."""
-        bound = self.index._bindings(path)
+        bound = self.index._bindings(path) if len(chain) > 1 else {}  # asked only of a dotted name
         for cut in range(min(len(chain), PARTS_READ), 1, -1):
             if (key := ".".join(chain[:cut])) in bound:
                 held = bound[key]
@@ -966,7 +980,7 @@ class _Uses:
         outside, ambiguous where each is the one import two files answer, the file it names where one import here binds
         it alone and no star may bind it too (a name that module binds two ways, or not, or a module not read); else
         nothing, as for a name two imports bind."""
-        held = self.binders.get((path, line, name), [])
+        held = self._binders_of(path).get((line, name), [])
         statuses = {one.status for one in held}
         if held and statuses == {"external"}:
             return _OUTSIDE
@@ -978,9 +992,24 @@ class _Uses:
             return ("local", targets.pop(), "", (), False)
         return _NOWHERE
 
+    def _binders_of(self, path: str) -> dict[tuple[int, str], list[Import]]:
+        """The file's imports, each by the line it stands at (0 for one at the module's top) and the name it binds, and
+        the records they resolved to: why a name bound to nothing here reaches nothing, outside the repository or
+        ambiguous, is said by them. The graph's imports are in order by file, so a file's are found by bisection."""
+        if (held := self.binders.get(path)) is None:
+            held = self.binders[path] = defaultdict(list)
+            imports = self.graph.imports
+            start = bisect_left(imports, path, key=_path_of)
+            for one in imports[start : bisect_right(imports, path, lo=start, key=_path_of)]:
+                if one.name != "*":
+                    held[one.line if one.lazy else 0, one.bound].append(one)
+        return held
+
     def _imported(self, path: str, line: int, chain: tuple[str, ...]) -> _Place | _Reach:
         """A name a function's own import binds, at `line`, read as the module's imports are (`_binds`)."""
-        raw = self.raws.get((path, line, chain[0]))
+        if (raws := self.raws.get(path)) is None:
+            raws = self.raws[path] = {(one.line, one.bound): one for one in self.index.facts[path].imports}
+        raw = raws.get((line, chain[0]))
         bound = dict(self.index._binds(path, raw)) if raw is not None else {}
         for cut in range(min(len(chain), PARTS_READ), 0, -1):
             if (key := ".".join(chain[:cut])) in bound:
@@ -1080,27 +1109,14 @@ class _Uses:
 
     def _as_inherited(self, path: str, raw: RawUse, reached: tuple[_Reach, ...]) -> tuple[_Reach, ...]:
         """A class's base as `Inherit` resolves it, read where Python reads it: a definition only where it finds one."""
-        held = self.bases.get((f"{path}::{raw.user}", raw.line, raw.name))
+        held = self.bases.get(f"{path}::{raw.user}\0{raw.line}\0{raw.name}")
         if held is None:  # no base of the module's classes: a class's inside a function
             return reached
-        if held:
-            return (("local", "", held, (), False),)
-        return tuple(one if one[0] != "local" else _NOWHERE for one in reached[:1])
+        return tuple(one if one[0] != "local" else _NOWHERE for one in reached[:1])  # `Inherit` found no definition
 
 
-def _fields_of(one: Use) -> tuple:
-    return (
-        one.path,
-        one.user,
-        one.line,
-        one.name,
-        one.kind,
-        one.status,
-        one.target,
-        one.symbol,
-        one.candidates,
-        one.dispatch,
-    )
+def _path_of(one: Import) -> str:
+    return one.path
 
 
 def _placed(found: _Found, rest: tuple[str, ...]) -> _Place:
