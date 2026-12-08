@@ -17,8 +17,9 @@ LinkKind = Literal["imports", "inherits", "covers"]
 #: What could not be followed, each said rather than dropped, so every answer is "at least":
 #: `undeclared`, a repository imported but not declared, which is never linked (which one the environment installs is
 #: not known); `unresolved`, an import of a dependency's package that reached no file; `duplicate`, two repositories
-#: with one distribution name, neither matched; `worktree`, a second working tree of a repository, skipped;
-#: `skipped`, a folder git would not read as a repository, left out;
+#: with one distribution name, neither matched; `worktree`, a second working tree of a repository, skipped, or a folder
+#: read under the name the workspace manifest gives it; `skipped`, a folder left out: git would not read it, or the
+#: manifest gives its name to another;
 #: `unparsed`, files an answer could not read; `ambiguous`, a step that may go to one of several files.
 FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree", "skipped", "unparsed", "ambiguous"]
 

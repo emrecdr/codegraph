@@ -91,3 +91,18 @@ def test_a_lock_rev_followed_by_other_parameters_is_the_rev_alone() -> None:
     lock = '[[package]]\nname = "shared-lib"\nversion = "1"\n'
     lock += 'source = { git = "https://x/s?rev=abc123&subdirectory=pkg" }\n'
     assert pins("service", config, lock, DISTS) == (Pin("service", "shared", "git", "abc123", ""),)
+
+
+def test_a_lock_url_with_a_malformed_host_never_stops_the_workspace() -> None:
+    """The review of 0.3.1, round 1: `urlsplit` raised ValueError on a malformed host, and the workspace stopped; its
+    `rev` is read all the same."""
+    config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n'
+    lock = '[[package]]\nname = "shared-lib"\nversion = "1"\nsource = { git = "https://[notip]/s?rev=x" }\n'
+    assert pins("service", config, lock, DISTS) == (Pin("service", "shared", "git", "x", ""),)
+
+
+def test_a_lock_rev_keeps_its_plus() -> None:
+    """The review of 0.3.1, round 1: `rev=v1.0+build` came out `v1.0 build`, which git cannot be asked of."""
+    config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n'
+    lock = '[[package]]\nname = "shared-lib"\nversion = "1"\nsource = { git = "https://x/s?rev=v1.0+build" }\n'
+    assert pins("service", config, lock, DISTS) == (Pin("service", "shared", "git", "v1.0+build", ""),)

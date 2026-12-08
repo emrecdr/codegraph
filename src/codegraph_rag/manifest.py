@@ -12,7 +12,7 @@ import re
 import tomllib
 from collections.abc import Iterator, Mapping
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import unquote
 
 from .discover import table
 from .model import Pin, PinKind
@@ -94,16 +94,28 @@ def _locked(uv_lock: str | None) -> dict[str, tuple[PinKind, str]]:
 def _lock_source(package: Mapping[str, Any], source: Mapping[str, Any]) -> tuple[PinKind, str] | None:
     if isinstance(git := source.get("git"), str):
         # `https://host/repo?rev=abc#<full commit>`: the fragment is the commit the lock resolved.
-        # The commit the fragment names, else the URL's `rev` parameter alone, `?rev=abc&subdirectory=x` (an outside
-        # review of 0.3.0, F7: the other parameters were taken into it).
-        url = urlsplit(git)
-        return "git", url.fragment or parse_qs(url.query).get("rev", [""])[0]
+        return "git", _lock_rev(git)
     for key, kind in (("editable", "editable"), ("directory", "path"), ("path", "path"), ("virtual", "workspace")):
         if isinstance(source.get(key), str):
             return kind, str(source[key])
     if "registry" in source:
         return "index", str(package.get("version", ""))
     return None
+
+
+def _lock_rev(git: str) -> str:
+    """The commit a lock's git source resolved to: its URL's fragment, else its `rev` parameter alone (an outside
+    review of 0.3.0, F7: `?rev=abc&subdirectory=x` took the other parameters in), decoded as a path is, so a `+`
+    stays one (the review of 0.3.1, round 1). Split by hand: `urlsplit` raised on a malformed host, and one lock
+    stopped the workspace."""
+    location, _, fragment = git.partition("#")
+    if fragment:
+        return fragment
+    for pair in location.partition("?")[2].split("&"):
+        key, _, value = pair.partition("=")
+        if key == "rev":
+            return unquote(value)
+    return ""
 
 
 def _sourced(source: object) -> tuple[PinKind, str] | None:

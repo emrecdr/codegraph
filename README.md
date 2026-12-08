@@ -102,9 +102,10 @@ unparsed, with why; one whose path git would not list is never an import's targe
 ## Several repositories at once: codegraph_rag
 
 `codegraph_rag`, in the same distribution, answers questions about a workspace: a folder of git repositories (every
-child folder that is one, a second working tree of one skipped), with an optional `codegraph-workspace.toml` that adds
-repositories found elsewhere, withholds files and leaves folders out. It reads the repositories, never writes them, and
-keeps its caches in `<workspace>/.codegraph/rag.*.json`.
+child folder that is one, a second working tree of one skipped), with an optional `codegraph-workspace.toml` that names
+repositories first (found elsewhere, or a child folder under another name), each with the files it withholds and what it
+exports, and leaves folders out; every folder left out is said. It reads the repositories, never writes them, and keeps
+its caches in `<workspace>/.codegraph/rag.*.json`.
 
 ```python
 from pathlib import Path

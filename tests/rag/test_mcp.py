@@ -59,3 +59,19 @@ def test_a_question_asked_wrongly_is_a_tool_error_saying_why(tmp_path: Path) -> 
     (tmp_path / "codegraph-workspace.toml").write_text("[broken\n")
     with pytest.raises(Exception, match="does not parse"):
         asyncio.run(asked("find_code", {"question": "a"}))
+
+
+def test_every_tool_s_answer_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The review of 0.3.1, round 1: `import_path` alone was not cut at the limit."""
+    from codegraph_rag import render
+
+    server = build_server(editable(tmp_path))
+    monkeypatch.setattr(render, "path", lambda *_: "x\n" * 20_000)
+
+    async def asked() -> str:
+        found = await server.call_tool(
+            "import_path", {"source": "service/service/api.py", "target": "service/service/api.py"}
+        )
+        return text_of(found)
+
+    assert len(asyncio.run(asked())) <= render.LIMIT

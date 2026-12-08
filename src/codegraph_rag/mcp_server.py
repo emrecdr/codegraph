@@ -85,7 +85,7 @@ def build_server(root: Path) -> MCPServer:
         source: Annotated[str, Field(description="repo/path or repo/path::Name")],
         target: Annotated[str, Field(description="repo/path or repo/path::Name")],
     ) -> str:
-        return render.path(source, target, _asked(query.path, opened(), source, target))
+        return render.bounded(render.path(source, target, _asked(query.path, opened(), source, target)))
 
     @server.tool(description="The files and definitions a question names, best first.", annotations=READS)
     def find_code(

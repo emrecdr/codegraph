@@ -21,9 +21,9 @@ from .packages import exported
 
 
 class Hop(NamedTuple):
-    """One import from a file's side: the file at its other end, the line, the definition it takes from that file (an
-    id; `""` where it takes none from there, as from a package it runs on the way) and whether it is one of several
-    files that answer."""
+    """One import from a file's side: the file at its other end, the line, the definition the import takes through the
+    imported file (the hop's `file` in `forward`, its key in `back`; an id, `""` where it takes none, as from a package
+    it only runs on the way) and whether it is one of several files that answer."""
 
     file: str
     line: int
@@ -92,13 +92,14 @@ class Workspace:
         """Each file's imports, inside its repository and across: one list, which `back`, `near` and the queries
         all read (the review of 0.3.0: three versions of it disagreed)."""
         found: dict[str, list[Hop]] = defaultdict(list)
-        for importer, line, files, symbol, ambiguous in _imports(self):
-            # What it takes from each file, made so here: a package it runs on the way to another file takes
-            # nothing from the package (an outside review of 0.3.0, F1, where a reader judged it by the other).
-            found[importer] += [
-                Hop(file, line, symbol if symbol and file_of(symbol) == file else "", ambiguous)
-                for file in sorted(files - {importer})
-            ]
+        for importer, line, named, ran, symbol, ambiguous in _imports(self):
+            # A package it only runs on the way takes nothing from it (an outside review of 0.3.0, F1); the module
+            # it names, and the file of the definition, keep the definition it takes (the review of 0.3.1, round 1:
+            # `from pkg import run` is no use of `pkg` whole).
+            hops = {file: Hop(file, line, "", ambiguous) for file in ran} | {
+                file: Hop(file, line, symbol, ambiguous) for file in named
+            }
+            found[importer] += [hops[file] for file in sorted(hops.keys() - {importer})]
         return dict(found)
 
     @cached_property
@@ -129,19 +130,27 @@ class Workspace:
         return search.Index({key: bag for words in self.words.values() for key, bag in words.definitions.items()})
 
 
-def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], str, bool]]:
-    """Every import that reaches a file, by ids: the file it names, the file of the definition it takes, the packages
-    it runs on the way, or each file that may answer it."""
+def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str], str, bool]]:
+    """Every import that reaches a file, by ids: the files it names (the module, the file of the definition it takes,
+    each file that may answer it), the packages it only runs on the way, the definition and whether it may go
+    another way."""
     for name, graph in sorted(workspace.graphs.items()):
         for one in graph.imports:
             if one.status in ("local", "ambiguous"):
-                files = {one.target, file_of(one.symbol) if one.symbol else "", *one.packages, *one.candidates} - {""}
+                named = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
                 symbol = f"{name}/{one.symbol}" if one.symbol else ""
-                yield f"{name}/{one.path}", one.line, {f"{name}/{f}" for f in files}, symbol, one.status == "ambiguous"
+                yield (
+                    f"{name}/{one.path}",
+                    one.line,
+                    {f"{name}/{file}" for file in named},
+                    {f"{name}/{file}" for file in one.packages},
+                    symbol,
+                    one.status == "ambiguous",
+                )
     for one in workspace.links:
         if one.kind == "imports":
-            files = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates, *one.packages} - {""}
-            yield one.source, one.line, files, one.symbol, bool(one.candidates)
+            named = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
+            yield one.source, one.line, named, set(one.packages), one.symbol, bool(one.candidates)
 
 
 def _graph(root: Path, source: discover.Source, use_cache: bool) -> Graph:

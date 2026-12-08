@@ -333,3 +333,12 @@ def test_a_words_cache_holding_other_than_counts_is_built_again(tmp_path: Path) 
 def test_a_negative_limit_finds_nothing(tmp_path: Path) -> None:
     """An outside review of 0.3.0 (F7): `limit=-1` sliced from the end and returned all but one."""
     assert find(opened(tmp_path), "order", limit=-1) == []
+
+
+def test_a_named_definition_drops_who_takes_another_through_the_package(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 1: `from pkg import run` takes `run`, not X, through `pkg/__init__.py`; the package
+    names it, so it is no use of the package whole, as running it on the way to `pkg.sub` is."""
+    files = {"pkg/__init__.py": "X = 1\nfrom .sub import run\n", "pkg/sub.py": "def run(): pass\n"}
+    repo(tmp_path, "r", {**files, "a.py": "from pkg.sub import run\n", "b.py": "from pkg import run\n"})
+    found = impact(Workspace.open(tmp_path), {"r": ["pkg/__init__.py"]}, symbols=["pkg/__init__.py::X"])
+    assert [one.file for one in found.repos[0].files] == ["r/a.py"]

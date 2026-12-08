@@ -8,8 +8,8 @@ git as an option.
 Zero configuration: every child folder of the workspace that is a git working tree is a repository, named by its
 folder; a second working tree of one already found is skipped (the review of the plan: `adk_review-adk2151`, a
 worktree of adk_review, would have made every import of `adk_review` ambiguous). An optional `codegraph-workspace.toml`
-at the workspace's top adds repositories found elsewhere, withholds files (never read), names what a repository
-exports, and leaves folders out."""
+at the workspace's top names repositories first: found elsewhere, or a child folder under another name, each with the
+files it withholds (never read) and what it exports; it leaves folders out too."""
 
 from __future__ import annotations
 
@@ -71,15 +71,16 @@ class Source:
 
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
-    """The workspace's repositories, by name, and the folders skipped: the manifest's entries first, which claim
-    their repositories, then each child folder none claims. An entry for a repository found as a folder configures
-    it (an outside review of 0.3.0, F2: read as a copy instead, the repository lost its `withhold`); a second
-    working tree of a repository already claimed is skipped."""
+    """The workspace's repositories, by name, and the folders left out: the manifest's entries first, which claim
+    their repositories and names, then each child folder none claims. An entry for a repository found as a folder
+    configures it, by the entry's name (an outside review of 0.3.0, F2: read as a copy instead, the repository lost
+    its `withhold`); a name the manifest claims is never another folder's, even where git cannot read the entry's
+    (the review of 0.3.1, round 1: that folder was read without the entry's `withhold`); a second working tree of a
+    repository already read is skipped. Every folder left out is said."""
     if not root.is_dir():
         raise ValueError(f"{root} is no folder")
     config = workspace_config(root)
-    found, claimed, skipped = _listed_members(root, config)
-    listed = set(found)
+    found, claimed, skipped, names = _listed_members(root, config)
     excluded = set(strings(table(config.get("workspace")).get("exclude")))
     # A link among them is never followed (round 3): it could lead to any repository on the disk.
     children = [child for child in root.iterdir() if _plain_folder(child) and (child / ".git").exists()]
@@ -87,42 +88,55 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     with ThreadPoolExecutor(READERS) as pool:
         identities = list(pool.map(_identity, children))
     for child, identity in zip(children, identities, strict=True):
-        if identity is None:
-            skipped.append(Finding("skipped", child.name, 0, "git cannot read it as a repository"))
-        elif (owner := claimed.get(identity)) is not None:
-            if owner != child.name:
-                skipped.append(
-                    Finding("worktree", child.name, 0, _claimed_by(owner, claimed_by_manifest=owner in listed))
-                )
-        elif child.name not in found:  # a name the manifest gives another folder stands
+        if (said := _left_out(child, identity, claimed, found, names)) is not None:
+            skipped += [said] if said.detail else []
+        elif identity is not None:
             claimed[identity] = child.name
             found[child.name] = Member(child.name, child)
     return [found[name] for name in sorted(found)], sorted(skipped)
 
 
-def _listed_members(root: Path, config: dict[str, Any]) -> tuple[dict[str, Member], dict[str, str], list[Finding]]:
-    """The manifest's repositories by name, the repositories they claim (by identity: name), and those skipped."""
+def _listed_members(
+    root: Path, config: dict[str, Any]
+) -> tuple[dict[str, Member], dict[str, str], list[Finding], set[str]]:
+    """The manifest's repositories by name, the repositories they claim (identity: name), those left out, and every
+    name the manifest gives, read or not."""
     found: dict[str, Member] = {}
     claimed: dict[str, str] = {}
     skipped: list[Finding] = []
+    names: set[str] = set()
     for entry in config.get("repo", []) if isinstance(config.get("repo"), list) else []:
         if (member := _listed(root, entry)) is None:
             continue
         identity = _identity(member.root)
-        if identity is None:
+        if member.name in names:  # the first entry of a name stands (round 1)
+            skipped.append(Finding("skipped", member.name, 0, f"a second manifest entry for {member.name}, skipped"))
+        elif identity is None:
             skipped.append(Finding("skipped", member.name, 0, "git cannot read it as a repository"))
         elif (owner := claimed.get(identity)) is not None:  # two entries for one repository (round 2)
-            skipped.append(Finding("worktree", member.name, 0, _claimed_by(owner, claimed_by_manifest=False)))
+            skipped.append(Finding("worktree", member.name, 0, f"a second working tree of {owner}, skipped"))
         else:
             claimed[identity] = member.name
             found[member.name] = member
-    return found, claimed, skipped
+        names.add(member.name)
+    return found, claimed, skipped, names
 
 
-def _claimed_by(owner: str, *, claimed_by_manifest: bool) -> str:
-    if claimed_by_manifest:
-        return f"read as {owner}, as the workspace manifest names it"
-    return f"a second working tree of {owner}, skipped"
+def _left_out(
+    child: Path, identity: str | None, claimed: dict[str, str], found: dict[str, Member], names: set[str]
+) -> Finding | None:
+    """Why a child folder is not read as a repository of its own name; None where it is. A finding with no detail:
+    it is read, by the manifest's entry of the same name and folder."""
+    if identity is None:
+        return Finding("skipped", child.name, 0, "git cannot read it as a repository")
+    if (owner := claimed.get(identity)) is not None:
+        if found[owner].root.resolve() != child.resolve():
+            return Finding("worktree", child.name, 0, f"a second working tree of {owner}, skipped")
+        detail = "" if owner == child.name else f"read as {owner}, as the workspace manifest names it"
+        return Finding("worktree", child.name, 0, detail)
+    if child.name in names:
+        return Finding("skipped", child.name, 0, "the workspace manifest gives its name to another repository")
+    return None
 
 
 def read_all(members: list[Member]) -> list[Source]:

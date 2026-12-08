@@ -235,3 +235,43 @@ def test_a_manifest_entry_for_a_found_repository_configures_it(tmp_path: Path) -
     assert [(one.name, one.withhold) for one in found] == [("my_app", ("app/secrets.py",))]
     assert [(one.kind, one.where) for one in findings] == [("worktree", "app")]
     assert read(found[0]).unread == {"app/secrets.py": WITHHELD}
+
+
+def test_a_manifest_entry_git_cannot_read_leaves_its_name_to_no_other_folder(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 1: an entry with a mistyped path gave its name back to the folder of that name,
+    which was read without the entry's `withhold`."""
+    repo(tmp_path, "app", {"app/__init__.py": "", "app/secrets.py": "TOKEN = 1\n"})
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "app"\npath = "apps/app"\nwithhold = ["app/secrets.py"]\n')
+    found, findings = members(tmp_path)
+    assert found == []
+    assert sorted(one.kind for one in findings) == ["skipped", "skipped"]
+
+
+def test_a_folder_whose_name_the_manifest_gives_another_repository_is_said(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 1: the folder was dropped with no finding."""
+    repo(tmp_path, "a", {"a.py": ""})
+    repo(tmp_path, "b", {"b.py": ""})
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "a"\npath = "b"\n')
+    found, findings = members(tmp_path)
+    assert [(one.name, one.root.name) for one in found] == [("a", "b")]
+    assert {(one.kind, one.where) for one in findings} == {("skipped", "a"), ("worktree", "b")}
+
+
+def test_two_manifest_entries_of_one_name_read_the_first_and_say_the_second(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 1: the second overwrote the first, whose folder was then said "read as x"."""
+    repo(tmp_path, "p1", {"a.py": ""})
+    repo(tmp_path / "outside", "p2", {"b.py": ""})
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "x"\npath = "p1"\n\n[[repo]]\nname = "x"\npath = "outside/p2"\n')
+    found, findings = members(tmp_path)
+    assert [(one.name, one.root.name) for one in found] == [("x", "p1")]
+    assert [(one.kind, one.where) for one in findings if one.where == "x"] == [("skipped", "x")]
+
+
+def test_a_copy_is_said_a_copy_and_only_the_folder_the_manifest_names_is_read_as_it(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 1: a second working tree was said "read as first"."""
+    first = repo(tmp_path, "first", {"a.py": ""})
+    git(first, "worktree", "add", "-q", str(tmp_path / "copy"))
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "first"\npath = "first"\n')
+    found, findings = members(tmp_path)
+    assert [one.name for one in found] == ["first"]
+    assert [(one.where, one.detail) for one in findings] == [("copy", "a second working tree of first, skipped")]
