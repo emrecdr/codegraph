@@ -22,7 +22,7 @@ from pathlib import Path
 from . import discover, search
 from .manifest import LOCKED
 from .model import Finding, Pin, file_of, name_of, repo_of
-from .workspace import Workspace
+from .workspace import Hop, Workspace
 
 #: When a change reaches a consumer.
 NOW, ON_BUMP, ON_RELEASE, UNKNOWN = "now", "on the next pin bump", "on a release", "unknown"
@@ -150,16 +150,16 @@ def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | N
     """The shortest chain of imports from the file `source` (or a definition's) to the file `target` (or a
     definition's); None where there is none."""
     start, goal = _file(workspace, source), _file(workspace, target)
-    for one in (start, goal):  # a misspelt id is no answer of "no chain" (round 3)
-        if one not in workspace.files:
-            raise ValueError(f"no file {one!r} in the workspace: give repo/path, as `workspace` lists repositories")
+    for one, given in ((start, source), (goal, target)):  # a misspelt id is no answer of "no chain" (round 3)
+        if one not in workspace.files:  # said as written, never cut at a `::` its name holds (0.3.1, round 2)
+            raise ValueError(f"no file {given!r} in the workspace: give repo/path, as `workspace` lists repositories")
     came: dict[str, Step | None] = {start: None}
     todo = deque([start])
     while todo and goal not in came:
         here = todo.popleft()
         for hop in workspace.forward.get(here, ()):
             if hop.file not in came:
-                came[hop.file] = Step(here, hop.line, hop.file, hop.symbol, hop.ambiguous)
+                came[hop.file] = Step(here, hop.line, hop.file, _taken(hop), hop.ambiguous)
                 todo.append(hop.file)
     if goal not in came:
         return None
@@ -238,12 +238,14 @@ def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) ->
         for hop in workspace.back.get(here, ()):
             if hop.file in seen:
                 continue
-            # By what the import takes from this file (`Hop.symbol`): none, it uses the file whole.
+            # Named definitions say the change is theirs alone: an import reaches it by taking one, or by binding a
+            # module whole (`import pkg.sub` binds `pkg`); one that runs the package on the way and binds a definition
+            # elsewhere does not (the review of 0.3.1, round 2). A change that runs at import is the file's: name none.
             narrow = not via and here in narrowed and hop.symbol and not _takes(hop.symbol, symbols)
             if narrow:
                 continue
             seen.add(hop.file)
-            chain = (*via, Step(hop.file, hop.line, here, hop.symbol, hop.ambiguous))
+            chain = (*via, Step(hop.file, hop.line, here, _taken(hop), hop.ambiguous))
             reached[hop.file] = Reached(hop.file, len(chain), chain)
             if hop.file not in workspace.tests:
                 todo.append((hop.file, chain))
@@ -362,6 +364,12 @@ def _file(workspace: Workspace, identifier: str) -> str:
     """The file an id names: itself where it is a file's, as `d/a::b.py` is on POSIX (an outside review of 0.3.0,
     F6), else the file of the definition it names."""
     return identifier if identifier in workspace.files else file_of(identifier)
+
+
+def _taken(hop: Hop) -> str:
+    """What an import takes from the hop's imported file, as a step says it: nothing from a package it only runs on
+    the way."""
+    return "" if hop.ran else hop.symbol
 
 
 def _root(workspace: Workspace, repo: str) -> Path:

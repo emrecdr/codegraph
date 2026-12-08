@@ -14,11 +14,12 @@ files it withholds (never read) and what it exports; it leaves folders out too."
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import subprocess
 import tomllib
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -48,12 +49,13 @@ READERS = 8
 @dataclass(frozen=True, slots=True)
 class Member:
     """A repository to read: its name, its folder, the files to withhold (globs), and what it exports, where the
-    manifest says."""
+    manifest says; and the folders in it that are repositories of their own (`inner`), read by them alone."""
 
     name: str
     root: Path
     withhold: tuple[str, ...] = ()
     packages: tuple[str, ...] = ()
+    inner: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,33 +95,55 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
         elif identity is not None:
             claimed[identity] = child.name
             found[child.name] = Member(child.name, child)
-    return [found[name] for name in sorted(found)], sorted(skipped)
+    carved = _carved(found)
+    return [carved[name] for name in sorted(carved)], sorted(skipped)
 
 
 def _listed_members(
     root: Path, config: dict[str, Any]
 ) -> tuple[dict[str, Member], dict[str, str], list[Finding], set[str]]:
     """The manifest's repositories by name, the repositories they claim (identity: name), those left out, and every
-    name the manifest gives, read or not."""
+    name the manifest gives, read or not: an entry with no usable path keeps its name from every folder too (round 2
+    of 0.3.1's review: it claimed nothing, and the folder of its name was read without its `withhold`)."""
     found: dict[str, Member] = {}
     claimed: dict[str, str] = {}
     skipped: list[Finding] = []
     names: set[str] = set()
     for entry in config.get("repo", []) if isinstance(config.get("repo"), list) else []:
-        if (member := _listed(root, entry)) is None:
+        if (name := _entry_name(entry)) is None:
+            skipped.append(Finding("skipped", MANIFEST, 0, "an entry with no name a folder could have, left out"))
             continue
-        identity = _identity(member.root)
-        if member.name in names:  # the first entry of a name stands (round 1)
-            skipped.append(Finding("skipped", member.name, 0, f"a second manifest entry for {member.name}, skipped"))
-        elif identity is None:
-            skipped.append(Finding("skipped", member.name, 0, "git cannot read it as a repository"))
-        elif (owner := claimed.get(identity)) is not None:  # two entries for one repository (round 2)
-            skipped.append(Finding("worktree", member.name, 0, f"a second working tree of {owner}, skipped"))
-        else:
-            claimed[identity] = member.name
-            found[member.name] = member
-        names.add(member.name)
+        member = _listed(root, entry, name) if isinstance(entry, dict) and name not in names else None
+        identity = _identity(member.root) if member is not None else None
+        if (said := _entry_left_out(member, identity, name, names, claimed, found)) is not None:
+            skipped.append(said)
+        elif member is not None and identity is not None:
+            claimed[identity] = name
+            found[name] = member
+        names.add(name)
     return found, claimed, skipped, names
+
+
+def _entry_left_out(
+    member: Member | None,
+    identity: str | None,
+    name: str,
+    names: set[str],
+    claimed: dict[str, str],
+    found: dict[str, Member],
+) -> Finding | None:
+    """Why a manifest entry is not read; None where it is."""
+    if name in names:  # the first entry of a name stands (round 1)
+        return Finding("skipped", name, 0, f"a second manifest entry for {name}, skipped")
+    if member is None:
+        return Finding("skipped", name, 0, "its workspace manifest entry gives no path")
+    if identity is None:
+        return Finding("skipped", name, 0, "git cannot read it as a repository")
+    if (owner := claimed.get(identity)) is not None:  # two entries for one repository (round 2 of 0.3.0)
+        if _same_folder(found[owner].root, member.root):
+            return Finding("worktree", name, 0, f"a second manifest entry for the folder of {owner}, skipped")
+        return Finding("worktree", name, 0, f"a second working tree of {owner}, skipped")
+    return None
 
 
 def _left_out(
@@ -130,7 +154,7 @@ def _left_out(
     if identity is None:
         return Finding("skipped", child.name, 0, "git cannot read it as a repository")
     if (owner := claimed.get(identity)) is not None:
-        if found[owner].root.resolve() != child.resolve():
+        if not _same_folder(found[owner].root, child):
             return Finding("worktree", child.name, 0, f"a second working tree of {owner}, skipped")
         detail = "" if owner == child.name else f"read as {owner}, as the workspace manifest names it"
         return Finding("worktree", child.name, 0, detail)
@@ -183,7 +207,8 @@ def read(member: Member) -> Source:
         return Source(member, "", why="git could not list its files")
     files: dict[str, str] = {}
     unread: dict[str, str] = {}
-    for path in sorted({path for path in listed.split("\0") if path.endswith(PYTHON)}):
+    inner = tuple(f"{folder}/" for folder in member.inner)
+    for path in sorted({path for path in listed.split("\0") if path.endswith(PYTHON) and not path.startswith(inner)}):
         if not _utf8(path):  # never read, and said: it decoded to U+FFFD and was dropped (round 2)
             unread[path] = "a name that is not UTF-8"
         elif any(PurePosixPath(path).full_match(glob) for glob in member.withhold):
@@ -196,7 +221,7 @@ def read(member: Member) -> Source:
             unread[path] = text.why
     pyproject, uv_lock = _plain_text(member.root / "pyproject.toml"), _plain_text(member.root / "uv.lock")
     head = (git(member.root, "rev-parse", "--verify", "-q", "HEAD") or "none").strip()
-    settings = "\0".join([*member.withhold, "\1", *member.packages])
+    settings = "\0".join([*member.withhold, "\1", *member.packages, "\2", *member.inner])
     return Source(
         member, f"{head}+{_digest(files, unread, pyproject, uv_lock, settings)}", files, unread, pyproject, uv_lock
     )
@@ -293,14 +318,44 @@ def _digest(files: dict[str, str], unread: dict[str, str], *more: str | None) ->
     return hashed.hexdigest()[:12]
 
 
-def _listed(root: Path, entry: object) -> Member | None:
-    """A repository the manifest names: a name that is one folder's (no `/`, never `.` or `..`) and a path."""
-    if not isinstance(entry, dict):
+def _entry_name(entry: object) -> str | None:
+    """A manifest entry's name, where it is one a folder could have (no `/`, never `.` or `..`)."""
+    name = entry.get("name") if isinstance(entry, dict) else None
+    if not isinstance(name, str) or "/" in name or "\\" in name or name in ("", ".", ".."):
         return None
-    name, path = entry.get("name"), entry.get("path")
-    if not isinstance(name, str) or not isinstance(path, str) or "/" in name or "\\" in name or name in ("", ".", ".."):
+    return name
+
+
+def _listed(root: Path, entry: dict[str, Any], name: str) -> Member | None:
+    """The repository a manifest entry names: None where its path is no string."""
+    path = entry.get("path")
+    if not isinstance(path, str):
         return None
     return Member(name, (root / path).resolve(), strings(entry.get("withhold")), strings(entry.get("packages")))
+
+
+def _same_folder(one: Path, other: Path) -> bool:
+    """One folder, as the disk tells (`App` is `app` on a disk of no case: round 2 of 0.3.1's review)."""
+    try:
+        return os.path.samefile(one, other)
+    except OSError:
+        return one.resolve() == other.resolve()
+
+
+def _carved(found: dict[str, Member]) -> dict[str, Member]:
+    """Each repository with the folders in it that are repositories of their own, so their files are read by them
+    alone, withheld as they say, never twice (round 2 of 0.3.1's review: an entry for `mono/pkgA` left `mono` read
+    whole, the file `pkgA` withholds among them)."""
+    roots = {name: member.root.resolve() for name, member in found.items()}
+    carved = {}
+    for name, member in found.items():
+        inner = sorted(
+            roots[other].relative_to(roots[name]).as_posix()
+            for other in found
+            if other != name and roots[other] != roots[name] and roots[other].is_relative_to(roots[name])
+        )
+        carved[name] = replace(member, inner=tuple(inner))
+    return carved
 
 
 def table(value: object) -> dict[str, Any]:

@@ -275,3 +275,41 @@ def test_a_copy_is_said_a_copy_and_only_the_folder_the_manifest_names_is_read_as
     found, findings = members(tmp_path)
     assert [one.name for one in found] == ["first"]
     assert [(one.where, one.detail) for one in findings] == [("copy", "a second working tree of first, skipped")]
+
+
+def test_a_manifest_entry_with_no_usable_path_keeps_its_name_from_every_folder(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 2: an entry with a name and no path claimed nothing, and the folder of its name was
+    read without the entry's `withhold`."""
+    repo(tmp_path, "app", {"s.py": "TOKEN = 1\n"})
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "app"\nwithhold = ["s.py"]\n')
+    found, findings = members(tmp_path)
+    assert found == []
+    assert ("skipped", "app") in {(one.kind, one.where) for one in findings}
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="a case-insensitive disk: macOS's and Windows'")
+def test_a_manifest_path_in_another_case_is_the_same_folder(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 2: `path = "App"` for the folder `app` said it a second working tree of itself."""
+    repo(tmp_path, "app", {"a.py": ""})
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "app"\npath = "App"\n')
+    found, findings = members(tmp_path)
+    assert [one.name for one in found] == ["app"] and findings == []
+
+
+def test_two_manifest_entries_for_one_folder_are_said_so(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 2: they were said a second working tree, though there was one."""
+    repo(tmp_path, "app", {"a.py": ""})
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "one"\npath = "app"\n\n[[repo]]\nname = "two"\npath = "app"\n')
+    findings = members(tmp_path)[1]
+    assert ("two", "a second manifest entry for the folder of one, skipped") in {(f.where, f.detail) for f in findings}
+
+
+def test_a_repository_the_manifest_names_inside_another_is_read_by_it_alone(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 2: an entry for a folder inside a child repository left the child read whole, with
+    the file the entry withholds, and every file of the entry read twice."""
+    repo(tmp_path, "mono", {"top.py": "", "pkgA/ok.py": "", "pkgA/secret.py": "TOKEN = 1\n"})
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "pkgA"\npath = "mono/pkgA"\nwithhold = ["secret.py"]\n')
+    found = {one.name: read(one) for one in members(tmp_path)[0]}
+    assert sorted(found) == ["mono", "pkgA"]
+    assert sorted(found["mono"].files) == ["top.py"]
+    assert (sorted(found["pkgA"].files), found["pkgA"].unread) == (["ok.py"], {"secret.py": WITHHELD})

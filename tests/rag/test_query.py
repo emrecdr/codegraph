@@ -301,13 +301,23 @@ def test_a_links_cache_of_the_wrong_types_is_built_again(tmp_path: Path) -> None
     assert Workspace.open(tmp_path).links == first.links
 
 
-def test_a_named_definition_keeps_who_runs_its_package_on_the_way(tmp_path: Path) -> None:
-    """An outside review of 0.3.0 (F1): an import that takes nothing from the changed `__init__.py`, only runs it on
-    the way, was judged by the definition it takes elsewhere, and dropped; it uses the package whole."""
+def test_a_named_definition_reaches_who_takes_it_or_binds_its_module(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 2: two imports that run `pkg/__init__.py` were judged two ways. Naming X says the
+    change is X's alone: an import reaches it by taking X, or by binding the package whole (`import pkg.sub` binds
+    `pkg`, so `pkg.X`); `from pkg.sub import run` runs the package on the way and binds `run` alone (an outside
+    review's F1 counted it, which flooded every narrowed answer with every importer of the package)."""
     files = {"pkg/__init__.py": "X = 1\nfrom .sub import run\n", "pkg/sub.py": "def run(): pass\n"}
-    repo(tmp_path, "r", {**files, "a.py": "from pkg.sub import run\n", "b.py": "from pkg import X\n"})
+    importers = {"a.py": "from pkg.sub import run\n", "b.py": "from pkg import X\n", "c.py": "import pkg.sub\n"}
+    repo(tmp_path, "r", {**files, **importers, "d.py": "from pkg import run\n"})
     found = impact(Workspace.open(tmp_path), {"r": ["pkg/__init__.py"]}, symbols=["pkg/__init__.py::X"])
-    assert [one.file for one in found.repos[0].files] == ["r/a.py", "r/b.py"]
+    assert [one.file for one in found.repos[0].files] == ["r/b.py", "r/c.py"]
+
+
+def test_a_path_through_a_package_run_on_the_way_takes_nothing_from_it(tmp_path: Path) -> None:
+    """The steps say what an import takes from each file: from a package it only runs, nothing."""
+    files = {"pkg/__init__.py": "", "pkg/sub.py": "def run(): pass\n", "a.py": "from pkg.sub import run\n"}
+    repo(tmp_path, "r", files)
+    assert path(Workspace.open(tmp_path), "r/a.py", "r/pkg/__init__.py") == (Step("r/a.py", 1, "r/pkg/__init__.py"),)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="Windows holds no `:` in a file's name")
@@ -335,10 +345,7 @@ def test_a_negative_limit_finds_nothing(tmp_path: Path) -> None:
     assert find(opened(tmp_path), "order", limit=-1) == []
 
 
-def test_a_named_definition_drops_who_takes_another_through_the_package(tmp_path: Path) -> None:
-    """The review of 0.3.1, round 1: `from pkg import run` takes `run`, not X, through `pkg/__init__.py`; the package
-    names it, so it is no use of the package whole, as running it on the way to `pkg.sub` is."""
-    files = {"pkg/__init__.py": "X = 1\nfrom .sub import run\n", "pkg/sub.py": "def run(): pass\n"}
-    repo(tmp_path, "r", {**files, "a.py": "from pkg.sub import run\n", "b.py": "from pkg import run\n"})
-    found = impact(Workspace.open(tmp_path), {"r": ["pkg/__init__.py"]}, symbols=["pkg/__init__.py::X"])
-    assert [one.file for one in found.repos[0].files] == ["r/a.py"]
+def test_a_misspelt_id_is_named_as_written(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 2: `colon/d/a::b.pyx` was said as `colon/d/a`, the part before its last `::`."""
+    with pytest.raises(ValueError, match=r"b\.pyx"):
+        path(opened(tmp_path), "colon/d/a::b.pyx", "shared/src/shared/models.py")

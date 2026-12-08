@@ -21,14 +21,15 @@ from .packages import exported
 
 
 class Hop(NamedTuple):
-    """One import from a file's side: the file at its other end, the line, the definition the import takes through the
-    imported file (the hop's `file` in `forward`, its key in `back`; an id, `""` where it takes none, as from a package
-    it only runs on the way) and whether it is one of several files that answer."""
+    """One import from a file's side: the file at its other end, the line, the definition the import takes (an id; `""`
+    where it takes none, binding a module whole), whether it is one of several files that answer, and whether the
+    imported file (the hop's `file` in `forward`, its key in `back`) is a package it only runs on the way."""
 
     file: str
     line: int
     symbol: str
     ambiguous: bool
+    ran: bool = False
 
 
 @dataclass(frozen=True)
@@ -93,10 +94,9 @@ class Workspace:
         all read (the review of 0.3.0: three versions of it disagreed)."""
         found: dict[str, list[Hop]] = defaultdict(list)
         for importer, line, named, ran, symbol, ambiguous in _imports(self):
-            # A package it only runs on the way takes nothing from it (an outside review of 0.3.0, F1); the module
-            # it names, and the file of the definition, keep the definition it takes (the review of 0.3.1, round 1:
-            # `from pkg import run` is no use of `pkg` whole).
-            hops = {file: Hop(file, line, "", ambiguous) for file in ran} | {
+            # Each edge keeps the definition the import takes, a package it only runs on the way too, so a narrowed
+            # impact judges it by that (the review of 0.3.1, rounds 1 and 2); `ran` marks those packages.
+            hops = {file: Hop(file, line, symbol, ambiguous, True) for file in ran} | {
                 file: Hop(file, line, symbol, ambiguous) for file in named
             }
             found[importer] += [hops[file] for file in sorted(hops.keys() - {importer})]
@@ -108,7 +108,7 @@ class Workspace:
         found: dict[str, list[Hop]] = defaultdict(list)
         for importer, hops in self.forward.items():
             for hop in hops:
-                found[hop.file].append(Hop(importer, hop.line, hop.symbol, hop.ambiguous))
+                found[hop.file].append(Hop(importer, hop.line, hop.symbol, hop.ambiguous, hop.ran))
         return dict(found)
 
     @cached_property
