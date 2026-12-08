@@ -349,3 +349,65 @@ def test_a_misspelt_id_is_named_as_written(tmp_path: Path) -> None:
     """The review of 0.3.1, round 2: `colon/d/a::b.pyx` was said as `colon/d/a`, the part before its last `::`."""
     with pytest.raises(ValueError, match=r"b\.pyx"):
         path(opened(tmp_path), "colon/d/a::b.pyx", "shared/src/shared/models.py")
+
+
+def test_a_test_that_takes_the_code_through_a_helper_is_among_its_tests(tmp_path: Path) -> None:
+    """The best-practice analysis of 0.3.2: a test was reached, never gone through, and `conftest.py` and a test
+    helper are tests, so codegraph's own `test_relations.py`, taking `graph` from conftest.py, was no test of link.py.
+    Replayed on history (the tests a runner collects that a commit changed beside its code): named for 0.71 of
+    codegraph's commits, 0.90 of adk-spec's, 0.97 of adk-review's; 1.00, 1.00 and 0.98 going through, the suite
+    selected 62 -> 80%, 49 -> 70%, 55 -> 62%. A helper is gone through, and is no test to run."""
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/x.py": "",
+        "tests/conftest.py": "import pkg.x\n\n\ndef graph():\n    return pkg.x\n",
+        "tests/helpers.py": "import pkg.x\n\n\ndef make():\n    return pkg.x\n",
+        "tests/test_a.py": "from conftest import graph\n",
+        "tests/test_b.py": "from helpers import make\n",
+    }
+    repo(tmp_path, "lib", files)
+    (found,) = impact(Workspace.open(tmp_path), {"lib": ["pkg/x.py"]}).repos
+    assert found.tests == ("lib/tests/test_a.py", "lib/tests/test_b.py")
+
+
+def test_a_change_in_two_repositories_reaches_a_consumer_as_soon_as_either_does(tmp_path: Path) -> None:
+    """An outside audit of 0.3.2: only the changed repository reached first was asked, so a consumer that takes one
+    change now, as a folder, and the other on the next pin bump read as the later."""
+    shared = repo(tmp_path, "shared", SHARED)
+    pinned = git(shared, "rev-parse", "HEAD")
+    commit(shared, {"src/shared/models.py": "class Order:\n    pass\n"})
+    repo(
+        tmp_path,
+        "extra",
+        {"pyproject.toml": '[project]\nname = "extra"\n', "extra/__init__.py": "", "extra/core.py": ""},
+    )
+    files = service(f"shared-lib @ git+https://example.invalid/shared@{pinned}")
+    files["pyproject.toml"] = files["pyproject.toml"].replace('"]\n', '", "extra"]\n')
+    files["pyproject.toml"] += '[tool.uv.sources]\nextra = { path = "../extra", editable = true }\n'
+    files["service/zz.py"] = "import extra.core\n"
+    repo(tmp_path, "service", files)
+    changes = {"shared": ["src/shared/models.py"], "extra": ["extra/core.py"]}
+    assert {one.repo: one.reach for one in impact(Workspace.open(tmp_path), changes).repos}["service"] == "now"
+
+
+def test_a_long_impact_keeps_every_repository_s_summary_and_what_it_is_at_least_of() -> None:
+    """An outside audit of 0.3.2: an answer is cut at its end, where a later repository and what the answer is at
+    least of were: 300 files reached in one repository cut both. Summaries and the "at least" come first."""
+    from codegraph_rag import render
+    from codegraph_rag.model import Finding
+    from codegraph_rag.query import Impact, Reached, RepoImpact
+
+    many = tuple(
+        Reached(
+            f"a/package/module_{n:03}.py", 2, (Step(f"a/package/module_{n:03}.py", 3, "lib/core.py", "lib/core.py::T"),)
+        )
+        for n in range(300)
+    )
+    found = Impact(
+        ("lib/core.py",),
+        (RepoImpact("a", "now", "a folder", many, ()), RepoImpact("z", "on the next pin bump", "behind", (), ())),
+        (Finding("undeclared", "secret/run.py", 1, "imports lib with no dependency declared", "lib"),),
+    )
+    text = render.bounded(render.impact(found))
+    assert len(render.impact(found)) > render.LIMIT
+    assert "z: on the next pin bump" in text and "At least" in text and "secret/run.py" in text

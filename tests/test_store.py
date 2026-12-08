@@ -58,6 +58,20 @@ def test_a_gitignore_an_earlier_version_made_executable_is_made_plain(tmp_path) 
     assert (ignore.stat().st_mode & 0o777, ignore.read_bytes()) == (0o644, b"*\n")
 
 
+def test_an_empty_gitignore_a_save_left_is_filled(tmp_path) -> None:
+    """An outside audit of 0.3.2: a first save stopped between making `.gitignore` and writing it (a full disk, a power
+    cut) left it empty, and every later save kept it, as one that exists is never written again; `git status` then
+    showed the graph. An empty file is filled; one holding anything is the project's, and kept."""
+    (tmp_path / ".codegraph").mkdir()
+    ignore = tmp_path / ".codegraph" / ".gitignore"
+    ignore.write_bytes(b"")
+    save(graph(FILES), tmp_path)
+    assert ignore.read_bytes() == b"*\n"
+    ignore.write_bytes(b"graph.json\n")
+    save(graph(FILES), tmp_path)
+    assert ignore.read_bytes() == b"graph.json\n"
+
+
 def test_the_file_is_the_same_bytes_on_every_system(tmp_path) -> None:
     """UTF-8 with LF, as Windows would otherwise write CRLF in text mode: what one tool writes another reads alike."""
     held = graph({**FILES, "app/naïve.py": "x = 1\n"})

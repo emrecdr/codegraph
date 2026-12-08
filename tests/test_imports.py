@@ -804,3 +804,23 @@ def test_a_package_on_the_way_that_extends_its_path_leaves_it_as_before() -> Non
     }
     (held,) = _imports(graph(files), "proj1/app/m.py")
     assert (held.status, held.target) == ("local", "proj2/app/plugins/extra.py")
+
+
+def test_a_top_package_that_extends_its_path_leaves_its_own_name_as_before() -> None:
+    """An outside audit of 0.3.2, against CPython 3.14: with two copies of `azure` that extend `__path__`, proj1's
+    `azure/blob.py` runs as `azure.blob` under whichever copy's `__init__.py` is first on the path, so its
+    `from azure import X` binds proj1's or proj2's; it read as proj1's, as the package the import names was not asked
+    whether it extends its path. Likewise where proj1's `__init__.py` was not read. Plain copies keep the rule."""
+    extends = "__path__ = __import__('pkgutil').extend_path(__path__, __name__)\nX = 1\n"
+    importer = "proj1/azure/blob.py"
+    for top in (extends, "(\n"):
+        files = {"proj1/azure/__init__.py": top, "proj2/azure/__init__.py": extends, importer: "from azure import X\n"}
+        (held,) = _imports(graph(files), importer)
+        assert (held.status, held.candidates) == ("ambiguous", ("proj1/azure/__init__.py", "proj2/azure/__init__.py"))
+    plain = {
+        "proj1/azure/__init__.py": "X = 1\n",
+        "proj2/azure/__init__.py": "X = 2\n",
+        importer: "from azure import X\n",
+    }
+    (held,) = _imports(graph(plain), importer)
+    assert (held.status, held.symbol) == ("local", "proj1/azure/__init__.py::X")

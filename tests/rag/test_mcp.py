@@ -61,6 +61,20 @@ def test_a_question_asked_wrongly_is_a_tool_error_saying_why(tmp_path: Path) -> 
         asyncio.run(asked("find_code", {"question": "a"}))
 
 
+def test_the_two_search_tools_rank_tests_as_code_when_asked(tmp_path: Path) -> None:
+    """As the command line's `--tests` does: an outside audit of 0.3.2 found the MCP tools could not."""
+    server = build_server(editable(tmp_path))
+
+    async def asked() -> tuple[dict, str]:
+        tools = {tool.name: tool.input_schema["properties"] for tool in await server.list_tools()}
+        found = await server.call_tool("find_code", {"question": "test models order", "tests": True})
+        return tools, text_of(found)
+
+    tools, found = asyncio.run(asked())
+    assert "tests" in tools["find_code"] and "tests" in tools["code_context"]
+    assert "tests/test_models.py" in found
+
+
 def test_every_tool_s_answer_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The review of 0.3.1, round 1: `import_path` alone was not cut at the limit."""
     from codegraph_rag import render

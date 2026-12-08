@@ -26,6 +26,8 @@ from .workspace import Hop, Workspace
 
 #: When a change reaches a consumer.
 NOW, ON_BUMP, ON_RELEASE, UNKNOWN = "now", "on the next pin bump", "on a release", "unknown"
+#: The reaches, soonest first: `unknown` may be now.
+_SOONEST = (NOW, UNKNOWN, ON_BUMP, ON_RELEASE)
 #: The pins that take a dependency as it is on disk.
 _FOLDERS = ("path", "editable", "workspace")
 #: A snippet's most lines; the rest is said, not shown.
@@ -142,7 +144,7 @@ def impact(
         covering |= _named_tests(
             workspace, [one.file for one in files] + [f"{repo}/{one}" for one in changes.get(repo, ())]
         )
-        repos.append(RepoImpact(repo, reach, why, files, tuple(sorted(covering))))
+        repos.append(RepoImpact(repo, reach, why, files, tuple(sorted(filter(_collected, covering)))))
     return Impact(changed, tuple(repos), _unknown(workspace, by_repo, changes))
 
 
@@ -228,7 +230,9 @@ def _takes(symbol: str, named: set[str]) -> bool:
 
 
 def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) -> dict[str, Reached]:
-    """Breadth first from the changed files, through importers; a test is reached, never gone through."""
+    """Breadth first from the changed files, through importers, a test too: `conftest.py` or a helper in a tests
+    folder takes the code for the tests that import it (the best-practice analysis of 0.3.2: codegraph's own
+    `test_relations.py`, taking `graph` from conftest.py, was no test of link.py)."""
     reached: dict[str, Reached] = {}
     todo: deque[tuple[str, tuple[Step, ...]]] = deque((file, ()) for file in changed)
     seen = set(changed)
@@ -248,9 +252,15 @@ def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) ->
             seen.add(hop.file)
             chain = (*via, Step(hop.file, hop.line, here, _taken(hop), hop.ambiguous))
             reached[hop.file] = Reached(hop.file, len(chain), chain)
-            if hop.file not in workspace.tests:
-                todo.append((hop.file, chain))
+            todo.append((hop.file, chain))
     return reached
+
+
+def _collected(test: str) -> bool:
+    """Whether a test runner collects the file as tests, by its name: pytest's `test_*.py` and `*_test.py`, unittest's
+    `test*.py`; `conftest.py` and a helper in a tests folder are tests that run none."""
+    name = test.rpartition("/")[2]
+    return name.endswith(".py") and (name.startswith("test") or name.endswith("_test.py"))
 
 
 def _named_tests(workspace: Workspace, files: Iterable[str]) -> set[str]:
@@ -266,12 +276,13 @@ def _named_tests(workspace: Workspace, files: Iterable[str]) -> set[str]:
 def _reach(
     workspace: Workspace, repo: str, reached: Sequence[Reached], changes: Mapping[str, Sequence[str]], commit: str
 ) -> tuple[str, str]:
-    """When the change reaches a repository: at once in its own; else as `_reach_of` says for the changed repository
-    of the file reached first."""
+    """When the change reaches a repository: at once in its own; else the soonest `_reach_of` says for a changed
+    repository it takes, `unknown` before a pin's, as it may be now (an outside audit of 0.3.2: the one reached first
+    was asked alone, so a consumer taking one change now and another on the next pin bump read as the later)."""
     if repo in changes or not reached:
         return "changed", "the change is made here"
-    first = min(reached, key=lambda one: (one.hops, one.file))
-    return _reach_of(workspace, repo, repo_of(first.via[0].target), commit)
+    origins = sorted({repo_of(one.via[0].target) for one in reached})
+    return min((_reach_of(workspace, repo, one, commit) for one in origins), key=lambda one: _SOONEST.index(one[0]))
 
 
 def _reach_of(workspace: Workspace, consumer: str, origin: str, commit: str) -> tuple[str, str]:

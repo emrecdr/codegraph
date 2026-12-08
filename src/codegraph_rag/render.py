@@ -63,13 +63,20 @@ def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[Findi
 
 
 def impact(found: Impact) -> str:
-    lines = [f"A change to {', '.join(found.changed)}:"]
-    for repo in found.repos:
-        lines += ["", f"{repo.repo}: {repo.reach} ({repo.why}); {len(repo.files)} file(s), {len(repo.tests)} test(s)"]
-        lines += [f"  {one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
-        lines += [f"  test {test}" for test in repo.tests]
+    """Every repository's summary and what the answer is at least of first, the files and tests after: `bounded` cuts
+    at the end, where a later repository and the "at least" were (an outside audit of 0.3.2: 300 files reached in
+    one repository cut both)."""
+    lines = [f"A change to {', '.join(found.changed)}:", ""]
+    lines += [
+        f"{repo.repo}: {repo.reach} ({repo.why}); {len(repo.files)} file(s), {len(repo.tests)} test(s)"
+        for repo in found.repos
+    ]
     if found.unknown:
         lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
+    for repo in (one for one in found.repos if one.files or one.tests):
+        lines += ["", f"{repo.repo}:"]
+        lines += [f"  {one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
+        lines += [f"  test {test}" for test in repo.tests]
     return "\n".join(lines)
 
 

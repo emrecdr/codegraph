@@ -37,6 +37,16 @@ Ids are repo/path and repo/path::Name. For find_code and code_context, put in th
 the question's words (a function's, a class's, a module's, synonyms): word search finds what the code says."""
 
 
+#: How the two search tools match, for the agent choosing its words (Anthropic's guidance on writing tools for agents:
+#: say what a tool does with its input; the best-practice analysis of 0.3.2).
+MATCHES = (
+    "It matches words, not meaning: the words of the code's names (split at case and underscores), comments and "
+    "docstrings, so give the names the code may use, and other words for the same thing."
+)
+#: The `tests` switch, as the command line's `--tests`.
+TESTS = "Rank test files as code; otherwise a test counts for half, as the code itself is asked for"
+
+
 def build_server(root: Path) -> MCPServer:
     """The server for the workspace at `root`, with its six tools."""
     server = MCPServer(name="codegraph", instructions=INSTRUCTIONS)
@@ -87,22 +97,25 @@ def build_server(root: Path) -> MCPServer:
     ) -> str:
         return render.bounded(render.path(source, target, _asked(query.path, opened(), source, target)))
 
-    @server.tool(description="The files and definitions a question names, best first.", annotations=READS)
+    @server.tool(description=f"The files and definitions a question names, best first. {MATCHES}", annotations=READS)
     def find_code(
         question: Annotated[str, Field(description="The question, with the names the code may use")],
         limit: Annotated[int, Field(description="How many files", ge=1, le=50)] = 10,
+        tests: Annotated[bool, Field(description=TESTS)] = False,
     ) -> str:
-        return render.bounded(render.hits(query.find(opened(), question, limit=limit)))
+        return render.bounded(render.hits(query.find(opened(), question, limit=limit, tests=tests)))
 
     @server.tool(
-        description="The code a question names, as snippets with their lines and neighbours.", annotations=READS
+        description=f"The code a question names, as snippets with their lines and neighbours. {MATCHES}",
+        annotations=READS,
     )
     def code_context(
         question: Annotated[str, Field(description="The question, with the names the code may use")],
         limit: Annotated[int, Field(description="How many files to take definitions from", ge=1, le=20)] = 8,
         budget: Annotated[int, Field(description="The most characters of code", ge=1_000, le=20_000)] = 12_000,
+        tests: Annotated[bool, Field(description=TESTS)] = False,
     ) -> str:
-        entries, left = query.context(opened(), question, limit=limit, budget=budget)
+        entries, left = query.context(opened(), question, limit=limit, budget=budget, tests=tests)
         return render.bounded(render.context(entries, left))
 
     return server

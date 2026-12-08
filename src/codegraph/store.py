@@ -28,6 +28,8 @@ _PAUSE_S = 0.05
 #: Creates the file or fails, never following a link to a file it would create (both reviews of v0.2); binary on
 #: Windows, where an fd is text and would write CRLF.
 _NEW = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+#: How an empty `.gitignore` is opened to be filled: never through a link.
+_FILL = os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
 #: How the graph is opened to be read: never through a link, which a file swapped for one after the check would be,
 #: and never waiting, which opening a named pipe for reading does, until something writes to it (the audit of v0.2.5:
 #: `load` hung there for good). POSIX's alone; Windows refuses a link by `_refuse_link` and has no such pipe.
@@ -165,20 +167,27 @@ def _ignored(folder: Path) -> None:
     try:
         handle = os.open(ignore, _NEW, 0o644)
     except FileExistsError:
-        _plain(ignore)
+        _repaired(ignore)
         return
     with os.fdopen(handle, "wb") as out:
         out.write(b"*\n")
 
 
-def _plain(ignore: Path) -> None:
+def _repaired(ignore: Path) -> None:
     """A `.gitignore` 0.2.10 to 0.2.12 made executable, made plain again: its execute bits cleared, the rest kept
-    (the code review of 0.2.11-0.2.12: one made before stayed `-rwxr-xr-x`). Only a regular file, after
-    `_refuse_link`; a repair that fails leaves it, as the graph is what a save is for."""
+    (the code review of 0.2.11-0.2.12: one made before stayed `-rwxr-xr-x`); and an empty one filled, as a first save
+    stopped between making it and writing it (a full disk, a power cut) left it so for good, and `git status` showed
+    the graph (an outside audit of 0.3.2); one holding anything is the project's. Only a regular file, after
+    `_refuse_link`, opened with no link followed; a repair that fails leaves it, as the graph is what a save is for."""
     try:
-        mode = ignore.lstat().st_mode
-        if stat.S_ISREG(mode) and mode & 0o111:
-            os.chmod(ignore, stat.S_IMODE(mode) & ~0o111)
+        held = ignore.lstat()
+        if not stat.S_ISREG(held.st_mode):
+            return
+        if held.st_mode & 0o111:
+            os.chmod(ignore, stat.S_IMODE(held.st_mode) & ~0o111)
+        if held.st_size == 0:
+            with os.fdopen(os.open(ignore, _FILL), "wb") as out:
+                out.write(b"*\n")
     except OSError:
         pass
 
