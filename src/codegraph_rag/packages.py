@@ -46,10 +46,10 @@ def exported(pyproject: str | None, paths: Iterable[str], given: Sequence[str] =
     itself, as paths in the repository: a package's folder (`src/shared`) or a module's file (`tool.py`)."""
     python = sorted(path for path in paths if path.endswith(PYTHON))
     config = parsed(pyproject)
-    # A root written with a slash, `src/shop/`, is the folder (an outside review of 0.3.0, F5).
-    roots = [one.strip("/") for one in given] or _configured(config) or _laid_out(python, config)
+    roots = list(given) or _configured(config) or _laid_out(python, config)
     found: dict[str, set[str]] = {}
-    for root in sorted(set(roots)):
+    # A root written with a slash, `src/shop/`, is the folder, whoever names it (an outside review of 0.3.0, F5).
+    for root in sorted({one.strip("/") for one in roots}):
         name = stem_of(root) if root.endswith(PYTHON) else PurePosixPath(root).name
         under = [root] if root.endswith(PYTHON) else [path for path in python if path.startswith(f"{root}/")]
         files = {path for path in under if path in python and not looks_like_test(path)}
@@ -63,7 +63,7 @@ def _configured(config: Mapping[str, Any]) -> list[str]:
     (the code review of 0.3.0: one raised AttributeError, and the whole workspace with it)."""
     hatch = _at(config, "tool", "hatch", "build", "targets", "wheel", "packages")
     if isinstance(hatch, list):
-        return [one.strip("/") for one in hatch if isinstance(one, str)]
+        return [one for one in hatch if isinstance(one, str)]
     poetry = _at(config, "tool", "poetry", "packages")
     if isinstance(poetry, list):
         return [_poetry_root(one) for one in poetry if _poetry_entry(one)]
@@ -94,7 +94,7 @@ def _poetry_entry(entry: object) -> bool:
 
 
 def _poetry_root(entry: Mapping[str, Any]) -> str:
-    return _joined(str(entry.get("from", "")), str(entry["include"]))
+    return _joined(entry.get("from", ""), entry["include"])
 
 
 def _setuptools(setuptools: Mapping[str, Any]) -> list[str]:

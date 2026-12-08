@@ -98,8 +98,7 @@ class Index:
         self._bags = bags
         self._k1, self._b = k1, b
         self._lengths = {key: sum(bag.values()) for key, bag in bags.items()}
-        # Never 0, which only bags of no word make: a count of 0 divided by it (an outside review of 0.3.0, F4).
-        self._average = sum(self._lengths.values()) / max(1, len(bags)) or 1.0
+        self._average = sum(self._lengths.values()) / max(1, len(bags))
         self._holding: dict[str, list[str]] = defaultdict(list)
         for key in sorted(bags):
             for word in bags[key]:

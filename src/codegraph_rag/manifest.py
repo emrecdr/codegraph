@@ -12,6 +12,7 @@ import re
 import tomllib
 from collections.abc import Iterator, Mapping
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from .discover import table
 from .model import Pin, PinKind
@@ -93,8 +94,10 @@ def _locked(uv_lock: str | None) -> dict[str, tuple[PinKind, str]]:
 def _lock_source(package: Mapping[str, Any], source: Mapping[str, Any]) -> tuple[PinKind, str] | None:
     if isinstance(git := source.get("git"), str):
         # `https://host/repo?rev=abc#<full commit>`: the fragment is the commit the lock resolved.
-        # The rev alone where no fragment ends the URL: `?rev=abc&subdirectory=x` (an outside review of 0.3.0, F7).
-        return "git", git.partition("#")[2] or git.partition("rev=")[2].partition("&")[0]
+        # The commit the fragment names, else the URL's `rev` parameter alone, `?rev=abc&subdirectory=x` (an outside
+        # review of 0.3.0, F7: the other parameters were taken into it).
+        url = urlsplit(git)
+        return "git", url.fragment or parse_qs(url.query).get("rev", [""])[0]
     for key, kind in (("editable", "editable"), ("directory", "path"), ("path", "path"), ("virtual", "workspace")):
         if isinstance(source.get(key), str):
             return kind, str(source[key])

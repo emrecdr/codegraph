@@ -21,8 +21,9 @@ from .packages import exported
 
 
 class Hop(NamedTuple):
-    """One import from a file's side: the file at its other end, the line, the definition it takes (an id, `""`
-    where it takes none) and whether it is one of several files that answer."""
+    """One import from a file's side: the file at its other end, the line, the definition it takes from that file (an
+    id; `""` where it takes none from there, as from a package it runs on the way) and whether it is one of several
+    files that answer."""
 
     file: str
     line: int
@@ -92,7 +93,12 @@ class Workspace:
         all read (the review of 0.3.0: three versions of it disagreed)."""
         found: dict[str, list[Hop]] = defaultdict(list)
         for importer, line, files, symbol, ambiguous in _imports(self):
-            found[importer] += [Hop(file, line, symbol, ambiguous) for file in sorted(files - {importer})]
+            # What it takes from each file, made so here: a package it runs on the way to another file takes
+            # nothing from the package (an outside review of 0.3.0, F1, where a reader judged it by the other).
+            found[importer] += [
+                Hop(file, line, symbol if symbol and file_of(symbol) == file else "", ambiguous)
+                for file in sorted(files - {importer})
+            ]
         return dict(found)
 
     @cached_property
@@ -223,9 +229,7 @@ def _bags(value: object) -> bool:
     """Whether a cached record of words is a bag of positive counts by word, by id: one of another shape broke the
     search built on it (an outside review of 0.3.0, F4). Checked at each read of the cache: 0.04 s for 58,322
     definitions in 20 repositories (measured), and a server that keeps its workspace pays it once."""
-    if not isinstance(value, dict):
-        return False
-    return all(
+    return isinstance(value, dict) and all(
         isinstance(bag, dict) and all(type(count) is int and count > 0 for count in bag.values())
         for bag in value.values()
     )

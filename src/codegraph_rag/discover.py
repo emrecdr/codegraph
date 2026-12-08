@@ -71,49 +71,58 @@ class Source:
 
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
-    """The workspace's repositories, by name, and the working trees skipped."""
+    """The workspace's repositories, by name, and the folders skipped: the manifest's entries first, which claim
+    their repositories, then each child folder none claims. An entry for a repository found as a folder configures
+    it (an outside review of 0.3.0, F2: read as a copy instead, the repository lost its `withhold`); a second
+    working tree of a repository already claimed is skipped."""
     if not root.is_dir():
         raise ValueError(f"{root} is no folder")
     config = workspace_config(root)
+    found, claimed, skipped = _listed_members(root, config)
+    listed = set(found)
     excluded = set(strings(table(config.get("workspace")).get("exclude")))
-    found: dict[str, Member] = {}
-    skipped: list[Finding] = []
-    seen: dict[str, str] = {}
     # A link among them is never followed (round 3): it could lead to any repository on the disk.
     children = [child for child in root.iterdir() if _plain_folder(child) and (child / ".git").exists()]
     children = sorted((child for child in children if child.name not in excluded), key=_main_first)
     with ThreadPoolExecutor(READERS) as pool:
-        commons = list(pool.map(_identity, children))
-    for child, common in zip(children, commons, strict=True):
-        if common is None:
+        identities = list(pool.map(_identity, children))
+    for child, identity in zip(children, identities, strict=True):
+        if identity is None:
             skipped.append(Finding("skipped", child.name, 0, "git cannot read it as a repository"))
-            continue
-        if (first := seen.setdefault(common, child.name)) != child.name:
-            skipped.append(Finding("worktree", child.name, 0, f"a second working tree of {first}, skipped"))
-            continue
-        found[child.name] = Member(child.name, child)
-    named: set[str] = set()  # the repositories the manifest names, by identity
+        elif (owner := claimed.get(identity)) is not None:
+            if owner != child.name:
+                skipped.append(
+                    Finding("worktree", child.name, 0, _claimed_by(owner, claimed_by_manifest=owner in listed))
+                )
+        elif child.name not in found:  # a name the manifest gives another folder stands
+            claimed[identity] = child.name
+            found[child.name] = Member(child.name, child)
+    return [found[name] for name in sorted(found)], sorted(skipped)
+
+
+def _listed_members(root: Path, config: dict[str, Any]) -> tuple[dict[str, Member], dict[str, str], list[Finding]]:
+    """The manifest's repositories by name, the repositories they claim (by identity: name), and those skipped."""
+    found: dict[str, Member] = {}
+    claimed: dict[str, str] = {}
+    skipped: list[Finding] = []
     for entry in config.get("repo", []) if isinstance(config.get("repo"), list) else []:
         if (member := _listed(root, entry)) is None:
             continue
-        common = _identity(member.root)
-        if common is None:
+        identity = _identity(member.root)
+        if identity is None:
             skipped.append(Finding("skipped", member.name, 0, "git cannot read it as a repository"))
-            found.pop(member.name, None)
-        elif common in named:  # two entries for one repository (round 2)
-            skipped.append(Finding("worktree", member.name, 0, f"a second working tree of {seen[common]}, skipped"))
+        elif (owner := claimed.get(identity)) is not None:  # two entries for one repository (round 2)
+            skipped.append(Finding("worktree", member.name, 0, _claimed_by(owner, claimed_by_manifest=False)))
         else:
-            # An entry for a repository already found configures it, by the entry's name (an outside review of
-            # 0.3.0, F2: it was skipped as a copy, and the repository read without its `withhold`).
-            if (first := seen.get(common)) is not None and first != member.name:
-                found.pop(first, None)
-                skipped.append(
-                    Finding("worktree", first, 0, f"read as {member.name}, as the workspace manifest names it")
-                )
-            seen[common] = member.name
-            named.add(common)
+            claimed[identity] = member.name
             found[member.name] = member
-    return [found[name] for name in sorted(found)], skipped
+    return found, claimed, skipped
+
+
+def _claimed_by(owner: str, *, claimed_by_manifest: bool) -> str:
+    if claimed_by_manifest:
+        return f"read as {owner}, as the workspace manifest names it"
+    return f"a second working tree of {owner}, skipped"
 
 
 def read_all(members: list[Member]) -> list[Source]:

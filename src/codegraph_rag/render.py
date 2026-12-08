@@ -25,21 +25,14 @@ def as_json(value: Any) -> str:
     return json.dumps(value, indent=1, sort_keys=True, default=asdict)
 
 
-def bounded(text: str, limit: int = LIMIT) -> str:
-    """The text, cut at a line so that it and what says what was cut hold `limit` characters at most; cut short alone
-    where no room is left for the saying (an outside review of 0.3.0, F7: a limit under 200 cut at a negative index)."""
-    if len(text) <= limit:
+def bounded(text: str) -> str:
+    """The text, cut at a line before `LIMIT` characters, with what was cut said. One limit for every answer, so no
+    caller can ask for one too small to say it in (an outside review of 0.3.0, F7)."""
+    if len(text) <= LIMIT:
         return text
-    room = limit - len(_left_out(len(text)))  # the most digits the count can take
-    if room <= 0:
-        return text[:limit]
-    cut = text.rfind("\n", 0, room)
-    kept = text[: cut if cut > 0 else room]
-    return kept + _left_out(len(text) - len(kept))
-
-
-def _left_out(count: int) -> str:
-    return f"\n... {count:,} more characters left out: ask a narrower question"
+    cut = text.rfind("\n", 0, LIMIT - 200)
+    kept = text[: cut if cut > 0 else LIMIT - 200]
+    return f"{kept}\n... {len(text) - len(kept):,} more characters left out: ask a narrower question"
 
 
 def repos(workspace: Workspace) -> str:

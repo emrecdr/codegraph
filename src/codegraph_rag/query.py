@@ -159,7 +159,7 @@ def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | N
         here = todo.popleft()
         for hop in workspace.forward.get(here, ()):
             if hop.file not in came:
-                came[hop.file] = Step(here, hop.line, hop.file, _taken(hop.symbol, hop.file), hop.ambiguous)
+                came[hop.file] = Step(here, hop.line, hop.file, hop.symbol, hop.ambiguous)
                 todo.append(hop.file)
     if goal not in came:
         return None
@@ -236,13 +236,14 @@ def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) ->
     while todo:
         here, via = todo.popleft()
         for hop in workspace.back.get(here, ()):
-            # Judged by what the import takes from this file: one that runs it on the way to another takes nothing
-            # here, and uses it whole (an outside review of 0.3.0, F1).
-            taken = _taken(hop.symbol, here)
-            if hop.file in seen or (not via and here in narrowed and taken and not _takes(taken, symbols)):
+            if hop.file in seen:
+                continue
+            # By what the import takes from this file (`Hop.symbol`): none, it uses the file whole.
+            narrow = not via and here in narrowed and hop.symbol and not _takes(hop.symbol, symbols)
+            if narrow:
                 continue
             seen.add(hop.file)
-            chain = (*via, Step(hop.file, hop.line, here, taken, hop.ambiguous))
+            chain = (*via, Step(hop.file, hop.line, here, hop.symbol, hop.ambiguous))
             reached[hop.file] = Reached(hop.file, len(chain), chain)
             if hop.file not in workspace.tests:
                 todo.append((hop.file, chain))
@@ -361,11 +362,6 @@ def _file(workspace: Workspace, identifier: str) -> str:
     """The file an id names: itself where it is a file's, as `d/a::b.py` is on POSIX (an outside review of 0.3.0,
     F6), else the file of the definition it names."""
     return identifier if identifier in workspace.files else file_of(identifier)
-
-
-def _taken(symbol: str, file: str) -> str:
-    """The definition an import takes from `file`, where it takes one from there."""
-    return symbol if symbol and file_of(symbol) == file else ""
 
 
 def _root(workspace: Workspace, repo: str) -> Path:

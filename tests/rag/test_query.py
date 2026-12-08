@@ -304,21 +304,15 @@ def test_a_links_cache_of_the_wrong_types_is_built_again(tmp_path: Path) -> None
 def test_a_named_definition_keeps_who_runs_its_package_on_the_way(tmp_path: Path) -> None:
     """An outside review of 0.3.0 (F1): an import that takes nothing from the changed `__init__.py`, only runs it on
     the way, was judged by the definition it takes elsewhere, and dropped; it uses the package whole."""
-    lib = {"src/mylib/__init__.py": "X = 1\nfrom .sub import run\n", "src/mylib/sub.py": "def run(): pass\n"}
-    repo(tmp_path, "lib", {"pyproject.toml": '[project]\nname = "lib"\n', **lib})
-    app = {"app/use_sub.py": "from mylib.sub import run\n", "app/use_x.py": "from mylib import X\n"}
-    app["pyproject.toml"] = (
-        '[project]\nname = "app"\ndependencies = ["lib"]\n[tool.uv.sources]\nlib = { path = "../lib" }\n'
-    )
-    repo(tmp_path, "app", app)
-    found = impact(Workspace.open(tmp_path), {"lib": ["src/mylib/__init__.py"]}, symbols=["src/mylib/__init__.py::X"])
-    assert {"app/app/use_sub.py", "app/app/use_x.py"} <= {one.file for repo in found.repos for one in repo.files}
+    files = {"pkg/__init__.py": "X = 1\nfrom .sub import run\n", "pkg/sub.py": "def run(): pass\n"}
+    repo(tmp_path, "r", {**files, "a.py": "from pkg.sub import run\n", "b.py": "from pkg import X\n"})
+    found = impact(Workspace.open(tmp_path), {"r": ["pkg/__init__.py"]}, symbols=["pkg/__init__.py::X"])
+    assert [one.file for one in found.repos[0].files] == ["r/a.py", "r/b.py"]
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows holds no `:` in a file's name")
 def test_a_file_whose_name_holds_two_colons_is_a_file(tmp_path: Path) -> None:
     """An outside review of 0.3.0 (F6): `d/a::b.py`, a name git lists on POSIX, was split as a definition's id."""
-    if os.name == "nt":
-        pytest.skip("Windows holds no `:` in a file's name")
     repo(tmp_path, "colon", {"d/a::b.py": "def frobnicate(): pass\n", "d/c::d.py": "# zanzibar_colon_token\n"})
     workspace = Workspace.open(tmp_path)
     assert [one.definition for one in context(workspace, "zanzibar_colon_token")[0]] == ["colon/d/c::d.py"]
