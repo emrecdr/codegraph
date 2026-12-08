@@ -15,10 +15,10 @@ from typing import Any, Literal, get_args
 from .words import words_of
 
 #: The version of the JSON a graph is written as; one of another version is refused, never half read.
-SCHEMA = 2
+SCHEMA = 3
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.3.3"
+VERSION = "0.4.0"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
