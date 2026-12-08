@@ -238,9 +238,10 @@ def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) ->
         for hop in workspace.back.get(here, ()):
             if hop.file in seen:
                 continue
-            # Named definitions say the change is theirs alone: an import reaches it by taking one, or by binding a
-            # module whole (`import pkg.sub` binds `pkg`); one that runs the package on the way and binds a definition
-            # elsewhere does not (the review of 0.3.1, round 2). A change that runs at import is the file's: name none.
+            # Named definitions say the change is theirs alone: an import that takes a definition reaches it only by
+            # taking one of them (round 2 of 0.3.1's review: `from pkg.sub import run` runs `pkg` on the way and takes
+            # `run` alone); an import that takes none, a module's, counts whatever module it binds, at least (round
+            # 3: `from pkg import sub` binds `sub`, not `pkg`). A change that runs at import is the file's: name none.
             narrow = not via and here in narrowed and hop.symbol and not _takes(hop.symbol, symbols)
             if narrow:
                 continue

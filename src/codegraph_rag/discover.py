@@ -9,7 +9,8 @@ Zero configuration: every child folder of the workspace that is a git working tr
 folder; a second working tree of one already found is skipped (the review of the plan: `adk_review-adk2151`, a
 worktree of adk_review, would have made every import of `adk_review` ambiguous). An optional `codegraph-workspace.toml`
 at the workspace's top names repositories first: found elsewhere, or a child folder under another name, each with the
-files it withholds (never read) and what it exports; it leaves folders out too."""
+files it withholds (never read) and what it exports; it leaves folders out too. A repository it names inside another
+is read by it alone: the outer repository's imports into it are not followed, and a finding says so (a limit)."""
 
 from __future__ import annotations
 
@@ -86,6 +87,11 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     excluded = set(strings(table(config.get("workspace")).get("exclude")))
     # A link among them is never followed (round 3): it could lead to any repository on the disk.
     children = [child for child in root.iterdir() if _plain_folder(child) and (child / ".git").exists()]
+    skipped += [
+        Finding("skipped", one.name, 0, "excluded by the workspace manifest")
+        for one in children
+        if one.name in excluded
+    ]
     children = sorted((child for child in children if child.name not in excluded), key=_main_first)
     with ThreadPoolExecutor(READERS) as pool:
         identities = list(pool.map(_identity, children))
@@ -95,8 +101,8 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
         elif identity is not None:
             claimed[identity] = child.name
             found[child.name] = Member(child.name, child)
-    carved = _carved(found)
-    return [carved[name] for name in sorted(carved)], sorted(skipped)
+    carved, said = _carved(found, {name: identity for identity, name in claimed.items()})
+    return [carved[name] for name in sorted(carved)], sorted([*skipped, *said])
 
 
 def _listed_members(
@@ -109,9 +115,10 @@ def _listed_members(
     claimed: dict[str, str] = {}
     skipped: list[Finding] = []
     names: set[str] = set()
-    for entry in config.get("repo", []) if isinstance(config.get("repo"), list) else []:
-        if (name := _entry_name(entry)) is None:
-            skipped.append(Finding("skipped", MANIFEST, 0, "an entry with no name a folder could have, left out"))
+    entries = config.get("repo", []) if isinstance(config.get("repo"), list) else []
+    for number, entry in enumerate(entries, 1):
+        if (name := _entry_name(entry)) is None:  # each said: a set of findings kept one of several (round 3)
+            skipped.append(Finding("skipped", MANIFEST, 0, f"entry {number} has no name a folder could have, left out"))
             continue
         member = _listed(root, entry, name) if isinstance(entry, dict) and name not in names else None
         identity = _identity(member.root) if member is not None else None
@@ -158,8 +165,11 @@ def _left_out(
             return Finding("worktree", child.name, 0, f"a second working tree of {owner}, skipped")
         detail = "" if owner == child.name else f"read as {owner}, as the workspace manifest names it"
         return Finding("worktree", child.name, 0, detail)
-    if child.name in names:
-        return Finding("skipped", child.name, 0, "the workspace manifest gives its name to another repository")
+    if child.name in names:  # said as it is: often the entry meant to configure it could not be read (round 3)
+        if child.name in found:
+            return Finding("skipped", child.name, 0, "the workspace manifest gives its name to another repository")
+        detail = "the workspace manifest's entry of this name could not be read, so the folder is left out"
+        return Finding("skipped", child.name, 0, detail)
     return None
 
 
@@ -342,20 +352,27 @@ def _same_folder(one: Path, other: Path) -> bool:
         return one.resolve() == other.resolve()
 
 
-def _carved(found: dict[str, Member]) -> dict[str, Member]:
+def _carved(found: dict[str, Member], identities: dict[str, str]) -> tuple[dict[str, Member], list[Finding]]:
     """Each repository with the folders in it that are repositories of their own, so their files are read by them
     alone, withheld as they say, never twice (round 2 of 0.3.1's review: an entry for `mono/pkgA` left `mono` read
-    whole, the file `pkgA` withholds among them)."""
-    roots = {name: member.root.resolve() for name, member in found.items()}
-    carved = {}
+    whole, the file `pkgA` withholds among them). Told by git's own record of each folder's place in its repository,
+    in the disk's case (round 3: a path in another case was not seen inside). The outer repository's imports into
+    such a folder are not followed, and that is said."""
+    places = {name: identity.partition("\0") for name, identity in identities.items() if name in found}
+    carved: dict[str, Member] = {}
+    said: list[Finding] = []
     for name, member in found.items():
-        inner = sorted(
-            roots[other].relative_to(roots[name]).as_posix()
-            for other in found
-            if other != name and roots[other] != roots[name] and roots[other].is_relative_to(roots[name])
-        )
-        carved[name] = replace(member, inner=tuple(inner))
-    return carved
+        common, _, prefix = places.get(name, ("", "", ""))
+        inner = []
+        for other, (other_common, _, other_prefix) in sorted(places.items()):
+            if other != name and other_common == common and other_prefix.startswith(prefix) and other_prefix != prefix:
+                folder = other_prefix.removeprefix(prefix).rstrip("/")
+                inner.append(folder)
+                detail = f"read as the repository {other}, which the workspace manifest names: {name}'s imports into it"
+                detail += " are not followed"
+                said.append(Finding("skipped", f"{name}/{folder}", 0, detail))
+        carved[name] = replace(member, inner=tuple(sorted(inner)))
+    return carved, said
 
 
 def table(value: object) -> dict[str, Any]:

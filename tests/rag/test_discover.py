@@ -313,3 +313,36 @@ def test_a_repository_the_manifest_names_inside_another_is_read_by_it_alone(tmp_
     assert sorted(found) == ["mono", "pkgA"]
     assert sorted(found["mono"].files) == ["top.py"]
     assert (sorted(found["pkgA"].files), found["pkgA"].unread) == (["ok.py"], {"secret.py": WITHHELD})
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="a case-insensitive disk: macOS's and Windows'")
+def test_a_repository_named_inside_another_in_another_case_is_still_carved_out(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 3: `path = "Mono/pkgA"` for the folder `mono/pkgA` was not seen inside `mono`, and
+    `mono` read the file `pkgA` withholds."""
+    repo(tmp_path, "mono", {"top.py": "", "pkgA/ok.py": "", "pkgA/secret.py": "TOKEN = 1\n"})
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "pkgA"\npath = "Mono/pkgA"\nwithhold = ["secret.py"]\n')
+    found = {one.name: read(one) for one in members(tmp_path)[0]}
+    assert sorted(found["mono"].files) == ["top.py"]
+
+
+def test_a_repository_carved_out_of_another_is_said_where_it_was(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 3: the outer repository's imports into the folder vanished, and nothing said so."""
+    repo(tmp_path, "mono", {"top.py": "from pkgA.pkga import ok\n", "pkgA/pkga/ok.py": ""})
+    (tmp_path / MANIFEST).write_text('[[repo]]\nname = "pkgA"\npath = "mono/pkgA"\n')
+    findings = members(tmp_path)[1]
+    assert ("skipped", "mono/pkgA") in {(one.kind, one.where) for one in findings}
+
+
+def test_each_folder_left_out_is_said_excluded_or_unread_by_its_entry(tmp_path: Path) -> None:
+    """The review of 0.3.1, round 3: an excluded folder was said nowhere; a folder whose name an unread entry claims
+    was said given to another repository; two bad entries were said once."""
+    repo(tmp_path, "old", {"a.py": ""})
+    repo(tmp_path, "app", {"b.py": ""})
+    manifest = (
+        '[workspace]\nexclude = ["old"]\n\n[[repo]]\nname = "app"\n\n[[repo]]\nname = "a/b"\n\n[[repo]]\nname = ".."\n'
+    )
+    (tmp_path / MANIFEST).write_text(manifest)
+    said = {(one.where, one.detail) for one in members(tmp_path)[1]}
+    assert ("old", "excluded by the workspace manifest") in said
+    assert ("app", "the workspace manifest's entry of this name could not be read, so the folder is left out") in said
+    assert len([one for one in said if one[0] == MANIFEST]) == 2
