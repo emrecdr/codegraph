@@ -281,3 +281,35 @@ def test_an_attribute_a_changed_method_sets_changes_with_it(tmp_path: Path) -> N
     repo(tmp_path, "r", {"cart.py": code})
     found = impact(Workspace.open(tmp_path), {"r": ["cart.py"]}, symbols=["cart.py::Cart.fill"])
     assert [one.definition for one in found.repos[0].definitions] == ["r/cart.py::count"]
+
+
+def fixtured(tmp_path: Path) -> Workspace:
+    """A repository whose test reaches `app/db.py` only through a conftest.py fixture: it imports nothing of `app`."""
+    repo(
+        tmp_path,
+        "r",
+        {
+            "app/__init__.py": "",
+            "app/db.py": "def connect():\n    return 1\n",
+            "conftest.py": (
+                "import pytest\nfrom app.db import connect\n\n\n@pytest.fixture\ndef db():\n    return connect()\n"
+            ),
+            "tests/test_reads.py": "def test_reads(db):\n    assert db == 1\n",
+            "tests/test_other.py": "def test_other(tmp_path):\n    assert tmp_path\n",
+        },
+    )
+    return Workspace.open(tmp_path)
+
+
+def test_a_change_reaches_a_test_through_the_conftest_fixture_it_requests(tmp_path: Path) -> None:
+    """The point of fixtures as uses (0.4.0): a change to `connect`, which the conftest.py fixture `db` calls, reaches
+    the test that requests `db` in impact's answer by definition, though no import of the test's reaches `app/db.py`, so
+    the answer by file lists it not; a test that requests no such fixture stays out."""
+    workspace = fixtured(tmp_path)
+    found = impact(workspace, {"r": ["app/db.py"]}, symbols=["app/db.py::connect"])
+    (held,) = found.repos
+    assert "r/tests/test_reads.py" in held.definition_tests and "r/tests/test_reads.py" not in held.tests
+    assert "r/tests/test_other.py" not in held.definition_tests
+    assert [one.definition for one in callers(workspace, "r/conftest.py::db", tests=True).callers] == [
+        "r/tests/test_reads.py::test_reads"
+    ]

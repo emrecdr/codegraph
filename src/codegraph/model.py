@@ -296,17 +296,25 @@ class Graph:
         definition by its id, as `callers` reaches one, or a file by its path, reached as a module (`import_module`,
         a module passed as a value, a withheld file's member) or as one of an ambiguous use's candidates. With
         `transitive`, those that use them too, and on: what a change of `target` may affect. Tests left apart unless
-        `tests`, and never walked through, as `importers` leaves them."""
+        `tests`, and never walked through, as `importers` leaves them; with `tests`, every test file's code is walked,
+        a fixture in conftest.py among it, to the tests that request it (a pytest fixture is a helper, as
+        codegraph_rag's `_reached` reads conftest.py for imports)."""
         found: set[str] = set()
         todo = [target]
         while todo:
-            for user, path in sorted(self._used.get(todo.pop(), ())):
-                if user not in found and (tests or path not in self._tests):
+            for one in self._uses_into.get(todo.pop(), ()):
+                if (user := one.user_id) not in found and (tests or one.path not in self._tests):
                     found.add(user)
                     if transitive:
                         todo.append(user)
         found.discard(target)
         return tuple(sorted(found))
+
+    def uses_of(self, target: str, *, tests: bool = False) -> tuple[Use, ...]:
+        """The uses whose code may run or use `target`, as `used_by` reads them, each record: so each says how it
+        reaches it, directly, a call of a class whose `__init__` it is, a dispatch to what it overrides, or a pytest
+        fixture's request. Tests left apart unless `tests`. In `Use`'s order."""
+        return tuple(one for one in self._uses_into.get(target, ()) if tests or one.path not in self._tests)
 
     def to_json(self) -> str:
         """The graph as JSON, its keys and records sorted: the same text for the same code."""
@@ -362,14 +370,15 @@ class Graph:
         return into
 
     @cached_property
-    def _used(self) -> dict[str, set[tuple[str, str]]]:
-        """Each definition or file, and who uses it, as `used_by` reads them: each user's id and its file."""
-        used: dict[str, set[tuple[str, str]]] = {}
+    def _uses_into(self) -> dict[str, list[Use]]:
+        """Each definition or file, and the uses that may run or use it, as `used_by` and `uses_of` read them, each
+        list in `Use`'s order, as the graph's are."""
+        into: dict[str, list[Use]] = {}
         for one in self.uses:
             reached = self._runs(one) if one.symbol else {one.target, *one.candidates} - {""}
             for held in reached:
-                used.setdefault(held, set()).add((one.user_id, one.path))
-        return used
+                into.setdefault(held, []).append(one)
+        return into
 
     def _runs(self, one: Use) -> set[str]:
         """What a use reaching a definition may run or read: the definition, each override where it dispatches, and a

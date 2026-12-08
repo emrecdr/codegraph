@@ -20,6 +20,7 @@ graph.callers("pkg/core.py::Engine.run")  # the call sites that may run it (test
 graph.callees("pkg/core.py::Engine.run")  # every call site in its code, resolved or not (a module's code by its path)
 graph.overrides("pkg/core.py::Engine.run")  # the subclasses' definitions a dispatching call may run instead
 graph.used_by("pkg/core.py::Engine", transitive=True)  # the definitions whose code uses it, and theirs (tests=True)
+graph.uses_of("pkg/core.py::Engine")  # the Use records behind used_by, each saying how (tests=True)
 graph.unparsed()  # what every answer is "at least" of
 ```
 

@@ -235,3 +235,14 @@ def test_hypothesis_s_given_arguments_are_no_requests() -> None:
     )
     assert requested(g, "test_h.py::test_positional") == [("db", "local", "conftest.py::db")]
     assert requested(g, "test_h.py::test_keyword") == [("db", "local", "conftest.py::db")]
+
+
+def test_uses_of_a_definition_are_the_records_used_by_reads() -> None:
+    """The records behind `used_by`'s answer, each saying how it reaches the definition (a call, a fixture request):
+    codegraph_rag's calls.py matched records to `used_by`'s users by hand (the function-impact work asked)."""
+    g = graph(CHECKED)
+    found = g.uses_of("conftest.py::db", tests=True)
+    assert {one.user_id for one in found} == set(g.used_by("conftest.py::db", tests=True))
+    assert {one.kind for one in found} == {"fixture"} and list(found) == sorted(found)
+    assert g.uses_of("conftest.py::db") == ()  # tests left apart, as used_by leaves them
+    assert [one.name for one in g.uses_of("app/db.py::connect", tests=True)] == ["connect"]

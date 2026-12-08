@@ -27,9 +27,9 @@ from .model import Finding, file_of, name_of
 if TYPE_CHECKING:
     from .workspace import Workspace
 
-#: The kinds of use that run what they reach, as codegraph's `callers` reads them: a call, and a decorator, which
-#: Python calls with what it decorates.
-CALLS = frozenset({"call", "decorator"})
+#: The kinds of use that run what they reach, as codegraph's `callers` reads them: a call, a decorator, which Python
+#: calls with what it decorates, and a pytest fixture a test or a fixture requests, which pytest runs for it.
+CALLS = frozenset({"call", "decorator", "fixture"})
 #: The methods a call of a class runs, as codegraph's `callers` reads them.
 MAKERS = ("__init__", "__new__")
 #: How an answer says a use, by its kind, before its name as written.
@@ -40,6 +40,7 @@ VERBS = {
     "decorator": "decorates with",
     "import": "imports by a string",
     "base": "inherits",
+    "fixture": "requests the fixture",
 }
 #: What an answer says where a use dispatches: a subclass's override may run instead of what it reaches.
 DISPATCH = "dispatches: an override may run instead"

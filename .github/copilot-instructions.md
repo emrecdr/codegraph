@@ -60,7 +60,7 @@ layout's tests read their package as outside.
 
 model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Covers`, `Use`) inside `Graph`, whose
 queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `callers`,
-`callees`, `overrides`, `used_by`, `unparsed`) build their indexes lazily. A `Use` is a name a definition's code uses
+`callees`, `overrides`, `used_by`, `uses_of`, `unparsed`) build their indexes lazily. A `Use` is a name a definition's code uses
 (`user` its qualified name, empty for the module's own code), with what it reaches as an import's `status` says:
 `symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override may run instead. A `fixture` use is a
 pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule checked with its
