@@ -288,20 +288,19 @@ def _like(given: str, roots: Mapping[str, Path], names: Iterable[str], repo: str
     identifiers joined by dots, no Python file's extension: README.md is one too, its two files are none of a
     repository's, and it is said to be no Python file). Each is matched whole or as the end of a path after a `/`, so
     a path given without its repository or its first folders is found: of 4,175 paths in the owner's workspace of 20
-    repositories, 31 are in two or more, so 99% have one candidate (measured before this rule)."""
+    repositories, 31 are in two or more, so 99% have one candidate (measured before this rule). Limit: an absolute
+    path is matched as written, so one given through a link (macOS's /var, for the /private/var a workspace is read
+    at) names no candidate: the query layer reads no disk and follows no link (review round 3 of 0.3.3: resolving it
+    did both, and a NUL in it raised the disk's own error instead of this refusal)."""
     plain = given
     while plain.startswith("./"):
         plain = plain.removeprefix("./")
-    forms = [plain]
+    forms = list(dict.fromkeys([plain, plain.replace("\\", "/")]))  # as Windows tools print it (review round 3)
     if (written := Path(plain)).is_absolute():  # Path, not PurePosixPath: `C:\work\x.py` is one on Windows
-        # as given, and as the real path, since the workspace is read at its own (macOS's /var is /private/var: an
-        # outside audit of 0.3.3's develop); only to match it to a repository's folder, never to read through it
-        seen = (written, written.resolve())
         forms += [
-            f"{prefix}{one.relative_to(root).as_posix()}"
+            f"{prefix}{written.relative_to(root).as_posix()}"
             for prefix, root in roots.items()
-            for one in dict.fromkeys(seen)
-            if one.is_relative_to(root)
+            if written.is_relative_to(root)
         ]
     if repo:
         forms += [one.removeprefix(f"{repo}/") for one in forms if one.startswith(f"{repo}/")]
@@ -457,7 +456,10 @@ def _naming(text: str, names: Collection[str]) -> int | None:
         elif isinstance(node, ast.FormattedValue | ast.Interpolation) and isinstance(node.format_spec, ast.JoinedStr):
             alone.update(node.format_spec.values)
         elif isinstance(node, ast.JoinedStr | ast.TemplateStr):  # a t-string's too (PEP 750: review round 2 of 0.3.3)
-            fields.update(node.values)
+            # only its first piece may start a name, and one a field follows (review round 3: `f"{prefix}pkg.push"`)
+            alone.update(node.values[1:])
+            if len(node.values) > 1:
+                fields.add(node.values[0])
         elif (
             isinstance(node, ast.Constant)
             and isinstance(node.value, str)
@@ -472,9 +474,12 @@ def _names_module(value: str, name: str, field: bool) -> bool:
     """Whether a string is the module's dotted name or one under it, dotted identifiers alone: prose starting with it
     ("pkg.push. failed to load") is no use of it, nor an entry point (`pkg.push.run:main`); an f-string's literal part
     may end in the dot before its field (an outside audit of 0.3.3's develop), under a module below it too
-    (`f"pkg.push.sub.{name}"`: review round 2 of 0.3.3)."""
+    (`f"pkg.push.sub.{name}"`: review round 2 of 0.3.3); a part a field follows names it only where it ends in that
+    dot (`f"pkg.push{suffix}"` is another name: review round 3 of 0.3.3)."""
     if field:
-        value = value.removesuffix(".")
+        if not value.endswith("."):
+            return False
+        value = value[:-1]
     rest = value.removeprefix(f"{name}.")
     return value == name or (rest != value and all(part.isidentifier() for part in rest.split(".")))
 

@@ -683,12 +683,30 @@ def test_an_f_string_or_a_t_string_names_a_module_under_it_and_never_alone_or_as
     assert _naming('m = f"pkg.push..{name}"\nn = f"other.{name}"\n', named) is None
 
 
-@pytest.mark.skipif(os.name == "nt", reason="a folder linked to another needs privileges on Windows")
-def test_an_absolute_path_through_a_link_is_named_as_the_file_it_is(tmp_path: Path) -> None:
-    """An outside audit of 0.3.3's develop: the workspace is read at its real path, so a path given through a link
-    (macOS's /var for /private/var) matched no repository's folder and named no candidate."""
-    root = editable(tmp_path / "real")
-    (tmp_path / "via").symlink_to(root, target_is_directory=True)
-    workspace = Workspace.open(root)
+def test_a_path_the_disk_would_refuse_is_refused_as_any_wrong_path(tmp_path: Path) -> None:
+    """Review round 3 of 0.3.3: matching an absolute path through its real path read the disk in the query layer and
+    followed links, against the rule that discover.py and cache.py hold all I/O and no link is followed; a NUL in the
+    path raised the disk's own error ("embedded null character") instead of the refusal."""
+    workspace = Workspace.open(editable(tmp_path))
+    with pytest.raises(ValueError, match=r"^no file '/x\\x00y\.py' in shared"):
+        impact(workspace, {"shared": ["/x\0y.py"]})
+
+
+def test_a_path_written_with_backslashes_names_the_file_it_may_be(tmp_path: Path) -> None:
+    """Review round 3 of 0.3.3: Windows tools print `src\\shared\\models.py`, which no `/`-separated path matched."""
+    workspace = Workspace.open(editable(tmp_path))
     with pytest.raises(ValueError, match=r"did you mean: src/shared/models\.py"):
-        impact(workspace, {"shared": [str(tmp_path / "via" / "shared" / "src" / "shared" / "models.py")]})
+        impact(workspace, {"shared": ["src\\shared\\models.py"]})
+
+
+def test_an_f_string_names_a_module_only_from_its_start_and_before_a_dot() -> None:
+    """Review round 3 of 0.3.3: an f-string's literal piece glued to a field counted as the whole string:
+    `f"{prefix}pkg.push"` and `f"pkg.push{suffix}"` are no module's name; `f"pkg.push.{x}"` and `f"pkg.push"` are."""
+    from codegraph_rag.query import _naming
+
+    named = {"pkg.push"}
+    assert _naming('x = f"{a}pkg.push"\n', named) is None
+    assert _naming('x = f"pkg.push{suffix}"\n', named) is None
+    assert _naming('x = f"pkg.push.{x}"\n', named) == 1
+    assert _naming('x = f"pkg.push.sub.{x}"\n', named) == 1
+    assert _naming('x = f"pkg.push"\n', named) == 1
