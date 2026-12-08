@@ -94,6 +94,12 @@ class _Index:
         # `import a` (the audit of v0.2), and a tool reading a target would have read outside the project.
         python = sorted((path for path in self.facts if path.endswith(PYTHON) and listable(path)), key=_precedence)
         self.packages = {PurePosixPath(path).parent.parts for path in python if stem_of(path) == "__init__"}
+        # Each package's chain's top, by how many parts it is: a package below a package shares its top; the tree's
+        # top, where it is a package, is one of no name (0), as an ADK agent's folder is, run from the folder above.
+        self.tops: dict[_Parts, int] = {(): 0} if () in self.packages else {}
+        for package in sorted(self.packages, key=len):
+            if package:
+                self.tops[package] = self.tops.get(package[:-1], len(package))
         self.exact: dict[_Parts, str] = {module_parts(path): path for path in python}  # the last, by precedence
         # Each file's parts, `module_parts` kept: asked of every dotted import's answer, it made `link` 8% slower on
         # the standard library (the simplify pass of #13 and #14).
@@ -188,12 +194,12 @@ class _Index:
         folder = PurePosixPath(importer).parent
         below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
         library = folder.parts in self.packages or below
-        if library and (copy := self._own_copy(folder.parts, parts)) is not None:
-            return copy
-        if not library:  # first on the path: a script's folder, or a test's
-            if (own := folder.parts + parts) in self.exact:
+        # First on the path: a script's folder or a test's, or, where the name's first part is library code's own top
+        # package, that package's root (`_own_root`).
+        if (first := self._own_root(folder.parts, parts) if library else folder.parts) is not None:
+            if (own := first + parts) in self.exact:
                 return self._reached({self.exact[own]}, parts)  # adk-review measured
-            if self.exact.get(folder.parts + parts[:1], "").endswith(".py"):
+            if self.exact.get(first + parts[:1], "").endswith(".py"):
                 # Its first part is a module or a package there, which Python imports and takes at once, and which
                 # lacks the rest: `from shop import repo` beside `shop/__init__.py` read a lone `other/shop/repo.py`
                 # (the Gemini audit's pass 11 measured; CPython raises ImportError).
@@ -203,22 +209,13 @@ class _Index:
             found = self._reached(self._past_folders(folder.parts, parts, {self.exact[above + parts]}, library), parts)
         return found
 
-    def _own_copy(self, folder: _Parts, parts: _Parts) -> set[str] | None:
-        """Where a dotted name's first part names the top of the importer's own chain of packages, the one file its own
-        package's root gives, or none: library code runs as part of its package only where its own package is the one
-        imported, so another copy of the package in the tree is never the answer, and a module its own copy lacks is
-        none (Python raises ImportError). None where the rule says nothing: the importer's folder is no package, or the
-        name is another's. Limit #22, re-measured on the owner's workspace: 338 imports read ambiguous, 334 of them in
-        a repository of projects that each hold an `app` (2026-12-08, against CPython 3.14)."""
-        if not folder or folder not in self.packages:  # a top-level `__init__.py` makes the top a package of no name
-            return None
-        top = len(folder)
-        while top > 1 and folder[: top - 1] in self.packages:
-            top -= 1
-        if folder[top - 1] != parts[0]:
-            return None
-        whole = folder[: top - 1] + parts
-        return self._reached({self.exact[whole]}, parts) if whole in self.exact else set()
+    def _own_root(self, folder: _Parts, parts: _Parts) -> _Parts | None:
+        """The root of the importer's own top package, where the name's first part names that package (the module's
+        rule, 0.3.2); None where the folder is no package, the tree's top is (a package of no name), or the name is
+        another's. Each package's top is found once (`tops`): walked at each import, a chain 1,000 packages deep took
+        5.9 s, not 0.29 s (the simplify pass of 0.3.2)."""
+        top = self.tops.get(folder, 0)
+        return folder[: top - 1] if top and folder[top - 1] == parts[0] else None
 
     def _past_folders(self, folder: _Parts, parts: _Parts, found: set[str], library: bool) -> set[str]:
         """What library code in `folder` can import of `found`. Its package at the tree's top runs only with the top on

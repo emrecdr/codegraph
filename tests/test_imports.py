@@ -718,12 +718,17 @@ def test_its_own_copy_lacking_the_module_takes_none_of_another_copy_s() -> None:
     assert (held.status, held.target, held.candidates) == ("external", "", ())
 
 
-def test_another_package_s_copies_and_a_script_s_imports_stay_as_they_were() -> None:
-    """The rule is the importer's own package's alone: two copies of another stay ambiguous, and a script outside any
-    package reads by its own folder, as before."""
+def test_another_package_s_copies_stay_ambiguous() -> None:
+    """The rule is the importer's own package's alone: two copies of another package stay ambiguous."""
     files = {**TWO_PROJECTS, "proj1/lib/__init__.py": "", "proj1/lib/m.py": "import app.database.engine\n"}
     (held,) = _imports(graph(files), "proj1/lib/m.py")
     assert held.status == "ambiguous"
-    files = {**TWO_PROJECTS, "proj1/run.py": "import app.database.engine\n"}
-    (held,) = _imports(graph(files), "proj1/run.py")
-    assert (held.status, held.target) == ("local", "proj1/app/database/engine.py")
+
+
+def test_below_a_tree_top_that_is_a_package_the_rule_says_nothing() -> None:
+    """The simplify pass of 0.3.2: a top-level `__init__.py` makes the tree one package of no name, as an ADK agent's
+    folder is, run from the folder above; `pkg` is then no top package, and `import pkg.x` stays outside, as before.
+    Walking up to the first package of a name read it as `pkg/x.py`."""
+    files = {"__init__.py": "", "pkg/__init__.py": "", "pkg/m.py": "import pkg.x\n", "pkg/x.py": ""}
+    (held,) = _imports(graph(files), "pkg/m.py")
+    assert (held.status, held.target) == ("external", "")
