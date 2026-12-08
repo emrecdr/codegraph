@@ -1023,7 +1023,7 @@
     },
     {
       "name": "library code takes its own package's copy over another copy in the tree",
-      "from": "codegraph's limit #22, re-measured on the owner's workspace (338 imports, 2026-12-08), against CPython 3.14: proj1's tables.py runs as app.database.tables only with proj1's app imported, and takes proj1's engine; with proj2 first it never runs (No module named 'app.database.tables')",
+      "from": "a limit of codegraph's, re-measured on the owner's workspace on 2026-12-08 (283 imports read ambiguous), against CPython 3.14: proj1's tables.py runs as app.database.tables only with proj1's app imported, and takes proj1's engine; with proj2 first it never runs (No module named 'app.database.tables')",
       "files": {
         "proj1/app/__init__.py": "",
         "proj1/app/database/__init__.py": "",

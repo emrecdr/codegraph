@@ -698,9 +698,9 @@ TWO_PROJECTS = {
 
 
 def test_library_code_takes_its_own_package_s_copy_over_another_in_the_tree() -> None:
-    """Limit #22, re-measured on the owner's workspace (338 imports: 334 in arjancodes-examples, a repository of
-    projects that each hold an `app`), against CPython 3.14: a file runs as part of its package only where its own
-    package is the one imported, so `app.database.engine` is its own copy; it read as ambiguous between the two."""
+    """A limit re-measured on the owner's workspace on 2026-12-08, against CPython 3.14: a file runs as part of its
+    package only where its own package is the one imported, so `app.database.engine` is its own copy; it read as
+    ambiguous (283 imports, all in arjancodes-examples, a repository of projects that each hold an `app`)."""
     files = {**TWO_PROJECTS, "proj1/app/database/tables.py": "from app.database.engine import engine\nimport app\n"}
     first, whole = _imports(graph(files), "proj1/app/database/tables.py")
     assert (first.status, first.target, first.symbol) == (
@@ -725,10 +725,61 @@ def test_another_package_s_copies_stay_ambiguous() -> None:
     assert held.status == "ambiguous"
 
 
-def test_below_a_tree_top_that_is_a_package_the_rule_says_nothing() -> None:
-    """The simplify pass of 0.3.2: a top-level `__init__.py` makes the tree one package of no name, as an ADK agent's
-    folder is, run from the folder above; `pkg` is then no top package, and `import pkg.x` stays outside, as before.
-    Walking up to the first package of a name read it as `pkg/x.py`."""
-    files = {"__init__.py": "", "pkg/__init__.py": "", "pkg/m.py": "import pkg.x\n", "pkg/x.py": ""}
-    (held,) = _imports(graph(files), "pkg/m.py")
-    assert (held.status, held.target) == ("external", "")
+def test_inside_a_package_or_below_a_tree_top_that_is_one_the_rule_says_nothing() -> None:
+    """A folder inside a package is no root (the module's rule), so a package's top is its first package, through
+    plain folders: `a/b/c/m.py` runs as `a.b.c.m`, and `import c.x` raises (CPython 3.14), as 0.3.1 read it. A
+    top-level `__init__.py` makes the tree one package of no name, as an ADK agent's folder is, run from the folder
+    above: `pkg` there is no top package, and `import pkg.x` stays outside, as before (the simplify pass and review
+    round 1 of 0.3.2; each read as the nested copy)."""
+    trees = {
+        "a/b/c/m.py": {"a/__init__.py": "", "a/b/c/__init__.py": "", "a/b/c/x.py": "", "a/b/c/m.py": "import c.x\n"},
+        "pkg/m.py": {"__init__.py": "", "pkg/__init__.py": "", "pkg/m.py": "import pkg.x\n", "pkg/x.py": ""},
+        "plain/pkg/m.py": {
+            "__init__.py": "",
+            "plain/pkg/__init__.py": "",
+            "plain/pkg/x.py": "",
+            "plain/pkg/m.py": "import pkg.x\n",
+        },
+    }
+    for importer, files in trees.items():
+        (held,) = _imports(graph(files), importer)
+        assert (held.status, held.target) == ("external", ""), importer
+
+
+def test_a_root_above_the_own_one_that_holds_the_name_leaves_it_as_before() -> None:
+    """Review round 1 of 0.3.2, against CPython 3.14: `examples/app/m.py` runs as `app.m` from `examples/`, taking
+    `examples/app/x.py`, and as `examples.app.m` from the top (a namespace package), taking `app/x.py`; both stay
+    candidates, as in 0.3.1. Without `examples/app/x.py`, the top's is the one, not none."""
+    files = {
+        "app/__init__.py": "",
+        "app/x.py": "",
+        "examples/app/__init__.py": "",
+        "examples/app/x.py": "",
+        "examples/app/m.py": "import app.x\n",
+    }
+    (held,) = _imports(graph(files), "examples/app/m.py")
+    assert (held.status, held.candidates) == ("ambiguous", ("app/x.py", "examples/app/x.py"))
+    del files["examples/app/x.py"]
+    (held,) = _imports(graph(files), "examples/app/m.py")
+    assert (held.status, held.target) == ("local", "app/x.py")
+
+
+def test_a_top_package_that_extends_its_path_or_is_not_read_leaves_it_as_before() -> None:
+    """Review round 1 of 0.3.2, against CPython 3.14: two copies of `azure` that each extend `__path__`
+    (`pkgutil.extend_path`, as the Azure SDK's repository holds them) are one package, so blob's
+    `from azure.core.exceptions import E` imports azure-core's, whichever root is first; it read as none. A top
+    whose `__init__.py` was not read may extend it too."""
+    extends = '__path__ = __import__("pkgutil").extend_path(__path__, __name__)\n'
+    client = "sdk/storage/blob/azure/storage/blob/client.py"
+    files = {
+        "sdk/core/azure-core/azure/__init__.py": extends,
+        "sdk/core/azure-core/azure/core/__init__.py": "",
+        "sdk/core/azure-core/azure/core/exceptions.py": "class E(Exception): pass\n",
+        "sdk/storage/blob/azure/__init__.py": extends,
+        "sdk/storage/blob/azure/storage/__init__.py": "",
+        "sdk/storage/blob/azure/storage/blob/__init__.py": "",
+        client: "from azure.core.exceptions import E\n",
+    }
+    for top in (extends, "(\n"):
+        (held,) = _imports(graph({**files, "sdk/storage/blob/azure/__init__.py": top}), client)
+        assert (held.status, held.target) == ("local", "sdk/core/azure-core/azure/core/exceptions.py")

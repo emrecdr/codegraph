@@ -62,10 +62,11 @@ adk-review from git objects at a commit. Ranking, weighing and what to read are 
 
 Resolution follows adk-review's measured rules: relative imports by the file's own folder; absolute ones by the last
 parts of a path, only from an import root (never from inside a package); a standard-library name only on a file at the
-top; a name whose first part is the importing file's own top package from that package's own copy, never another copy in
-the tree; the importing file's own folder for a script outside any package and for a test; a dotted name no root answers
-from the nearest folder above that holds it, for a file whose own folder is no package, or else from the one file that
-alone does, for a file no package holds and a test; never a pick where several answer, each listed in `candidates`, nor
+top; for library code in a package's own folder, a name whose first part is its own top package from that package's own
+copy, never another copy in the tree, unless a root above the own one holds the name or the top extends its `__path__`;
+the importing file's own folder for a script outside any package and for a test; a dotted name no root answers from the
+nearest folder above that holds it, for a file whose own folder is no package, or else from the one file that alone
+does, for a file no package holds and a test; never a pick where several answer, each listed in `candidates`, nor
 another folder's submodule for a module the tree holds once (a lone copy is still read from a script whose own folder
 lacks the module, or library code whose package is not at the top or whose top lacks it), nor any submodule of a module
 that is no package (`a.py` beside a folder `a/`), however it is imported; a package over a module of the same name; a
