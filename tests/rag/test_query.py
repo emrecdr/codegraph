@@ -515,9 +515,9 @@ def test_a_definition_not_there_is_refused_naming_those_of_its_name(tmp_path: Pa
 def test_a_file_of_another_language_is_said_to_be_no_python_file(tmp_path: Path) -> None:
     """Not "as git lists it": git lists pyproject.toml, which the workspace does not read."""
     workspace = opened(tmp_path)
-    with pytest.raises(ValueError, match=r"^'pyproject\.toml' is no Python file: shared is read for Python files"):
+    with pytest.raises(ValueError, match=r"^'pyproject\.toml' names no Python file in shared, which is read for"):
         impact(workspace, {"shared": ["pyproject.toml"]})
-    with pytest.raises(ValueError, match=r"^'shared/README\.md' is no Python file"):
+    with pytest.raises(ValueError, match=r"^'shared/README\.md' names no Python file"):
         path(workspace, "shared/README.md", "shared/src/shared/models.py")
 
 

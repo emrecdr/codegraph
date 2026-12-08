@@ -252,7 +252,8 @@ def _no_file(given: str, where: str, advice: str, found: Sequence[str]) -> Value
     for a file of another language, which git lists (README.md) and the workspace does not read, saying so, as "give
     the path as git lists it" misled."""
     if not found and PurePosixPath(file_of(given)).suffix not in ("", *PYTHON):
-        return ValueError(f"{given!r} is no Python file: {where} is read for Python files alone ({', '.join(PYTHON)})")
+        # "names no", not "is no": a misspelt module (`shared.modls`) reads like a file of another language
+        return ValueError(f"{given!r} names no Python file in {where}, which is read for {', '.join(PYTHON)} alone")
     return ValueError(f"no file {given!r} in {where}: {advice}{_did_you_mean(found)}")
 
 
