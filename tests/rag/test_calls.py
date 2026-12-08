@@ -69,6 +69,19 @@ def test_a_links_cache_of_another_shape_is_linked_again(tmp_path: Path) -> None:
     assert Workspace.open(root).uses == workspace.uses
 
 
+@pytest.mark.parametrize("kind", [["base"], {"base": 1}], ids=["a list", "a dict"])
+def test_a_links_cache_whose_use_has_a_kind_of_no_string_is_linked_again(tmp_path: Path, kind: object) -> None:
+    """The simplify pass over 0.4.0: a use's kind was looked up in a set outside the check of its type, so a cache
+    holding a list there raised at `open`; it is linked again, as any record that does not read as written."""
+    root = editable(tmp_path)
+    workspace = Workspace.open(root)
+    target = folder_of(tmp_path) / "rag.service.links.json"
+    held = json.loads(target.read_text())
+    held["value"]["uses"][0][4] = kind
+    target.write_text(json.dumps(held))
+    assert Workspace.open(root).uses == workspace.uses
+
+
 REPORT = "service/service/report.py"
 SUMMARY, PAGE, LOOSE = f"{REPORT}::summary", f"{REPORT}::page", f"{REPORT}::loose"
 
@@ -254,19 +267,20 @@ def test_a_named_class_counts_its_methods_and_a_call_named_like_one_elsewhere_is
 def test_who_uses_a_definition_in_its_repository_is_what_its_graph_answers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The coordinator's word of 2026-12-08: inside a repository, take whatever `used_by` and `callers` give (pytest's
-    fixtures may join them in the core), never a reading of this package's. A user the graph answers that no record
-    says how is still a user, as the graph gives it."""
-    real = Graph.used_by
+    """The coordinator's word of 2026-12-08: inside a repository, take whatever the graph gives (pytest's fixtures may
+    join it in the core), never a reading of this package's: since the simplify pass over 0.4.0, `uses_of`, each
+    record saying how. A use the graph answers is a use, whatever reads it."""
+    real = Graph.uses_of
+    read = Use("service/report.py", "loose", 13, "page", "read", "local", "", "service/report.py::page")
 
-    def used_by(graph: Graph, target: str, *, tests: bool = False, transitive: bool = False) -> tuple[str, ...]:
-        found = real(graph, target, tests=tests, transitive=transitive)
-        return tuple(sorted({*found, "service/report.py::loose"})) if target == "service/report.py::page" else found
+    def uses_of(graph: Graph, target: str, *, tests: bool = False) -> tuple[Use, ...]:
+        found = real(graph, target, tests=tests)
+        return tuple(sorted({*found, read})) if target == "service/report.py::page" else found
 
-    monkeypatch.setattr(Graph, "used_by", used_by)
+    monkeypatch.setattr(Graph, "uses_of", uses_of)
     workspace = billing(tmp_path)
-    assert groups_of(workspace, PAGE)["used by"] == [(PAGE, LOOSE, 0, "uses")]
-    assert callers(workspace, PAGE).callers == ()  # no record says it calls it
+    assert groups_of(workspace, PAGE)["used by"] == [(PAGE, LOOSE, 13, "reads page")]
+    assert callers(workspace, PAGE).callers == ()  # a read runs nothing
     found = impact(workspace, {"service": ["service/report.py"]}, symbols=["service/report.py::page"])
     assert [one.definition for one in found.repos[0].definitions] == [LOOSE]
 

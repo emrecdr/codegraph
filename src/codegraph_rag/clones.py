@@ -12,8 +12,8 @@ Each function, method and class codegraph lists is read from its tree, never fro
 of its body (`exact`, its names and literals kept; `renamed`, its names numbered by first appearance and its literals
 reduced to their type, so no secret reaches even a hash), its docstrings, comments, formatting and decorators left
 out, the name it is defined by too; its size in statements of logic, a class's field declarations not counted; and
-the names its body loads that an import or a definition of its file binds. Those are kept per repository with the
-other caches (`cache.py`), keyed by the commit label it was read at; no text of the code. A near copy is found from
+the names its body loads that an import or a definition of its file binds. Those are kept per file with the other
+caches (`cache.py`), by a hash of the file's text, as its record is; no text of the code. A near copy is found from
 each definition's 5-node pieces of its tree, read again from the text the workspace holds at the first question that
 asks for one (one parse of each file), and held in memory, never kept.
 
@@ -33,6 +33,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import math
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -45,8 +46,8 @@ from codegraph import Graph
 from codegraph.extract import _blocks, _parsed  # how codegraph walks a module's statements: one rule for both
 from codegraph.words import words_of
 
-from . import cache, query, search
-from .model import Finding, file_of, name_of, repo_of
+from . import cache, query, records, search
+from .model import Finding, file_of, name_of, outer_of, repo_of
 
 if TYPE_CHECKING:
     from .workspace import Workspace
@@ -169,7 +170,7 @@ def duplicates(workspace: Workspace, target: str, *, tests: bool = False) -> Dup
     kept = tuple(
         one for one in found if not _folded(one, pairs) and (one.other not in inside or one.definition < one.other)
     )
-    return Duplicates(asked, len(compared), kept, _shares(found, asked, place, len(compared)), held.unknown())
+    return Duplicates(asked, len(compared), kept, _shares(found, asked, place, len(compared)), held.unknown)
 
 
 def duplicate_groups(workspace: Workspace, *, tests: bool = False) -> Groups:
@@ -189,10 +190,10 @@ def duplicate_groups(workspace: Workspace, *, tests: bool = False) -> Groups:
         found += [
             CloneGroup(how, held.prints[keys[0]].size, tuple(keys))
             for keys in groups
-            if not all(_outer(key) & grouped for key in keys)
+            if not all(outer_of(key) & grouped for key in keys)
         ]
     found.sort(key=lambda one: (-one.statements, _ORDER[one.how], one.members))
-    return Groups(tuple(found), held.unknown())
+    return Groups(tuple(found), held.unknown)
 
 
 def similar(workspace: Workspace, definition: str, *, limit: int = 10, tests: bool = False) -> tuple[Lead, ...]:
@@ -216,10 +217,14 @@ def similar(workspace: Workspace, definition: str, *, limit: int = 10, tests: bo
 
 class Clones:
     """A workspace's fingerprints, joined: every definition's, by id, and by each hash; its near pieces made at the
-    first question that asks for them."""
+    first question that asks for them; and the files not parsed, whose code no answer compares (`unknown`). It holds
+    what it reads of the workspace, never the workspace: through `Workspace.clones`, that was a cycle, which kept a
+    replaced workspace's near pieces (129-155 MB on the owner's workspace) until the cycle collector ran (the simplify
+    pass over 0.4.0)."""
 
     def __init__(self, workspace: Workspace) -> None:
-        self._workspace = workspace
+        self._graphs, self._texts, self._tests = workspace.graphs, workspace.texts, workspace.tests
+        self.unknown = tuple(query._unparsed(workspace, workspace.graphs))
         self.prints: dict[str, Print] = {}
         for name, graph in sorted(workspace.graphs.items()):
             held = prints(workspace.root, name, workspace.texts.get(name, {}), graph, workspace.use_cache)
@@ -231,7 +236,7 @@ class Clones:
             self._renamed[one.renamed].append(key)
 
     def test(self, key: str) -> bool:
-        return file_of(key) in self._workspace.tests
+        return file_of(key) in self._tests
 
     def under(self, asked: str, place: str) -> list[str]:
         """The definitions of the asked place: a definition and those inside it, a file's, or a folder's."""
@@ -252,20 +257,25 @@ class Clones:
                 found.setdefault(other, Clone(key, other, "renamed", 1.0))
             for other, score in self.near.like(key):
                 found.setdefault(other, Clone(key, other, "near", score))
-        kept = (one for other, one in found.items() if not _related(key, other) and (tests or not self.test(other)))
+        # `query._takes`: one of the two holds the other (a class and its method), or they are one
+        kept = (
+            one for other, one in found.items() if not query._takes(key, {other}) and (tests or not self.test(other))
+        )
         return sorted(kept, key=lambda one: (_ORDER[one.how], -one.score, one.other))
 
     @cached_property
     def near(self) -> Near:
         """Every definition of `RENAMED_FLOOR` statements or more, by its pieces: each file read again once."""
         wanted = {key for key, one in self.prints.items() if one.size >= RENAMED_FLOOR}
-        return Near(dict(_shapes(self._workspace.graphs, self._workspace.texts, wanted)))
+        return Near(dict(_shapes(self._graphs, self._texts, wanted)))
 
     @cached_property
     def uses(self) -> dict[str, frozenset[str]]:
         """What each definition's body uses: the definition an import takes, the file it binds, or the module outside
         the repository it names (`ext:` its dotted name), or a definition of its own file."""
-        bound = _bound(self._workspace.graphs)
+        bound = {
+            file: names for repo, graph in self._graphs.items() for file, names in _bound(graph, f"{repo}/").items()
+        }
         found = {}
         for key, one in self.prints.items():
             names = bound.get(file_of(key), {})
@@ -302,22 +312,13 @@ class Clones:
     def docstring(self, key: str) -> str:
         """A definition's docstring, read from the text the workspace holds."""
         repo, path = repo_of(key), file_of(key).partition("/")[2]
-        tree, _why = _parsed(self._workspace.texts.get(repo, {}).get(path, ""))
+        tree, _why = _parsed(self._texts.get(repo, {}).get(path, ""))
         if tree is None:
             return ""
         for qualname, node in _definitions(tree):
             if f"{file_of(key)}::{qualname}" == key:
                 return ast.get_docstring(node) or ""
         return ""
-
-    def unknown(self) -> tuple[Finding, ...]:
-        """The files not parsed in each repository, whose code no answer compares."""
-        found = []
-        for name, graph in sorted(self._workspace.graphs.items()):
-            if unparsed := graph.unparsed():
-                detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
-                found.append(Finding("unparsed", name, 0, detail))
-        return tuple(found)
 
 
 class Near:
@@ -355,40 +356,71 @@ class Near:
 
 
 def prints(root: Path, repo: str, texts: Mapping[str, str], graph: Graph, use_cache: bool) -> dict[str, Print]:
-    """A repository's fingerprints by definition id (`path::qualname`): from the cache where it holds them for the
-    graph's commit label, else made and kept there."""
+    """A repository's fingerprints by definition id (`path::qualname`): each file's from the cache where it holds them
+    for the file's text now (`records.digest`), as the record cache holds records, the others made and kept there. A
+    file's are its text's alone: its definitions, their first lines and the names it binds are its own facts. Kept by
+    the repository's label, one edit fingerprinted the whole repository again (the simplify pass over 0.4.0, five
+    repositories' fingerprints after one edit in adk_review: 0.96 s, then 0.07 s by file; with no edit, 0.04 s, then
+    0.06 s, every file's text hashed)."""
     name = f"{repo}.clones.json"
-    held = cache.load(root, name, graph.commit) if use_cache else None
-    if held is not None and (kept := _kept(held.get("definitions"))) is not None:
-        return kept
-    found = prints_of_repo(texts, graph)
-    if use_cache:
-        value = {key: [one.exact, one.renamed, one.size, list(one.names)] for key, one in found.items()}
-        cache.save(root, name, graph.commit, {"definitions": value})
-    return found
+    key = cache.code_key((*records.MAKERS, sys.modules[__name__])) if use_cache else None
+    held = (cache.load(root, name, key) if key is not None else None) or {}
+    digests = {path: records.digest(texts[path]) for path in sorted(_listed(graph).keys() & texts.keys())}
+    by_file: dict[str, dict[str, Print]] = {}
+    for path, digest in digests.items():
+        if (kept := _kept(held.get(path), path, digest)) is not None:
+            by_file[path] = kept
+    if changed := [path for path in digests if path not in by_file]:
+        by_file |= {path: {} for path in changed}
+        for one, made in prints_of_repo({path: texts[path] for path in changed}, graph).items():
+            by_file[file_of(one)][one] = made
+        if key is not None:
+            value = {
+                path: [
+                    digests[path],
+                    {one: [made.exact, made.renamed, made.size, list(made.names)] for one, made in found.items()},
+                ]
+                for path, found in by_file.items()
+            }
+            cache.save(root, name, key, value)
+    return {one: made for found in by_file.values() for one, made in found.items()}
 
 
 def prints_of_repo(texts: Mapping[str, str], graph: Graph) -> dict[str, Print]:
-    """Every function's, method's and class's fingerprint in the repository's parsed files, by id."""
-    listed: dict[str, set[str]] = defaultdict(set)
+    """The fingerprint of every function, method and class in the repository's files of `texts` that parse, by id."""
+    bound = _bound(graph)
+    firsts = {one.id: one.first for one in graph.symbols}
+    return {
+        key: _print(node, bound.get(file_of(key), {}).keys()) for key, node in _nodes(texts, _listed(graph), firsts)
+    }
+
+
+def _listed(graph: Graph) -> dict[str, set[str]]:
+    """The functions, methods and classes codegraph lists, by id, by file."""
+    found: dict[str, set[str]] = defaultdict(set)
     for one in graph.symbols:
         if one.kind != "variable":
-            listed[one.path].add(one.id)
-    bound = _bound_names(graph)
-    firsts = {one.id: one.first for one in graph.symbols}
-    found = {}
-    for path in sorted(listed.keys() & texts.keys()):
-        tree, _why = _parsed(texts[path])
-        if tree is None:
-            continue
-        for qualname, node in _definitions(tree):
-            key = f"{path}::{qualname}"
-            if key in listed[path] and key not in found and _first(node) == firsts[key]:
-                found[key] = _print(node, bound.get(path, frozenset()))
+            found[one.path].add(one.id)
     return found
 
 
-def _print(root: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, bound: frozenset[str]) -> Print:
+def _nodes(
+    texts: Mapping[str, str], wanted: Mapping[str, Collection[str]], firsts: Mapping[str, int]
+) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]]:
+    """Each wanted definition's tree, by its id under its file's key in `texts` and `wanted`, each file parsed once; of
+    two defined by one name, the one codegraph keeps (`_first`). One walk for the fingerprints and the near pieces."""
+    for file in sorted(wanted.keys() & texts.keys()):
+        tree, _why = _parsed(texts[file])
+        if tree is None:
+            continue
+        left = set(wanted[file])
+        for qualname, node in _definitions(tree):
+            if (key := f"{file}::{qualname}") in left and _first(node) == firsts[key]:
+                left.discard(key)
+                yield key, node
+
+
+def _print(root: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, bound: Collection[str]) -> Print:
     """A definition's fingerprint, its tree walked once with an explicit stack (no recursion over input): pre-order,
     each node's children closed, so two trees hash alike only where they are alike."""
     exact, renamed = hashlib.blake2b(digest_size=8), hashlib.blake2b(digest_size=8)
@@ -510,17 +542,9 @@ def _shapes(
     files: dict[str, set[str]] = defaultdict(set)
     for key in wanted:
         files[file_of(key)].add(key)
+    held = {file: texts.get(repo_of(file), {}).get(file.partition("/")[2], "") for file in files}
     firsts = {f"{repo}/{one.id}": one.first for repo, graph in graphs.items() for one in graph.symbols}
-    for file in sorted(files):
-        repo, _, path = file.partition("/")
-        tree, _why = _parsed(texts.get(repo, {}).get(path, ""))
-        if tree is None:
-            continue
-        for qualname, node in _definitions(tree):
-            key = f"{file}::{qualname}"
-            if key in files[file] and _first(node) == firsts[key]:
-                files[file].discard(key)
-                yield key, _shape(node)
+    return ((key, _shape(node)) for key, node in _nodes(held, files, firsts))
 
 
 def _definitions(tree: ast.Module) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]]:
@@ -543,49 +567,38 @@ def _first(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> int:
     return min([node.lineno, *(one.lineno for one in node.decorator_list)])
 
 
-def _bound_names(graph: Graph) -> dict[str, frozenset[str]]:
-    """The names each file binds by an import or a definition at its top: those a body's use may be resolved by."""
-    found: dict[str, set[str]] = defaultdict(set)
+def _bound(graph: Graph, prefix: str = "") -> dict[str, dict[str, str]]:
+    """What each name a file binds by an import or a definition at its top is, by the file's path after `prefix`: the
+    definition an import takes, else the file it names, else the module outside the repository (`ext:` its dotted
+    name); a definition of the file itself. Of two imports of one name, the first. Its names are those a body's use
+    may be resolved by (`_print`)."""
+    found: dict[str, dict[str, str]] = defaultdict(dict)
     for one in graph.imports:
-        found[one.path].add(one.bound)
+        if one.symbol or one.target:
+            use = f"{prefix}{one.symbol or one.target}"
+        else:
+            use = f"ext:{'.'.join(part for part in (one.module, one.name) if part)}"
+        found[f"{prefix}{one.path}"].setdefault(one.bound, use)
     for one in graph.symbols:
         if one.kind in ("function", "class"):
-            found[one.path].add(one.qualname)
-    return {path: frozenset(names) for path, names in found.items()}
-
-
-def _bound(graphs: Mapping[str, Graph]) -> dict[str, dict[str, str]]:
-    """What each name a file binds is, by file id: the definition an import takes, else the file it names, else the
-    module outside the repository (`ext:` its dotted name); a definition of the file itself. Of two imports of one
-    name, the first."""
-    found: dict[str, dict[str, str]] = defaultdict(dict)
-    for repo, graph in sorted(graphs.items()):
-        for one in graph.imports:
-            if one.symbol or one.target:
-                use = f"{repo}/{one.symbol or one.target}"
-            else:
-                use = f"ext:{'.'.join(part for part in (one.module, one.name) if part)}"
-            found[f"{repo}/{one.path}"].setdefault(one.bound, use)
-        for one in graph.symbols:
-            if one.kind in ("function", "class"):
-                found[f"{repo}/{one.path}"].setdefault(one.qualname, f"{repo}/{one.id}")
+            found[f"{prefix}{one.path}"].setdefault(one.qualname, f"{prefix}{one.id}")
     return found
 
 
-def _kept(value: object) -> dict[str, Print] | None:
-    """A repository's cached fingerprints, or None where they do not read as this version writes them."""
-    if not isinstance(value, dict):
+#: How a cached fingerprint is read back (`records.reader`).
+_PRINT = records.reader(Print)
+
+
+def _kept(value: object, path: str, digest: str) -> dict[str, Print] | None:
+    """A file's cached fingerprints, or None where they are of another text or do not read as this version writes
+    them: each a definition of the file, each field of its type."""
+    if not (isinstance(value, list) and len(value) == 2 and value[0] == digest and isinstance(value[1], dict)):
         return None
-    found = {}
-    for key, one in value.items():
-        if not (isinstance(one, list) and len(one) == 4 and isinstance(key, str)):
-            return None
-        exact, renamed, size, names = one
-        typed = isinstance(exact, str) and isinstance(renamed, str) and type(size) is int
-        if not (typed and isinstance(names, list) and all(isinstance(name, str) for name in names)):
-            return None
-        found[key] = Print(exact, renamed, size, tuple(names))
-    return found
+    try:
+        found = {key: _PRINT(one) for key, one in value[1].items()}
+    except records.UnreadError:
+        return None
+    return found if all(file_of(key) == path for key in found) else None
 
 
 def _asked(workspace: Workspace, target: str) -> tuple[str, str]:
@@ -615,21 +628,9 @@ def _definition(workspace: Workspace, given: str) -> str:
     )
 
 
-def _related(key: str, other: str) -> bool:
-    """Whether one of two definitions holds the other (a class and its method), or they are one."""
-    return key == other or other.startswith(f"{key}.") or key.startswith(f"{other}.")
-
-
-def _outer(key: str) -> set[str]:
-    """The definitions that hold `key`: `a.py::A` and `a.py::A.B` for `a.py::A.B.f`."""
-    file, _, qualname = key.rpartition("::")
-    parts = qualname.split(".")
-    return {f"{file}::{'.'.join(parts[:at])}" for at in range(1, len(parts))}
-
-
 def _folded(clone: Clone, pairs: set[tuple[str, str]]) -> bool:
     """Whether a match is one of two classes' that match, a method into its class."""
-    return any((outer, other) in pairs for outer in _outer(clone.definition) for other in _outer(clone.other))
+    return any((mine, other) in pairs for mine in outer_of(clone.definition) for other in outer_of(clone.other))
 
 
 def _shares(found: Sequence[Clone], asked: str, place: str, compared: int) -> tuple[Share, ...]:

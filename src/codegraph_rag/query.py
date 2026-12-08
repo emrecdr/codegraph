@@ -15,7 +15,7 @@
 
 Inside a repository a change is followed through importers and the files that take a definition through a re-export,
 and through a test file too, as `conftest.py` and a test's helpers take the code for the tests that import them:
-what a runner may collect is listed, `conftest.py` aside (`_reached`, `_collected`). codegraph's
+what a runner may collect is listed, `conftest.py` aside (`_reached`, `Workspace.collected`). codegraph's
 `tests_for(transitive=True)` stops at a test, on purpose: a library rule adk-spec and adk-review share, which would
 change only with their agreement."""
 
@@ -31,7 +31,7 @@ from pathlib import Path, PurePosixPath
 from codegraph import Graph, Symbol
 from codegraph.extract import PYTHON, _parsed
 from codegraph.link import _first_package, _packages_of, _trie  # how link reads roots: one rule for both packages
-from codegraph.model import module_parts
+from codegraph.model import _EVERY_CLASS, _private, module_parts
 
 from . import discover, search
 from .calls import (
@@ -40,7 +40,9 @@ from .calls import (
     PossibleCall,
     Ref,
     UseIndex,
+    called_names,
     elsewhere,
+    first_call,
     how,
     names_of,
     possible,
@@ -48,7 +50,7 @@ from .calls import (
 )
 from .link import dependencies
 from .manifest import LOCKED
-from .model import Finding, Pin, file_of, name_of, repo_of
+from .model import Finding, Pin, file_of, name_of, outer_of, repo_of
 from .workspace import Hop, Workspace
 
 #: When a change reaches a consumer.
@@ -211,7 +213,7 @@ def impact(
         covering |= _named_tests(
             workspace, [one.file for one in files] + [f"{repo}/{one}" for one in changes.get(repo, ())]
         )
-        tests = tuple(sorted(filter(_collected, covering)))
+        tests = tuple(sorted(covering & workspace.collected))
         mentioned = _mentioned(workspace, repo, own.get(repo, set()) | installed, tests)
         documents = _documents(workspace, repo, changes.get(repo, ()), named)
         listed = {*changed, *(one.file for one in files), *tests, *(one.rpartition(":")[0] for one in mentioned)}
@@ -235,18 +237,16 @@ def callers(workspace: Workspace, identifier: str, *, transitive: bool = False, 
     id that names nothing exactly, naming what it may be, as `connections` refuses."""
     subject = _subject(workspace, identifier)
     index = workspace.calls
-    leave = frozenset() if tests else frozenset(one for one in workspace.tests if _collected(one))
+    leave = frozenset() if tests else workspace.collected
     starts = _ends(index, subject)
     found = walk(index, starts, kinds=CALLS, leave=leave, transitive=transitive, inside=subject.holds)
     narrowed = {subject.definition} if subject.definition else set()  # a file's, a folder's: every import counts
     files = {*subject.files, *_reached(workspace, sorted(subject.files), narrowed)}
     files |= {_file(workspace, one) for one in found}
-    defined = [subject.definition] if subject.definition else [one for one in index.kinds if subject.holds(one)]
-    listed, far = possible(index, defined, files - leave)
+    listed, far = possible(index, _defined(index, subject), files - leave)
     listed = tuple(one for one in listed if not subject.holds(one.user))
     far = [one for one in far if one.file not in leave and not subject.holds(one.user)]
-    repos = {repo_of(one) for one in subject.files}
-    consumers = {name for name, held in dependencies(workspace.pins).items() if held & repos}
+    repos, consumers = _repos_of(workspace, subject)
     unknown = _unparsed(workspace, repos | consumers | {repo_of(one) for one in found})
     unknown += _ambiguous_uses(found.values())
     unknown += elsewhere(far, "files that do not reach it by imports", "an object passed in may call it there too")
@@ -271,6 +271,17 @@ class Callers:
 def _ends(index: UseIndex, subject: Subject) -> list[str]:
     """What a use of the subject reaches: a definition itself; else each definition and file in it a use reaches."""
     return [subject.definition] if subject.definition else sorted(end for end in index.into if subject.holds(end))
+
+
+def _defined(index: UseIndex, subject: Subject) -> list[str]:
+    """The subject's definitions: a definition itself; else each its files hold."""
+    return [subject.definition] if subject.definition else [one for one in index.kinds if subject.holds(one)]
+
+
+def _repos_of(workspace: Workspace, subject: Subject) -> tuple[set[str], set[str]]:
+    """The subject's repositories, and each that depends on one of them, where an import may reach it."""
+    repos = {repo_of(one) for one in subject.files}
+    return repos, {name for name, held in dependencies(workspace.pins).items() if held & repos}
 
 
 def _by_definition(
@@ -332,18 +343,10 @@ def _tests_by_definition(workspace: Workspace, files: set[str], affected: set[st
     those files taking an affected definition, one inside it or one holding it, or the module whole (`_takes`'s rule
     for a named definition's first step), and each named for one (`test_x.py` for `x.py`). A test that calls or uses an
     affected definition is the walk's own (`_by_definition`)."""
-    around = {
-        f"{file_of(one)}::{'.'.join(parts[:end])}"
-        for one in affected
-        if "::" in one
-        for parts in [name_of(one).split(".")]
-        for end in range(1, len(parts))
-    }
+    around = {holder for one in affected if "::" in one for holder in outer_of(one)}
 
     def taken(symbol: str) -> bool:
-        parts = name_of(symbol).split(".")
-        held = (f"{file_of(symbol)}::{'.'.join(parts[:end])}" for end in range(1, len(parts) + 1))
-        return symbol in around or any(one in affected for one in held)
+        return symbol in around or symbol in affected or not affected.isdisjoint(outer_of(symbol))
 
     found = set()
     for file in sorted(files):
@@ -352,7 +355,7 @@ def _tests_by_definition(workspace: Workspace, files: set[str], affected: set[st
                 found.add(hop.file)
     for repo, graph in workspace.graphs.items():
         for one in graph.covers:
-            if one.via == "name" and f"{repo}/{one.target}" in files and _collected(one.test):
+            if one.via == "name" and f"{repo}/{one.target}" in files and f"{repo}/{one.test}" in workspace.collected:
                 found.add(f"{repo}/{one.test}")
     return found
 
@@ -531,10 +534,13 @@ def _named(workspace: Workspace, given: str) -> tuple[str, ...]:
 
 def _did_you_mean(found: Sequence[str]) -> str:
     """The candidates a refusal names: the first few, the rest counted, as every answer says what it left out."""
-    if not found:
-        return ""
-    more = f" ({len(found) - CANDIDATES} more)" if len(found) > CANDIDATES else ""
-    return f"; did you mean: {', '.join(found[:CANDIDATES])}{more}"
+    return f"; did you mean: {_first(found, CANDIDATES)}" if found else ""
+
+
+def _first(ids: Sequence[str], most: int) -> str:
+    """The first `most` ids, and how many more."""
+    more = f" ({len(ids) - most} more)" if len(ids) > most else ""
+    return ", ".join(ids[:most]) + more
 
 
 def _takes(symbol: str, named: set[str]) -> bool:
@@ -575,14 +581,6 @@ def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) ->
     return reached
 
 
-def _collected(test: str) -> bool:
-    """Whether a test runner may collect the file as tests: any but `conftest.py` and a package's `__init__.py`, which
-    no runner collects. Which other names it collects is the project's setting (pytest's `python_files`:
-    pytest-django's `*_tests.py`), so a helper stays listed, as an answer is "at least" (review round 1 of 0.3.3:
-    `test*.py` and `*_test.py` alone dropped a project's own tests)."""
-    return test.rpartition("/")[2] not in {"conftest.py", "__init__.py"} and test.endswith(".py")
-
-
 def _named_tests(workspace: Workspace, files: Iterable[str]) -> set[str]:
     """The tests that name a file (`test_x.py` for `x.py`), a changed one or one reached, inside its repository."""
     found = set()
@@ -605,8 +603,8 @@ def _mentioned(workspace: Workspace, repo: str, names: Collection[str], listed: 
     holds a name."""
     texts = workspace.texts.get(repo, {})
     found: dict[str, int] = {}
-    for test in workspace.tests:
-        if repo_of(test) != repo or test in listed or not _collected(test):
+    for test in workspace.collected:
+        if repo_of(test) != repo or test in listed:
             continue
         text = texts.get(test.partition("/")[2], "")
         if any(name in text for name in names) and (line := _naming(text, names)) is not None:  # parsed where named
@@ -862,16 +860,16 @@ def _entry(workspace: Workspace, identifier: str, hits: Sequence[search.Hit]) ->
     code = "\n".join(shown) + (f"\n# ... {more} more line(s)" if more > 0 else "")
     ranked = {hit.file: hit.rank for hit in hits}
     near = sorted(workspace.near.get(file, ()), key=lambda one: (ranked.get(one, len(ranked) + 1), one))
-    return Entry(identifier, f"{file}:{first}-{last}", code, tuple(near[:4]), _tests_of(graph, repo, path))
+    return Entry(identifier, f"{file}:{first}-{last}", code, tuple(near[:4]), _tests_of(workspace, graph, repo, path))
 
 
-def _tests_of(graph: Graph, repo: str, path: str) -> tuple[str, ...]:
+def _tests_of(workspace: Workspace, graph: Graph, repo: str, path: str) -> tuple[str, ...]:
     """The tests that reach a snippet's file, as the graph lists them (`tests_for`: by import, by a re-export, by its
-    name) and as `impact` counts them (`_collected`): a model handed the code is handed its tests. Replayed on 176
-    commits of three repositories (the plan of 0.4.0), the changed tests an answer names rose by 0.59 [0.53, 0.65] for
-    commit subjects and 0.65 for messages; the changed code files it holds fell by 0.002, the room the line takes.
-    The repository's own, as measured: a test of another that imports the file is `connections`'."""
-    return tuple(f"{repo}/{one}" for one in graph.tests_for(path) if _collected(one))
+    name) and as `impact` counts them (`Workspace.collected`): a model handed the code is handed its tests. Replayed
+    on 176 commits of three repositories (the plan of 0.4.0), the changed tests an answer names rose by 0.59 [0.53,
+    0.65] for commit subjects and 0.65 for messages; the changed code files it holds fell by 0.002, the room the line
+    takes. The repository's own, as measured: a test of another that imports the file is `connections`'."""
+    return tuple(test for one in graph.tests_for(path) if (test := f"{repo}/{one}") in workspace.collected)
 
 
 def _file(workspace: Workspace, identifier: str) -> str:
@@ -898,8 +896,6 @@ MODULE = "binds its module"
 WRITTEN = "as written"
 #: What a test's edge says where it reaches a file by its name alone (`test_x.py` for `x.py`), as codegraph's `Covers`.
 NAMED = "named for it"
-#: The base every class has, which no edge names (codegraph's `open_bases` never names it either).
-_OBJECT = frozenset({"object", "builtins.object"})
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -1013,8 +1009,8 @@ def _imported_by(workspace: Workspace, subject: Subject) -> list[Edge]:
 
 
 def _tests(workspace: Workspace, subject: Subject) -> list[Edge]:
-    """The tests that reach the subject, as `impact` counts them (`_collected`): each that imports it, and each named
-    for one of its files (`test_x.py` for `x.py`) that imports none of it, as codegraph's `Covers` by name says;
+    """The tests that reach the subject, as `impact` counts them (`Workspace.collected`): each that imports it, and each
+    named for one of its files (`test_x.py` for `x.py`) that imports none of it, as codegraph's `Covers` by name says;
     `conftest.py` and a package's `__init__.py`, which no runner collects, are importers."""
     found = [one for one in _coming_in(workspace, subject) if _is_test(workspace, one.other)]
     listed = {one.other for one in found}
@@ -1022,7 +1018,7 @@ def _tests(workspace: Workspace, subject: Subject) -> list[Edge]:
         for one in workspace.graphs[repo].covers:
             file, test = f"{repo}/{one.target}", f"{repo}/{one.test}"
             if one.via == "name" and file in subject.files and test not in listed and not subject.holds(test):
-                found += [Edge(file, test, how=NAMED)] if _collected(test) else []
+                found += [Edge(file, test, how=NAMED)] if test in workspace.collected else []
     return found
 
 
@@ -1041,7 +1037,7 @@ def _coming_in(workspace: Workspace, subject: Subject) -> Iterable[Edge]:
 
 
 def _is_test(workspace: Workspace, file: str) -> bool:
-    return file in workspace.tests and _collected(file)
+    return file in workspace.collected
 
 
 def _bases(workspace: Workspace, subject: Subject) -> list[Edge] | None:
@@ -1086,25 +1082,14 @@ def _overrides(workspace: Workspace, subject: Subject) -> list[Edge] | None:
 
 def _overridden_in(workspace: Workspace, subject: Subject) -> list[Edge] | None:
     """For a class's member, each class below its class, at any depth and across repositories, that defines its name
-    itself, at that definition's first line. None for any other subject."""
-    if (member := _member(workspace, subject)) is None:
+    itself (`UseIndex.overrides`), at that definition's first line. None for any other subject."""
+    if _member(workspace, subject) is None:
         return None
-    holder, name = member
-    if _private(name):
-        return []
-    below: dict[str, list[str]] = defaultdict(list)
-    for cls, _line, base, _written in _inheritance(workspace):
-        if base:
-            below[base].append(cls)
-    found, seen, todo = [], {holder}, [holder]
-    while todo:
-        for cls in below.get(todo.pop(), ()):
-            if cls not in seen:
-                seen.add(cls)
-                todo.append(cls)
-                if (held := _symbol(workspace, f"{cls}.{name}")) is not None:
-                    found.append(Edge(subject.definition, f"{cls}.{name}", held.first))
-    return found
+    return [
+        Edge(subject.definition, one, held.first)
+        for one in workspace.calls.overrides(subject.definition)
+        if one != subject.definition and (held := _symbol(workspace, one)) is not None
+    ]
 
 
 def _depends_on(workspace: Workspace, subject: Subject) -> list[Edge] | None:
@@ -1213,7 +1198,7 @@ def _inheritance(workspace: Workspace) -> list[tuple[str, int, str, str]]:
             cls = f"{repo}/{one.symbol}"
             if one.target:
                 found.append((cls, one.line, f"{repo}/{one.target}", one.base))
-            elif one.base not in _OBJECT and not _answered(one.base, across.get((cls, one.line), ())):
+            elif one.base not in _EVERY_CLASS and not _answered(one.base, across.get((cls, one.line), ())):
                 found.append((cls, one.line, "", one.base))
     return found
 
@@ -1247,11 +1232,6 @@ def _member(workspace: Workspace, subject: Subject) -> tuple[str, str] | None:
     return (holder, qualname.rpartition(".")[2]) if held is not None and held.kind == "class" else None
 
 
-def _private(name: str) -> bool:
-    """A name Python mangles by the class that writes it, `__x`, so no other class's is it (codegraph's `lookup`)."""
-    return name.startswith("__") and not name.endswith("__")
-
-
 def _symbol(workspace: Workspace, identifier: str) -> Symbol | None:
     """The definition an id names, where the workspace holds it."""
     if identifier not in workspace.definitions:
@@ -1263,9 +1243,14 @@ def _symbol(workspace: Workspace, identifier: str) -> Symbol | None:
 
 def _pinned(pin: Pin) -> str:
     """How a pin takes its dependency, as `dependents` says it."""
-    group = " (through another dependency, as its lock pins it)" if pin.group == LOCKED else ""
-    group = group or (f" ({pin.group.replace(':', ' ')})" if pin.group else "")
-    return f"by {pin.kind}{f' {pin.rev}' if pin.rev else ''}{group}"
+    return f"by {pin.kind}{f' {pin.rev}' if pin.rev else ''}{_group(pin.group)}"
+
+
+def _group(group: str) -> str:
+    """The group a pin is declared in, as an answer says it: none for `[project].dependencies`."""
+    if group == LOCKED:
+        return " (through another dependency, as its lock pins it)"
+    return f" ({group.replace(':', ' ')})" if group else ""
 
 
 def _unknown_of(workspace: Workspace, subject: Subject, groups: Iterable[Group]) -> tuple[Finding, ...]:
@@ -1273,8 +1258,7 @@ def _unknown_of(workspace: Workspace, subject: Subject, groups: Iterable[Group])
     repositories, in each that depends on them (an import there may reach it) and in each an edge reaches; each import
     that may go another way; and the imports never linked, of its repositories with no dependency declared (`about`)
     or of its own files."""
-    repos = {repo_of(one) for one in subject.files}
-    consumers = {name for name, held in dependencies(workspace.pins).items() if held & repos}
+    repos, consumers = _repos_of(workspace, subject)
     edges = [(group.outward, one, group.name in _IMPORTING) for group in groups for one in group.edges]
     reached = {repo_of(one.other) for _outward, one, _imported in edges} & workspace.graphs.keys()
     found = []
@@ -1321,28 +1305,11 @@ def _unresolved_of(workspace: Workspace, subject: Subject) -> list[Finding]:
     ]
     found = []
     if mine:
-        first = min(mine, key=_where)
-        detail = (
-            f"{len(mine)} call(s) in its code resolve to no definition, e.g. {_where_said(first)}: it may call more"
-        )
+        detail = f"{len(mine)} call(s) in its code resolve to no definition, e.g. {first_call(mine)}: it may call more"
         found.append(Finding("unresolved", subject.id, 0, detail))
-    defined = [subject.definition] if subject.definition else [one for one in index.kinds if subject.holds(one)]
-    names = {name: held for name, held in names_of(index, defined).items() if index.by_name.get(name)}
-    maybe = {ref for name in names for ref in index.by_name[name] if not subject.holds(ref.user)}
+    names = names_of(index, _defined(index, subject))
+    maybe = {ref for name in names for ref in index.by_name.get(name, ()) if not subject.holds(ref.user)}
     if maybe:
-        first = min(maybe, key=_where)
-        called = sorted({ref.name.rpartition(".")[2] for ref in maybe})
-        named = ", ".join(called[:3]) + (f" and {len(called) - 3} more" if len(called) > 3 else "")
-        said = (
-            f"{len(maybe)} call(s) named {named} resolve to no definition, e.g. {_where_said(first)}: any may call it"
-        )
-        found.append(Finding("unresolved", subject.id, 0, said))
+        said = f"{len(maybe)} call(s) named {called_names(maybe)} resolve to no definition, e.g. {first_call(maybe)}"
+        found.append(Finding("unresolved", subject.id, 0, f"{said}: any may call it"))
     return found
-
-
-def _where(ref: Ref) -> tuple[str, int, str]:
-    return ref.file, ref.line, ref.name
-
-
-def _where_said(ref: Ref) -> str:
-    return f"{ref.file}:{ref.line} {ref.name}"

@@ -17,19 +17,18 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
-from functools import cache, cached_property
+from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
 
 from codegraph import Graph, Use
+from codegraph.model import _CALLS as CALLS  # the kinds of use that run what they reach: codegraph's `callers`' own
+from codegraph.model import _private  # a name Python mangles by its class: codegraph's `lookup` and `overrides`' rule
 
-from .model import Finding, file_of, name_of
+from .model import Finding, file_of, name_of, repo_of
 
 if TYPE_CHECKING:
     from .workspace import Workspace
 
-#: The kinds of use that run what they reach, as codegraph's `callers` reads them: a call, a decorator, which Python
-#: calls with what it decorates, and a pytest fixture a test or a fixture requests, which pytest runs for it.
-CALLS = frozenset({"call", "decorator", "fixture"})
 #: The methods a call of a class runs, as codegraph's `callers` reads them.
 MAKERS = ("__init__", "__new__")
 #: How an answer says a use, by its kind, before its name as written.
@@ -44,8 +43,6 @@ VERBS = {
 }
 #: What an answer says where a use dispatches: a subclass's override may run instead of what it reaches.
 DISPATCH = "dispatches: an override may run instead"
-#: The kind of a use `Graph.used_by` answers that no record of the user's says how: taken as the graph gives it.
-USED = "use"
 
 
 def how(kind: str, name: str, end: str, through: str, dispatch: bool) -> str:
@@ -121,14 +118,14 @@ class UseIndex:
     """The workspace's uses, both ways: `out`, by the user's file, what each use reaches directly; `into`, by what a use
     may run or use, each such use; and `unresolved`, each call no graph resolves.
 
-    Inside a repository, who may run or use each definition and file is what its graph's `used_by` and `callers`
-    answer, whatever they come to read (a pytest fixture, one day: the core's to decide), each with the record that
-    says how, or, where none does, `used_by`'s answer alone (`USED`, at line 0). Only what crosses is read here: a
+    Inside a repository, who may run or use each definition and file is its graph's own `uses_of`, each record saying
+    how, whatever it comes to read (a pytest fixture, one day: the core's to decide). Only what crosses is read here: a
     consumer's uses the links keep, and what a use may run in another repository, by `lookup` and `overrides` read
-    across them."""
+    across them (the simplify pass over 0.4.0: a copy of `uses_of` made by hand, from `used_by` and `callers`, gave
+    the same `into`, in order, on five repositories of 2,850 files, and took 0.31-0.43 s where this takes 0.23-0.26
+    s)."""
 
     def __init__(self, workspace: Workspace) -> None:
-        self.tests = workspace.tests
         self.kinds = {f"{repo}/{one.id}": one.kind for repo, graph in workspace.graphs.items() for one in graph.symbols}
         self.bases: dict[str, list[str]] = defaultdict(list)
         for repo, graph in sorted(workspace.graphs.items()):
@@ -148,45 +145,38 @@ class UseIndex:
         for repo, graph in sorted(workspace.graphs.items()):
             self._repo(repo, graph, crossed)
         for one in workspace.uses:
-            reached = self._direct(one, "")
-            for end in self._runs(reached[0], one.kind == "call", one.dispatch) if one.symbol else ():
-                self.into[end].append(Ref(*self._at(one, ""), end, reached[0], one.dispatch))
+            self._use(one, "", "")
 
     def _repo(self, repo: str, graph: Graph, crossed: set[tuple[str, str, int, str, str]]) -> None:
-        """A repository's own uses (each the links replace left out): what each reaches, from its record; who may run
-        or use each of its definitions and files, as its graph answers; and what a use may run in another repository."""
+        """A repository's own uses (each the links replace left out), and who may run or use each of its definitions
+        and files, as its graph's `uses_of` answers, but a definition's own use of itself, as `used_by` leaves it."""
         prefix = f"{repo}/"
-        mine: dict[str, list[Use]] = defaultdict(list)
         for one in graph.uses:
-            if (f"{prefix}{one.path}", one.user, one.line, one.name, one.kind) in crossed:
-                continue
-            mine[one.user_id].append(one)
-            reached = self._direct(one, prefix, into=False)
-            for end in self._runs(reached[0], one.kind == "call", one.dispatch) if one.symbol else ():
-                if not end.startswith(prefix):  # the graph answers its own repository's
-                    self.into[end].append(Ref(*self._at(one, prefix), end, reached[0], one.dispatch))
-        paths = {one.path for one in graph.files}
-        overrides = cache(graph.overrides)
-        for end in [*(one.id for one in graph.symbols), *sorted(paths)]:
-            if not (users := graph.used_by(end, tests=True)):
-                continue
-            called = set(graph.callers(end, tests=True)) if end not in paths else set()
-            for user in users:
-                held = [
-                    Ref(
-                        *self._at(one, prefix),
-                        f"{prefix}{end}",
-                        f"{prefix}{through}" if through else "",
-                        one.dispatch,
-                        one.status == "ambiguous",
-                    )
-                    for one in mine.get(user, ())
-                    if (through := _through(one, end, called, overrides)) is not None
-                ]
-                file = user if user in paths else user.rpartition("::")[0]
-                self.into[f"{prefix}{end}"] += held or [
-                    Ref(f"{prefix}{user}", f"{prefix}{file}", 0, "", USED, f"{prefix}{end}")
-                ]
+            if (f"{prefix}{one.path}", one.user, one.line, one.name, one.kind) not in crossed:
+                self._use(one, prefix, prefix)
+        for end in [*(one.id for one in graph.symbols), *sorted({one.path for one in graph.files})]:
+            refs = [
+                Ref(
+                    *self._at(one, prefix),
+                    f"{prefix}{end}",
+                    "" if not one.symbol or one.symbol == end else f"{prefix}{one.symbol}",
+                    one.dispatch,
+                    one.status == "ambiguous",
+                )
+                for one in graph.uses_of(end, tests=True)
+                if one.user_id != end
+            ]
+            if refs:
+                self.into[f"{prefix}{end}"] += refs
+
+    def _use(self, one: Use, prefix: str, own: str) -> None:
+        """A use's ends: what it reaches directly (`_direct`), in `into` too where no graph's `uses_of` answers it (a
+        use the links keep, `own` empty); and what it may run besides, but in the repository `own`, its graph's to
+        answer."""
+        reached = self._direct(one, prefix, into=not own)
+        for end in self._runs(reached[0], one.kind == "call", one.dispatch) if one.symbol else ():
+            if not (own and end.startswith(own)):
+                self.into[end].append(Ref(*self._at(one, prefix), end, reached[0], one.dispatch))
 
     def _direct(self, one: Use, prefix: str, *, into: bool = True) -> list[str]:
         """What a use reaches directly, by workspace ids, kept in `out` (and in `into` where `into`); a call no graph
@@ -243,13 +233,12 @@ class UseIndex:
     def overrides(self, symbol: str) -> list[str]:
         """The definitions of a method's name in the classes below its own, at any depth and across repositories, as
         codegraph's `Graph.overrides`: what a call dispatching to it may run instead."""
-        path, _, qualname = symbol.rpartition("::")
-        owner, _, name = qualname.rpartition(".")
+        owner, _, name = name_of(symbol).rpartition(".")
         if not owner or _private(name):
             return []
         found: set[str] = set()
         seen: set[str] = set()
-        todo = [f"{path}::{owner}"]
+        todo = [f"{file_of(symbol)}::{owner}"]
         while todo:
             for below in self._below.get(todo.pop(), ()):
                 if below not in seen:
@@ -340,34 +329,27 @@ def possible(
     return tuple(sorted(listed)), sorted(set(elsewhere))
 
 
-def _through(one: Use, end: str, called: set[Use], overrides: Callable[[str], tuple[str, ...]]) -> str | None:
-    """How a use of a repository runs or uses `end`, by its graph's own ids: directly (`""`); through the definition
-    it reaches (its id), where `callers` reads it running `end` (an override, a class's `__init__`) or it dispatches
-    to what `end` overrides; None where it does neither."""
-    if one.symbol == end or (not one.symbol and end in (one.target, *one.candidates)):
-        return ""
-    if one.symbol and (one in called or (one.dispatch and end in overrides(one.symbol))):
-        return one.symbol
-    return None
-
-
-def _private(name: str) -> bool:
-    """A name Python mangles by the class that writes it, `__x`, so no other class's is it (codegraph's `lookup`)."""
-    return name.startswith("__") and not name.endswith("__")
-
-
 def elsewhere(refs: Sequence[Ref], where: str, then: str) -> list[Finding]:
     """The calls named like a definition asked of that resolve to no definition outside the files an answer lists, one
     finding a repository with how many, at the first: Python's duck typing may run the definition there (an object
     passed in), which no reading of imports tells, so the answer is "at least" of them."""
     held: dict[str, list[Ref]] = defaultdict(list)
     for ref in refs:
-        held[ref.file.partition("/")[0]].append(ref)
+        held[repo_of(ref.file)].append(ref)
     found = []
     for repo, those in sorted(held.items()):
-        first = min(those, key=lambda one: (one.file, one.line, one.name))
-        names = sorted({one.name.rpartition(".")[2] for one in those})
-        named = ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
-        detail = f"{len(those)} more call(s) named {named} resolve to no definition in {where}, e.g. "
-        found.append(Finding("unresolved", repo, 0, f"{detail}{first.file}:{first.line} {first.name}: {then}"))
+        detail = f"{len(those)} more call(s) named {called_names(those)} resolve to no definition in {where}, e.g. "
+        found.append(Finding("unresolved", repo, 0, f"{detail}{first_call(those)}: {then}"))
     return found
+
+
+def called_names(refs: Iterable[Ref]) -> str:
+    """The last names calls are written with, the first three and how many more: `total, sum and 2 more`."""
+    names = sorted({one.name.rpartition(".")[2] for one in refs})
+    return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+
+def first_call(refs: Iterable[Ref]) -> str:
+    """The first of some calls, by file, line and name, as evidence: `path:line name`."""
+    one = min(refs, key=lambda ref: (ref.file, ref.line, ref.name))
+    return f"{one.file}:{one.line} {one.name}"

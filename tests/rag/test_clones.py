@@ -5,14 +5,16 @@ and definitions like one asked about, by their words and the imports they use.""
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import os
 import subprocess
 import sys
+import weakref
 from pathlib import Path
 
 import pytest
-from rag_helpers import repo
+from rag_helpers import repo, write
 
 from codegraph_rag import Workspace, clones, duplicate_groups, duplicates, similar
 from codegraph_rag.cache import folder_of
@@ -310,6 +312,41 @@ def test_a_cache_of_another_shape_is_built_again_and_none_is_written_without_the
     cached.unlink()
     duplicates(Workspace.open(tmp_path, use_cache=False), "r/a.py::total")
     assert not cached.exists()
+
+
+def test_one_edited_file_is_fingerprinted_again_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The simplify pass over 0.4.0: fingerprints were kept by the repository's label, so one edit fingerprinted the
+    whole repository again (0.95 s in adk_review). They are kept by each file's text, as the records are."""
+    first = workspace(tmp_path)
+    found = duplicates(first, "app/pkg/calc.py")
+    write(tmp_path / "app", {"pkg/more.py": REPORT_AGAIN + "\n\ndef added(x):\n    y = x * 3\n    return y\n"})
+    made: list[list[str]] = []
+    whole = clones.prints_of_repo
+
+    def counted(texts: dict[str, str], graph: object) -> dict[str, clones.Print]:
+        made.append(sorted(texts))
+        return whole(texts, graph)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(clones, "prints_of_repo", counted)
+    again = Workspace.open(tmp_path, previous=first)
+    assert duplicates(again, "app/pkg/calc.py") == found
+    assert made == [["pkg/more.py"]]
+
+
+def test_a_replaced_workspace_s_fingerprints_are_freed_at_once(tmp_path: Path) -> None:
+    """The simplify pass over 0.4.0: `Clones` held its workspace, a cycle through `Workspace.clones`, so a replaced
+    workspace's near pieces (129-155 MB on the owner's workspace) lived until the cycle collector ran."""
+    first = workspace(tmp_path)
+    duplicates(first, "app/pkg/calc.py")  # its fingerprints and near pieces made
+    held = weakref.ref(first.clones)
+    gc.disable()
+    try:
+        write(tmp_path / "app", {"pkg/calc.py": CALC + "\n"})
+        assert Workspace.open(tmp_path, previous=first) is not first
+        del first
+        assert held() is None
+    finally:
+        gc.enable()
 
 
 def test_answers_are_the_same_whatever_the_hash_seed(tmp_path: Path) -> None:

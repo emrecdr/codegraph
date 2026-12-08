@@ -5,16 +5,14 @@ search indexes made (`search`), and each repository's documents linked to its co
 
 from __future__ import annotations
 
-import sys
 from collections import defaultdict
 from collections.abc import Iterator
 from dataclasses import astuple, dataclass, field
 from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple, get_args
+from typing import TYPE_CHECKING, NamedTuple
 
 from codegraph import Graph, Use, build
-from codegraph.model import UseKind
 
 from . import cache, discover, link, records, search
 from .calls import UseIndex
@@ -44,7 +42,9 @@ class Workspace:
     """The repositories of a workspace as read, with what joins them. `texts` holds each repository's Python files as
     they were read, so a snippet is the indexed text, never a file changed since; `docs`, each repository's documents'
     links to its code (`docs.citations`), never their text, which no index holds; `uses`, the uses of a consumer's code
-    that reach another repository's (`link.py`), as codegraph's `Use`, every path under its repository's name."""
+    that reach another repository's (`link.py`), as codegraph's `Use`, every path under its repository's name;
+    `docs_labels`, the label each repository's documents were read at, apart from its code's (`Repo.commit`), so a
+    document edited alone is linked again and nothing else is built again (`discover.read`)."""
 
     root: Path
     repos: dict[str, Repo]
@@ -59,11 +59,12 @@ class Workspace:
     #: none.
     use_cache: bool = field(default=False, repr=False)
     uses: tuple[Use, ...] = field(default=(), repr=False)
+    docs_labels: dict[str, str] = field(default_factory=dict, repr=False)
 
     @classmethod
     def open(cls, root: Path, *, use_cache: bool = True, previous: Workspace | None = None) -> Workspace:
         """The workspace at `root`: every repository in it (and those its manifest names), read now; `previous`
-        itself where every repository was read at the same commit as then, so a server asked again pays only for
+        itself where every repository was read at the same labels as then, so a server asked again pays only for
         reading (the review of 0.3.0: a call reloaded every cache, about 1 s of 1.65 s); else `previous`'s graph and
         words of each repository read as then (`_built`)."""
         root = root.resolve()
@@ -71,8 +72,7 @@ class Workspace:
         read = discover.read_all(members)
         skipped += [Finding("skipped", one.member.name, 0, one.why) for one in read if one.why]
         sources = [source for source in read if not source.why and (source.files or source.unread)]
-        commits = {source.member.name: source.commit for source in sources}
-        if previous is not None and _same(previous, commits, skipped):
+        if previous is not None and _same(previous, sources, skipped):
             return previous
         built = _built(root, sources, use_cache, previous)
         graphs = {name: graph for name, (graph, _) in built.items()}
@@ -89,12 +89,19 @@ class Workspace:
         )
         cited = {one.member.name: _cited(root, one, graphs[one.member.name], use_cache, previous) for one in sources}
         findings = tuple(sorted({*skipped, *named, *found}))
-        return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses)
+        labels = {source.member.name: source.docs_label for source in sources}
+        return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses, labels)
 
     @cached_property
     def tests(self) -> frozenset[str]:
         """The test files, by id, as codegraph's rule tells them."""
         return frozenset(f"{name}/{one.path}" for name, graph in self.graphs.items() for one in graph.files if one.test)
+
+    @cached_property
+    def collected(self) -> frozenset[str]:
+        """The test files a runner may collect, by id (`collectable`): one set every answer asks (the simplify pass over
+        0.4.0: the rule was applied at seven places)."""
+        return frozenset(filter(collectable, self.tests))
 
     @cached_property
     def files(self) -> frozenset[str]:
@@ -186,6 +193,14 @@ class Workspace:
         return search.Index({key: bag for words in self.words.values() for key, bag in words.definitions.items()})
 
 
+def collectable(test: str) -> bool:
+    """Whether a test runner may collect the file as tests: any but `conftest.py` and a package's `__init__.py`, which
+    no runner collects. Which other names it collects is the project's setting (pytest's `python_files`:
+    pytest-django's `*_tests.py`), so a helper stays listed, as an answer is "at least" (review round 1 of 0.3.3:
+    `test*.py` and `*_test.py` alone dropped a project's own tests)."""
+    return test.rpartition("/")[2] not in {"conftest.py", "__init__.py"} and test.endswith(".py")
+
+
 def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str], str, bool]]:
     """Every import that reaches a file, by ids: the files it names (the module, the file of the definition it takes,
     each file that may answer it), the packages it only runs on the way, the definition and whether it may go
@@ -224,7 +239,7 @@ def _built(
             built[source.member.name] = held
         else:
             wanted.append(source)
-    key = _records_key() if use_cache and wanted else None
+    key = cache.code_key(records.MAKERS) if use_cache and wanted else None
     kept = {source.member.name: _records_kept(root, source, key) for source in wanted}
     work = [(one, path) for one in wanted for path in _recorded(one) if path not in kept[one.member.name][0]]
     fresh = records.made([(path, source.files[path]) for source, path in work])
@@ -239,21 +254,28 @@ def _built(
 def _held(
     root: Path, source: discover.Source, use_cache: bool, previous: Workspace | None
 ) -> tuple[Graph, search.Words] | None:
-    """A repository's graph and words as held: `previous`'s own where it read the repository at the same label, the key
-    the disk cache trusts too (HEAD, a hash of what was read, and what the manifest says of it), so a re-open after one
-    edit builds only the edited repository and loads nothing else; else the disk cache's, the graph and the words both.
-    Measured for 0.3.3 on four repositories of 2,430 files, an edit of one file and a re-open: in codegraph, 0.74-0.77
-    s then 0.46-0.49 s; in adk_spec, 1.20-1.23 s then 0.94-0.95 s, the rest building the edited repository again, and
-    its links."""
+    """A repository's graph and words as held: `previous`'s own where it read the repository at the same label
+    (`_then`), so a re-open after one edit builds only the edited repository and loads nothing else; else the disk
+    cache's, the graph and the words both. Measured for 0.3.3 on four repositories of 2,430 files, an edit of one file
+    and a re-open: in codegraph, 0.74-0.77 s then 0.46-0.49 s; in adk_spec, 1.20-1.23 s then 0.94-0.95 s, the rest
+    building the edited repository again, and its links."""
     name = source.member.name
-    if previous is not None and name in previous.repos and previous.repos[name].commit == source.commit:
-        return previous.graphs[name], previous.words[name]
+    if (then := _then(previous, source)) is not None:
+        return then.graphs[name], then.words[name]
     if not use_cache or (graph := cache.load_graph(root, name, source.commit)) is None:
         return None
     held = cache.load(root, f"{name}.words.json", source.commit)
     if held is not None and _bags(held.get("files")) and _bags(held.get("definitions")):
         return graph, search.Words(held["files"], held["definitions"])  # a record of another shape is built again
     return None
+
+
+def _then(previous: Workspace | None, source: discover.Source) -> Workspace | None:
+    """`previous`, where it read the repository at the label it is read at now: the key the disk caches trust too
+    (HEAD, a hash of the code read, and what the manifest says of it)."""
+    name = source.member.name
+    held = previous is not None and name in previous.repos and previous.repos[name].commit == source.commit
+    return previous if held else None
 
 
 def _config(source: discover.Source) -> dict[str, str]:
@@ -268,13 +290,6 @@ def _config(source: discover.Source) -> dict[str, str]:
 
 #: A record as the cache holds it, `[digest, written]`, and as read.
 _Kept = dict[str, tuple[list, records.Record]]
-
-
-def _records_key() -> dict[str, str] | None:
-    """What the record cache is kept under, beside `VERSION`: Python's version, whose parser makes the facts, and the
-    hash of the source of the code that makes a record; None, and no record kept, where that cannot be read."""
-    made_by = cache.source_hash(records.MAKERS)
-    return None if made_by is None else {"python": sys.version, "source": made_by}
 
 
 def _recorded(source: discover.Source) -> list[str]:
@@ -320,19 +335,21 @@ def _linked(
 def _cited(
     root: Path, source: discover.Source, graph: Graph, use_cache: bool, previous: Workspace | None
 ) -> tuple[Citation, ...]:
-    """A repository's documents' links to its code: `previous`'s where it read the repository at the same label, which
-    holds the documents' text too; else from the cache, or linked again."""
+    """A repository's documents' links to its code: `previous`'s where it read the repository's code and its documents
+    at the same labels; else from the cache, kept under both, or linked again."""
     name = source.member.name
-    if previous is not None and name in previous.repos and previous.repos[name].commit == source.commit:
-        return previous.docs.get(name, ())
-    held = cache.load(root, f"{name}.docs.json", source.commit) if use_cache else None
-    if held is not None and isinstance(found := held.get("citations"), list):
-        kept = [Citation(*one) for one in found if isinstance(one, list) and _typed(tuple(one), (str, int, str))]
-        if len(kept) == len(found):  # a record of another shape is linked again
-            return tuple(kept)
+    if (then := _then(previous, source)) is not None and then.docs_labels.get(name) == source.docs_label:
+        return then.docs.get(name, ())
+    key = {"code": source.commit, "docs": source.docs_label}
+    held = cache.load(root, f"{name}.docs.json", key) if use_cache else None
+    if held is not None:
+        try:
+            return _CITATIONS(held.get("citations"))
+        except records.UnreadError:
+            pass  # a record of another shape is linked again
     cited = citations(graph, source.docs)
     if use_cache:
-        cache.save(root, f"{name}.docs.json", source.commit, {"citations": [astuple(one) for one in cited]})
+        cache.save(root, f"{name}.docs.json", key, {"citations": [astuple(one) for one in cited]})
     return cited
 
 
@@ -408,66 +425,38 @@ def _links(
     return tuple(sorted(links)), tuple(sorted(uses)), tuple(sorted(findings))
 
 
+#: How the caches of records are read back (`records.reader`): each field of its type, or the record is made again.
+_LINKS = records.reader(tuple[Link, ...])
+_USES = records.reader(tuple[Use, ...])
+_FINDINGS = records.reader(tuple[Finding, ...])
+_CITATIONS = records.reader(tuple[Citation, ...])
+
+
 def _kept(got: dict | None) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]] | None:
-    """A consumer's cached links, uses and findings, or None where they do not read as this version writes them: a
-    cache from before uses were kept holds none, and is linked again."""
+    """A consumer's cached links, uses and findings, or None where they do not read as this version writes them, each
+    field of its type (a line written as a string broke sorting: round 3; a use's kind written as a list raised: the
+    simplify pass over 0.4.0), and each use one `link` keeps, reaching code here: a cache from before uses were kept
+    holds none, and is linked again."""
     if got is None:
         return None
     try:
-        links = tuple(
-            Link(one[0], one[1], one[2], one[3], one[4], tuple(one[5]), tuple(one[6])) for one in got["links"]
-        )
-        uses = tuple(
-            Use(one[0], one[1], one[2], one[3], one[4], one[5], one[6], one[7], tuple(one[8]), one[9])
-            for one in got["uses"]
-            if _listed(one)
-        )
-        findings = tuple(Finding(*one) for one in got["findings"])
-    except KeyError, IndexError, TypeError:
+        found = _LINKS(got.get("links")), _USES(got.get("uses")), _FINDINGS(got.get("findings"))
+    except records.UnreadError:
         return None
-    # Each field of its type, or the record is built again: a line written as a string broke sorting (round 3).
-    typed = all(_typed(astuple(one), (str, str, int, str, str, tuple, tuple)) for one in links)
-    typed = typed and len(uses) == len(got["uses"]) and all(map(_a_use, uses))
-    typed = typed and all(_typed(astuple(one), (str, str, int, str, str)) for one in findings)
-    return (links, uses, findings) if typed else None
-
-
-#: A use that crosses, as `link` keeps it: each field of its type, its kind one of codegraph's, reaching another
-#: repository's code, a definition or a file, or files of two or more.
-_USE_FIELDS = (str, str, int, str, str, str, str, str, tuple, bool)
-_USE_KINDS = frozenset(get_args(UseKind))
-
-
-def _listed(one: object) -> bool:
-    """Whether a cached use is a list of its fields, its candidates a list: a string read as a tuple is its letters."""
-    return isinstance(one, list) and len(one) == len(_USE_FIELDS) and isinstance(one[8], list)
-
-
-def _a_use(one: Use) -> bool:
-    """Whether a cached use is one `link` keeps: each field exactly of its type (a line is no bool, a list of
-    candidates holds strings), a kind codegraph writes, and a status that reaches code here."""
-    fields = astuple(one)
-    exact = len(fields) == len(_USE_FIELDS) and all(type(v) is k for v, k in zip(fields, _USE_FIELDS, strict=True))
-    held = one.kind in _USE_KINDS and one.status in ("local", "ambiguous")
-    return exact and held and all(type(candidate) is str for candidate in one.candidates)
+    return found if all(one.status in ("local", "ambiguous") for one in found[1]) else None
 
 
 def _bags(value: object) -> bool:
     """Whether a cached record of words is a bag of positive counts by word, by id: one of another shape broke the
     search built on it (an outside review of 0.3.0, F4). Checked at each read of the cache: 0.04 s for 58,322
     definitions in 20 repositories (measured), and a server that keeps its workspace pays it once."""
-    return isinstance(value, dict) and all(
-        isinstance(bag, dict) and all(type(count) is int and count > 0 for count in bag.values())
-        for bag in value.values()
-    )
+    return isinstance(value, dict) and all(map(records._bag, value.values()))
 
 
-def _typed(values: tuple, kinds: tuple[type, ...]) -> bool:
-    return len(values) == len(kinds) and all(isinstance(value, kind) for value, kind in zip(values, kinds, strict=True))
-
-
-def _same(previous: Workspace, commits: dict[str, str], skipped: list[Finding]) -> bool:
-    """Whether the held workspace is the one read now: every repository at the same commit, and the same folders
-    skipped (round 3: a working tree added since changed no commit, and its finding was missing)."""
+def _same(previous: Workspace, sources: list[discover.Source], skipped: list[Finding]) -> bool:
+    """Whether the held workspace is the one read now: every repository at the same labels, its code's and its
+    documents', and the same folders skipped (round 3: a working tree added since changed no label, and its finding
+    was missing)."""
     held = {one for one in previous.findings if one.kind in ("worktree", "skipped")}
-    return {name: repo.commit for name, repo in previous.repos.items()} == commits and held == set(skipped)
+    then = {name: (repo.commit, previous.docs_labels.get(name)) for name, repo in previous.repos.items()}
+    return then == {one.member.name: (one.commit, one.docs_label) for one in sources} and held == set(skipped)

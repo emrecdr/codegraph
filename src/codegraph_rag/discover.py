@@ -20,6 +20,7 @@ import re
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -96,7 +97,8 @@ class Member:
 class Source:
     """A repository as read: its Python files' text by path, those listed but not read with why, its pyproject.toml
     and uv.lock (`None` where there is none), the commit label they were read at, and its Markdown files' text by
-    path (`docs`), which `docs.py` links to the code and nothing else reads."""
+    path (`docs`), which `docs.py` links to the code and nothing else reads, with a label of their own (`docs_label`,
+    a hash of them)."""
 
     member: Member
     commit: str
@@ -106,6 +108,7 @@ class Source:
     uv_lock: str | None = None
     why: str = ""
     docs: dict[str, str] = field(default_factory=dict)
+    docs_label: str = ""
 
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
@@ -246,19 +249,18 @@ def read(member: Member) -> Source:
     """A repository's files as git lists them, and the label they were read at: HEAD's commit and a hash of what was
     read and of what the manifest withholds or names, so a cache stands only for what this read holds (the code review
     of 0.3.0: a label from `git status`, taken after the read, named an edit undone in between, and ignored a file
-    withheld since); a Markdown file it reads is in the label too, so a document edited since is linked again. `why`
-    says why it could not be read, where git refused it."""
+    withheld since). The Markdown files it reads have a label of their own, a hash of them, so a document edited since
+    is linked again and nothing else is built again (the simplify pass over 0.4.0: in the one label, a README edited
+    rebuilt the repository's graph, words, fingerprints and links). `why` says why it could not be read, where git
+    refused it."""
     listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", errors="surrogateescape")
     if listed is None:
         return Source(member, "", why="git could not list its files")
     files: dict[str, str] = {}
     unread: dict[str, str] = {}
-    inner = tuple(f"{folder}/" for folder in member.inner)
-    for path in sorted({path for path in listed.split("\0") if path.endswith(PYTHON) and not path.startswith(inner)}):
-        if not _utf8(path):  # never read, and said: it decoded to U+FFFD and was dropped (round 2)
-            unread[path] = "a name that is not UTF-8"
-        elif any(PurePosixPath(path).full_match(glob) for glob in member.withhold):
-            unread[path] = WITHHELD
+    for path, why in _listed_files(member, listed, lambda path: path.endswith(PYTHON)):
+        if why:
+            unread[path] = why
         elif (text := _text(member.root / path)) is None:
             continue  # listed, but gone from the working tree
         elif isinstance(text, str):
@@ -269,21 +271,33 @@ def read(member: Member) -> Source:
     head = (git(member.root, "rev-parse", "--verify", "-q", "HEAD") or "none").strip()
     settings = "\0".join([*member.withhold, "\1", *member.packages, "\2", *member.inner])
     docs = _documents(member, listed)
-    digest = _digest({**files, **docs}, unread, pyproject, uv_lock, settings)  # a document's path is no Python file's
-    return Source(member, f"{head}+{digest}", files, unread, pyproject, uv_lock, docs=docs)
+    label = f"{head}+{_digest(files, unread, pyproject, uv_lock, settings)}"
+    return Source(member, label, files, unread, pyproject, uv_lock, docs=docs, docs_label=_digest(docs, {}))
 
 
 def _documents(member: Member, listed: str) -> dict[str, str]:
-    """The Markdown files git lists, by path, read as the Python files are: never one the manifest withholds, one
-    inside a repository of its own, or a link. One that cannot be read is left out unsaid, not listed unread, as a
-    document is never a file of the graph, only a place to check."""
-    inner = tuple(f"{folder}/" for folder in member.inner)
+    """The Markdown files git lists, by path, read as the Python files are (`_listed_files`), never a link. One that
+    cannot be read is left out unsaid, not listed unread, as a document is never a file of the graph, only a place to
+    check."""
     found: dict[str, str] = {}
-    for path in sorted({path for path in listed.split("\0") if is_markdown(path) and not path.startswith(inner)}):
-        withheld = not _utf8(path) or any(PurePosixPath(path).full_match(glob) for glob in member.withhold)
-        if not withheld and isinstance(text := _text(member.root / path), str):
+    for path, why in _listed_files(member, listed, is_markdown):
+        if not why and isinstance(text := _text(member.root / path), str):
             found[path] = text
     return found
+
+
+def _listed_files(member: Member, listed: str, wanted: Callable[[str], bool]) -> Iterator[tuple[str, str]]:
+    """The paths in git's listing that `wanted` takes, sorted, none inside a repository of its own, each with why it is
+    never read (`""` where it may be): a name that is not UTF-8 (it decoded to U+FFFD and was dropped: round 2), or
+    one the manifest withholds. One filter for the Python files and the documents (the simplify pass over 0.4.0)."""
+    inner = tuple(f"{folder}/" for folder in member.inner)
+    for path in sorted({path for path in listed.split("\0") if wanted(path) and not path.startswith(inner)}):
+        if not _utf8(path):
+            yield path, "a name that is not UTF-8"
+        elif any(PurePosixPath(path).full_match(glob) for glob in member.withhold):
+            yield path, WITHHELD
+        else:
+            yield path, ""
 
 
 def contains(root: Path, change: str, pin: str) -> bool | None:

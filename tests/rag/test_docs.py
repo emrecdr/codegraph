@@ -16,7 +16,8 @@ import pytest
 from rag_helpers import SHARED, commit, editable, repo, write
 
 from codegraph import build
-from codegraph_rag import Workspace, find, impact, render
+from codegraph_rag import Workspace, find, impact, link, render
+from codegraph_rag import workspace as workspace_module
 from codegraph_rag.cache import folder_of
 from codegraph_rag.cli import main
 from codegraph_rag.discover import members, read
@@ -166,7 +167,8 @@ def test_discover_reads_the_markdown_files_git_lists_and_withholds_as_the_manife
     assert sorted(source.docs) == ["README.md", "docs/Guide.MD", "untracked.md"]
     assert source.unread == {} and sorted(source.files) == ["a.py"]  # a document is never a file of the graph
     write(root, {"README.md": "# r, edited\n"})
-    assert read(withheld).commit != source.commit  # the label holds what was read: a document too
+    edited = read(withheld)  # the documents have a label of their own: an edited one is linked again, alone
+    assert edited.commit == source.commit and edited.docs_label != source.docs_label
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a symbolic link needs a privilege on Windows")
@@ -258,6 +260,21 @@ def test_the_documents_links_are_cached_and_a_changed_document_is_read_again(tmp
     assert again is not first
     assert Citation("README.md", 3, "src/shared/models.py::make_order") in again.docs["shared"]
     assert Workspace.open(workspace, use_cache=False).docs["shared"] == again.docs["shared"]
+
+
+def test_a_document_edited_alone_keeps_the_graph_and_the_links(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The simplify pass over 0.4.0: the label hashed the documents, so a README edited rebuilt the repository's graph,
+    words, fingerprints and links (an MCP re-open, 0.12 s then 0.70 s). A document has a label of its own: its links to
+    the code are read again, and nothing else."""
+    workspace = documented(tmp_path)
+    first = Workspace.open(workspace)
+    write(workspace / "shared", {"README.md": "# Shared\n\n`make_order` makes one.\n"})
+    monkeypatch.setattr(workspace_module, "build", lambda *_args, **_kwargs: pytest.fail("a graph built again"))
+    monkeypatch.setattr(link, "consumer_links", lambda *_args: pytest.fail("the links built again"))
+    for again in (Workspace.open(workspace), Workspace.open(workspace, previous=first)):
+        assert again.repos == first.repos and again.graphs == first.graphs and again.links == first.links
+        assert Citation("README.md", 3, "src/shared/models.py::make_order") in again.docs["shared"]
+    assert Workspace.open(workspace, previous=first).graphs["shared"] is first.graphs["shared"]
 
 
 def test_documents_are_rendered_apart_after_the_tests_and_counted() -> None:

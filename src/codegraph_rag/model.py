@@ -94,3 +94,10 @@ def file_of(identifier: str) -> str:
 def name_of(identifier: str) -> str:
     """A definition's qualified name, all after its id's last `::`; `""` for a file's id."""
     return identifier.rpartition("::")[2] if "::" in identifier else ""
+
+
+def outer_of(identifier: str) -> set[str]:
+    """The definitions that hold a definition, by id: `a.py::A` and `a.py::A.B` for `a.py::A.B.f`."""
+    file, _, qualname = identifier.rpartition("::")
+    parts = qualname.split(".")
+    return {f"{file}::{'.'.join(parts[:at])}" for at in range(1, len(parts))}

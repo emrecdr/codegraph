@@ -1,16 +1,15 @@
 """Each file's record, made from one parse: codegraph's facts and the file's words, what `build` and `words_of_repo`
 give, through the JSON the record cache keeps too; the cache, whose records are made again wherever one may differ;
-and the pool of processes that makes many, which falls back to making them here."""
+and the pool of interpreters that makes many, which falls back to making them here."""
 
 from __future__ import annotations
 
 import ast
-import errno
 import json
 import subprocess
 import sys
 import types
-from concurrent.futures.process import BrokenProcessPool
+from concurrent.futures.interpreter import BrokenInterpreterPool
 from pathlib import Path
 
 import pytest
@@ -318,14 +317,16 @@ def _pooled(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_records_made_on_a_pool_are_those_made_here(monkeypatch: pytest.MonkeyPatch) -> None:
-    here = [record(path, text) for path, text in WORK]
+    """The edge cases too: a file too deeply nested to parse is so in a worker's thread as here."""
+    work = [*WORK, *((path, text) for path, text in EDGE.items() if path not in UNREAD)]
+    here = [record(path, text) for path, text in work]
     _pooled(monkeypatch)
-    monkeypatch.setattr(records, "record", None)  # made here, it would fail: the pool's processes make them
-    assert made(WORK) == here
+    monkeypatch.setattr(records, "record", None)  # made here, it would fail: the pool's interpreters make them
+    assert made(work) == here
 
 
 class _Broken:
-    """A pool whose processes die (a worker killed, or one that could not import the main module)."""
+    """A pool that breaks: an interpreter that could not be made, or could not import the package."""
 
     def __init__(self, *args: object, **kwargs: object) -> None:
         pass
@@ -337,60 +338,60 @@ class _Broken:
         pass
 
     def map(self, *_args: object) -> list:
-        raise BrokenProcessPool("a process died")
+        raise BrokenInterpreterPool("A thread initializer failed, the thread pool is not usable anymore")
 
 
-def _refused(*_args: object, **_kwargs: object) -> None:
-    """macOS in a sandbox: no semaphore for the pool's queues."""
-    raise PermissionError(errno.EPERM, "Operation not permitted")
+class _NoThread(_Broken):
+    """A pool that cannot start: no thread for its interpreters."""
+
+    def map(self, *_args: object) -> list:
+        raise RuntimeError("can't start new thread")
 
 
-@pytest.mark.parametrize("pool", [_Broken, _refused], ids=["the pool breaks", "no semaphore"])
+@pytest.mark.parametrize("pool", [_Broken, _NoThread], ids=["the pool breaks", "no thread starts"])
 def test_records_are_made_here_where_the_pool_fails(monkeypatch: pytest.MonkeyPatch, pool) -> None:
     here = [record(path, text) for path, text in WORK]
     _pooled(monkeypatch)
-    monkeypatch.setattr(records, "ProcessPoolExecutor", pool)
+    monkeypatch.setattr(records, "InterpreterPoolExecutor", pool)
     assert made(WORK) == here
 
 
-def test_a_main_module_with_no_guard_has_its_records_made_here(tmp_path: Path) -> None:
-    """Python starts each process of the pool by importing the main module again: one with no `__main__` guard runs
-    again there, and its pool dies (Graphify's `_extract_parallel` met it on Windows). Its records are made here, and
-    the script runs once: only its own process prints."""
+def test_a_main_module_with_no_guard_runs_once_and_the_workers_print_nothing(tmp_path: Path) -> None:
+    """A pool of processes started each by importing the main module again: one with no `__main__` guard ran again
+    there, and its pool died (Graphify's `_extract_parallel` met it on Windows). The pool's interpreters import
+    `records` alone, so the script runs once, with no traceback, its records made there (here they would fail); and a
+    worker prints nothing, as its stdout is the MCP server's."""
     script = tmp_path / "unguarded.py"
     script.write_text(
+        "from concurrent.futures import InterpreterPoolExecutor\n"
         "from codegraph_rag import records\n"
         "records.PER_WORKER, records.FEWEST = 1, 2\n"
+        "print('the script ran')\n"
         "work = [(f'm{n}.py', f'def f{n}():\\n    pass\\n') for n in range(4)]\n"
-        "print([one.facts.symbols[0].qualname for one in records.made(work)])\n",
+        "records.record = None  # made here, they would fail: the pool makes them\n"
+        "print([one.facts.symbols[0].qualname for one in records.made(work)])\n"
+        "with InterpreterPoolExecutor(1, initializer=records._quiet) as pool:\n"
+        "    pool.submit(print, 'a worker printed').result()\n",
         encoding="utf-8",
     )
     done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=300, check=False)
-    assert done.returncode == 0, done.stderr
-    assert done.stdout == "['f0', 'f1', 'f2', 'f3']\n"
+    assert (done.returncode, done.stderr) == (0, "")
+    assert done.stdout == "the script ran\n['f0', 'f1', 'f2', 'f3']\n"
 
 
 @pytest.mark.parametrize(
-    ("files", "chars", "cpus", "platform", "workers"),
+    ("files", "chars", "cpus", "workers"),
     [
-        (19, 50_000_000, 12, "darwin", 0),  # too few files
-        (500, 1_000_000, 12, "darwin", 0),  # one worker's worth: made here
-        (500, 1_000_001, 12, "darwin", 2),
-        (4_226, 24_688_660, 12, "darwin", 12),  # the playground cold: every CPU
-        (4_226, 24_688_660, 1, "linux", 0),
-        (50_000, 500_000_000, 128, "win32", 61),  # the most a pool takes on Windows
-        (50_000, 500_000_000, 128, "linux", 128),
+        (19, 50_000_000, 12, 0),  # too few files
+        (500, 1_000_000, 12, 0),  # one worker's worth: made here
+        (500, 1_000_001, 12, 2),
+        (4_226, 24_688_660, 12, 12),  # the playground cold: every CPU
+        (4_226, 24_688_660, 1, 0),
+        (50_000, 500_000_000, 128, 128),  # threads: no limit of Windows' on processes
     ],
 )
 def test_one_worker_for_each_megabyte_up_to_the_cpus(
-    monkeypatch: pytest.MonkeyPatch, files: int, chars: int, cpus: int, platform: str, workers: int
+    monkeypatch: pytest.MonkeyPatch, files: int, chars: int, cpus: int, workers: int
 ) -> None:
     monkeypatch.setattr(records.os, "process_cpu_count", lambda: cpus)
-    monkeypatch.setattr(records.sys, "platform", platform)
     assert records.workers(files, chars) == workers
-
-
-def test_a_daemonic_process_makes_its_records_itself(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A daemonic process, as a `multiprocessing.Pool`'s worker is, may start no process of its own."""
-    monkeypatch.setattr(records.multiprocessing, "current_process", lambda: types.SimpleNamespace(daemon=True))
-    assert records.workers(4_226, 24_688_660) == 0

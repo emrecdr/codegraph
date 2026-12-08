@@ -14,7 +14,20 @@ from codegraph.extract import PYTHON
 from .calls import Affected, PossibleCall, UseStep, how
 from .clones import EXACT_FLOOR, Duplicates, Groups, Lead
 from .model import Finding, file_of, name_of, repo_of
-from .query import WRITTEN, Callers, CoChange, Connections, Dependent, Edge, Entry, Impact, RepoImpact, Step
+from .query import (
+    WRITTEN,
+    Callers,
+    CoChange,
+    Connections,
+    Dependent,
+    Edge,
+    Entry,
+    Impact,
+    RepoImpact,
+    Step,
+    _first,
+    _group,
+)
 from .search import Hit
 from .workspace import Workspace
 
@@ -30,9 +43,9 @@ TESTS = 4
 _ITS_FILE = " (its file's: codegraph keeps imports by file)"
 #: The label of the documents an impact lists: they name the change, and may need it too.
 DOCS = "documents that name a changed definition or file (check them)"
-#: The label of the calls no graph resolves that are named like a definition asked of: leads, never callers.
 #: The tests that call or use the definitions a change reaches: fewer than the tests to run, which are by file.
 CALLING_TESTS = "tests that call or use them (the tests to run are by file)"
+#: The label of the calls no graph resolves that are named like a definition asked of: leads, never callers.
 POSSIBLE = "possible callers: calls that resolve to no definition, named like it (check them)"
 #: What a search that found nothing says: word search finds what the code says.
 NOTHING = "Nothing found. Try the names the code may use: a function's, a class's, a module's."
@@ -90,21 +103,28 @@ def impact(found: Impact) -> str:
     lines = [f"A change to {', '.join(found.changed)}:"]
     lines += [f"Changed definitions: {', '.join(found.symbols)}"] if found.symbols else []
     lines += ["", *(f"{repo.repo}: {repo.reach} ({repo.why}); {_counted(repo, found)}" for repo in found.repos)]
-    if found.unknown:
-        lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
-    for repo in (one for one in found.repos if _listed(one)):
-        lines += ["", f"{repo.repo}:", *_by_definition(repo)]
-        lines += ["  by file, as imports reach it:"] if found.symbols and (repo.files or repo.tests) else []
-        pad = "    " if found.symbols else "  "  # under its heading, beside the answer by definition
-        lines += [f"{pad}{one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
-        lines += [f"{pad}test {test}" for test in repo.tests]
-        if repo.mentioned:
-            lines += ["  named in a string, not imported (check them):", *(f"    {one}" for one in repo.mentioned)]
-        if repo.docs:
-            lines += [f"  {DOCS}:", *(f"    {one}" for one in repo.docs)]
-        if repo.changed_with:
-            lines += ["  usually changes with (history, not the graph):", *map(_together, repo.changed_with)]
+    lines += _at_least(found.unknown, "follow")
+    for repo in found.repos:
+        if body := [*_by_definition(repo), *_by_file(repo, bool(found.symbols))]:
+            lines += ["", f"{repo.repo}:", *body]
     return "\n".join(lines)
+
+
+def _by_file(repo: RepoImpact, symbols: bool) -> list[str]:
+    """A repository's answer by file, under its own heading where changed definitions give an answer by definition
+    beside it; and apart, what is read from text and from history."""
+    pad = "    " if symbols else "  "
+    lines = [f"{pad}{one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
+    lines += [f"{pad}test {test}" for test in repo.tests]
+    lines = _section("by file, as imports reach it", lines) if symbols else lines
+    lines += _section("named in a string, not imported (check them)", [f"    {one}" for one in repo.mentioned])
+    lines += _section(DOCS, [f"    {one}" for one in repo.docs])
+    return lines + _section("usually changes with (history, not the graph)", list(map(_together, repo.changed_with)))
+
+
+def _section(label: str, lines: list[str]) -> list[str]:
+    """A labelled part of a repository's answer, where it holds anything."""
+    return [f"  {label}:", *lines] if lines else []
 
 
 def _counted(repo: RepoImpact, found: Impact) -> str:
@@ -120,25 +140,14 @@ def _counted(repo: RepoImpact, found: Impact) -> str:
     return f"{counted}; by definition: {by}, {len(repo.possible)} possible caller(s)"
 
 
-def _listed(repo: RepoImpact) -> bool:
-    """Whether a repository's answer lists anything below its counts."""
-    by_file = repo.files or repo.tests or repo.mentioned or repo.docs or repo.changed_with
-    return bool(by_file or repo.definitions or repo.definition_tests or repo.possible)
-
-
 def _by_definition(repo: RepoImpact) -> list[str]:
     """A repository's answer by definition, before its answer by file: narrower, so a long answer cut at its end keeps
-    it. Its headings say it is the call graph's, never the tests to run: replayed on 223 commits, its tests held 0.09
-    to 0.16 fewer of those the change's commits touched than the answer by file's (`impact`)."""
-    lines = []
-    if repo.definitions:
-        lines += ["  by definition, what may run or use a changed one (calls; the files to check are by file):"]
-        lines += [f"    {one.definition}, {one.hops} use(s) away: {_uses_chain(one)}" for one in repo.definitions]
-    if repo.definition_tests:
-        lines += [f"  {CALLING_TESTS}:", *(f"    {one}" for one in repo.definition_tests)]
-    if repo.possible:
-        lines += [f"  {POSSIBLE}:", *map(_possible, repo.possible)]
-    return lines
+    it. Its headings say it is the call graph's, never the tests to run, as replayed on history
+    (`query._by_definition`)."""
+    used = [f"    {one.definition}, {one.hops} use(s) away: {_uses_chain(one)}" for one in repo.definitions]
+    lines = _section("by definition, what may run or use a changed one (calls; the files to check are by file)", used)
+    lines += _section(CALLING_TESTS, [f"    {one}" for one in repo.definition_tests])
+    return lines + _section(POSSIBLE, [_possible(one, "    ") for one in repo.possible])
 
 
 def callers(found: Callers) -> str:
@@ -150,13 +159,12 @@ def callers(found: Callers) -> str:
         f"Who calls {found.subject}, a {found.kind} ({scope}): {len(found.callers)} caller(s), "
         f"{len(found.possible)} possible"
     ]
-    if found.unknown:
-        lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
+    lines += _at_least(found.unknown, "follow")
     if found.callers:
         lines += ["", "callers:"]
         lines += [f"  {one.definition}, {one.hops} call(s) away: {_uses_chain(one)}" for one in found.callers]
     if found.possible:
-        lines += ["", f"{POSSIBLE}:", *(one.removeprefix("  ") for one in map(_possible, found.possible))]
+        lines += ["", f"{POSSIBLE}:", *(_possible(one, "  ") for one in found.possible)]
     return "\n".join(lines)
 
 
@@ -172,8 +180,8 @@ def _use_step(step: UseStep) -> str:
     return f" <- {where} ({used}){_maybe(step.ambiguous)}"
 
 
-def _possible(one: PossibleCall) -> str:
-    return f"    {_place(one.user, one.line, '')}: {one.name}, may be {one.of}"
+def _possible(one: PossibleCall, indent: str) -> str:
+    return f"{indent}{_place(one.user, one.line, '')}: {one.name}, may be {one.of}"
 
 
 def _together(one: CoChange) -> str:
@@ -187,8 +195,7 @@ def connections(found: Connections) -> str:
     single = found.subject if found.kind == "file" else file_of(found.subject) if found.kind == "definition" else ""
     lines = [f"Connections of {found.subject}, a {found.kind}:"]
     lines += [f"  {group.name}: {len(group.edges)}{_across(group.edges)}" for group in found.groups]
-    if found.unknown:
-        lines += ["", "At least: what this answer could not follow", *(f"- {said(one)}" for one in found.unknown)]
+    lines += _at_least(found.unknown, "follow")
     for group in (one for one in found.groups if one.edges):
         whose = _ITS_FILE if (group.name, found.kind) == ("imports", "definition") else ""
         lines += ["", f"{group.name}{whose}:"]
@@ -269,7 +276,7 @@ def duplicates(found: Duplicates) -> str:
         lines += [f"- {one.definition} ~ {one.other}: {_how(one.how, one.score)}" for one in found.clones]
     else:
         lines += ["", "No copy found."]
-    return "\n".join(lines + _at_least(found.unknown))
+    return "\n".join(lines + _at_least(found.unknown, "read"))
 
 
 def similar(asked: str, leads: Sequence[Lead]) -> str:
@@ -288,13 +295,13 @@ def similar(asked: str, leads: Sequence[Lead]) -> str:
 
 def groups(found: Groups) -> str:
     if not found.groups:
-        return "\n".join(["No group of copies found.", *_at_least(found.unknown)])
+        return "\n".join(["No group of copies found.", *_at_least(found.unknown, "read")])
     lines = [
         f"{len(found.groups)} group(s) of copies, the largest code first (exact: the same code; renamed: under other "
         "names and literals), a class's methods folded into it:"
     ]
     lines += [f"- {one.how}, {one.statements} statement(s): {', '.join(one.members)}" for one in found.groups]
-    return "\n".join(lines + _at_least(found.unknown))
+    return "\n".join(lines + _at_least(found.unknown, "read"))
 
 
 def findings(found: Sequence[Finding]) -> str:
@@ -312,8 +319,11 @@ def _how(how: str, score: float) -> str:
     return f"near, {score:.2f}" if how == "near" else how
 
 
-def _at_least(unknown: Sequence[Finding]) -> list[str]:
-    return ["", "At least: what this answer could not read", *(f"- {said(one)}" for one in unknown)] if unknown else []
+def _at_least(unknown: Sequence[Finding], verb: str) -> list[str]:
+    """What an answer is "at least" of, under its heading, where there is any: what it could not `verb`."""
+    return (
+        ["", f"At least: what this answer could not {verb}", *(f"- {said(one)}" for one in unknown)] if unknown else []
+    )
 
 
 def _chain(via: Sequence[Step]) -> str:
@@ -329,12 +339,6 @@ def _chain(via: Sequence[Step]) -> str:
 
 def _took(takes: str) -> str:
     return f" (takes {name_of(takes)})" if takes else ""
-
-
-def _first(ids: Sequence[str], most: int) -> str:
-    """The first `most` ids, and how many more."""
-    more = f" ({len(ids) - most} more)" if len(ids) > most else ""
-    return ", ".join(ids[:most]) + more
 
 
 def _step(step: Step) -> str:
@@ -377,9 +381,3 @@ def _place(identifier: str, line: int, single: str) -> str:
 
 def _maybe(ambiguous: bool) -> str:
     return " (one of several answers)" if ambiguous else ""
-
-
-def _group(group: str) -> str:
-    if group == "lock":
-        return " (through another dependency, as its lock pins it)"
-    return f" ({group.replace(':', ' ')})" if group else ""
