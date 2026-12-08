@@ -42,12 +42,14 @@ path:
 
 1. `extract(path, text)` (extract.py): one file alone gives `FileFacts`: symbols (a method's `self.x` attributes
    among them), imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where built
-   from `__file__` (syspath.py). A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)` is every
-   step after the parse, for a caller that parsed already (codegraph_rag); `build`'s `extracted` takes facts a caller
-   kept as they are. A new fact goes in `facts_of`.
+   from `__file__` (syspath.py), and the names each definition's code uses with where Python's scopes bind them
+   (uses.py). A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)` is every step after the
+   parse, for a caller that parsed already (codegraph_rag); `build`'s `extracted` takes facts a caller kept as they
+   are. A new fact goes in `facts_of`.
 2. `link(facts, commit, tests, roots)` (link.py): resolves each import to a file and, through re-exports, to a
-   definition; resolves bases; derives `Covers`. `roots` are what `config` (configuration files' text by path) and
-   `installed` (folders on every file's path) declare, read by config.py.
+   definition; resolves bases; derives `Covers`; resolves each use through the same machinery and `Graph.lookup`
+   (`_Uses`). `roots` are what `config` (configuration files' text by path) and `installed` (folders on every file's
+   path) declare, read by config.py.
 
 An absolute import resolves only from the folders a run of its file puts on its path (0.4.0): its own folder and
 those above it, the roots its configuration declares or an environment installs, its own `sys.path` edits before it,
@@ -55,12 +57,16 @@ and for a test pytest's `pythonpath` and each conftest.py's folder and edits abo
 no answer, unless a copy of a package on the way may extend its `__path__` or was not read. With no `config`, a `src`
 layout's tests read their package as outside.
 
-model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Covers`) inside `Graph`, whose queries
-(`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `unparsed`) build
-their indexes lazily. store.py keeps a graph at `<root>/.codegraph/graph.json`: the library's only I/O.
+model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Covers`, `Use`) inside `Graph`, whose
+queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `callers`,
+`callees`, `overrides`, `used_by`, `unparsed`) build their indexes lazily. A `Use` is a name a definition's code uses
+(`user` its qualified name, empty for the module's own code), with what it reaches as an import's `status` says:
+`symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override may run instead. store.py keeps a
+graph at `<root>/.codegraph/graph.json`: the library's only I/O.
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of resolution
-gets a golden case, not only a unit test (see `.github/instructions/golden.instructions.md`).
+gets a golden case, not only a unit test (see `.github/instructions/golden.instructions.md`). A case may give the
+calls too, `callers` and `callees` per definition id, each such case's `from` naming a real call.
 
 ## Invariants: never break these
 
@@ -68,15 +74,21 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
   configuration's too (`config`). Paths are as git lists them:
   relative, `/`-separated; any other path is listed unparsed and is no import's target.
 - No source text in the graph beyond identifiers, paths and 1-based line numbers: `File.why` is the library's or the
-  caller's words, a base that is no name is written `callee()` or `<expression>`.
+  caller's words, a base that is no name is written `callee()` or `<expression>`, a callee that is none so too
+  (`make().run`, `job.items[].run`), and a string read only where it is a dotted name.
 - Deterministic: the same code gives byte-identical `to_json()`, whatever the files' order or the hash seed.
 - Never guess: ambiguous imports list `candidates`; a name bound two ways (a star after a definition among them), or
   passed on differently, or by a file not read or a star from outside, is unknown, and is never a package's
   submodule; unparsed files go in `unparsed()`, so every answer means "at least". Whether a name is bound two
-  ways is asked of the imports that run alone (`_runs`); where it leads is followed through all of them.
+  ways is asked of the imports that run alone (`_runs`); where it leads is followed through all of them. A use is
+  never resolved by a name matched across files: what scopes, imports and `lookup` do not reach stays `unresolved`
+  (a call kept by its name as written); an object's member only where its class is declared, constructed, `self`,
+  `cls` or `super()`.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
-- Thread-safe parsing; no recursion over input: statements are walked with explicit stacks, and a `sys.path` edit's
-  folder is unwound one step at a time (syspath.py).
+- Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks
+  (extract.py, uses.py), a declared type and a callee unwound with loops, and a `sys.path` edit's folder one step at
+  a time (syspath.py); the uses' walk makes few objects the garbage collector counts (its stack four lists, each load
+  one tuple), as its collections scan the whole tree.
 
 ## codegraph_rag: its own invariants
 

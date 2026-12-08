@@ -1,23 +1,26 @@
 """What one file holds, read alone from its path and text: its symbols, its imports as written, its classes' bases, a
-literal `__all__`, and the folders its `sys.path` edits add where built from `__file__` (syspath.py). Nothing in it
-depends on another file or on the caller's rules, so a cache may keep it by the file's path, its text and `VERSION`,
-never by its text alone, as each definition's id holds its path (the Graphify audit); `link` joins the files after
-it.
+literal `__all__`, the folders its `sys.path` edits add where built from `__file__` (syspath.py), and the names each
+definition's code uses (uses.py). Nothing in it depends on another file or on the caller's rules, so a cache may keep
+it by the file's path, its text and `VERSION`, never by its text alone, as each definition's id holds its path (the
+Graphify audit); `link` joins the files after it.
 
 Statements are walked with an explicit stack, never by recursion, so no input the parser accepts can stop a walk;
-expressions are not walked at all, past a signature's parts, a base's or a decorator's dotted name, a literal
-`__all__`, and the attributes a method's assignments set on its object (`self.x = ...`)."""
+this walk reads no expression past a signature's parts, a base's or a decorator's dotted name, a literal `__all__`,
+and the attributes a method's assignments set on its object (`self.x = ...`). What each definition's code uses is
+read by a walk of its own over statements and expressions, also with an explicit stack (uses.py), and kept with the
+facts, each by a definition the file keeps."""
 
 from __future__ import annotations
 
 import ast
 import re
 import warnings
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from .model import File, Kind, Symbol, listable, stem_of
 from .syspath import PathEdit, path_edits
+from .uses import RawUse, walk
 
 PYTHON = (".py", ".pyi")
 Scope = Literal["module", "class", "function"]
@@ -70,6 +73,8 @@ class FileFacts:
     # the two names, as one may be written many ways; a mention in a comment costs a rule's answer, never a wrong one
     # (review round 2 of 0.3.2).
     extends_path: bool = False
+    #: What each definition's code uses, as written, for `link` to resolve (uses.py).
+    uses: tuple[RawUse, ...] = ()
 
 
 def extract(path: str, text: str) -> FileFacts:
@@ -97,7 +102,25 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
     extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
     edits = path_edits(path, tree) if "sys.path" in text else ()
-    return FileFacts(File(path, test=False, parsed=True, main=main), *held, path_edits=edits, extends_path=extends)
+    uses = _by_definitions(walk(tree), walker.symbols)
+    file = File(path, test=False, parsed=True, main=main)
+    return FileFacts(file, *held, path_edits=edits, extends_path=extends, uses=uses)
+
+
+def _by_definitions(uses: list[RawUse], symbols: dict[str, Symbol]) -> tuple[RawUse, ...]:
+    """Each use by a definition the file keeps: one it does not, a name an augmented assignment alone binds (`X +=
+    1`) or a class defined again in the same list (`_forget`), gives its uses to the nearest definition around it
+    that is kept, or the module's own code, so that every use's user is a definition's id or its module's path."""
+    kept: dict[str, str] = {}
+    found = []
+    for one in uses:
+        if one.user not in kept:
+            held = one.user
+            while held and held not in symbols:
+                held = held.rpartition(".")[0]
+            kept[one.user] = held
+        found.append(one if kept[one.user] == one.user else replace(one, user=kept[one.user]))
+    return tuple(dict.fromkeys(found))
 
 
 def _parsed(text: str) -> tuple[ast.Module | None, str]:

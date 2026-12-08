@@ -25,6 +25,10 @@ def test_a_golden_case_resolves_as_both_tools_agree(case: dict) -> None:
     for cls, members in case.get("members", {}).items():
         for name, found in members.items():
             assert list(g.lookup(cls, name)) == found, (cls, name)
+    for symbol, callers in case.get("callers", {}).items():
+        assert sorted({one.user_id for one in g.callers(symbol, tests=True)}) == callers, symbol
+    for user, callees in case.get("callees", {}).items():
+        assert sorted({one.symbol for one in g.callees(user) if one.symbol}) == callees, user
 
 
 def test_a_cycle_of_three_thousand_imports_builds_in_time() -> None:
@@ -139,6 +143,35 @@ def test_many_copies_of_a_top_package_importing_its_own_modules_build_in_time() 
     assert time.perf_counter() - start < 5.0
     assert g.importers("copy7/app/x.py") == tuple(f"copy7/app/m{k}.py" for k in range(3))
     assert g.importers("sdk/p7/azure/m7_0.py") == ("sdk/p7/azure/m7_4.py",)
+
+
+def test_a_huge_expression_and_a_long_chain_of_calls_are_walked_in_time() -> None:
+    """Expressions are walked with an explicit stack, never by recursion: a list of 50,000 names and a chain of 20,000
+    calls, as deep as the parser takes on 3.14.10 (100,000 raised RecursionError in it, measured), each in time. A
+    callee's name is written from its last `PARTS_READ` parts, so the chain is not unwound again at each call."""
+    names = "X = [" + ", ".join(f"f{i}" for i in range(50_000)) + "]\n"
+    chain = "def g(y):\n    return y" + ".a()" * 20_000 + "\n"
+    started = time.perf_counter()
+    g = build({"m.py": "def f7(): pass\n" + names, "c.py": chain}, commit="c")
+    assert time.perf_counter() - started < 5.0
+    assert [(one.user, one.symbol) for one in g.uses if one.name == "f7"] == [("X", "m.py::f7")]
+    assert {one.name for one in g.uses if one.path == "c.py"} >= {"y.a", "y.a().a"}
+
+
+def test_many_calls_of_imported_names_and_methods_resolve_in_time() -> None:
+    """Each distinct use is resolved once a file, and the walk makes few objects the garbage collector counts: 50,000
+    calls of an imported function and of a method on the object, in one module, resolve as the first does. A tuple,
+    a generator and a closure a node made 100,000 such take 2.65 s to walk alone, 0.53 s with no collection
+    (measured on 3.14.10)."""
+    body = "".join("        helper()\n        self.run()\n" for _ in range(25_000))
+    files = {
+        "util.py": "def helper(): pass\n",
+        "m.py": f"from util import helper\nclass A:\n    def run(self):\n{body}",
+    }
+    started = time.perf_counter()
+    g = build(files, commit="c")
+    assert time.perf_counter() - started < 5.0
+    assert {one.symbol for one in g.uses} == {"util.py::helper", "m.py::A.run"} and len(g.uses) == 50_000
 
 
 def test_a_chain_of_packages_1000_deep_finds_its_own_top_once() -> None:

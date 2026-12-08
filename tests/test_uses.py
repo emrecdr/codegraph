@@ -1,0 +1,358 @@
+"""What each definition's code uses: the names it loads, resolved as its imports and Python's scopes bind them, never
+by a name matched across files; and the queries over them (`callers`, `callees`, `overrides`, `used_by`)."""
+
+from __future__ import annotations
+
+from conftest import graph
+
+from codegraph import Graph, Use, build
+
+
+def sites(g: Graph, user: str, *kinds: str) -> list[tuple]:
+    """A definition's uses, each `(line, name, kind, status, reached)`: the definition's id, else the file, else the
+    candidates; of the kinds given, or all."""
+    return [
+        (one.line, one.name, one.kind, one.status, one.symbol or one.target or one.candidates or "")
+        for one in g.uses
+        if one.user_id == user and (not kinds or one.kind in kinds)
+    ]
+
+
+IMPORTED = {
+    "pkg/__init__.py": "from .core import Engine\n",
+    "pkg/core.py": (
+        "from .util import helper\n"
+        "import pkg.util\n"
+        "import pkg.util as u\n"
+        "def local():\n"
+        "    return 1\n"
+        "def run():\n"
+        "    local()\n"
+        "    helper()\n"
+        "    pkg.util.helper()\n"
+        "    u.helper()\n"
+        "class Engine:\n"
+        "    pass\n"
+    ),
+    "pkg/util.py": "def helper():\n    pass\n",
+    "app.py": (
+        "from pkg import Engine\nimport os\ndef main(x):\n"
+        "    Engine()\n    os.path.join('a')\n    len(x)\n    ', '.join(x)\n"
+    ),
+}
+
+
+def test_a_call_reaches_the_definition_its_module_or_its_import_binds() -> None:
+    """The owner's question, who calls this function: a name of the module's own, one an import binds, a module's
+    attribute through `import a.b` and `import a.b as c`, each to its definition."""
+    assert sites(graph(IMPORTED), "pkg/core.py::run") == [
+        (7, "local", "call", "local", "pkg/core.py::local"),
+        (8, "helper", "call", "local", "pkg/util.py::helper"),
+        (9, "pkg.util.helper", "call", "local", "pkg/util.py::helper"),
+        (10, "u.helper", "call", "local", "pkg/util.py::helper"),
+    ]
+
+
+def test_a_call_through_a_package_s_re_export_reaches_the_definition_and_one_outside_is_external() -> None:
+    """`from pkg import Engine`, Engine defined in pkg/core.py, reaches pkg/core.py's, as `Import.symbol` does; a
+    builtin's call and a literal's method are Python's own and reach no code here, so they are no use at all."""
+    assert sites(graph(IMPORTED), "app.py::main") == [
+        (4, "Engine", "call", "local", "pkg/core.py::Engine"),
+        (5, "os.path.join", "call", "external", ""),
+    ]
+
+
+def test_a_local_name_shadows_the_module_s_and_a_class_body_s_name_is_unseen_by_its_methods() -> None:
+    """Python's scopes: a parameter, a comprehension's variable and an assignment in a function make the name local
+    there; a class body's names are its own, read by the body alone, never by a method or a comprehension in it."""
+    g = graph(
+        {
+            "m.py": (
+                "def helper():\n    pass\n"
+                "def f(helper):\n    helper()\n    [helper for helper in ()]\n"
+                "def g():\n    helper = 1\n    helper()\n"
+                "def h():\n    helper()\n"
+            ),
+            "c.py": (
+                "def size():\n    return 1\n"
+                "class A:\n"
+                "    size = 2\n"
+                "    width = size\n"
+                "    def m(self):\n"
+                "        return size()\n"
+                "    doubled = [size for _ in range(2)]\n"
+            ),
+        }
+    )
+    assert sites(g, "m.py::f") == [(4, "helper", "call", "unresolved", "")]
+    assert sites(g, "m.py::g") == [(8, "helper", "call", "unresolved", "")]
+    assert sites(g, "m.py::h") == [(10, "helper", "call", "local", "m.py::helper")]
+    assert sites(g, "c.py::A.width") == [(5, "size", "read", "local", "c.py::A.size")]
+    assert sites(g, "c.py::A.m") == [(7, "size", "call", "local", "c.py::size")]
+    assert sites(g, "c.py::A.doubled") == [(8, "size", "read", "local", "c.py::size")]
+
+
+def test_a_name_bound_two_ways_reaches_nothing() -> None:
+    """Never guess: `try: from fast import escape` beside `except ImportError: def escape` binds the name the way
+    that runs last, which is not followed, as for an import (the code review of 0.2.5)."""
+    g = graph(
+        {
+            "fast.py": "def escape(s):\n    return s\n",
+            "m.py": "try:\n    from fast import escape\nexcept ImportError:\n"
+            "    def escape(s):\n        return s\ndef run():\n    escape('x')\n",
+        }
+    )
+    assert sites(g, "m.py::run") == [(7, "escape", "call", "unresolved", "")]
+
+
+HIERARCHY = {
+    "core.py": (
+        "class Base:\n"
+        "    def run(self):\n"
+        "        return self.step()\n"
+        "    def step(self):\n"
+        "        return 1\n"
+        "    @classmethod\n"
+        "    def make(cls):\n"
+        "        return cls()\n"
+        "class Engine(Base):\n"
+        "    def step(self):\n"
+        "        return super().step()\n"
+        "    def go(self):\n"
+        "        return self.run()\n"
+        "class Turbo(Engine):\n"
+        "    def step(self):\n"
+        "        return 3\n"
+    )
+}
+
+
+def test_a_method_called_on_its_object_is_looked_up_as_python_does_and_its_overrides_may_run() -> None:
+    """`self.m` is `lookup`'s answer for the method's class, through its bases; a subclass's override may run instead,
+    so the use dispatches, and `overrides` lists what may (the prototype's measured "may also call")."""
+    g = graph(HIERARCHY)
+    (step,) = g.callees("core.py::Base.run")
+    assert (step.name, step.symbol, step.dispatch) == ("self.step", "core.py::Base.step", True)
+    assert g.overrides("core.py::Base.step") == ("core.py::Engine.step", "core.py::Turbo.step")
+    (run,) = g.callees("core.py::Engine.go")
+    assert (run.symbol, run.dispatch) == ("core.py::Base.run", True)
+    assert [one.user_id for one in g.callers("core.py::Turbo.step")] == ["core.py::Base.run"]
+
+
+def test_super_reaches_a_base_s_member_and_cls_makes_the_class_itself() -> None:
+    """`super().m` is the bases' `lookup`, and runs no override; `cls()` in a class method calls the class, or a
+    subclass's, so it dispatches."""
+    g = graph(HIERARCHY)
+    (base,) = g.callees("core.py::Engine.step")
+    assert (base.name, base.symbol, base.dispatch) == ("super().step", "core.py::Base.step", False)
+    (made,) = g.callees("core.py::Base.make")
+    assert (made.name, made.symbol, made.dispatch) == ("cls", "core.py::Base", True)
+    assert {one.user_id for one in g.callers("core.py::Base.step")} == {"core.py::Base.run", "core.py::Engine.step"}
+
+
+TYPED = {
+    "repo.py": "class Repo:\n    def save(self):\n        pass\n",
+    "svc.py": (
+        "from typing import Optional\n"
+        "from repo import Repo\n"
+        "def a(r: Repo):\n    r.save()\n"
+        "def b(r: Optional[Repo]):\n    r.save()\n"
+        "def c(r: Repo | None):\n    r.save()\n"
+        "def d(r: 'Repo'):\n    r.save()\n"
+        "def e():\n    r = Repo()\n    r.save()\n"
+        "def f():\n    Repo().save()\n"
+        "def g(r):\n    r.save()\n"
+    ),
+}
+
+
+def test_a_method_called_on_an_object_of_a_declared_or_constructed_type_reaches_its_class_s_member() -> None:
+    """A parameter's declared type (`Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`) may be a subclass's object, so
+    its call dispatches; a local made by the class's constructor, or the constructor's result called at once, is the
+    class's object exactly. An untyped parameter's is unresolved, with its name as written, never matched by name."""
+    g = graph(TYPED)
+    for user, line, dispatch in (("a", 4, True), ("b", 6, True), ("c", 8, True), ("d", 10, True), ("e", 13, False)):
+        (save,) = [one for one in g.callees(f"svc.py::{user}") if one.name == "r.save"]
+        assert (save.line, save.status, save.symbol, save.dispatch) == (line, "local", "repo.py::Repo.save", dispatch)
+    assert sites(g, "svc.py::f", "call") == [
+        (15, "Repo", "call", "local", "repo.py::Repo"),
+        (15, "Repo().save", "call", "local", "repo.py::Repo.save"),
+    ]
+    assert sites(g, "svc.py::g") == [(17, "r.save", "call", "unresolved", "")]
+
+
+def test_a_type_named_in_an_annotation_is_a_use_and_a_string_annotation_is_read() -> None:
+    """A signature's annotations are the definition's uses of their names, `"Repo"` as `Repo`; `typing`'s
+    `Optional` is outside the repository."""
+    g = graph(TYPED)
+    assert sites(g, "svc.py::b", "annotation") == [
+        (5, "Optional", "annotation", "external", ""),
+        (5, "Repo", "annotation", "local", "repo.py::Repo"),
+    ]
+    assert sites(g, "svc.py::d", "annotation") == [(9, "Repo", "annotation", "local", "repo.py::Repo")]
+
+
+def test_a_call_on_an_object_of_no_known_type_is_unresolved_never_matched_by_its_name() -> None:
+    """The owner's rule, never guess: `job.run()` on an untyped parameter is no `Job.run` though one file defines the
+    only `run`; a callee that is no name is written with `()` and `[]`, as a base is."""
+    g = graph(
+        {
+            "a.py": "class Job:\n    def run(self):\n        pass\n",
+            "b.py": "def go(job):\n    job.run()\n    job.items[0].run()\n    make()()\n",
+        }
+    )
+    assert sites(g, "b.py::go") == [
+        (2, "job.run", "call", "unresolved", ""),
+        (3, "job.items[].run", "call", "unresolved", ""),
+        (4, "make", "call", "unresolved", ""),
+        (4, "make()", "call", "unresolved", ""),
+    ]
+    assert g.callers("a.py::Job.run") == ()
+
+
+def test_a_module_named_in_a_string_or_a_member_in_getattr_is_a_use() -> None:
+    """`importlib.import_module("plugins.csv")` and `__import__` import a module a string names, and `getattr(mod,
+    "load")` reads a member a string names: each a use of what it names, resolved as an import is."""
+    g = graph(
+        {
+            "plugins/__init__.py": "",
+            "plugins/csv.py": "def load():\n    pass\n",
+            "m.py": (
+                "import importlib\n"
+                "import plugins.csv as csv_mod\n"
+                "def run(name):\n"
+                "    importlib.import_module('plugins.csv')\n"
+                "    getattr(csv_mod, 'load')()\n"
+                "    __import__('json')\n"
+                "    importlib.import_module(name)\n"
+            ),
+        }
+    )
+    assert sites(g, "m.py::run") == [
+        (4, "importlib.import_module", "call", "external", ""),
+        (4, "plugins.csv", "import", "local", "plugins/csv.py"),
+        (5, "csv_mod.load", "call", "local", "plugins/csv.py::load"),
+        (6, "json", "import", "external", ""),
+        (7, "importlib.import_module", "call", "external", ""),
+    ]
+
+
+def test_a_decorator_a_signature_a_base_a_variable_s_value_and_the_module_s_own_code_each_use_their_names() -> None:
+    """Who uses what: a decorator and an annotation are the decorated definition's, a base its class's (as `Inherit`
+    resolves it), a value the variable's it is assigned to, and code at the module's top the module's own, by its
+    path. `__name__` is the module's own and no use."""
+    g = graph(
+        {
+            "lib.py": "def deco(f):\n    return f\nclass Base:\n    pass\ndef make():\n    return 1\n",
+            "m.py": (
+                "from lib import Base, deco, make\n"
+                "X = make()\n"
+                "@deco\n"
+                "def f(x: Base) -> Base:\n"
+                "    return X\n"
+                "class C(Base):\n"
+                "    pass\n"
+                "if __name__ == '__main__':\n"
+                "    f(1)\n"
+            ),
+        }
+    )
+    assert sites(g, "m.py::X") == [(2, "make", "call", "local", "lib.py::make")]
+    assert sites(g, "m.py::f") == [
+        (3, "deco", "decorator", "local", "lib.py::deco"),
+        (4, "Base", "annotation", "local", "lib.py::Base"),
+        (5, "X", "read", "local", "m.py::X"),
+    ]
+    assert sites(g, "m.py::C") == [(6, "Base", "base", "local", "lib.py::Base")]
+    assert sites(g, "m.py") == [(9, "f", "call", "local", "m.py::f")]
+
+
+def test_a_function_s_own_import_and_a_global_it_declares_are_followed() -> None:
+    """An import inside a function binds its name there, read through that import (`lazy`); `global X` reads the
+    module's X."""
+    g = graph(
+        {
+            "util.py": "def helper():\n    pass\n",
+            "m.py": "def run():\n    from util import helper\n    helper()\nCACHE = None\n"
+            "def fill():\n    global CACHE\n    CACHE = 1\n    return CACHE\n",
+        }
+    )
+    assert sites(g, "m.py::run") == [(3, "helper", "call", "local", "util.py::helper")]
+    assert sites(g, "m.py::fill") == [(8, "CACHE", "read", "local", "m.py::CACHE")]
+
+
+def test_a_nested_function_s_code_is_its_enclosing_definition_s_and_its_call_no_use() -> None:
+    """A function or class inside a function is none of the module's definitions: what it uses its enclosing one
+    does, and calling it calls the enclosing one's own code."""
+    g = graph({"m.py": "def helper():\n    pass\ndef outer():\n    def inner():\n        helper()\n    inner()\n"})
+    assert sites(g, "m.py::outer") == [(5, "helper", "call", "local", "m.py::helper")]
+
+
+def test_a_use_of_an_ambiguous_import_lists_its_candidates() -> None:
+    """Two files answer `import utils` (CPython: `-m y.main` from x imports x/utils.py, `-m x.y.main` from the top
+    utils.py): never a pick, each a candidate, as the import's."""
+    g = graph({"utils.py": "def f():\n    pass\n", "x/utils.py": "def f():\n    pass\n", "x/y/main.py": SITE})
+    assert sites(g, "x/y/main.py::go") == [(3, "utils.f", "call", "ambiguous", ("utils.py", "x/utils.py"))]
+
+
+SITE = "import utils\ndef go():\n    utils.f()\n"
+
+
+def test_a_module_used_whole_and_a_withheld_file_s_member_reach_the_file() -> None:
+    """A module passed as a value reaches its file; so does a member of a file the caller withheld, which is never
+    read: at least that file."""
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/mod.py": "X = 1\n",
+        "keys.py": "SECRET = 1\n",
+        "m.py": "import pkg.mod\nimport keys\ndef go():\n    print(pkg.mod)\n    keys.load()\n",
+    }
+    g = build(files, commit="c", unread={"keys.py": "holds a key"})
+    assert sites(g, "m.py::go") == [
+        (4, "pkg.mod", "read", "local", "pkg/mod.py"),
+        (5, "keys.load", "call", "local", "keys.py"),
+    ]
+
+
+def test_a_class_called_is_a_call_of_its_init() -> None:
+    """Calling a class runs its `__init__` and `__new__`, its own or a base's, as `lookup` gives them."""
+    g = graph(
+        {
+            "m.py": "class A:\n    def __init__(self):\n        pass\n"
+            "class B(A):\n    pass\ndef make():\n    return B()\n"
+        }
+    )
+    assert [(one.user_id, one.line, one.name) for one in g.callers("m.py::A.__init__")] == [("m.py::make", 7, "B")]
+
+
+def test_used_by_follows_every_use_to_the_definitions_a_change_reaches() -> None:
+    """The owner's question, what a change affects: the definitions whose code uses a definition, of any kind, and with
+    `transitive` those that use them, tests left apart unless asked for, as `importers` leaves them."""
+    files = {
+        "m.py": "def a():\n    pass\ndef b():\n    a()\ndef c():\n    b()\nX = c()\n",
+        "tests/test_m.py": "from m import c\ndef test_c():\n    c()\n",
+    }
+    g = graph(files)
+    assert g.used_by("m.py::a") == ("m.py::b",)
+    assert g.used_by("m.py::a", transitive=True) == ("m.py::X", "m.py::b", "m.py::c")
+    assert g.used_by("m.py::a", transitive=True, tests=True)[-1] == "tests/test_m.py::test_c"
+
+
+def test_type_parameters_and_lambda_parameters_are_their_own_names() -> None:
+    """PEP 695's `def f[T](x: T)` binds T for its signature and body, and a lambda's parameters its body's: neither is
+    the module's name, nor unresolved."""
+    g = graph({"m.py": "T = 1\ndef f[T](x: T) -> T:\n    g = lambda T: T\n    return x\n"})
+    assert sites(g, "m.py::f") == []
+
+
+def test_a_literal_in_literal_is_no_annotation() -> None:
+    """`Literal["fast", "slow"]` holds values, never names: read as a string annotation, each would be a name."""
+    g = graph({"m.py": "from typing import Literal\ndef f(mode: Literal['fast', 'slow']):\n    pass\n"})
+    assert sites(g, "m.py::f") == [(2, "Literal", "annotation", "external", "")]
+
+
+def test_a_use_is_a_record_of_the_graph_that_reads_back() -> None:
+    """`Use` is a frozen, sorted record like the others, written and read back whole."""
+    g = graph(HIERARCHY | TYPED)
+    assert g.uses and all(isinstance(one, Use) for one in g.uses) and list(g.uses) == sorted(g.uses)
+    assert Graph.from_json(g.to_json()) == g

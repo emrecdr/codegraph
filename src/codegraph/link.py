@@ -82,7 +82,21 @@ from pathlib import PurePosixPath
 
 from .config import Roots
 from .extract import PYTHON, FileFacts, RawBase, RawImport
-from .model import Covers, File, Graph, Import, Inherit, Status, Symbol, listable, module_parts, stem_of, tested_name
+from .model import (
+    Covers,
+    File,
+    Graph,
+    Import,
+    Inherit,
+    Status,
+    Symbol,
+    Use,
+    listable,
+    module_parts,
+    stem_of,
+    tested_name,
+)
+from .uses import RawUse
 
 #: How many modules a name is looked for in, through re-exports, before an import stops at the file it names.
 PASSED_ON = 4
@@ -112,7 +126,8 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
     imports = tuple(sorted(index.resolve(one.file.path, raw) for one in facts for raw in one.imports))
     inherits = tuple(sorted(index.inherit(one.file.path, base) for one in facts for base in one.bases))
     symbols = tuple(sorted(symbol for one in facts for symbol in one.symbols))
-    return Graph(commit, files, symbols, imports, inherits, _covers(files, imports))
+    graph = Graph(commit, files, symbols, imports, inherits, _covers(files, imports))
+    return replace(graph, uses=_Uses(index, graph).all(facts))
 
 
 class _Index:
@@ -846,3 +861,245 @@ def _covers(files: Sequence[File], imports: Sequence[Import]) -> tuple[Covers, .
         if len(named) == 1 and Covers(one.path, named[0], "imports") not in found:
             found.add(Covers(one.path, named[0], "name"))
     return tuple(sorted(found))
+
+
+#: Where a use's name leads, before its members: a definition's id and the parts read past it, a module's file and the
+#: parts read past it, or an answer already (`_Reach`).
+_Place = tuple[str, str, tuple[str, ...]]
+#: What a use reaches, as its record holds it: status, target file, definition id, candidates, and dispatch.
+_Reach = tuple[Status, str, str, tuple[str, ...], bool]
+_NOWHERE: _Reach = ("unresolved", "", "", (), False)
+_OUTSIDE: _Reach = ("external", "", "", (), False)
+
+
+class _Uses:
+    """Each use a file's code makes, resolved through the index's own reading of its imports (`_bindings`, `_follow`
+    through re-exports and stars, packages and submodules) and the graph's `lookup` for a member, never by a name
+    matched across files: what is not reached so stays unresolved, by its name as written.
+
+    A name the module binds is followed as an import's is (`_follow`, `PASSED_ON` modules deep), to none where it is
+    bound two ways; one its import names outside the repository is external, and two files answering it ambiguous,
+    each a candidate. Past a definition, a name's parts are read as a class's members (`lookup`) and stop at the
+    deepest definition reached: past a function or a variable, whose value's type is not followed, or at a class
+    that defines no such member here (an outside base may), the use reaches it. Past a module, each part is what the
+    module binds, else its package's submodule of that name; where the module binds the part two ways, or not at
+    all, or was not read, the use reaches the module's file. A member of an object is `lookup`'s on the object's
+    class, its own or a base's, every one where a diamond gives several, unresolved where none is here. A class's
+    base reaches what `Inherit` resolves it to, so the two never disagree. Each answer is kept by file and what it
+    asks, as one function's name is used at every call of it."""
+
+    def __init__(self, index: _Index, graph: Graph) -> None:
+        self.index = index
+        self.graph = graph
+        self.kinds = graph._kinds
+        self.bases = {(one.symbol, one.line, one.base): one.target for one in graph.inherits}
+        # Each name an import binds, at the module's top or at a function's line, and the records it resolved to: why
+        # a name bound to nothing here reaches nothing is said by them, outside the repository or ambiguous.
+        self.binders: dict[tuple[str, int, str], list[Import]] = defaultdict(list)
+        for one in graph.imports:
+            if one.name != "*":
+                self.binders[one.path, one.line if one.lazy else 0, one.bound].append(one)
+        self.raws = {(path, raw.line, raw.bound): raw for path, held in index.facts.items() for raw in held.imports}
+        self.done: dict[tuple, tuple[_Reach, ...]] = {}
+
+    def all(self, facts: Sequence[FileFacts]) -> tuple[Use, ...]:
+        """Every use, once, in `Use`'s order, sorted by its fields as a tuple: a dataclass's own `__lt__` is Python's,
+        and sorting 100,000 uses by it took 0.5 s of a build's 3.5 (measured)."""
+        found = {use for one in facts for raw in one.uses for use in self.of(one.file.path, raw)}
+        return tuple(sorted(found, key=_fields_of))
+
+    def of(self, path: str, raw: RawUse) -> list[Use]:
+        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at)
+        if (reached := self.done.get(key)) is None:
+            reached = self.done[key] = tuple(self._reach(path, raw))
+        if raw.kind == "base":
+            reached = self._as_inherited(path, raw, reached)
+        elif raw.members and raw.kind != "call":  # an object's member no class here is known to hold, read: as an
+            reached = tuple(one for one in reached if one[0] != "unresolved")  # untyped local's, no use
+        return [Use(path, raw.user, raw.line, raw.name, raw.kind, *one) for one in reached]
+
+    def _reach(self, path: str, raw: RawUse) -> list[_Reach]:
+        match raw.root:
+            case "module" | "builtin":
+                place = self._top(path, raw.chain, builtin=raw.root == "builtin")
+            case "import":
+                place = self._imported(path, raw.at, raw.chain)
+            case "own":
+                place = self._own(path, raw.chain)
+            case "super":
+                return self._super(path, raw.chain, raw.members)
+            case "string":
+                return [self._module_named(path, raw.chain)]
+            case _:
+                return [_NOWHERE]
+        if place is None:
+            return []
+        if raw.members:
+            return self._object(place, raw.members, raw.dispatch)
+        # `cls()` in a class method: the class, or a subclass's, made
+        return [(*one[:4], raw.dispatch and bool(one[2])) for one in self._walk(place)]
+
+    def _top(self, path: str, chain: tuple[str, ...], *, builtin: bool) -> _Place | _Reach | None:
+        """A name of the module's top: `import a.b` binds `a.b` as well as `a`, read first; else what `_follow` finds,
+        the module's own definition, an import's or a star's."""
+        bound = self.index._bindings(path)
+        for cut in range(min(len(chain), PARTS_READ), 1, -1):
+            if (key := ".".join(chain[:cut])) in bound:
+                held = bound[key]
+                if held is None or bound.get(chain[0]) is None or chain[0] in self.index.defined[path]:
+                    return self._unbound(path, 0, chain[0])
+                return ("module", held[0], chain[cut:])
+        found = self.index._follow(path, chain[0], 0)
+        if found is not None and found != _UNKNOWN:
+            return _placed(found, chain[1:])
+        if found is None and builtin:  # Python's own: no star passes it on
+            return None
+        if chain[0] in self.index.defined[path]:  # defined, and imported or passed on by a star run after it
+            return _NOWHERE
+        return self._unbound(path, 0, chain[0])
+
+    def _unbound(self, path: str, line: int, name: str) -> _Reach:
+        """A name its imports bind to nothing `_follow` reaches: outside the repository where each names a module
+        outside, ambiguous where each is the one import two files answer, the file it names where one import here binds
+        it alone and no star may bind it too (a name that module binds two ways, or not, or a module not read); else
+        nothing, as for a name two imports bind."""
+        held = self.binders.get((path, line, name), [])
+        statuses = {one.status for one in held}
+        if held and statuses == {"external"}:
+            return _OUTSIDE
+        if len({(one.status, one.candidates) for one in held}) == 1 and held[0].status == "ambiguous":
+            return ("ambiguous", "", "", held[0].candidates, False)
+        targets = {one.target for one in held if one.local}
+        stars = line or not self.index._stars_of(path, typing=True)
+        if statuses == {"local"} and len(targets) == 1 and stars:
+            return ("local", targets.pop(), "", (), False)
+        return _NOWHERE
+
+    def _imported(self, path: str, line: int, chain: tuple[str, ...]) -> _Place | _Reach:
+        """A name a function's own import binds, at `line`, read as the module's imports are (`_binds`)."""
+        raw = self.raws.get((path, line, chain[0]))
+        bound = dict(self.index._binds(path, raw)) if raw is not None else {}
+        for cut in range(min(len(chain), PARTS_READ), 0, -1):
+            if (key := ".".join(chain[:cut])) in bound:
+                held = bound[key]
+                return self._unbound(path, line, chain[0]) if held is None else self._led(held, chain[cut:])
+        return _NOWHERE
+
+    def _led(self, held: _Bound, rest: tuple[str, ...]) -> _Place | _Reach:
+        """Where an import's binding leads: the module itself, or the name in it followed on, else its module's file."""
+        target, inner = held
+        if inner is None:
+            return ("module", target, rest)
+        found = self.index._follow(target, inner, 1)
+        return _placed(found, rest) if found is not None and found != _UNKNOWN else ("local", target, "", (), False)
+
+    def _own(self, path: str, chain: tuple[str, ...]) -> _Place | _Reach:
+        """A qualified name of the file's own definitions, its longest that is one, and the parts read past it."""
+        for cut in range(len(chain), 0, -1):
+            if (held := f"{path}::{'.'.join(chain[:cut])}") in self.kinds:
+                return ("definition", held, chain[cut:])
+        return _NOWHERE
+
+    def _walk(self, place: _Place | _Reach) -> list[_Reach]:
+        """A place's parts read on: a module's, then a definition's, to the deepest reached."""
+        for _ in range(PARTS_READ + 1):  # each step reads a part, and a chain holds `PARTS_READ`
+            if len(place) == 5:
+                return [place]
+            how, here, rest = place
+            if how == "definition":
+                return [("local", "", one, (), False) for one in self._members(here, rest)]
+            if not rest or not self.index.facts[here].file.parsed:
+                return [("local", here, "", (), False)]
+            place = self._in_module(here, rest)
+        return [_NOWHERE]
+
+    def _in_module(self, path: str, rest: tuple[str, ...]) -> _Place | _Reach:
+        """A module's name, as an importer of it reads it (`_follow`), else its package's submodule of that name."""
+        found = self.index._follow(path, rest[0], 1)
+        if found is not None and found != _UNKNOWN:
+            return _placed(found, rest[1:])
+        if found is None and stem_of(path) == "__init__":
+            sub = self.index.exact.get((*self.index.parts_of.get(path, ()), rest[0]), "")
+            if sub and sub != path:
+                return ("module", sub, rest[1:])
+        return ("local", path, "", (), False)
+
+    def _members(self, here: str, rest: tuple[str, ...]) -> list[str]:
+        """A definition's parts read as a class's members, as `lookup` finds them, to the deepest reached: past a
+        function or a variable, or a member no class here defines, the definition itself; a diamond's several, each."""
+        for at, part in enumerate(rest):
+            if self.kinds.get(here) != "class" or not (found := self.graph.lookup(here, part)):
+                return [here]
+            if len(found) > 1 or at == len(rest) - 1:
+                return list(found)
+            here = found[0]
+        return [here]
+
+    def _object(self, place: _Place | _Reach, members: tuple[str, ...], dispatch: bool) -> list[_Reach]:
+        """A member of an object of the class `place` names: `lookup`'s on that class, then read on; outside the
+        repository where the class is, unresolved where it is no class here or defines no such member."""
+        classes = self._walk(place)
+        if len(classes) != 1 or classes[0][0] != "local":
+            return [one if one[0] in ("external", "ambiguous") else _NOWHERE for one in classes[:1]]
+        cls = classes[0][2]
+        if self.kinds.get(cls) != "class":
+            return [_NOWHERE]
+        if not (found := self.graph.lookup(cls, members[0])):
+            return [self._outside(cls)]
+        return [
+            ("local", "", held, (), dispatch and held == one)
+            for one in found
+            for held in (self._members(one, members[1:]) if len(members) > 1 else [one])
+        ]
+
+    def _super(self, path: str, chain: tuple[str, ...], members: tuple[str, ...]) -> list[_Reach]:
+        """`super().m` in a method: `lookup`'s answer on each base of the method's class here, read on."""
+        cls = f"{path}::{'.'.join(chain)}"
+        bases = [base for base, _written in self.graph._bases.get(cls, ()) if base]
+        if not (found := {held for base in bases for held in self.graph.lookup(base, members[0])}):
+            return [self._outside(cls)]
+        return [("local", "", held, (), False) for one in sorted(found) for held in self._members(one, members[1:])]
+
+    def _outside(self, cls: str) -> _Reach:
+        """A member no class here defines for `cls`: outside the repository where a base up its walk is no class here,
+        as Python finds it there, the reading `open_bases` gives (`self.assertEqual` of a `TestCase`, 5% of the call
+        sites of codegraph, adk-spec and adk-review, measured); else unresolved, as a member set at run time may be."""
+        return _OUTSIDE if self.graph.open_bases(cls) else _NOWHERE
+
+    def _module_named(self, path: str, parts: tuple[str, ...]) -> _Reach:
+        """A module a string names, imported at run time: read as an absolute import of it from the file."""
+        status, target = self.index.one(path, 0, parts)
+        if status == "local":
+            return ("local", target, "", (), False)
+        if status == "ambiguous":
+            return ("ambiguous", "", "", tuple(sorted(self.index.found(path, parts))), False)
+        return (status, "", "", (), False)
+
+    def _as_inherited(self, path: str, raw: RawUse, reached: tuple[_Reach, ...]) -> tuple[_Reach, ...]:
+        """A class's base as `Inherit` resolves it, read where Python reads it: a definition only where it finds one."""
+        held = self.bases.get((f"{path}::{raw.user}", raw.line, raw.name))
+        if held is None:  # no base of the module's classes: a class's inside a function
+            return reached
+        if held:
+            return (("local", "", held, (), False),)
+        return tuple(one if one[0] != "local" else _NOWHERE for one in reached[:1])
+
+
+def _fields_of(one: Use) -> tuple:
+    return (
+        one.path,
+        one.user,
+        one.line,
+        one.name,
+        one.kind,
+        one.status,
+        one.target,
+        one.symbol,
+        one.candidates,
+        one.dispatch,
+    )
+
+
+def _placed(found: _Found, rest: tuple[str, ...]) -> _Place:
+    file, ident = found
+    return ("definition", ident, rest) if ident else ("module", file, rest)

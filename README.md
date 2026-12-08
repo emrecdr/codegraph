@@ -16,10 +16,14 @@ graph.parents("pkg/core.py::Engine")  # a class's bases
 graph.lookup("pkg/core.py::Engine", "run")  # where a member is defined: its own, else the nearest up each base
 graph.open_bases("pkg/core.py::Engine")  # bases no class here answers, by their import's full name where one binds them
 graph.matching("start the engine")  # definitions whose names or module share words with a request, how many
+graph.callers("pkg/core.py::Engine.run")  # the call sites that may run it (tests=True), each a Use
+graph.callees("pkg/core.py::Engine.run")  # every call site in its code, resolved or not (a module's code by its path)
+graph.overrides("pkg/core.py::Engine.run")  # the subclasses' definitions a dispatching call may run instead
+graph.used_by("pkg/core.py::Engine", transitive=True)  # the definitions whose code uses it, and theirs (tests=True)
 graph.unparsed()  # what every answer is "at least" of
 ```
 
-A graph holds five kinds of record, each a frozen dataclass, every tuple sorted:
+A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
 
 - `File(path, test, parsed, why, main)`: each file passed; `why` says why one is unparsed, `main` marks an entry point
   (`__main__.py`, or `if __name__ == "__main__":`).
@@ -34,6 +38,13 @@ A graph holds five kinds of record, each a frozen dataclass, every tuple sorted:
 - `Inherit(symbol, line, base, target)`: a class's base as written (`namedtuple()` for a call, `<expression>` for
   anything else no name writes), `target` its definition's id where resolved.
 - `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
+- `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch)`: a name a definition's code uses,
+  `user` its qualified name (empty for the module's own code; `user_id` is the definition's id, or the path), `name`
+  as written (`self.run`, `Repo().save`, `super().step`, `job.items[].run` for a callee that is no name), `kind`
+  `call`, `read`, `base`, `decorator`, `annotation` or `import` (a module a string names); `status` as an import's,
+  `local` reaching `symbol` (the deepest definition the name reaches) or `target` (a file reached as a module),
+  `candidates` where `ambiguous`; `dispatch` where it is a member of an object a subclass may make, so each of
+  `overrides(symbol)` may run instead.
 
 `graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
 reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in
@@ -110,8 +121,28 @@ takes a base's when it is false. A method's bare annotation, `self.x: int`, sets
 is a member, as a dataclass, a NamedTuple or a pydantic model declares one. A class defined in the same list of
 statements as a plain name of its own, `Enum = None` before `class Enum`, is the class; in another branch, an
 alternative.
-The cases both tools run are in `tests/golden/resolution.json`: imports, the definitions they reach, and members,
-each checked against CPython.
+The cases both tools run are in `tests/golden/resolution.json`: imports, the definitions they reach, members, and
+calls (`callers`, `callees`), each checked against CPython or by reading, each call case standing for a real call.
+
+What a definition's code uses is read with Python's scopes (a function's names are those it binds anywhere in it, a
+class body's are read by the body alone, a comprehension, a lambda and type parameters have their own) and resolved
+as its imports are, never by a name matched across files: a name of the module, an import's (`from x import f`,
+`import a.b`, `import a.b as c`, a function's own import), through re-exports, packages and submodules; a member of
+`self` or `cls` as `lookup` gives it for the method's class, of `super()` for its bases; a member of an object whose
+class is declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's annotation) or made by the
+class (`r = Repo()`, `Repo().save()`); a module `importlib.import_module("a.b")` or `__import__` names, a member
+`getattr(x, "m")` names. Past a function or a variable a name stops there, its value's type not followed, so a use
+reaches the deepest definition it can. A member no class here defines is outside the repository where a base is, as
+Python finds it there; unresolved otherwise. A call of what cannot be known (an untyped parameter's member, a local
+bound otherwise, a callee that is no name) is kept, `unresolved`, by its name as written, so `callees` is "at least";
+a builtin's call, a literal's method (`", ".join`) and a local's own value are no use, as they reach no code here.
+Calling a class runs its `__init__` and `__new__`, which `callers` reads; a call that dispatches may run each
+override (`self.step()` in a base, a subclass's `step`). Measured at HEAD (December 2026) on codegraph, adk-spec and
+adk-review: of the call sites that can reach repository code (all but the 17-21% outside it), 68%, 67% and 59%
+resolve to a definition. Of all call sites, 40-53% resolve by a name of the module or an import, 1-5% on `self` or
+`cls`, 1% on a declared type and under 1% on a constructor's object; unresolved are calls of a local bound otherwise
+(9-18%), an untyped parameter (2-9%), an object a function returns (3-6%: a function's declared return type is not
+read) and a callee that is no name (4-5%).
 
 Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
 Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a

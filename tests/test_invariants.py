@@ -33,7 +33,29 @@ def tree(seed: int) -> dict[str, str]:
     for _ in range(pick.randint(2, 8)):
         lines = [_statement(pick) for _ in range(pick.randint(1, 5))]
         files[f"{pick.choice(FOLDERS)}{pick.choice(MODULES)}.py"] = "\n".join(lines) + "\n"
-    return files
+    uses = random.Random(seed + 1_000_000)  # its own, so each tree's imports and classes stay as they were made
+    return {path: text + _using(uses) for path, text in files.items()}
+
+
+def _using(pick: random.Random) -> str:
+    """A function and a class whose code uses the names: called, through a module, on the object, through `super`,
+    on a declared type's object and on a constructed one."""
+    name, other, module = pick.choice(NAMES), pick.choice(NAMES), pick.choice(DOTTED)
+    calls = [
+        f"{name}()",
+        f"{module}.{other}()",
+        f"x.{other}()",
+        f"{name}().{other}()",
+        f"y = {other}()\n    y.{name}()",
+        f"getattr({module}, {other!r})",
+        f"importlib.import_module({module!r})",
+    ]
+    body = "\n    ".join(pick.sample(calls, 3))
+    method = pick.choice((f"self.{other}()", f"super().{other}()", f"cls.{name}()"))
+    return (
+        f"def use_it(x: {pick.choice(NAMES)}):\n    {body}\n"
+        f"class Using({name}):\n    def go(self, cls):\n        {method}\n"
+    )
 
 
 def _statement(pick: random.Random) -> str:
@@ -70,6 +92,11 @@ def _holds(files: dict[str, str], seed: int) -> None:
     assert all(set(g.importers(one.path, tests=True)) <= set(g.users(one.path, tests=True)) for one in g.files), seed
     assert all((one.status == "ambiguous") == (len(one.candidates) >= 2) for one in g.imports), seed
     assert all(one.path in g.importers(one.target, tests=True) for one in g.imports if one.local), seed
+    assert all(not one.user or f"{one.path}::{one.user}" in ids for one in g.uses), seed
+    assert {one.symbol for one in g.uses if one.symbol} <= ids, seed
+    assert all(set(g.overrides(one.symbol)) <= ids for one in g.uses if one.dispatch), seed
+    assert all(one in g.callees(one.user_id) for one in g.uses if one.kind == "call"), seed
+    assert all(one in g.callers(one.symbol, tests=True) for one in g.uses if one.kind == "call" and one.symbol), seed
     facts = [extract(path, text) for path, text in files.items()]
     assert [facts_of(path, text, ast.parse(text)) for path, text in files.items()] == facts, seed
     held = dict(zip(files, facts, strict=True))
@@ -77,11 +104,12 @@ def _holds(files: dict[str, str], seed: int) -> None:
     random.Random(seed).shuffle(facts)
     assert link(facts, commit="c", tests=looks_like_test).to_json() == g.to_json(), seed
     beside = build({**files, "notes.md": "# x\n", "/abs/core.py": "A = 1\n", "a/../util.py": "B = 1\n"}, commit="c")
-    assert (beside.symbols, beside.imports, beside.inherits, beside.covers) == (
+    assert (beside.symbols, beside.imports, beside.inherits, beside.covers, beside.uses) == (
         g.symbols,
         g.imports,
         g.inherits,
         g.covers,
+        g.uses,
     ), seed
 
 

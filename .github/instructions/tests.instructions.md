@@ -14,7 +14,8 @@ applyTo: "tests/**/*.py"
 - tests/test_invariants.py checks properties every graph holds over 150 seeded random trees of colliding names, and
   byte-identical output under three hash seeds. A change must keep them; a new rule may add a property there.
 - The timed tests in tests/test_golden.py come from measured limits (a cycle of 3,000 imports, a path 1,000 folders
-  deep, star imports passing names to each other): keep their bound at 5 s.
+  deep, star imports passing names to each other, a list of 50,000 names and a chain of 20,000 calls, 50,000 calls
+  of one function and one method): keep their bound at 5 s.
 - tests/ is not type-checked by pyrefly, but ruff checks and formats it.
 - `tests/rag/` holds codegraph_rag's tests: real git repositories made in `tmp_path` by `rag_helpers.py` (discovery,
   commit labels, pins and the cache all ask git), their files inline text. `test_mcp.py` runs where the `mcp` extra

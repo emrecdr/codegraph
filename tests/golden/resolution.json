@@ -1,5 +1,5 @@
 {
-  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py). They are binding semantics, adk-review's `_Tree.one`, not its blast radius `absolute`: an import resolves to the one file it names, and to none where several could be meant. Each tree gives a file's direct importers, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both. Each may also give `members`: for a class by its id, where each member named is defined, as codegraph's `lookup` reads it, every nearest definition up the class's bases, several where a diamond gives several, checked against CPython (adk-review's cases, amb #764). Known differences, each measured by adk-review and agreed: in members, its single pick in a diamond, which is always one of codegraph's nearest definitions, so the runner holds it as agreeing (amb #764); the base's method where a method sets an attribute of that name on its object, as adk-review shows contracts and every such attribute it measured wrapped the method (amb #801), where lookup answers the attribute as CPython does; a nested class's base, which adk-review reads at module level (amb #791); a star import between a base and its class, where adk-review keeps the module's own base, as it follows no star (amb #744, #830); a star import between a base's import and its class, where adk-review keeps the import's, for the same reason, an import of the base made again after the class and a star chain four deep among them (amb #744, #879, #985); and a base the module defines after its class, where adk-review reads a base by the module's last binding of its name, and Python takes the binding in place when the class statement runs (amb #879). In symbols, a name passed on through a file not read, unknown to both, written '' here and none there; the import-then-star shape of two imports passing a name on differently (amb #744); and a name a module both defines and imports, where the definition is an except handler's fallback, whose import adk-review follows (amb #778, #827). In importers and symbols, a name only a star import may pass on, where adk-review follows no star: before a submodule, the submodule stands; after a definition, the module's own definition stands (amb #744, #825). In importers, a path git never lists, which adk-review never indexes (amb #762); an import Python cannot run, through a module that is no package (`import a.b` beside `a.py`, however it is written) or past a first part the root it runs from holds as a module or a package, where adk-review binds the file the name's last parts reach; and an import from a package below a folder of no `__init__.py`, where adk-review also reaches another package's `__init__.py` on the way (amb #985). A case may give `config`, configuration files' text by path, which codegraph's `build` takes as its `config` (0.4.0): an absolute import resolves only from the folders a run of its file puts on its path, those above it, the roots its configuration declares and those its own sys.path edits, or a conftest's above a test, build from `__file__`; a copy elsewhere in the tree is no answer.",
+  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py). They are binding semantics, adk-review's `_Tree.one`, not its blast radius `absolute`: an import resolves to the one file it names, and to none where several could be meant. Each tree gives a file's direct importers, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both. Each may also give `members`: for a class by its id, where each member named is defined, as codegraph's `lookup` reads it, every nearest definition up the class's bases, several where a diamond gives several, checked against CPython (adk-review's cases, amb #764). Known differences, each measured by adk-review and agreed: in members, its single pick in a diamond, which is always one of codegraph's nearest definitions, so the runner holds it as agreeing (amb #764); the base's method where a method sets an attribute of that name on its object, as adk-review shows contracts and every such attribute it measured wrapped the method (amb #801), where lookup answers the attribute as CPython does; a nested class's base, which adk-review reads at module level (amb #791); a star import between a base and its class, where adk-review keeps the module's own base, as it follows no star (amb #744, #830); a star import between a base's import and its class, where adk-review keeps the import's, for the same reason, an import of the base made again after the class and a star chain four deep among them (amb #744, #879, #985); and a base the module defines after its class, where adk-review reads a base by the module's last binding of its name, and Python takes the binding in place when the class statement runs (amb #879). In symbols, a name passed on through a file not read, unknown to both, written '' here and none there; the import-then-star shape of two imports passing a name on differently (amb #744); and a name a module both defines and imports, where the definition is an except handler's fallback, whose import adk-review follows (amb #778, #827). In importers and symbols, a name only a star import may pass on, where adk-review follows no star: before a submodule, the submodule stands; after a definition, the module's own definition stands (amb #744, #825). In importers, a path git never lists, which adk-review never indexes (amb #762); an import Python cannot run, through a module that is no package (`import a.b` beside `a.py`, however it is written) or past a first part the root it runs from holds as a module or a package, where adk-review binds the file the name's last parts reach; and an import from a package below a folder of no `__init__.py`, where adk-review also reaches another package's `__init__.py` on the way (amb #985). A case may give `config`, configuration files' text by path, which codegraph's `build` takes as its `config` (0.4.0): an absolute import resolves only from the folders a run of its file puts on its path, those above it, the roots its configuration declares and those its own sys.path edits, or a conftest's above a test, build from `__file__`; a copy elsewhere in the tree is no answer. A case may also give `callers` and `callees` (codegraph 0.4.0, the call graph adk-review asked to have here): for a definition by its id, `callers` the ids of the definitions whose calls may run it, a module's own code by its path, as codegraph's `callers(id, tests=True)` reads them (each call reaching it, each call of a class whose `__init__` it is, each call on an object that dispatches to a member it overrides); `callees` the ids of the definitions the definition's calls reach directly, as `callees(id)` gives them, sorted, an unresolved call reaching none. A call is resolved through the file's imports and Python's scopes, never by a name matched across files. Each such case's `from` names a real call it stands for.",
   "cases": [
     {
       "name": "a relative import and a src layout both reach the file, its project packaged",
@@ -1256,6 +1256,166 @@
         "scripts/measure.py": [
           "tests/test_portability.py"
         ]
+      }
+    },
+    {
+      "name": "a call reaches the definition a package re-exports",
+      "from": "adk-review adk_review/judge/catalog.py:153, `self_test(rule)` taken from the package that re-exports it",
+      "files": {
+        "pkg/__init__.py": "from .testing import self_test\n",
+        "pkg/testing.py": "def self_test(rule):\n    return rule\n",
+        "catalog.py": "from pkg import self_test\ndef disproved(rule):\n    return self_test(rule)\n"
+      },
+      "callees": {
+        "catalog.py::disproved": [
+          "pkg/testing.py::self_test"
+        ]
+      },
+      "callers": {
+        "pkg/testing.py::self_test": [
+          "catalog.py::disproved"
+        ]
+      }
+    },
+    {
+      "name": "a call of a module's attribute through a plain import reaches its definition",
+      "from": "adk-spec docs/research_notes/Spec driven framework on Google ADK/adk_hands_on_scripts/q05a_hitl_inmemory.py:20, `hitl_flow.build_workflow()`",
+      "files": {
+        "scripts/hitl_flow.py": "def build_workflow():\n    return 1\n",
+        "scripts/q05a.py": "import hitl_flow\ndef scenario():\n    return hitl_flow.build_workflow()\n"
+      },
+      "callees": {
+        "scripts/q05a.py::scenario": [
+          "scripts/hitl_flow.py::build_workflow"
+        ]
+      },
+      "callers": {
+        "scripts/hitl_flow.py::build_workflow": [
+          "scripts/q05a.py::scenario"
+        ]
+      }
+    },
+    {
+      "name": "a method called on its object may run each override below its class",
+      "from": "adk-review adk_review/core/rules.py:395, `self.check(file)` in `FileRule.hits`, which rules override",
+      "files": {
+        "rules.py": "class FileRule:\n    def hits(self, file):\n        return self.check(file)\n    def check(self, file):\n        return []\nclass Docs(FileRule):\n    def check(self, file):\n        return [file]\n"
+      },
+      "callees": {
+        "rules.py::FileRule.hits": [
+          "rules.py::FileRule.check"
+        ]
+      },
+      "callers": {
+        "rules.py::FileRule.check": [
+          "rules.py::FileRule.hits"
+        ],
+        "rules.py::Docs.check": [
+          "rules.py::FileRule.hits"
+        ]
+      }
+    },
+    {
+      "name": "a parameter's declared type gives the class its member is looked up on",
+      "from": "adk-review adk_review/collect/change.py:689, `tree.imports(path)` on a parameter declared a `Tree`",
+      "files": {
+        "rules.py": "class Tree:\n    def imports(self, path):\n        return ()\n",
+        "change.py": "from rules import Tree\ndef bound(tree: Tree, path):\n    return tree.imports(path)\n"
+      },
+      "callees": {
+        "change.py::bound": [
+          "rules.py::Tree.imports"
+        ]
+      },
+      "callers": {
+        "rules.py::Tree.imports": [
+          "change.py::bound"
+        ]
+      }
+    },
+    {
+      "name": "a local made by a class's constructor is that class's object, and the call runs its init",
+      "from": "adk-review adk_review/collect/change.py:787 and :795, `scopes = _Scopes(module)` then `scopes.own_names(node)`",
+      "files": {
+        "change.py": "class _Scopes:\n    def __init__(self, module):\n        self.module = module\n    def own_names(self, node):\n        return set()\ndef relied_on(module, node):\n    scopes = _Scopes(module)\n    return scopes.own_names(node)\n"
+      },
+      "callees": {
+        "change.py::relied_on": [
+          "change.py::_Scopes",
+          "change.py::_Scopes.own_names"
+        ]
+      },
+      "callers": {
+        "change.py::_Scopes.__init__": [
+          "change.py::relied_on"
+        ],
+        "change.py::_Scopes.own_names": [
+          "change.py::relied_on"
+        ]
+      }
+    },
+    {
+      "name": "a function's own import binds the name its call reaches",
+      "from": "codegraph src/codegraph_rag/workspace.py:154, `return Clones(self)` after `from .clones import Clones` in the method",
+      "files": {
+        "app/__init__.py": "",
+        "app/clones.py": "class Clones:\n    def __init__(self, workspace):\n        self.workspace = workspace\n",
+        "app/workspace.py": "class Workspace:\n    def clones(self):\n        from .clones import Clones\n        return Clones(self)\n"
+      },
+      "callees": {
+        "app/workspace.py::Workspace.clones": [
+          "app/clones.py::Clones"
+        ]
+      },
+      "callers": {
+        "app/clones.py::Clones.__init__": [
+          "app/workspace.py::Workspace.clones"
+        ]
+      }
+    },
+    {
+      "name": "super reaches the member a base defines",
+      "from": "CPython 3.14.10 Lib/_pyio.py:913, `super().close()` in `BytesIO.close`, `IOBase.close`",
+      "files": {
+        "io_.py": "class IOBase:\n    def close(self):\n        pass\nclass BufferedIOBase(IOBase):\n    pass\nclass BytesIO(BufferedIOBase):\n    def close(self):\n        super().close()\n"
+      },
+      "callees": {
+        "io_.py::BytesIO.close": [
+          "io_.py::IOBase.close"
+        ]
+      },
+      "callers": {
+        "io_.py::IOBase.close": [
+          "io_.py::BytesIO.close"
+        ]
+      }
+    },
+    {
+      "name": "a name an optional import and its fallback both bind is unknown, and its call reaches nothing",
+      "from": "CPython 3.14.10 Lib/_pyio.py:1603, `_setmode(fd, os.O_BINARY)`, bound by `from msvcrt import setmode as _setmode` or `_setmode = None`",
+      "files": {
+        "msvcrt.py": "def setmode(fd, mode):\n    return mode\n",
+        "pyio.py": "try:\n    from msvcrt import setmode as _setmode\nexcept ImportError:\n    _setmode = None\ndef open_(fd):\n    _setmode(fd, 0)\n"
+      },
+      "callees": {
+        "pyio.py::open_": []
+      },
+      "callers": {
+        "msvcrt.py::setmode": []
+      }
+    },
+    {
+      "name": "a call on an object of no known type is never matched by its name",
+      "from": "adk-review adk_review/judge/config.py:195, `self._answered(...)` in a class made inside a function: one class of the repository defines `_answered`",
+      "files": {
+        "config.py": "def bounded():\n    class Bounded:\n        def generate(self, request):\n            return self._answered(request)\n        def _answered(self, request):\n            return request\n    return Bounded\n",
+        "other.py": "class Answerer:\n    def _answered(self, request):\n        return request\n"
+      },
+      "callees": {
+        "config.py::bounded": []
+      },
+      "callers": {
+        "other.py::Answerer._answered": []
       }
     }
   ]

@@ -5,7 +5,7 @@ Shared by adk-spec and adk-review; each ranks or reads on top of it its own way.
 
 from . import store
 from .build import build
-from .model import SCHEMA, VERSION, Covers, File, Graph, Import, Inherit, Symbol, looks_like_test
+from .model import SCHEMA, VERSION, Covers, File, Graph, Import, Inherit, Symbol, Use, looks_like_test
 
 __all__ = [
     "SCHEMA",
@@ -16,6 +16,7 @@ __all__ = [
     "Import",
     "Inherit",
     "Symbol",
+    "Use",
     "build",
     "looks_like_test",
     "store",

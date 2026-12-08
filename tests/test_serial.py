@@ -146,6 +146,68 @@ def test_json_whose_records_do_not_hold_together_as_this_library_writes_them_is_
         Graph.from_json(crafted(g).to_json())
 
 
+USING = {
+    "app/core.py": "class Engine:\n    def run(self):\n        return self.step()\n    def step(self):\n        pass\n",
+    "app/main.py": "from app.core import Engine\nimport os\ndef main():\n    Engine().run()\n    os.getcwd()\n",
+    "utils.py": "",
+    "x/utils.py": "",
+    "x/y/amb.py": "import utils\ndef go():\n    utils.f()\n",
+}
+
+
+def _use(g, name: str):
+    return next(one for one in g.uses if one.name == name)
+
+
+def _swap(g, name: str, **changes):
+    held = _use(g, name)
+    return replace(g, uses=tuple(sorted({*g.uses} - {held} | {replace(held, **changes)})))
+
+
+@pytest.mark.parametrize(
+    ("crafted", "said"),
+    [
+        (lambda g: _swap(g, "Engine().run", symbol="app/core.py::Nope"), "none of its definitions"),
+        (lambda g: _swap(g, "Engine().run", user="nowhere"), "none of its definitions"),
+        (lambda g: _swap(g, "Engine().run", path="app/keys.py", user=""), "a file it did not read"),
+        (lambda g: _swap(g, "Engine().run", line=0), "line"),
+        (lambda g: _swap(g, "Engine().run", target="app/core.py"), "status"),
+        (lambda g: _swap(g, "os.getcwd", symbol="app/core.py::Engine"), "status"),
+        (lambda g: _swap(g, "os.getcwd", dispatch=True), "status"),
+        (lambda g: _swap(g, "utils.f", candidates=("utils.py",)), "status"),
+        (lambda g: replace(g, uses=g.uses[::-1]), "not in the order"),
+    ],
+    ids=[
+        "a use reaching no definition there is",
+        "a use by no definition there is",
+        "a use on a file the caller withheld",
+        "a use at line 0",
+        "a use reaching a definition and a file",
+        "a use outside the repository naming a definition",
+        "a use outside the repository that dispatches",
+        "an ambiguous use with one candidate",
+        "uses out of order",
+    ],
+)
+def test_json_whose_uses_do_not_hold_together_as_this_library_writes_them_is_refused(crafted, said) -> None:
+    """A use names definitions and files a tool reads, so one another hand wrote is held to what `link` makes, as
+    every other record is (the audit of v0.2.5): by a definition the graph holds, on a file it read, its status
+    agreeing with what it reaches. None of the library's own graphs of the standard library, site-packages,
+    codegraph, adk-spec and adk-review breaks these (measured)."""
+    g = build(USING, commit="c", unread={"app/keys.py": "holds a private key"})
+    assert {one.status for one in g.uses} == {"local", "external", "ambiguous"}
+    assert Graph.from_json(g.to_json()) == g
+    with pytest.raises(ValueError, match=said):
+        Graph.from_json(crafted(g).to_json())
+
+
+def test_json_a_use_s_fields_are_typed_as_this_library_writes_them() -> None:
+    held = json.loads(graph(USING).to_json())
+    held["uses"][0]["kind"] = "jump"
+    with pytest.raises(ValueError, match="as this library writes"):
+        Graph.from_json(json.dumps(held))
+
+
 def test_the_version_is_the_project_s_own() -> None:
     """The audit of v0.2.5: `VERSION` and pyproject.toml's version are moved by hand together, and a cache keyed by
     one would miss the other's change."""

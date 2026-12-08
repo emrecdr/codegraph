@@ -18,7 +18,7 @@ from rag_helpers import commit, repo, write
 
 import codegraph
 from codegraph import build
-from codegraph.extract import _parsed
+from codegraph.extract import _parsed, extract
 from codegraph_rag import Workspace, cache, records, search
 from codegraph_rag.cache import folder_of
 from codegraph_rag.records import made, read, record, words_of, written
@@ -66,6 +66,32 @@ def test_a_record_holds_what_build_and_words_of_repo_give_and_reads_back_the_sam
         assert again.to_json() == graph.to_json()
     # The words in the same order too, word by word: a fresh record's JSON is the same bytes.
     assert words_of_repo_bytes(words_of("r", fresh, graph)) == words
+
+
+#: A file whose uses are bound every way a use records (`uses.Root`): the module's names, a builtin's where a star
+#: import may pass it on, a function's own import, a class body's name, `self`, `cls()`, `super()`, a declared type, a
+#: constructor's object, a string `import_module` names, an untyped parameter, a local bound otherwise, an expression.
+USING = (
+    "from typing import Optional\nfrom repo import Repo\nfrom other import *\nimport importlib\n"
+    "class A(Repo):\n    size = 1\n    width = size\n"
+    "    @classmethod\n    def make(cls):\n        return cls()\n"
+    "    def run(self, r: Optional[Repo], job):\n"
+    "        from util import helper\n        helper()\n        self.save()\n        super().save()\n"
+    "        r.save()\n        Repo().save()\n        job.go()\n        job()[0]()\n        len(job)\n"
+    "        for y in job:\n            y.go()\n        importlib.import_module('a.b')\n"
+)
+
+
+def test_a_record_of_a_file_with_every_kind_of_use_reads_back_as_extract_gives_it() -> None:
+    """The record cache reads each fact back by its annotations (`_reader`): a use's choices (`kind`, `root`), its
+    chains, its dispatch and its import's line too, so a file's uses come back from the cache's JSON as `extract`
+    gives them (calls and uses, 0.4.0)."""
+    one = record("m.py", USING)
+    assert one.facts == extract("m.py", USING)
+    roots = {use.root for use in one.facts.uses}
+    assert roots == {"module", "builtin", "import", "own", "super", "string", "parameter", "local", "expression"}
+    assert any(use.members and use.dispatch for use in one.facts.uses) and any(use.at for use in one.facts.uses)
+    assert read("m.py", json.loads(json.dumps(written(one)))) == one
 
 
 def words_of_repo_bytes(words: search.Words) -> str:

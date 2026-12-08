@@ -25,6 +25,9 @@ Kind = Literal["function", "class", "method", "variable"]
 #: one file here, which is never guessed between, or nowhere a relative import names.
 Status = Literal["local", "external", "ambiguous", "unresolved"]
 Via = Literal["imports", "name"]
+#: How a definition's code uses a name: calls it, reads it, names it as a base, a decorator or in an annotation, or
+#: imports the module a string names (`importlib.import_module("a.b")`).
+UseKind = Literal["call", "read", "base", "decorator", "annotation", "import"]
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -101,6 +104,33 @@ class Covers:
     via: Via
 
 
+@dataclass(frozen=True, slots=True, order=True)
+class Use:
+    """A name a definition's code uses, at a line: by `path`'s definition `user` (its qualified name; empty for the
+    module's own code, which `user_id` names by the path), `name` as written, and what it reaches, resolved as the
+    file's imports and Python's scopes bind it, never by a name matched across files. `status` is an import's:
+    `local` reaches `symbol`, the deepest definition the name reaches, or `target`, a file it reaches as a module or
+    no definition of which it reaches; `ambiguous` lists `candidates`, the files its import may be; `external` and
+    `unresolved` reach nothing here. `dispatch` where the name is a member looked up on an object a subclass may make
+    (`self.m`, a declared type's), so each of `Graph.overrides(symbol)` may run instead."""
+
+    path: str
+    user: str
+    line: int
+    name: str
+    kind: UseKind
+    status: Status
+    target: str = ""
+    symbol: str = ""
+    candidates: tuple[str, ...] = ()
+    dispatch: bool = False
+
+    @property
+    def user_id(self) -> str:
+        """The using definition's id, or the module's path for its own code."""
+        return f"{self.path}::{self.user}" if self.user else self.path
+
+
 @dataclass(frozen=True)
 class Graph:
     """A repository's code at `commit`, an opaque label the caller gives. Its lookups' indexes are built once, at
@@ -112,6 +142,7 @@ class Graph:
     imports: tuple[Import, ...]
     inherits: tuple[Inherit, ...]
     covers: tuple[Covers, ...]
+    uses: tuple[Use, ...] = ()
 
     def unparsed(self) -> tuple[File, ...]:
         """The files not read, each with why: what every answer below is "at least" of."""
@@ -227,6 +258,56 @@ class Graph:
         found = [(symbol, len(wanted & words)) for symbol, words in self._words if wanted & words]
         return tuple(sorted(found, key=lambda one: (-one[1], one[0].id)))
 
+    def callers(self, symbol: str, *, tests: bool = False) -> tuple[Use, ...]:
+        """The call sites that may run `symbol`, a function's, a method's or a class's id: each call or decorator
+        reaching it; each of a class whose `__init__` or `__new__` it is, as `lookup` gives them; and each that
+        dispatches (`self.m`, a declared type's object) to a member it overrides, which may run instead. Tests left
+        apart unless `tests`. "At least": a call resolved nowhere may be one too (`callees` lists those)."""
+        found = self._calls_into.get(symbol, ())
+        return tuple(sorted(one for one in found if tests or one.path not in self._tests))
+
+    def callees(self, user: str) -> tuple[Use, ...]:
+        """Every call site in the code of `user`, a definition's id or a file's path for its module's own code (a
+        decorator applied there among them): resolved or not, an unresolved one by its name as written, so that the
+        answer is "at least". One that dispatches may also run each of `overrides` of what it reaches."""
+        return tuple(one for one in self._by_user.get(user, ()) if one.kind in _CALLS)
+
+    def overrides(self, symbol: str) -> tuple[str, ...]:
+        """The definitions of a member, by a method's id, in the classes below its own that define it again: what a
+        call dispatching to it may run instead. A private `__x` is the class's own alone, as Python mangles it."""
+        path, _, qualname = symbol.rpartition("::")
+        owner, _, name = qualname.rpartition(".")
+        if not owner or (name.startswith("__") and not name.endswith("__")):
+            return ()
+        found: set[str] = set()
+        seen: set[str] = set()
+        todo = [f"{path}::{owner}"]
+        while todo:
+            for below in self._below.get(todo.pop(), ()):
+                if below not in seen:
+                    seen.add(below)
+                    todo.append(below)
+                    if (member := f"{below}.{name}") in self._kinds:
+                        found.add(member)
+        return tuple(sorted(found))
+
+    def used_by(self, target: str, *, tests: bool = False, transitive: bool = False) -> tuple[str, ...]:
+        """The definitions whose code uses `target` in any way, by their ids, a module's own code by its path: a
+        definition by its id, as `callers` reaches one, or a file by its path, reached as a module (`import_module`,
+        a module passed as a value, a withheld file's member) or as one of an ambiguous use's candidates. With
+        `transitive`, those that use them too, and on: what a change of `target` may affect. Tests left apart unless
+        `tests`, and never walked through, as `importers` leaves them."""
+        found: set[str] = set()
+        todo = [target]
+        while todo:
+            for user, path in sorted(self._used.get(todo.pop(), ())):
+                if user not in found and (tests or path not in self._tests):
+                    found.add(user)
+                    if transitive:
+                        todo.append(user)
+        found.discard(target)
+        return tuple(sorted(found))
+
     def to_json(self) -> str:
         """The graph as JSON, its keys and records sorted: the same text for the same code."""
         held: dict[str, Any] = {"schema": SCHEMA, "generator": _GENERATOR, "commit": self.commit}
@@ -261,6 +342,53 @@ class Graph:
             raise ValueError(f"the graph names {stray!r}, none of its files at a path git lists")
         _as_written(graph)
         return graph
+
+    @cached_property
+    def _by_user(self) -> dict[str, list[Use]]:
+        """Each definition's id, or a file's path for its module's own code, and its uses, in order."""
+        held: dict[str, list[Use]] = {}
+        for one in self.uses:
+            held.setdefault(one.user_id, []).append(one)
+        return held
+
+    @cached_property
+    def _calls_into(self) -> dict[str, list[Use]]:
+        """Each definition, and the call sites that may run it, as `callers` reads them."""
+        into: dict[str, list[Use]] = {}
+        for one in self.uses:
+            if one.kind in _CALLS and one.symbol:
+                for reached in self._runs(one):
+                    into.setdefault(reached, []).append(one)
+        return into
+
+    @cached_property
+    def _used(self) -> dict[str, set[tuple[str, str]]]:
+        """Each definition or file, and who uses it, as `used_by` reads them: each user's id and its file."""
+        used: dict[str, set[tuple[str, str]]] = {}
+        for one in self.uses:
+            reached = self._runs(one) if one.symbol else {one.target, *one.candidates} - {""}
+            for held in reached:
+                used.setdefault(held, set()).add((one.user_id, one.path))
+        return used
+
+    def _runs(self, one: Use) -> set[str]:
+        """What a use reaching a definition may run or read: the definition, each override where it dispatches, and a
+        class's `__init__` and `__new__` where it calls the class."""
+        found = {one.symbol}
+        if one.kind == "call" and self._kinds.get(one.symbol) == "class":
+            found |= {made for name in ("__init__", "__new__") for made in self.lookup(one.symbol, name)}
+        if one.dispatch:
+            found |= {other for held in tuple(found) for other in self.overrides(held)}
+        return found
+
+    @cached_property
+    def _below(self) -> dict[str, list[str]]:
+        """Each class, and the classes that name it as a base."""
+        below: dict[str, list[str]] = {}
+        for one in self.inherits:
+            if one.target:
+                below.setdefault(one.target, []).append(one.symbol)
+        return below
 
     @cached_property
     def _tests(self) -> set[str]:
@@ -351,19 +479,32 @@ class Graph:
 
 
 _GENERATOR = f"codegraph {VERSION}"
-_RECORDS: dict[str, Any] = {"files": File, "symbols": Symbol, "imports": Import, "inherits": Inherit, "covers": Covers}
+_RECORDS: dict[str, Any] = {
+    "files": File,
+    "symbols": Symbol,
+    "imports": Import,
+    "inherits": Inherit,
+    "covers": Covers,
+    "uses": Use,
+}
+#: The kinds of use that run what they reach: a call, and a decorator, which Python calls with what it decorates.
+_CALLS = frozenset({"call", "decorator"})
 #: The fields of each record that name one of the graph's files: a path, or a definition's id, `path::qualname`.
 _NAMING = {
     "symbols": ("path",),
     "imports": ("path", "target", "symbol", "packages", "candidates"),
     "inherits": ("symbol", "target"),
     "covers": ("test", "target"),
+    "uses": ("path", "target", "symbol", "candidates"),
 }
 #: Those of them that hold a definition's id, whose path is all before its last `::`: a qualified name holds none, and
 #: a path may, as git lists `d/a::b.py` on POSIX (the Graphify audit: such a graph was refused as none of its own).
-_IDS = {("imports", "symbol"), ("inherits", "symbol"), ("inherits", "target")}
+_IDS = {("imports", "symbol"), ("inherits", "symbol"), ("inherits", "target"), ("uses", "symbol")}
 _PLAIN = {"str": str, "int": int, "bool": bool}
-_CHOICES = {name: frozenset(get_args(held)) for name, held in (("Kind", Kind), ("Status", Status), ("Via", Via))}
+_CHOICES = {
+    name: frozenset(get_args(held))
+    for name, held in (("Kind", Kind), ("Status", Status), ("Via", Via), ("UseKind", UseKind))
+}
 _DRIVE = re.compile(r"[A-Za-z]:")
 #: `object`, as written or by the module's import, which open_bases never names.
 _EVERY_CLASS = frozenset({"object", "builtins.object"})
@@ -435,6 +576,7 @@ def _as_written(graph: Graph) -> None:
         raise ValueError("an import's or a base's line is not from 1")
     if stray := next((one for one in graph.imports if not _agrees(one)), None):
         raise ValueError(f"an import's status, {stray.status!r}, disagrees with what it names")
+    _uses_hold(graph, ids)
 
 
 def _on_read_files(graph: Graph, ids: set[str]) -> None:
@@ -455,6 +597,36 @@ def _on_read_files(graph: Graph, ids: set[str]) -> None:
         raise ValueError(f"the graph names {stray!r}, none of its definitions")
     if any(one.test not in graph._tests or one.target in graph._tests for one in graph.covers):
         raise ValueError("a graph's Covers is not from a test to a file that is none")
+
+
+def _uses_hold(graph: Graph, ids: set[str]) -> None:
+    """Each use by a definition the graph holds, or its module's own code, on a file it read, at a line from 1, reaching
+    a definition it holds, its status agreeing with what it reaches as `_agrees_use` reads it. A use names what a tool
+    reads, as a definition does: one another hand wrote is held to what `link` makes (the audit of v0.2.5's rule)."""
+    read = {one.path for one in graph.files if one.parsed}
+    if stray := next((one.path for one in graph.uses if one.path not in read), None):
+        raise ValueError(f"the graph holds a record of {stray!r}, a file it did not read")
+    named = chain((one.user_id for one in graph.uses if one.user), (one.symbol for one in graph.uses))
+    if stray := next((one for one in named if one and one not in ids), None):
+        raise ValueError(f"the graph names {stray!r}, none of its definitions")
+    if any(one.line < 1 for one in graph.uses):
+        raise ValueError("a use's line is not from 1")
+    if stray := next((one for one in graph.uses if not _agrees_use(one)), None):
+        raise ValueError(f"a use's status, {stray.status!r}, disagrees with what it reaches")
+
+
+def _agrees_use(one: Use) -> bool:
+    """A use's status as `link` gives it: a definition or a file, never both, where local, and a dispatch only to a
+    definition; two candidates or more, and nothing else, where ambiguous; nothing where it reaches nothing here."""
+    match one.status:
+        case "local":
+            return (
+                bool(one.target) != bool(one.symbol) and not one.candidates and (bool(one.symbol) or not one.dispatch)
+            )
+        case "ambiguous":
+            return len(one.candidates) >= 2 and not (one.target or one.symbol or one.dispatch)
+        case _:
+            return not (one.candidates or one.target or one.symbol or one.dispatch)
 
 
 def _agrees(one: Import) -> bool:

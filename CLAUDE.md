@@ -50,7 +50,8 @@ uv run ruff check . && uv run ruff format --check . \
 
 1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, an attribute a method sets on its
    object among them, imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where
-   built from `__file__`, syspath.py). It depends on nothing but the path and
+   built from `__file__`, syspath.py, and the names each definition's code uses, with where Python's scopes bind
+   them, uses.py). It depends on nothing but the path and
    text, so a caller may cache it by path, text and `VERSION`, never by text alone: each definition's id holds its
    path. It does **not** decide whether a file is a test; that is kept out of the facts on purpose. `facts_of(path,
    text, tree)` is its every step after the parse, for a caller that parsed the file already (codegraph_rag, which
@@ -60,13 +61,20 @@ uv run ruff check . && uv run ruff format --check . \
    each import to a file and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases,
    and derives `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`). `roots` are
    what `build`'s `config` (configuration files' text by path) and `installed` (folders on every file's path) declare,
-   read by config.py: pytest's `pythonpath` and a packaged project's install roots.
+   read by config.py: pytest's `pythonpath` and a packaged project's install roots. Then `_Uses` resolves each use
+   through the same machinery (`_bindings`, `_follow`, packages, submodules) and `Graph.lookup` for a member.
 
 model.py holds the result: frozen, sorted dataclasses inside `Graph`, whose lookups build their indexes once, lazily,
-with `cached_property`. words.py splits identifiers on case and underscores for `Graph.matching`. store.py keeps a
-graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`, `path_of`; agreed with adk-review, amb
-#721-#725): a folder that ignores itself, written whole or not at all, never through a link, read only from a
-regular file, up to a cap and only as this version wrote it, every failure a `StoreError`.
+with `cached_property`. A `Use` is a name a definition's code uses (a call, a read, a base, a decorator, an
+annotation, a module a string imports), by `path` and `user` (the definition's qualified name, empty for the module's
+own code, `user_id` its path), with what it reaches as an import's `status` gives it: `symbol` (the deepest
+definition reached) or `target` (a file), `candidates` where ambiguous, `dispatch` where an override may run instead
+(`overrides`). `callers`, `callees`, `overrides` and `used_by` answer the owner's questions: who calls this, what
+does it call, what is it connected to, what does a change affect. words.py splits identifiers on case and underscores
+for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`,
+`path_of`; agreed with adk-review, amb #721-#725): a folder that ignores itself, written whole or not at all, never
+through a link, read only from a regular file, up to a cap and only as this version wrote it, every failure a
+`StoreError`.
 
 ### Import resolution
 
@@ -82,7 +90,9 @@ changes, add or adjust a golden case, not only a unit test. Each case has `files
 file's direct importers, tests included), `symbols` (per file, the definition ids its imports reach, in order) and
 `members` (per class id, each member's definitions as `lookup` gives them, checked against CPython; adk-review's
 single pick in a diamond is a known difference, amb #764), and may give `config` (configuration files' text by path,
-passed as `build`'s `config`).
+passed as `build`'s `config`). A case may also give `callers` and `callees` (per definition id, the callers' ids as
+`callers(id, tests=True)` reads them, and the ids its calls reach directly, as `callees` gives them): adk-review's
+ask, kept in this one file; each such case's `from` names a real call.
 
 ## Invariants
 
@@ -94,7 +104,9 @@ passed as `build`'s `config`).
 - **No source text in the graph** beyond identifiers, paths and 1-based line numbers. That includes `File.why`: it
   is in the library's own words, because the parser's message can quote a character of the file, or, for a file the
   caller withholds, the caller's words, never the file's text. A base that is no name is written by its callee,
-  `namedtuple()`, or as `<expression>` (`extract.EXPRESSION`), never with its arguments, and is never resolved.
+  `namedtuple()`, or as `<expression>` (`extract.EXPRESSION`), never with its arguments, and is never resolved. A
+  use's name is its dotted name, and a callee that is none is written so too, `make().run`, `job.items[].run`; a
+  string is read (`import_module("a.b")`, `getattr(x, "m")`) only where it is a dotted name.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
   the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
 - **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways (two
@@ -105,17 +117,24 @@ passed as `build`'s `config`).
   (`link._UNKNOWN`), so `from pkg import mod` reads no submodule where such a package may bind `mod` itself. Files
   that could not be read go in `unparsed()` with why, so every answer means "at least", never "none". Whether a
   name is bound two ways is asked of the imports that run alone (`_runs`); where it leads is followed through all.
+  A use is never resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not
+  reach stays `unresolved` (a call of it kept, by its name as written), and a member of an object only where the
+  object's class is declared (a parameter's or a variable's annotation, `Optional` and `X | None` among them), made
+  by the class's constructor, `self`/`cls`, or `super()`.
 - **Ranking belongs to the caller**: PageRank, word weights and hubs were removed by the owner's decision (8c26f0e).
   `matching` is a plain count of shared words.
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename
   `<codegraph>`, not by `catch_warnings`, which changes state for the whole process. The filter is put first at every
   parse: one installed once is missing from a caller's own filters under `-X context_aware_warnings`.
-- **No recursion over input**: extract.py walks statements with an explicit stack and does not walk expressions;
-  syspath.py, only for a file whose text names `sys.path`, unwinds an edit's folder one step at a time, `_STEPS` at
-  most.
-  `RecursionError` or `MemoryError` from `ast.parse` makes the file unparsed. The limits (`PARTS_READ`, the timed
-  tests in test_golden.py) come from adk-review's measurements, and the star imports' from the audit of v0.2:
-  `_follow` keeps each answer by module, name and depth, so names passed on star to star are looked for once each.
+- **No recursion over input**: extract.py walks statements, and uses.py statements and expressions, each with an
+  explicit stack; a declared type and a callee are unwound with loops, a callee's written name from its last
+  `uses.PARTS` parts; syspath.py, only for a file whose text names `sys.path`, unwinds an edit's folder one step at a
+  time, `_STEPS` at most. `RecursionError` or `MemoryError` from `ast.parse` makes the file unparsed. The limits
+  (`PARTS_READ`, the timed tests in test_golden.py) come from adk-review's measurements, and the star imports' from
+  the audit of v0.2: `_follow` keeps each answer by module, name and depth, so names passed on star to star are
+  looked for once each. The uses' walk keeps its stack as four lists and each load as one tuple: each object it
+  makes is one the garbage collector counts, and its collections scan the file's whole tree (a tuple, a generator
+  and a closure a node made 100,000 calls take 2.65 s, 0.53 s with no collection); a library may not turn it off.
 
 ## codegraph_rag
 
@@ -176,7 +195,9 @@ passed as `build`'s `config`).
   also refuses another `generator`, as a file on disk may come from another hand or another version, and records
   that do not hold together as `link` makes them (`_as_written`): each list in order, no file or definition twice,
   every record on a file the graph read, every id a definition's, lines in order, each import's status agreeing with
-  its target, candidates and packages. A new rule a record must follow goes there too, measured first on real code.
+  its target, candidates and packages, and each use's with what it reaches (`_uses_hold`: by a definition or its
+  module's code, a definition or a file but never both where local, a dispatch only to a definition). A new rule a
+  record must follow goes there too, measured first on real code.
 
 ## Before a branch merges into main
 

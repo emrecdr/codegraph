@@ -1,0 +1,717 @@
+"""What each definition's code uses, read from one file alone: every name its code loads, with where Python's scopes
+bind it, for `link` to resolve into `model.Use` records. A definition's code is its body, its decorators, its
+signature's annotations and defaults, a class's bases and keywords, a variable's value; code at the module's top that
+is none of these is the module's own (`user` empty). A function or class inside a function is none of the module's
+definitions, so its code is its enclosing definition's.
+
+Expressions are walked as statements are, with an explicit stack, never by recursion, so no input the parser accepts
+stops a walk: a chain of 20,000 calls, as deep as the parser takes on 3.14.10 (100,000 raised RecursionError in it,
+measured). The scopes are Python's: a function's names are those it binds anywhere in it, unless declared `global`
+or `nonlocal`; a class body's are read by the body alone, from the line that binds them, never by a function or a
+comprehension in it; a comprehension's and a lambda's are their own, and so are type parameters' (PEP 695). So each
+load is resolved once the whole file is walked, as Python decides a function's names before it runs it.
+
+What is no use, as it reaches no code of the repository: a builtin's name the module binds nowhere (unless a star
+import may pass the name on), a literal's method (`", ".join`), a declared builtin type's (`x: str`), a local's
+attribute read where its type is unknown, and a function's call of a function or class it defines itself. A call
+of what cannot be known (an untyped parameter's member, a local bound otherwise, a callee that is no name) is kept,
+unresolved, by its name as written, so that a definition's calls are "at least" what the graph lists.
+
+Measured at HEAD (December 2026), of 4,801, 14,214 and 27,227 calls and decorators in codegraph, adk-spec and
+adk-review, 28%, 19% and 26% are Python's own or a function's own nested ones, and no use; of the call sites kept,
+17-21% are outside the repository, and of the rest 68%, 67% and 59% resolve to a definition (the prototype measured
+62%, 64% and 51%). The walk is about 1.6 times the parse on the standard library's top-level modules, and a build of
+the three repositories about twice as long as before uses (0.09 s, 0.28 s, 0.60 s before; 0.17 s, 0.52 s, 1.13 s)."""
+
+from __future__ import annotations
+
+import ast
+import builtins
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
+from typing import Literal
+
+from .model import UseKind
+
+#: Where a use's first name is bound, for `link`: `module`, the module's top, or nowhere a builtin's name is not;
+#: `builtin`, a builtin's name the module binds nowhere, which a star import may pass on; `import`, the function's own
+#: import at line `at`; `own`, `chain` is a qualified name of the file's own definitions (a class body's name, a
+#: method's class); `super`, the bases of the class `chain` names; `string`, a module's absolute dotted name. The
+#: rest are unresolved here, by cause: an untyped `parameter`'s member or call, a `local` bound otherwise (a function's
+#: result, a loop, two ways), an `expression` that is no name (a call's result, a subscript, a lambda).
+Root = Literal["module", "builtin", "import", "own", "super", "string", "parameter", "local", "expression"]
+#: A callee or a dotted name is read from its first parts this many, as link reads a module's (`link.PARTS_READ`).
+PARTS = 32
+#: An assignment binding more names than this gives its value's uses to the code around it, not to each name: each
+#: name's would make the uses grow with the names times the value's size, which no input may do.
+SHARED = 32
+#: How a callee that is no name is written, as a base is (`extract.EXPRESSION`).
+EXPRESSION = "<expression>"
+#: The names every module holds that no statement binds: Python's builtins, and the module's own attributes.
+BUILTIN = frozenset(dir(builtins)) | {
+    "__annotate__",
+    "__annotations__",
+    "__builtins__",
+    "__cached__",
+    "__class__",
+    "__dict__",
+    "__file__",
+    "__firstlineno__",
+    "__module__",
+    "__path__",
+    "__qualname__",
+    "__static_attributes__",
+}
+#: The callees that read or import what a string names: `getattr(x, "m")`, `importlib.import_module("a.b")`.
+_GETTERS = frozenset({"getattr", "hasattr"})
+_IMPORTERS = frozenset({"import_module", "__import__"})
+#: A method whose first parameter is its class, so calling that makes the class's object.
+_MAKERS = frozenset({"__new__", "__init_subclass__", "__class_getitem__"})
+#: Each node type's fields that may hold a node with a name in it, read once a type.
+_FIELDS: dict[type, tuple[str, ...]] = {}
+#: What a literal makes, whose methods are Python's own: `", ".join`, `[].append`, `f"{x}".strip`.
+_LITERALS = (ast.Constant, ast.JoinedStr, ast.TemplateStr, ast.List, ast.Tuple, ast.Dict, ast.Set, ast.ListComp)
+_LITERALS += (ast.SetComp, ast.DictComp)
+
+
+@dataclass(frozen=True, slots=True)
+class RawUse:
+    """A name a definition's code uses, as `link` resolves it: `chain`, a dotted name read from where `root` binds its
+    first part, then `members`, looked up on an object of the class `chain` names (`dispatch` where a subclass's
+    object may be it, so an override may run instead)."""
+
+    user: str
+    line: int
+    name: str
+    kind: UseKind
+    root: Root
+    chain: tuple[str, ...] = ()
+    members: tuple[str, ...] = ()
+    dispatch: bool = False
+    at: int = 0
+
+
+#: A use's user, line, name as written and kind: what each of a load's records starts with.
+_Head = tuple[str, int, str, UseKind]
+#: Where a type's name is bound, as a use's root and chain, and the line of the function's import binding it.
+_TypeRoot = tuple[tuple[Root, tuple[str, ...]], int]
+_How = tuple  # how a function binds a name: ("import", line), ("param",), ("receiver",), ("def",), ("other",),
+# ("typed", chain, scope, line) for a declared type, ("made", chain, scope, line) for a constructor's object
+
+
+@dataclass(eq=False, slots=True)
+class _Scope:
+    """Where names are bound: a module's top (its names in `_Walk.top`), a class body (each name's first line), or a
+    function, a lambda, a comprehension or type parameters (each name's ways). A method's scope names its class."""
+
+    kind: Literal["module", "class", "function", "comprehension"]
+    parent: _Scope | None
+    owner: str = ""
+    makes: bool = False
+    names: dict[str, list[_How]] = field(default_factory=dict)
+    lines: dict[str, int] = field(default_factory=dict)
+    declared: dict[str, str] = field(default_factory=dict)
+
+
+class _Walk:
+    """The walk: a stack of nodes, each with its scope, its user and whether it is read as an annotation, kept as four
+    lists, not a tuple a node, and each load kept as one tuple to resolve once the scopes are known. Each object a
+    walk makes is one the garbage collector counts, and its collections scan the file's whole tree: a tuple, a child
+    generator and a closure a node made a module of 100,000 calls take 2.65 s, 0.53 s with the collector off
+    (measured on 3.14.10); a library may not turn it off, as its callers parse on several threads."""
+
+    def __init__(self) -> None:
+        self.module = _Scope("module", None)
+        self.top: set[str] = set()
+        #: The module's names bound only as its code runs, a loop's, a `with`'s, an exception's, never by a definition,
+        #: an assignment or an import: a value of the module's code, as a function's local is of the function's.
+        self.loose: set[str] = set()
+        self.defined: set[str] = set()
+        self.stars = False
+        self.nodes: list[ast.AST] = []
+        self.scopes: list[_Scope] = []
+        self.users: list[str] = []
+        self.typed: list[bool] = []
+        self.loads: list[tuple] = []
+        self.uses: list[RawUse] = []
+        self.functions: list[_Scope] = []
+        self.handlers: dict[type, Callable[..., None]] = {
+            ast.FunctionDef: self._function,
+            ast.AsyncFunctionDef: self._function,
+            ast.Lambda: self._lambda,
+            ast.ClassDef: self._class,
+            ast.Assign: self._assign,
+            ast.AnnAssign: self._assign,
+            ast.AugAssign: self._assign,
+            ast.TypeAlias: self._alias,
+            ast.Import: self._import,
+            ast.ImportFrom: self._import,
+            ast.Global: self._declare,
+            ast.Nonlocal: self._declare,
+            ast.Name: self._name,
+            ast.Attribute: self._attribute,
+            ast.Call: self._call,
+            ast.Subscript: self._subscript,
+            ast.Constant: self._constant,
+            ast.ListComp: self._comprehension,
+            ast.SetComp: self._comprehension,
+            ast.GeneratorExp: self._comprehension,
+            ast.DictComp: self._comprehension,
+            ast.NamedExpr: self._walrus,
+            ast.ExceptHandler: self._captured,
+            ast.MatchAs: self._captured,
+            ast.MatchStar: self._captured,
+            ast.MatchMapping: self._captured,
+            ast.Load: _nothing,
+            ast.Store: _nothing,
+            ast.Del: _nothing,
+        }
+
+    def walk(self, tree: ast.Module) -> list[RawUse]:
+        self._push(tree.body, self.module, "", False)
+        nodes, scopes, users, typed, handlers = self.nodes, self.scopes, self.users, self.typed, self.handlers
+        while nodes:
+            node = nodes.pop()
+            handler = handlers.get(type(node), self._children)
+            handler(node, scopes.pop(), users.pop(), typed.pop())
+        for one in self.functions:  # a name a function declares `global` and binds is the module's
+            bound = {name for name, how in one.declared.items() if how == "global" and name in one.names}
+            self.top |= bound
+            self.loose |= bound
+        self.loose -= self.defined
+        resolve = (self._named, self._super, self._made)
+        found = [one for tag, *held in self.loads if (one := resolve[tag](*held)) is not None]
+        return list(dict.fromkeys([*found, *self.uses]))
+
+    def _one(self, node: ast.AST, scope: _Scope, user: str, typed: bool) -> None:
+        self.nodes.append(node)
+        self.scopes.append(scope)
+        self.users.append(user)
+        self.typed.append(typed)
+
+    def _push(self, nodes: Iterable[ast.AST | None], scope: _Scope, user: str, typed: bool) -> None:
+        for one in reversed(list(nodes)):
+            if one is not None:
+                self._one(one, scope, user, typed)
+
+    def _children(self, node: ast.AST, scope: _Scope, user: str, typed: bool) -> None:
+        """What a node holds, read from its fields, as `ast.iter_child_nodes` reads them, with no generator made and
+        no operator or context, which hold no name."""
+        if (names := _FIELDS.get(type(node))) is None:
+            names = _FIELDS[type(node)] = tuple(one for one in node._fields if one not in ("ctx", "op", "ops"))
+        nodes, scopes, users, types = self.nodes, self.scopes, self.users, self.typed
+        for name in names:
+            value = getattr(node, name, None)
+            for one in value if isinstance(value, list) else (value,):
+                if isinstance(one, ast.AST):
+                    nodes.append(one)
+                    scopes.append(scope)
+                    users.append(user)
+                    types.append(typed)
+
+    def _bind(self, scope: _Scope, name: str, how: _How, line: int) -> None:
+        if scope.kind == "module":
+            self.top.add(name)
+            (self.loose if how[0] == "other" else self.defined).add(name)
+        elif scope.kind == "class":
+            scope.lines[name] = min(scope.lines.get(name, line), line)
+        else:
+            scope.names.setdefault(name, []).append(how)
+
+    def _qualname(self, scope: _Scope, name: str, user: str) -> str:
+        """The qualified name a definition at `scope` has among the module's, or the enclosing one's where none."""
+        if scope.kind == "module":
+            return name
+        return f"{scope.owner}.{name}" if scope.kind == "class" and scope.owner else user
+
+    # Statements
+
+    def _function(self, node: ast.FunctionDef | ast.AsyncFunctionDef, scope: _Scope, user: str, _typed: bool) -> None:
+        self._bind(scope, node.name, ("def",), node.lineno)
+        qualname = self._qualname(scope, node.name, user)
+        outer = self._parameters(node.type_params, scope, qualname)
+        for one in node.decorator_list:
+            self._decorator(one, scope, qualname, node.name)
+        arguments = node.args
+        self._push([*arguments.defaults, *arguments.kw_defaults], scope, qualname, False)
+        body = _Scope("function", outer)
+        self.functions.append(body)
+        receiver = self._receiver(node, scope, body)
+        for one in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]:
+            self._bind(body, one.arg, ("receiver",) if one is receiver else _declared_how(one, outer), node.lineno)
+        for one in (arguments.vararg, arguments.kwarg):
+            if one is not None:
+                self._bind(body, one.arg, ("param",), node.lineno)
+        every = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg]
+        self._push([one.annotation for one in every if one is not None], outer, qualname, True)
+        self._push([node.returns], outer, qualname, True)
+        self._push(node.body, body, qualname, False)
+
+    def _receiver(self, node: ast.FunctionDef | ast.AsyncFunctionDef, scope: _Scope, body: _Scope) -> ast.arg | None:
+        """A method's first parameter, by which its object is named, where its class is one of the module's: never a
+        static method's. `cls` of a class method, or of `__new__`, names the class itself."""
+        if scope.kind != "class" or not scope.owner:
+            return None
+        decorators = {_last(one) for one in node.decorator_list}
+        held = [*node.args.posonlyargs, *node.args.args]
+        if "staticmethod" in decorators or not held:
+            return None
+        body.owner = scope.owner
+        body.makes = "classmethod" in decorators or node.name in _MAKERS
+        return held[0]
+
+    def _lambda(self, node: ast.Lambda, scope: _Scope, user: str, _typed: bool) -> None:
+        self._push([*node.args.defaults, *node.args.kw_defaults], scope, user, False)
+        body = _Scope("function", scope)
+        self.functions.append(body)
+        arguments = node.args
+        for one in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg]:
+            if one is not None:
+                self._bind(body, one.arg, ("param",), node.lineno)
+        self._one(node.body, body, user, False)
+
+    def _class(self, node: ast.ClassDef, scope: _Scope, user: str, _typed: bool) -> None:
+        self._bind(scope, node.name, ("def",), node.lineno)
+        qualname = self._qualname(scope, node.name, user)
+        outer = self._parameters(node.type_params, scope, qualname)
+        for one in node.decorator_list:
+            self._decorator(one, scope, qualname, node.name)
+        for one in node.bases:
+            self._base(one, outer, qualname)
+        self._push([one.value for one in node.keywords], outer, qualname, False)
+        own = scope.kind == "module" or (scope.kind == "class" and bool(scope.owner))
+        self._push(node.body, _Scope("class", outer, owner=qualname if own else ""), qualname, False)
+
+    def _parameters(self, params: list[ast.type_param], scope: _Scope, user: str) -> _Scope:
+        """The scope type parameters bind their names in, around a definition's signature and body (PEP 695)."""
+        if not params:
+            return scope
+        held = _Scope("function", scope)
+        for one in params:
+            self._bind(held, getattr(one, "name", ""), ("other",), one.lineno)
+            self._push([getattr(one, "bound", None), getattr(one, "default_value", None)], held, user, True)
+        return held
+
+    def _assign(self, node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scope, user: str, _typed: bool) -> None:
+        """An assignment's value is used by the names it binds at a module's or a class's top, each a definition;
+        in a function, by the function, where a name it binds keeps how: a declared type, or a constructor's
+        object."""
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        annotation = node.annotation if isinstance(node, ast.AnnAssign) else None
+        if scope.kind not in ("module", "class"):
+            for one in targets:
+                if isinstance(one, ast.Name):
+                    self._bind(scope, one.id, _assigned_how(node, scope), node.lineno)
+                else:
+                    self._one(one, scope, user, False)
+            self._push([node.value], scope, user, False)
+            self._push([annotation], scope, user, True)
+            return
+        self._push(targets, scope, user, False)  # each name bound, an attribute's or a subscript's object read
+        names = [one.id for target in targets for one in _leaves(target) if isinstance(one, ast.Name)]
+        if scope.kind == "module":
+            self.defined.update(names)
+        users = dict.fromkeys(self._qualname(scope, one, user) for one in names) if names else {user: None}
+        for one in users if len(users) <= SHARED else (user,):
+            self._push([node.value], scope, one, False)
+            self._push([annotation], scope, one, True)
+
+    def _alias(self, node: ast.TypeAlias, scope: _Scope, user: str, _typed: bool) -> None:
+        self._bind(scope, node.name.id, ("def",), node.lineno)
+        qualname = self._qualname(scope, node.name.id, user)
+        self._one(node.value, self._parameters(node.type_params, scope, qualname), qualname, True)
+
+    def _import(self, node: ast.Import | ast.ImportFrom, scope: _Scope, _user: str, _typed: bool) -> None:
+        for alias in node.names:
+            if alias.name == "*":
+                self.stars = True
+                continue
+            plain = isinstance(node, ast.Import)
+            bound = alias.asname or (alias.name.partition(".")[0] if plain else alias.name)
+            self._bind(scope, bound, ("import", node.lineno), node.lineno)
+
+    def _declare(self, node: ast.Global | ast.Nonlocal, scope: _Scope, _user: str, _typed: bool) -> None:
+        for name in node.names:
+            scope.declared[name] = "global" if isinstance(node, ast.Global) else "nonlocal"
+
+    def _captured(self, node: ast.AST, scope: _Scope, user: str, typed: bool) -> None:
+        """An exception's name or a pattern's capture, bound where it stands, and what it holds."""
+        name = getattr(node, "rest", None) if isinstance(node, ast.MatchMapping) else getattr(node, "name", None)
+        if name:
+            self._bind(scope, name, ("other",), getattr(node, "lineno", 0))
+        self._children(node, scope, user, typed)
+
+    # Expressions
+
+    def _name(self, node: ast.Name, scope: _Scope, user: str, typed: bool) -> None:
+        if isinstance(node.ctx, ast.Load):
+            self._load(scope, (node.id,), node.lineno, "annotation" if typed else "read", user, node.id, call=False)
+        else:
+            self._bind(scope, node.id, ("other",), node.lineno)
+
+    def _attribute(self, node: ast.Attribute, scope: _Scope, user: str, typed: bool) -> None:
+        if isinstance(node.ctx, ast.Load):
+            self._reach(node, scope, user, "annotation" if typed else "read")
+        else:
+            self._one(node.value, scope, user, False)
+
+    def _reach(self, node: ast.expr, scope: _Scope, user: str, kind: UseKind) -> None:
+        """A name, or a member chain read or called: from a name, a dotted name; from `super()`, the bases' member; from
+        a call of a dotted name, `Cls().m`, a member of the object it makes. A call of anything else is unresolved, by
+        its name as written; what it holds is walked on."""
+        members, root = _unwound(node)
+        written = ".".join(members)
+        if isinstance(root, ast.Name):
+            chain = (root.id, *members)
+            self._load(scope, chain, node.lineno, kind, user, ".".join(chain), call=kind == "call")
+            return
+        if isinstance(root, ast.Call) and members and (callee := _chain(root.func)) is not None:
+            if callee == ("super",):
+                self.loads.append((1, scope, members, node.lineno, kind, user, f"super().{written}"))
+                self._push([*root.args, *(one.value for one in root.keywords)], scope, user, False)
+            else:
+                name = f"{'.'.join(callee)}().{written}"
+                self.loads.append((2, scope, callee, members, node.lineno, kind, user, name))
+                self._one(root, scope, user, False)
+            return
+        if kind == "call" and not isinstance(root, _LITERALS):  # a literal's method is Python's own
+            self.uses.append(RawUse(user, node.lineno, _written(node), "call", "expression"))
+        self._one(root, scope, user, False)
+
+    def _call(self, node: ast.Call, scope: _Scope, user: str, typed: bool) -> None:
+        func, arguments = node.func, list(node.args)
+        if (held := _getattr(func)) is not None:  # `getattr(x, "m")(...)`: the member the string names, called
+            chain, rest = held
+            self._load(scope, chain, node.lineno, "call", user, ".".join(chain), call=True)
+            self._push(rest, scope, user, False)
+        else:
+            self._reach(func, scope, user, "call")
+        if (held := _getattr(node)) is not None:  # `getattr(x, "m")`: the member the string names, read
+            chain, rest = held
+            self._load(scope, chain, node.lineno, "read", user, ".".join(chain), call=False)
+            arguments = []
+            self._push(rest, scope, user, False)
+        elif _last(func) in _IMPORTERS and arguments and (named := _dotted_text(arguments[0])):
+            self.uses.append(RawUse(user, node.lineno, named, "import", "string", tuple(named.split("."))[:PARTS]))
+        self._push([*arguments, *(one.value for one in node.keywords)], scope, user, typed)
+
+    def _subscript(self, node: ast.Subscript, scope: _Scope, user: str, typed: bool) -> None:
+        """In an annotation, `Literal[...]` holds values, never names, and `Annotated[T, ...]` a type and then any
+        values: their strings are no annotations to read."""
+        last = _last(node.value) if typed else ""
+        if last not in ("Literal", "Annotated"):
+            self._children(node, scope, user, typed)
+            return
+        self._one(node.value, scope, user, True)
+        held = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+        typed_first = last == "Annotated"
+        self._push(held[1:] if typed_first else held, scope, user, False)
+        if typed_first and held:
+            self._one(held[0], scope, user, True)
+
+    def _constant(self, node: ast.Constant, scope: _Scope, user: str, typed: bool) -> None:
+        """A string annotation, `"Repo"` or `Optional["Repo"]`, is read as the expression it holds, at its line."""
+        if typed and isinstance(node.value, str) and (held := _expression(node.value)) is not None:
+            ast.increment_lineno(held, node.lineno - 1)
+            self._one(held, scope, user, True)
+
+    def _comprehension(self, node: ast.expr, scope: _Scope, user: str, typed: bool) -> None:
+        """A comprehension's own scope; its first iterable is read in the scope around it, as Python reads it."""
+        generators: list[ast.comprehension] = getattr(node, "generators", [])
+        inner = _Scope("comprehension", scope)
+        self._one(generators[0].iter, scope, user, typed)
+        for index, one in enumerate(generators):
+            self._push([one.target, *one.ifs, one.iter if index else None], inner, user, typed)
+        held = [node.key, node.value] if isinstance(node, ast.DictComp) else [getattr(node, "elt", None)]
+        self._push(held, inner, user, typed)
+
+    def _walrus(self, node: ast.NamedExpr, scope: _Scope, user: str, typed: bool) -> None:
+        """`(x := ...)` binds `x` in the scope around its comprehensions (PEP 572)."""
+        here = scope
+        while here.kind == "comprehension" and here.parent is not None:
+            here = here.parent
+        self._bind(here, node.target.id, ("other",), node.lineno)
+        self._one(node.value, scope, user, typed)
+
+    def _decorator(self, node: ast.expr, scope: _Scope, user: str, decorated: str) -> None:
+        """A decorator is the decorated definition's use, a call of it; `@x.setter` on a property `x` names the
+        definition it defines again, one in the graph, and is none."""
+        target = node.func if isinstance(node, ast.Call) else node
+        chain = _chain(target)
+        if chain is None:
+            self._one(node, scope, user, False)
+            return
+        if chain[0] != decorated:
+            self._load(scope, chain, node.lineno, "decorator", user, ".".join(chain), call=True)
+        if isinstance(node, ast.Call):
+            self._push([*node.args, *(one.value for one in node.keywords)], scope, user, False)
+
+    def _base(self, node: ast.expr, scope: _Scope, user: str) -> None:
+        """A base's dotted name, past its subscripts (`Generic[T]`), as `Inherit` writes it; a call's callee a call."""
+        while isinstance(node, ast.Subscript):
+            self._one(node.slice, scope, user, False)
+            node = node.value
+        if (chain := _chain(node)) is not None:
+            self._load(scope, chain, node.lineno, "base", user, ".".join(chain), call=False)
+        else:
+            self._one(node, scope, user, False)
+
+    # Resolving each load, once every scope's names are known
+
+    def _load(
+        self, scope: _Scope, chain: tuple[str, ...], line: int, kind: UseKind, user: str, name: str, *, call: bool
+    ) -> None:
+        self.loads.append((0, scope, chain[:PARTS], line, kind, user, name, call))
+
+    def _named(
+        self, scope: _Scope, chain: tuple[str, ...], line: int, kind: UseKind, user: str, name: str, call: bool
+    ) -> RawUse | None:
+        where, binder = self._where(scope, chain[0], line)
+        head: _Head = (user, line, name, kind)
+        if where == "module":
+            if chain[0] in self.loose:
+                return RawUse(*head, "local") if call else None
+            if chain[0] in self.top or chain[0] not in BUILTIN:
+                return RawUse(*head, "module", chain)
+            return RawUse(*head, "builtin", chain) if self.stars else None
+        if where == "class":  # a class body's name: the class's member, where the class is one of the module's
+            if binder.owner:
+                return RawUse(*head, "own", (*binder.owner.split("."), *chain))
+            return RawUse(*head, "local") if call else None
+        return self._local(head, chain, binder, call)
+
+    def _local(self, head: _Head, chain: tuple[str, ...], binder: _Scope, call: bool) -> RawUse | None:
+        """A name a function binds: through its own import, its object (`self`), a declared or a constructed type's
+        object; else, where called, unresolved by why; a local's own read, or its own function's call, is no use."""
+        ways = binder.names[chain[0]]
+        if len(chain) == 1 and not call and ways[0][0] != "import":  # a local's own value read, as most loads are
+            return None
+        kinds = {how[0] for how in ways}
+        if kinds == {"import"}:
+            lines = {how[1] for how in ways}
+            return RawUse(*head, "import", chain, at=lines.pop()) if len(lines) == 1 else RawUse(*head, "local")
+        if kinds == {"receiver"} and binder.owner and len(chain) > 1:
+            return RawUse(*head, "own", tuple(binder.owner.split(".")), members=chain[1:], dispatch=True)
+        if kinds == {"receiver"} and binder.makes and call:
+            return RawUse(*head, "own", tuple(binder.owner.split(".")), dispatch=True)
+        if kinds <= {"def"}:
+            return None
+        if len(chain) > 1 and (typed := _typed(ways)) is not None:
+            return self._object(head, *typed, chain[1:], call)
+        if not call:
+            return None
+        return RawUse(*head, "parameter" if kinds <= {"param"} else "local")
+
+    def _object(
+        self, head: _Head, chain: tuple, scope: _Scope, line: int, dispatch: bool, members: tuple, call: bool
+    ) -> RawUse | None:
+        """A member of an object of the class `chain` names, read where the type was written."""
+        root = self._type(scope, chain, line)
+        if root is None:
+            return RawUse(*head, "local") if call else None
+        if isinstance(root, str):  # a builtin type's, Python's own
+            return None
+        held, at = root
+        return RawUse(*head, held[0], held[1], members=members, dispatch=dispatch, at=at)
+
+    def _type(self, scope: _Scope, chain: tuple[str, ...], line: int) -> _TypeRoot | str | None:
+        """Where a type's dotted name is bound, as a use's is: the module's top, a class body, or the function's own
+        import; "" for a builtin's, None for any other way."""
+        where, binder = self._where(scope, chain[0], line)
+        if where == "module":
+            if chain[0] in self.top or chain[0] not in BUILTIN:
+                return ("module", chain), 0
+            return (("builtin", chain), 0) if self.stars else ""
+        if where == "class":
+            return (("own", (*binder.owner.split("."), *chain)), 0) if binder.owner else None
+        ways = binder.names[chain[0]]
+        if {how[0] for how in ways} == {"import"} and len({how[1] for how in ways}) == 1:
+            return ("import", chain), ways[0][1]
+        return None
+
+    def _super(self, scope: _Scope, members: tuple, line: int, kind: UseKind, user: str, name: str) -> RawUse | None:
+        here: _Scope | None = scope
+        while here is not None and here.kind == "comprehension":
+            here = here.parent
+        if here is not None and here.owner:
+            return RawUse(user, line, name, kind, "super", tuple(here.owner.split(".")), members[:PARTS])
+        return RawUse(user, line, name, kind, "expression") if kind == "call" else None
+
+    def _made(
+        self, scope: _Scope, callee: tuple, members: tuple, line: int, kind: UseKind, user: str, name: str
+    ) -> RawUse | None:
+        """`Cls(...).m`: a member of the object a class makes, exactly that class's."""
+        return self._object(
+            (user, line, name, kind), callee[:PARTS], scope, line, False, members[:PARTS], kind == "call"
+        )
+
+    def _where(self, scope: _Scope, name: str, line: int) -> tuple[str, _Scope]:
+        """Which scope binds `name` as read at `scope`: a class body only for its own code, from the line it binds the
+        name; a function's unless it declares the name `global` (the module's) or `nonlocal` (an enclosing one's)."""
+        here: _Scope | None = scope
+        first = True
+        while here is not None:
+            if here.kind == "module":
+                break
+            if here.kind == "class":
+                if first and here.lines.get(name, line) < line:
+                    return "class", here
+            elif (declared := here.declared.get(name)) == "global":
+                break
+            elif declared is None and name in here.names:
+                return "local", here
+            here, first = here.parent, False
+        return "module", self.module
+
+
+def walk(tree: ast.Module) -> list[RawUse]:
+    """The uses of a parsed file, each by the definition whose code it stands in."""
+    return _Walk().walk(tree)
+
+
+def _nothing(*_args: object) -> None:
+    return None
+
+
+def _declared_how(argument: ast.arg, scope: _Scope) -> _How:
+    """A parameter's way: of a declared type, or of none."""
+    declared = _declared(argument.annotation)
+    return ("typed", declared, scope, argument.lineno) if declared else ("param",)
+
+
+def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scope) -> _How:
+    """A function's assignment to a name: a declared type, a constructor's object, or any other value."""
+    if isinstance(node, ast.AnnAssign) and (declared := _declared(node.annotation)):
+        return ("typed", declared, scope, node.lineno)
+    if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and (callee := _chain(node.value.func)):
+        return ("made", callee, scope, node.lineno)
+    return ("other",)
+
+
+def _typed(ways: list[_How]) -> tuple[tuple[str, ...], _Scope, int, bool] | None:
+    """The class a local's object is of: its one declared type, where it has one, whatever else binds it (a type
+    checker's reading), so a subclass's object may be it; else the one class a constructor makes, where nothing else
+    binds it, exactly that class's. None where two types are declared, or it is bound otherwise."""
+    declared = {how[1]: how for how in ways if how[0] == "typed"}
+    if declared:
+        if len(declared) > 1:
+            return None
+        (_kind, chain, scope, line), *_ = declared.values()
+        return chain, scope, line, True
+    made = {how[1]: how for how in ways if how[0] == "made"}
+    if len(made) == 1 and all(how[0] == "made" for how in ways):
+        (_kind, chain, scope, line), *_ = made.values()
+        return chain, scope, line, False
+    return None
+
+
+def _declared(node: ast.expr | None) -> tuple[str, ...] | None:
+    """The one class a declared type names: `T`, `m.T`, `"T"`, `T | None`, `Optional[T]`, `Union[T, None]` or
+    `type[T]`; None for any other. Unwrapped with a loop, never by recursion."""
+    for _ in range(PARTS):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            node = _expression(node.value)
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            node = _without_none([node.left, node.right])
+        elif isinstance(node, ast.Subscript) and _last(node.value) in ("Optional", "type", "Type"):
+            node = node.slice
+        elif isinstance(node, ast.Subscript) and _last(node.value) == "Union":
+            node = _without_none(node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice])
+        else:
+            return _chain(node) if node is not None else None
+    return None
+
+
+def _without_none(held: list[ast.expr]) -> ast.expr | None:
+    """The one type of a union with None, or None where it holds another."""
+    rest = [one for one in held if not (isinstance(one, ast.Constant) and one.value is None)]
+    return rest[0] if len(rest) == 1 else None
+
+
+def _expression(text: str) -> ast.expr | None:
+    """A string annotation's expression, or None where it holds none; parsed under the name whose warnings the parse of
+    the file silences (`extract._parsed`)."""
+    try:
+        return ast.parse(text.strip(), filename="<codegraph>", mode="eval").body
+    except SyntaxError, ValueError, RecursionError, MemoryError:
+        return None
+
+
+def _unwound(node: ast.expr) -> tuple[tuple[str, ...], ast.expr]:
+    """A member chain's members, in order, and what they are read from, unwound with a loop."""
+    members: list[str] = []
+    while isinstance(node, ast.Attribute):
+        members.append(node.attr)
+        node = node.value
+    return tuple(reversed(members)), node
+
+
+def _chain(node: ast.expr | None) -> tuple[str, ...] | None:
+    """A name or a member chain from a name, as its parts; None for anything else."""
+    if node is None:
+        return None
+    members, root = _unwound(node)
+    return (root.id, *members) if isinstance(root, ast.Name) else None
+
+
+def _last(node: ast.expr) -> str:
+    """A name's, or a member chain's last part; empty for anything else."""
+    return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
+
+
+def _written(node: ast.expr) -> str:
+    """A callee that is no dotted name as written, from its last `PARTS` parts: members, `()` after a call, `[]` after
+    a subscript, from a name or `EXPRESSION` (`job.items[].run`, `make()`). Only the last parts, so a chain of calls is
+    not unwound again at each of them."""
+    parts: list[str] = []
+    for _ in range(PARTS):
+        if isinstance(node, ast.Attribute):
+            parts.append(f".{node.attr}")
+            node = node.value
+        elif isinstance(node, ast.Call):
+            parts.append("()")
+            node = node.func
+        elif isinstance(node, ast.Subscript):
+            parts.append("[]")
+            node = node.value
+        elif isinstance(node, ast.Name):
+            return node.id + "".join(reversed(parts))
+        else:
+            break
+    return EXPRESSION + "".join(reversed(parts))
+
+
+def _getattr(node: ast.expr) -> tuple[tuple[str, ...], list[ast.expr]] | None:
+    """`getattr(x, "m")` or `hasattr`, `x` a dotted name and `"m"` a name: the member as a chain, and the arguments
+    left to read (a default). The graph holds no source text, so a string that is no name is never one."""
+    if not (isinstance(node, ast.Call) and _last(node.func) in _GETTERS and len(node.args) >= 2):
+        return None
+    held, name = _chain(node.args[0]), node.args[1]
+    if held is None or not (
+        isinstance(name, ast.Constant) and isinstance(name.value, str) and name.value.isidentifier()
+    ):
+        return None
+    return (*held, name.value), [*node.args[2:], *(one.value for one in node.keywords)]
+
+
+def _dotted_text(node: ast.expr) -> str:
+    """A string that is an absolute module's dotted name, `"a.b"`; empty for any other, a relative one among them."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        parts = node.value.split(".")
+        return node.value if all(one.isidentifier() for one in parts) else ""
+    return ""
+
+
+def _leaves(target: ast.expr) -> list[ast.expr]:
+    """What a target sets, unpacked through tuples, lists and starred names by an explicit stack."""
+    found: list[ast.expr] = []
+    stack = [target]
+    while stack:
+        one = stack.pop()
+        if isinstance(one, ast.Tuple | ast.List):
+            stack.extend(reversed(one.elts))
+        elif isinstance(one, ast.Starred):
+            stack.append(one.value)
+        else:
+            found.append(one)
+    return found

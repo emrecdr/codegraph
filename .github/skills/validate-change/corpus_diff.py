@@ -22,7 +22,8 @@ import tempfile
 from collections import Counter
 from pathlib import Path
 
-KINDS = ("files", "symbols", "imports", "inherits", "covers")
+#: Each record kind; one a side's version does not write (`uses`, before 0.4.0) is read as none.
+KINDS = ("files", "symbols", "imports", "inherits", "covers", "uses")
 SHOWN = 3
 #: Run in a child process, so each side imports its own codegraph: the corpora come on stdin, and out comes a line a
 #: corpus, the seconds its build took (`to_json` left out) and its graph, so a slower build shows beside the records;
@@ -73,8 +74,8 @@ def compared(before: dict, after: dict) -> list[str]:
     """For each record kind, the records only one side holds: counts, and a few of each."""
     lines = []
     for kind in KINDS:
-        old = Counter(json.dumps(one, sort_keys=True) for one in before[kind])
-        new = Counter(json.dumps(one, sort_keys=True) for one in after[kind])
+        old = Counter(json.dumps(one, sort_keys=True) for one in before.get(kind, []))
+        new = Counter(json.dumps(one, sort_keys=True) for one in after.get(kind, []))
         gone, came = old - new, new - old
         if gone or came:
             lines.append(f"  {kind}: -{sum(gone.values())} +{sum(came.values())}")
