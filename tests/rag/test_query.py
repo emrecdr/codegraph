@@ -194,3 +194,70 @@ def test_a_file_withheld_once_cached_is_gone_from_every_answer(tmp_path: Path) -
         '[[repo]]\nname = "shared"\npath = "shared"\nwithhold = ["src/shared/secret.py"]\n'
     )
     assert find(Workspace.open(tmp_path), "zanzibar") == []
+
+
+def three(tmp_path: Path, mid_on_shared: str, top_on_mid: str, top_lock: str = "") -> tuple[Path, str]:
+    """shared, mid that re-exports shared's Order, and top that takes it from mid: the pins as given."""
+    shared = repo(tmp_path, "shared", SHARED)
+    mid = {
+        "pyproject.toml": f'[project]\nname = "mid"\ndependencies = ["shared-lib"]\n{mid_on_shared}',
+        "src/mid/__init__.py": "",
+        "src/mid/core.py": "from shared.models import Order\n",
+    }
+    repo(tmp_path, "mid", mid)
+    top = {
+        "pyproject.toml": f'[project]\nname = "top"\ndependencies = ["mid"]\n{top_on_mid}',
+        "top/app.py": "from mid.core import Order\n",
+    }
+    repo(tmp_path, "top", {**top, **({"uv.lock": top_lock} if top_lock else {})})
+    return shared, git(shared, "rev-parse", "HEAD")
+
+
+def test_a_consumer_two_repositories_away_gets_a_change_now_through_folders(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 2: the step through a re-export skipped mid, and top was `unknown`."""
+    three(
+        tmp_path,
+        '[tool.uv.sources]\nshared-lib = { path = "../shared" }\n',
+        '[tool.uv.sources]\nmid = { path = "../mid" }\n',
+    )
+    found = impact(Workspace.open(tmp_path), {"shared": ["src/shared/models.py"]})
+    assert {one.repo: one.reach for one in found.repos} == {"mid": "now", "shared": "changed", "top": "now"}
+
+
+def test_a_consumer_s_own_lock_says_when_a_change_two_repositories_away_reaches_it(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 2: mid's pin was asked whether it held shared's commit, which git cannot say."""
+    shared = repo(tmp_path / "x", "s", {"a.py": ""})  # a commit no other repository holds
+    del shared
+    shared_root, pinned = three(
+        tmp_path / "w",
+        '[tool.uv.sources]\nshared-lib = { git = "https://x/shared", rev = "main" }\n',
+        '[tool.uv.sources]\nmid = { git = "https://x/mid", rev = "main" }\n',
+        f'[[package]]\nname = "shared-lib"\nversion = "1"\nsource = {{ git = "https://x/s?rev=main#{"0" * 40}" }}\n',
+    )
+    later = commit(shared_root, {"src/shared/models.py": "class Order:\n    pass\n"})
+    lock = (
+        f'[[package]]\nname = "shared-lib"\nversion = "1"\nsource = {{ git = "https://x/shared?rev=main#{pinned}" }}\n'
+    )
+    write(tmp_path / "w" / "top", {"uv.lock": lock})
+    workspace = Workspace.open(tmp_path / "w")
+    held = {one.repo: one.reach for one in impact(workspace, {"shared": ["src/shared/models.py"]}, commit=pinned).repos}
+    assert held["top"] == "now"
+    late = {one.repo: one.reach for one in impact(workspace, {"shared": ["src/shared/models.py"]}, commit=later).repos}
+    assert late["top"] == "on the next pin bump"
+
+
+def test_a_path_or_a_definition_the_change_does_not_hold_is_refused(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 2: a path written as an id read as a change that reached nothing."""
+    workspace = opened(tmp_path)
+    with pytest.raises(ValueError, match=r"no file 'shared/src/shared/models\.py' in shared"):
+        impact(workspace, {"shared": ["shared/src/shared/models.py"]})
+    with pytest.raises(ValueError, match="not in a changed file"):
+        impact(workspace, {"shared": ["src/shared/__init__.py"]}, symbols=["src/shared/models.py::Order"])
+
+
+def test_a_words_cache_of_the_wrong_shape_is_built_again(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 2: a record with the right key and no words raised KeyError at every open."""
+    first = opened(tmp_path)
+    target = folder_of(tmp_path) / "rag.shared.words.json"
+    target.write_text(target.read_text().replace('"definitions":', '"defs":'))
+    assert Workspace.open(tmp_path).words["shared"].definitions == first.words["shared"].definitions

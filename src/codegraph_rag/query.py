@@ -20,13 +20,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import discover, search
+from .manifest import LOCKED
 from .model import Finding, Pin, file_of, name_of, repo_of
 from .workspace import Workspace
 
-#: How each kind of pin takes a change, worst last: a change that crosses a pin it does not reach yet, reaches what
-#: lies beyond that pin no sooner.
+#: When a change reaches a consumer.
 NOW, ON_BUMP, ON_RELEASE, UNKNOWN = "now", "on the next pin bump", "on a release", "unknown"
-_ORDER = {NOW: 0, ON_BUMP: 1, ON_RELEASE: 2, UNKNOWN: 3}
+#: The pins that take a dependency as it is on disk.
+_FOLDERS = ("path", "editable", "workspace")
 #: A snippet's most lines; the rest is said, not shown.
 SNIPPET_LINES = 60
 #: Where a line ends, as Python counts lines and codegraph's line numbers do: `str.splitlines` also splits at a form
@@ -121,8 +122,11 @@ def impact(
     changed repository or a whole id), a first step counts only where it takes one of them, a definition inside one or
     one that holds it, or a module whole; given `commit` (the change, committed), whether a git pin holds it.
     `ValueError` for a repository not in the workspace, or a definition no changed repository holds."""
-    for repo in changes:
-        known(workspace, repo)
+    for repo, paths in changes.items():
+        held = {one.path for one in workspace.graphs[known(workspace, repo)].files}
+        for path in paths:
+            if path not in held:  # never a change that reached nothing (the code review of 0.3.0, round 2)
+                raise ValueError(f"no file {path!r} in {repo}: give the path in the repository, as git lists it")
     changed = tuple(sorted(f"{repo}/{path}" for repo, paths in changes.items() for path in paths))
     named = {_definition(workspace, changes, one) for one in symbols}
     by_repo: dict[str, list[Reached]] = defaultdict(list)
@@ -206,6 +210,8 @@ def _definition(workspace: Workspace, changes: Mapping[str, Sequence[str]], give
     for repo in sorted(changes):
         for candidate in (given, f"{repo}/{given}"):
             if repo_of(candidate) == repo and candidate in workspace.definitions:
+                if file_of(candidate).partition("/")[2] not in changes[repo]:
+                    raise ValueError(f"{given!r} is not in a changed file of {repo}")
                 return candidate
     raise ValueError(f"no definition {given!r} in {', '.join(sorted(changes)) or 'the changed repositories'}")
 
@@ -247,29 +253,47 @@ def _named_tests(workspace: Workspace, files: Iterable[str]) -> set[str]:
 def _reach(
     workspace: Workspace, repo: str, reached: Sequence[Reached], changes: Mapping[str, Sequence[str]], commit: str
 ) -> tuple[str, str]:
-    """When the change reaches a repository: at once in its own; else by the pins on the way to the file reached
-    first, the worst of them."""
+    """When the change reaches a repository: at once in its own; else as `_reach_of` says for the changed repository
+    of the file reached first."""
     if repo in changes or not reached:
         return "changed", "the change is made here"
     first = min(reached, key=lambda one: (one.hops, one.file))
-    worst, why = NOW, ""
-    for step in first.via:
-        consumer, dependency = repo_of(step.source), repo_of(step.target)
-        if consumer == dependency:
-            continue
-        reach, said = _pinned(workspace, consumer, dependency, commit)
-        if _ORDER[reach] >= _ORDER[worst]:
-            worst, why = reach, said
-    return worst, why
+    return _reach_of(workspace, repo, repo_of(first.via[0].target), commit)
 
 
-def _pinned(workspace: Workspace, consumer: str, dependency: str, commit: str) -> tuple[str, str]:
-    """The consumer's pin on the dependency, its main dependencies' before a group's."""
-    held = (one for one in workspace.pins if (one.consumer, one.dependency) == (consumer, dependency))
-    pins = sorted(held, key=lambda one: (one.group != "", one))
-    if not pins:
-        return UNKNOWN, f"{consumer} declares no dependency on {dependency}"
-    return _pin_reach(workspace, pins[0], commit)
+def _reach_of(workspace: Workspace, consumer: str, origin: str, commit: str) -> tuple[str, str]:
+    """When a change in `origin` reaches `consumer`: by the consumer's own pin on it, declared or in its lock, which
+    is what it installs; else, through folders alone (each taking the next as it is on disk), now; else not known. A
+    step through a re-export skips the repository between, and a pin there says nothing of `origin`'s commit (the code
+    review of 0.3.0, round 2: either made a consumer two repositories away `unknown`)."""
+    held = sorted(
+        (one for one in workspace.pins if (one.consumer, one.dependency) == (consumer, origin)),
+        key=lambda one: (one.group != "", one.group == LOCKED, one),
+    )
+    if held:
+        return _pin_reach(workspace, held[0], commit)
+    if through := _through_folders(workspace, consumer, origin):
+        return NOW, f"{consumer} takes {origin} through {', '.join(through)}, each as a folder"
+    return UNKNOWN, f"{consumer} takes {origin} through another repository, and no lock of its own pins it"
+
+
+def _through_folders(workspace: Workspace, consumer: str, origin: str) -> list[str]:
+    """The repositories between, where folder pins alone lead from the consumer to `origin`; none where they do not."""
+    came: dict[str, str] = {consumer: ""}
+    todo = deque([consumer])
+    while todo:
+        here = todo.popleft()
+        for pin in sorted(one for one in workspace.pins if one.consumer == here and one.kind in _FOLDERS):
+            if pin.dependency not in came:
+                came[pin.dependency] = here
+                todo.append(pin.dependency)
+    if origin not in came:
+        return []
+    between, at = [], came[origin]
+    while at and at != consumer:
+        between.append(at)
+        at = came[at]
+    return list(reversed(between))
 
 
 def _pin_reach(workspace: Workspace, pin: Pin, commit: str) -> tuple[str, str]:

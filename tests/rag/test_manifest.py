@@ -65,3 +65,21 @@ def test_sources_given_by_marker_say_the_pin_is_not_known() -> None:
     config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n[tool.uv.sources]\n'
     config += 'shared-lib = [{ path = "../shared", marker = "sys_platform == \'linux\'" }, { git = "https://x" }]\n'
     assert pins("service", config, None, DISTS) == (Pin("service", "shared", "url", "several sources, by marker", ""),)
+
+
+def test_a_lock_of_the_wrong_shape_is_read_as_none() -> None:
+    """The code review of 0.3.0, round 2: a lock's package that is no table raised AttributeError."""
+    config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n'
+    assert pins("service", config, "package = [1]\n", DISTS) == (Pin("service", "shared", "index", "", ""),)
+
+
+def test_a_repository_the_lock_alone_pins_is_a_pin_through_the_lock() -> None:
+    """The code review of 0.3.0, round 2: what a consumer installs of a repository it takes through another is in its
+    own lock, which says when a change reaches it."""
+    config = '[project]\nname = "top"\ndependencies = ["mid"]\n'
+    lock = f'[[package]]\nname = "shared-lib"\nversion = "1"\nsource = {{ git = "https://x/s?rev=main#{SHA}" }}\n'
+    dists = {"shared-lib": "shared", "mid": "mid", "top": "top"}
+    assert pins("top", config, lock, dists) == (
+        Pin("top", "mid", "index", "", ""),
+        Pin("top", "shared", "git", SHA, "lock"),
+    )

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -160,3 +161,29 @@ def test_a_repository_git_refuses_is_a_finding_and_a_string_is_one_glob(tmp_path
     assert [one.name for one in found] == ["kept"]
     assert found[0].withhold == ("secret*.py",)
     assert [(one.kind, one.where) for one in findings] == [("skipped", "lost")]
+
+
+def test_a_manifest_entry_for_a_second_working_tree_is_skipped(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 2: the manifest's repositories were never checked against those found."""
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    first = repo(workspace, "first", {"a.py": ""})
+    git(first, "worktree", "add", "-q", str(tmp_path / "copy"))
+    (workspace / MANIFEST).write_text('[[repo]]\nname = "again"\npath = "../copy"\n')
+    found, skipped = members(workspace)
+    assert [one.name for one in found] == ["first"]
+    assert [(one.kind, one.where) for one in skipped] == [("worktree", "again")]
+
+
+def test_a_workspace_that_is_no_folder_is_said() -> None:
+    with pytest.raises(ValueError, match="no folder"):
+        members(Path("/nonexistent/workspace"))
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="macOS and Windows hold no name that is not UTF-8")
+def test_a_file_whose_name_is_no_utf_8_is_listed_unread(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 2: its name decoded to U+FFFD, it was dropped as gone, and no answer said so."""
+    root = repo(tmp_path, "r", {"a.py": ""}, commit=False)
+    (root / os.fsdecode(b"caf\xe9.py")).write_text("x = 1\n")
+    source = read(members(tmp_path)[0][0])
+    assert list(source.unread.values()) == ["a name that is not UTF-8"]

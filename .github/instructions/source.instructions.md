@@ -5,7 +5,7 @@ applyTo: "src/codegraph/**/*.py"
 # The library's source
 
 - Standard library only: `dependencies = []` stays empty. `build` reads no file; only `store` does I/O, and `store`
-  imports `tempfile` inside `save`, so a caller that never saves never pays for it.
+  imports `tempfile` inside its writer, so a caller that never saves never pays for it.
 - No recursion over input. Statements are walked with explicit stacks (`_Walker.walk`, `_blocks_of`, `_set_on`,
   `_attributes`); expressions are not walked, past a signature's parts, a base's or a decorator's dotted name, a
   literal `__all__` and the attributes a method sets on its object.

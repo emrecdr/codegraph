@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
-from rag_helpers import editable
+from rag_helpers import editable, repo, write
 
 from codegraph_rag.cli import DONE, NONE, USAGE, main, workspace_root
 from codegraph_rag.render import LIMIT, bounded
@@ -87,3 +90,29 @@ def test_the_workspace_of_a_repository_with_a_submodule_is_still_the_folder_abov
     (app / "vendor" / ".git").write_text("gitdir: ../.git/modules/vendor\n")
     monkeypatch.chdir(app)
     assert workspace_root(None) == tmp_path.resolve()
+
+
+def test_an_answer_in_any_encoding_the_shell_has_is_written(workspace: Path) -> None:
+    """The code review of 0.3.0, round 2: a snippet's `→` raised UnicodeEncodeError where stdout is cp1252, as on
+    Windows when an agent's shell reads the answer through a pipe."""
+    write(workspace / "shared", {"src/shared/arrow.py": 'def arrow():\n    """Points → there."""\n'})
+    env = {**os.environ, "PYTHONIOENCODING": "cp1252"}
+    done = subprocess.run(
+        [sys.executable, "-m", "codegraph_rag", "-C", str(workspace), "context", "arrow"], capture_output=True, env=env
+    )
+    assert done.returncode == DONE, done.stderr.decode(errors="replace")
+    assert "Points" in done.stdout.decode("utf-8")
+
+
+def test_a_workspace_inside_a_larger_working_tree_is_the_folder_holding_repositories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The code review of 0.3.0, round 2: under a home folder that is itself a git working tree, the workspace was
+    the home folder's parent."""
+    home = repo(tmp_path, "home", {"dotfile.py": ""})
+    work = home / "work"
+    editable(work)
+    monkeypatch.chdir(work)
+    assert workspace_root(None) == work.resolve()
+    monkeypatch.chdir(work / "service" / "service")
+    assert workspace_root(None) == work.resolve()

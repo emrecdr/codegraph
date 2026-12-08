@@ -145,8 +145,9 @@ def _graph(root: Path, source: discover.Source, use_cache: bool) -> Graph:
 
 def _words(root: Path, source: discover.Source, graph: Graph, use_cache: bool) -> search.Words:
     name = source.member.name
-    if use_cache and (held := cache.load(root, f"{name}.words.json", source.commit)) is not None:
-        return search.Words(held["files"], held["definitions"])
+    held = cache.load(root, f"{name}.words.json", source.commit) if use_cache else None
+    if held is not None and isinstance(held.get("files"), dict) and isinstance(held.get("definitions"), dict):
+        return search.Words(held["files"], held["definitions"])  # a record of another shape is built again (round 2)
     words = search.words_of_repo(name, source.files, graph)
     if use_cache:
         cache.save(root, f"{name}.words.json", source.commit, {"files": words.files, "definitions": words.definitions})

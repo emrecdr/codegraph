@@ -1,12 +1,13 @@
 """`python -m codegraph_rag`: the workspace's questions from a terminal, or from an agent's shell (the owner's choice
 of 2026-12-08: a command line beside the Python API, standard library only, and an MCP server as an optional extra).
 
-The workspace is the folder given with `-C`, else the current one where it holds repositories, else the folder that
-holds the repository the current folder is in: run from inside a repository, the workspace is it and its siblings."""
+The workspace is the folder given with `-C`; else, run from inside a repository, the folder that holds it (it and its
+siblings); else the current folder. Answers are written as UTF-8, whatever the shell's own encoding."""
 
 from __future__ import annotations
 
 import argparse
+import io
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -19,6 +20,9 @@ DONE, NONE, USAGE = 0, 1, 2
 
 
 def main(argv: Sequence[str] | None = None) -> int:
+    for stream in (sys.stdout, sys.stderr):  # cp1252 on Windows through a pipe raised UnicodeEncodeError (round 2)
+        if isinstance(stream, io.TextIOWrapper):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     args = _parser().parse_args(argv)
     try:
         workspace = Workspace.open(workspace_root(args.workspace), use_cache=not args.no_cache)
@@ -31,14 +35,19 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 
 def workspace_root(given: Path | None) -> Path:
-    """The workspace: the folder given; else the folder above the repository the current folder is in; else the
-    current folder (the code review of 0.3.0: a submodule's `.git` at a repository's top made the repository the
-    workspace, when its children were asked first)."""
+    """The workspace: the folder given; else, in a repository, the folder that holds it, unless the current folder
+    holds repositories itself below a larger working tree's top (a home folder kept in git: the code review of 0.3.0,
+    round 2); else the current folder. The repository is asked first: a submodule's `.git` at its top made the
+    repository the workspace (round 1)."""
     if given is not None:
         return given.resolve()
-    here = Path.cwd()
+    here = Path.cwd().resolve()
     top = discover.git(here, "rev-parse", "--show-toplevel")
-    return Path(top.strip()).resolve().parent if top else here.resolve()
+    if not top:
+        return here
+    top_path = Path(top.strip()).resolve()
+    holds = any((child / ".git").exists() for child in here.iterdir() if child.is_dir())
+    return here if top_path != here and holds else top_path.parent
 
 
 def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:

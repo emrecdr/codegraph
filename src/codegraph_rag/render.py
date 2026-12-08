@@ -129,4 +129,6 @@ def _maybe(ambiguous: bool) -> str:
 
 
 def _group(group: str) -> str:
+    if group == "lock":
+        return " (through another dependency, as its lock pins it)"
     return f" ({group.replace(':', ' ')})" if group else ""

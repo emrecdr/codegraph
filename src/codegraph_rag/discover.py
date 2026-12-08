@@ -72,6 +72,8 @@ class Source:
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
     """The workspace's repositories, by name, and the working trees skipped."""
+    if not root.is_dir():
+        raise ValueError(f"{root} is no folder")
     config = workspace_config(root)
     excluded = set(strings(table(config.get("workspace")).get("exclude")))
     found: dict[str, Member] = {}
@@ -92,9 +94,12 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     for entry in config.get("repo", []) if isinstance(config.get("repo"), list) else []:
         if (member := _listed(root, entry)) is None:
             continue
-        if _common_dir(member.root) is None:
+        common = _common_dir(member.root)
+        if common is None:
             skipped.append(Finding("skipped", member.name, 0, "git cannot read it as a repository"))
             found.pop(member.name, None)
+        elif (first := seen.setdefault(common, member.name)) != member.name:  # the code review of 0.3.0, round 2
+            skipped.append(Finding("worktree", member.name, 0, f"a second working tree of {first}, skipped"))
         else:
             found[member.name] = member
     return [found[name] for name in sorted(found)], skipped
@@ -132,13 +137,15 @@ def read(member: Member) -> Source:
     read and of what the manifest withholds or names, so a cache stands only for what this read holds (the code review
     of 0.3.0: a label from `git status`, taken after the read, named an edit undone in between, and ignored a file
     withheld since). `why` says why it could not be read, where git refused it."""
-    listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
+    listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", errors="surrogateescape")
     if listed is None:
         return Source(member, "", why="git could not list its files")
     files: dict[str, str] = {}
     unread: dict[str, str] = {}
     for path in sorted({path for path in listed.split("\0") if path.endswith(PYTHON)}):
-        if any(PurePosixPath(path).full_match(glob) for glob in member.withhold):
+        if not _utf8(path):  # never read, and said: it decoded to U+FFFD and was dropped (round 2)
+            unread[path] = "a name that is not UTF-8"
+        elif any(PurePosixPath(path).full_match(glob) for glob in member.withhold):
             unread[path] = WITHHELD
         elif (text := _text(member.root / path)) is None:
             continue  # listed, but gone from the working tree
@@ -182,10 +189,18 @@ def drift(root: Path, pin: str, library: tuple[str, ...]) -> tuple[int | None, t
     return count, files
 
 
-def git(root: Path, *args: str) -> str | None:
+def git(root: Path, *args: str, errors: str = "replace") -> str | None:
     """git's output in `root`, or None where it fails or is not there."""
     done = _run(root, *args)
-    return done.stdout.decode("utf-8", "replace") if done is not None and done.returncode == 0 else None
+    return done.stdout.decode("utf-8", errors) if done is not None and done.returncode == 0 else None
+
+
+def _utf8(path: str) -> bool:
+    try:
+        path.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _run(root: Path, *args: str) -> subprocess.CompletedProcess[bytes] | None:

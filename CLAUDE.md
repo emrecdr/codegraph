@@ -71,7 +71,7 @@ single pick in a diamond is a known difference, amb #764).
 ## Invariants
 
 - **No network or runtime dependency** (`dependencies = []`), **and no I/O but `store`'s.** `build` reads no file;
-  callers pass text. `store` imports `tempfile` inside `save`, so a caller that never saves does not pay for it.
+  callers pass text. `store` imports `tempfile` inside its writer, so a caller that never saves does not pay for it.
   Paths are as git lists them (relative, `/`-separated); any other path is listed unparsed, never read, and never an
   import's or a test's target (link indexes listable paths alone). A file the caller withholds, `build(..., unread=
   {path: why})`, is listed unparsed with the caller's words and never read, so an import of it still resolves to it.

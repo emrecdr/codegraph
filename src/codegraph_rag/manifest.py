@@ -17,6 +17,9 @@ from .discover import table
 from .model import Pin, PinKind
 from .packages import parsed
 
+#: The group of a pin no requirement declares, only the lock holds: a repository taken through another, installed at
+#: what the consumer's own lock says (the code review of 0.3.0, round 2).
+LOCKED = "lock"
 #: A PEP 508 requirement's name, extras, and direct URL where one is given (`name @ git+https://...@rev`).
 _REQUIREMENT = re.compile(
     r"^\s*(?P<name>[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)\s*(?:\[[^\]]*\])?\s*(?:@\s*(?P<url>[^;\s]+))?"
@@ -37,7 +40,8 @@ def dist_name(pyproject: str | None) -> str:
 def pins(consumer: str, pyproject: str | None, uv_lock: str | None, dists: Mapping[str, str]) -> tuple[Pin, ...]:
     """The consumer's pins on the repositories `dists` names (normalized distribution name: repository), one a
     declaring group, each by the lock where it holds the dependency, else by `[tool.uv.sources]`, else by a direct
-    URL, else as a version from an index. Its own distribution, which `dists` names for it, is no dependency."""
+    URL, else as a version from an index; and a pin in the `lock` group for each repository the lock alone holds,
+    one taken through another. Its own distribution, which `dists` names for it, is no dependency."""
     config = parsed(pyproject)
     declared = [(name, group, url) for name, group, url in _declared(config) if dists.get(name, consumer) != consumer]
     if not declared:
@@ -49,6 +53,10 @@ def pins(consumer: str, pyproject: str | None, uv_lock: str | None, dists: Mappi
     for name, group, url in declared:
         kind, rev = locked.get(name) or _sourced(sources.get(name)) or _from_url(url)
         found.add(Pin(consumer, dists[name], kind, rev, group))
+    named = {name for name, _group, _url in declared}
+    for name, (kind, rev) in locked.items():  # what it installs through another repository: its lock says at what
+        if name not in named and dists.get(name, consumer) != consumer:
+            found.add(Pin(consumer, dists[name], kind, rev, LOCKED))
     return tuple(sorted(found))
 
 
@@ -74,7 +82,9 @@ def _locked(uv_lock: str | None) -> dict[str, tuple[PinKind, str]]:
         return {}
     found: dict[str, tuple[PinKind, str]] = {}
     for package in packages if isinstance(packages, list) else []:
-        source = package.get("source", {}) if isinstance(package, dict) else {}
+        if not isinstance(package, dict):  # a lock of the wrong shape (the code review of 0.3.0, round 2)
+            continue
+        source = package.get("source", {})
         if isinstance(package.get("name"), str) and isinstance(source, dict) and (pin := _lock_source(package, source)):
             found[normalized(package["name"])] = pin
     return found
