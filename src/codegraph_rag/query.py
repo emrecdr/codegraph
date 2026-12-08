@@ -375,8 +375,9 @@ def _named_tests(workspace: Workspace, files: Iterable[str]) -> set[str]:
 def _mentioned(
     workspace: Workspace, repo: str, changes: Mapping[str, Sequence[str]], listed: Collection[str]
 ) -> tuple[str, ...]:
-    """Where a test of `repo` names a changed file's module in a string its code uses (`_naming`), each `id:line`,
-    sorted; none in a test the graph lists already, nor in `conftest.py`, which no runner collects. Graphify's
+    """Each test of `repo` that names a changed file's module in a string its code uses (`_naming`), as `id:line` at
+    its first such line (one a test, not one a mention: adk-review's test_failures.py names `adk_review.push` 20
+    times), sorted; none in a test the graph lists already, nor in `conftest.py`, which no runner collects. Graphify's
     `cmd_callers` lists what a text search finds and the graph lacks under a heading of its own, never in the graph's
     answer: a string is read, never resolved, so these are tests to check. Only the changed files' names, not those
     of the files the change reaches; in another repository, only those of a changed repository's library, the files
@@ -389,26 +390,27 @@ def _mentioned(
         library = set(workspace.repos[origin].library)
         names |= _import_names(workspace.graphs[origin], [one for one in paths if origin == repo or one in library])
     texts = workspace.texts.get(repo, {})
-    found: set[tuple[str, int]] = set()
+    found: dict[str, int] = {}
     for test in workspace.tests:
         if repo_of(test) != repo or test in listed or not _collected(test):
             continue
         text = texts.get(test.partition("/")[2], "")
-        if any(name in text for name in names):  # the parse only where the text holds a name
-            found |= {(test, line) for line in _naming(text, names)}
-    return tuple(f"{test}:{line}" for test, line in sorted(found))
+        if any(name in text for name in names) and (lines := _naming(text, names)):  # parsed where a name is in it
+            found[test] = min(lines)
+    return tuple(f"{test}:{line}" for test, line in sorted(found.items()))
 
 
 def _import_names(graph: Graph, paths: Iterable[str]) -> set[str]:
     """The dotted name Python imports each file by: from the top of its chain of packages, as codegraph's link reads
-    roots, so `src/shared/models.py` is `shared.models` and a module in a plain folder is its stem. None for a file
-    below a tree's top that is a package: it is imported under the name of the folder that holds the tree."""
+    roots, so `src/shared/models.py` is `shared.models`. Dotted names alone: a module in a plain folder, `config`,
+    would match any test's string "config" (on joining 0.3.3: every case of the measured gain was dotted). None for a
+    file below a tree's top that is a package: it is imported under the name of the folder that holds the tree."""
     python = [one.path for one in graph.files if one.path.endswith(PYTHON) and listable(one.path)]
     trie = _trie({PurePosixPath(one).parent.parts for one in python if stem_of(one) == "__init__"})
     found = set()
     for path in paths:
         parts = module_parts(path)
-        if path.endswith(PYTHON) and (top := _first_package(trie, parts)):
+        if path.endswith(PYTHON) and (top := _first_package(trie, parts)) and len(parts) - top >= 1:
             found.add(".".join(parts[top - 1 :]))
     return found
 

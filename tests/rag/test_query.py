@@ -578,3 +578,18 @@ def test_a_change_to_no_file_is_refused(tmp_path: Path) -> None:
     for changes in ({"shared": []}, {}, {"shared": [], "service": []}):
         with pytest.raises(ValueError, match="give at least one changed file"):
             impact(workspace, changes)
+
+
+def test_a_test_naming_a_module_twice_is_one_entry_and_a_one_word_module_is_never_matched(tmp_path: Path) -> None:
+    """On joining 0.3.3: adk-review's test_failures.py named `adk_review.push` 20 times, 20 lines for one test; and a
+    module in a plain folder, `config`, would match any test's string "config"."""
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/push.py": "",
+        "config.py": "",
+        "tests/test_a.py": 'import importlib\n\nimportlib.import_module("pkg.push")\nX = "pkg.push.run"\n',
+        "tests/test_b.py": 'KEY = "config"\n',
+    }
+    repo(tmp_path, "lib", files)
+    (found,) = impact(Workspace.open(tmp_path), {"lib": ["pkg/push.py", "config.py"]}).repos
+    assert found.mentioned == ("lib/tests/test_a.py:3",)
