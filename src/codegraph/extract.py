@@ -1,7 +1,8 @@
-"""What one file holds, read alone from its path and text: its symbols, its imports as written, its classes' bases,
-a literal `__all__`. Nothing in it depends on another file or on the caller's rules, so a cache may keep it by the
-file's path, its text and `VERSION`, never by its text alone, as each definition's id holds its path (the Graphify
-audit); `link` joins the files after it.
+"""What one file holds, read alone from its path and text: its symbols, its imports as written, its classes' bases, a
+literal `__all__`, and the folders its `sys.path` edits add where built from `__file__` (syspath.py). Nothing in it
+depends on another file or on the caller's rules, so a cache may keep it by the file's path, its text and `VERSION`,
+never by its text alone, as each definition's id holds its path (the Graphify audit); `link` joins the files after
+it.
 
 Statements are walked with an explicit stack, never by recursion, so no input the parser accepts can stop a walk;
 expressions are not walked at all, past a signature's parts, a base's or a decorator's dotted name, a literal
@@ -16,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from .model import File, Kind, Symbol, listable, stem_of
+from .syspath import PathEdit, path_edits
 
 PYTHON = (".py", ".pyi")
 Scope = Literal["module", "class", "function"]
@@ -60,6 +62,9 @@ class FileFacts:
     imports: tuple[RawImport, ...] = ()
     bases: tuple[RawBase, ...] = ()
     exports: tuple[str, ...] | None = None
+    #: The folders the file adds to `sys.path` itself, built from `__file__` (`syspath`): read only where its text
+    #: names `sys.path`, as the extends below are read only where it names `__path__`.
+    path_edits: tuple[PathEdit, ...] = ()
     # A package's `__init__.py` that may extend its `__path__`, so other roots' folders of its name are the same
     # package (`pkgutil.extend_path`, `__path__ +=` or `.append`, `pkg_resources.declare_namespace`): any mention of
     # the two names, as one may be written many ways; a mention in a comment costs a rule's answer, never a wrong one
@@ -91,7 +96,8 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     main = walker.main or stem_of(path) == "__main__"
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
     extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
-    return FileFacts(File(path, test=False, parsed=True, main=main), *held, extends_path=extends)
+    edits = path_edits(path, tree) if "sys.path" in text else ()
+    return FileFacts(File(path, test=False, parsed=True, main=main), *held, path_edits=edits, extends_path=extends)
 
 
 def _parsed(text: str) -> tuple[ast.Module | None, str]:

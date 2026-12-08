@@ -1,0 +1,244 @@
+"""The roots a run puts on `sys.path` as the configuration a caller passes declares them, read from text alone
+(codegraph opens no file): pytest's `pythonpath`, for the tests below the file that configures pytest, and a packaged
+project's install roots, for every file of the project, as an install puts them on the path of every run in its
+environment; and the folders the caller says an environment installs for every file.
+
+pytest's configuration is the first of its files in pytest's own order that configures it (`pytest.toml`,
+`pytest.ini`, `pyproject.toml`'s `[tool.pytest]` or `[tool.pytest.ini_options]`, `tox.ini`'s `[pytest]`,
+`setup.cfg`'s `[tool:pytest]`, as pytest 9.2's `CONFIG_LOADERS_BY_NAME`), the nearest folder up from a test, its
+`pythonpath` relative to that folder. A project is the nearest folder up from a file holding a `pyproject.toml` or a
+`setup.py`, packaged only where its `pyproject.toml` has a `[build-system]` or it has a `setup.py`, as uv installs a
+project only then: its roots are those its backend names (setuptools' `package-dir` and `packages.find`, hatch's
+wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's `package_dir` and `packages.find`, a literal
+`package_dir` in setup.py), else `src` where it holds Python, else its own folder. Measured for 0.4.0 against CPython
+(the prototype's options.py): arjancodes-examples' and ruview's tests and scripts reached their own `src` this way,
+146 imports read as outside or ambiguous before. A limit: the members of a uv workspace are installed together, but
+each reads only its own roots (three imports of arjancodes-examples' 2025/workspaces read as outside); a file that
+does not parse declares nothing, so what it would have answered reads as outside, never as a guess."""
+
+from __future__ import annotations
+
+import ast
+import configparser
+import shlex
+import tomllib
+from collections import defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import Any
+
+from .extract import _parsed
+from .model import listable
+
+_Parts = tuple[str, ...]
+_Reader = Callable[[str], list[str] | None]
+
+
+@dataclass(frozen=True)
+class Roots:
+    """What the configuration declares, each folder from the tree's top as its parts: by the folder of the file that
+    configures pytest, its `pythonpath`; by a project's folder, its install roots, none where it is not packaged; and
+    the folders on every file's path."""
+
+    pytest: Mapping[_Parts, tuple[_Parts, ...]] = field(default_factory=dict)
+    projects: Mapping[_Parts, tuple[_Parts, ...]] = field(default_factory=dict)
+    installed: tuple[_Parts, ...] = ()
+
+
+def declared(config: Mapping[str, str], python: Iterable[str], installed: Iterable[str] = ()) -> Roots:
+    """The roots `config`, each configuration file's text by its path, declares in a tree of the `python` files, and
+    the `installed` folders. A path git would not list, or of another name, is no configuration and is not read."""
+    by_folder: dict[_Parts, dict[str, str]] = defaultdict(dict)
+    for path, text in config.items():
+        if not isinstance(text, str):
+            raise TypeError(f"the configuration {path!r} is text, not {type(text).__name__}")
+        held = PurePosixPath(path)
+        if listable(path) and held.name in NAMES:
+            by_folder[held.parent.parts][held.name] = text
+    folders = {PurePosixPath(path).parent.parts for path in python}
+    pytest: dict[_Parts, tuple[_Parts, ...]] = {}
+    projects: dict[_Parts, tuple[_Parts, ...]] = {}
+    for folder, texts in sorted(by_folder.items()):
+        if (entries := _pytest(texts)) is not None:
+            pytest[folder] = _within(folder, entries)
+        if "pyproject.toml" in texts or "setup.py" in texts:
+            projects[folder] = _within(folder, _installs(folder, texts, folders))
+    return Roots(pytest, projects, _within((), _folders(installed)))
+
+
+def _folders(installed: Iterable[str]) -> list[str]:
+    if isinstance(installed, str):  # a string is no list of folders: each of its letters would be one
+        raise TypeError("the installed folders are a list of paths, not one string")
+    found = []
+    for one in installed:
+        if not isinstance(one, str):
+            raise TypeError(f"an installed folder is a path, not {type(one).__name__}")
+        if listable(one):
+            found.append(one)
+    return found
+
+
+def _within(folder: _Parts, entries: Iterable[str]) -> tuple[_Parts, ...]:
+    """Each entry, a folder relative to `folder`, from the tree's top, in order and once; one that is absolute or
+    leaves the top is no folder of the tree and is left out."""
+    found = (_joined(folder, entry) for entry in entries)
+    return tuple(dict.fromkeys(one for one in found if one is not None))
+
+
+def _joined(folder: _Parts, entry: str) -> _Parts | None:
+    if entry.startswith("/") or "\\" in entry or ":" in entry:
+        return None
+    held = list(folder)
+    for part in entry.split("/"):
+        if part == ".." and not held:
+            return None
+        if part == "..":
+            held.pop()
+        elif part not in ("", "."):
+            held.append(part)
+    return tuple(held)
+
+
+def _pytest(texts: Mapping[str, str]) -> list[str] | None:
+    """pytest's `pythonpath` where a file of the folder configures pytest, the first in pytest's order; None where
+    none does."""
+    for name, read in _PYTEST:
+        if name in texts and (entries := read(texts[name])) is not None:
+            return entries
+    return None
+
+
+def _toml(text: str) -> dict[str, Any]:
+    try:
+        return tomllib.loads(text)
+    except tomllib.TOMLDecodeError, RecursionError, MemoryError:
+        return {}
+
+
+def _ini(text: str) -> configparser.ConfigParser | None:
+    held = configparser.ConfigParser(interpolation=None, strict=False)
+    try:
+        held.read_string(text)
+    except configparser.Error:
+        return None
+    return held
+
+
+def _table(held: object, key: str) -> dict[str, Any]:
+    value = held.get(key) if isinstance(held, dict) else None
+    return value if isinstance(value, dict) else {}
+
+
+def _at(held: object, *keys: str) -> dict[str, Any]:
+    """The table at `keys`, each a table's key; empty where one is missing or no table."""
+    for key in keys:
+        held = _table(held, key)
+    return held if isinstance(held, dict) else {}
+
+
+def _paths(value: object) -> list[str]:
+    """A `paths` setting as pytest reads it: a string split as a shell splits it, or a list of strings."""
+    if isinstance(value, str):
+        try:
+            return shlex.split(value)
+        except ValueError:
+            return []
+    return [one for one in value if isinstance(one, str)] if isinstance(value, list) else []
+
+
+def _pytest_toml(text: str) -> list[str]:
+    """`pytest.toml`: always pytest's configuration, its `[pytest]` table's."""
+    return _paths(_table(_toml(text), "pytest").get("pythonpath"))
+
+
+def _pyproject_pytest(text: str) -> list[str] | None:
+    tool = _table(_toml(text), "tool")
+    if "pytest" not in tool:
+        return None
+    table = _table(tool, "pytest")
+    held = _table(table, "ini_options") if "ini_options" in table else table
+    return _paths(held.get("pythonpath"))
+
+
+def _ini_section(section: str, always: bool = False) -> _Reader:
+    """A reader of an ini file's pytest section; `always` for `pytest.ini`, pytest's configuration with no section."""
+
+    def read(text: str) -> list[str] | None:
+        held = _ini(text)
+        if held is None or not held.has_section(section):
+            return [] if always else None
+        return _paths(held.get(section, "pythonpath", fallback=""))
+
+    return read
+
+
+#: pytest's files in the order pytest 9.2 reads them (`CONFIG_LOADERS_BY_NAME`), each with its reader.
+_PYTEST: tuple[tuple[str, _Reader], ...] = (
+    ("pytest.toml", _pytest_toml),
+    (".pytest.toml", _pytest_toml),
+    ("pytest.ini", _ini_section("pytest", always=True)),
+    (".pytest.ini", _ini_section("pytest", always=True)),
+    ("pyproject.toml", _pyproject_pytest),
+    ("tox.ini", _ini_section("pytest")),
+    ("setup.cfg", _ini_section("tool:pytest")),
+)
+#: The files read as configuration, by name.
+NAMES = frozenset({name for name, _ in _PYTEST} | {"setup.py"})
+
+
+def _installs(folder: _Parts, texts: Mapping[str, str], folders: set[_Parts]) -> list[str]:
+    """A project's install roots, relative to its folder: none where it is not packaged."""
+    pyproject = _toml(texts.get("pyproject.toml", ""))
+    if "build-system" not in pyproject and "setup.py" not in texts:
+        return []
+    named = _backend(pyproject) + _setup_cfg(texts.get("setup.cfg", "")) + _setup_py(texts.get("setup.py", ""))
+    if named:
+        return named
+    src = (*folder, "src")
+    return ["src"] if any(one[: len(src)] == src for one in folders) else [""]
+
+
+def _backend(pyproject: dict[str, Any]) -> list[str]:
+    """The roots `pyproject.toml`'s build backend names."""
+    tool = _table(pyproject, "tool")
+    setuptools = _table(tool, "setuptools")
+    found = [one for one in [_table(setuptools, "package-dir").get("")] if isinstance(one, str)]
+    found += _paths(_at(setuptools, "packages", "find").get("where"))
+    hatch = _at(tool, "hatch", "build", "targets", "wheel").get("packages")
+    found += [str(PurePosixPath(one).parent) for one in _paths(hatch)]
+    found += [one.get("from", "") for one in _poetry(tool) if isinstance(one.get("from", ""), str)]
+    if _table(pyproject, "build-system").get("build-backend") == "uv_build":
+        root = _at(tool, "uv", "build-backend").get("module-root", "src")
+        found += [root] if isinstance(root, str) else []
+    return found
+
+
+def _poetry(tool: dict[str, Any]) -> list[dict[str, Any]]:
+    packages = _table(tool, "poetry").get("packages")
+    return [one for one in packages if isinstance(one, dict)] if isinstance(packages, list) else []
+
+
+def _setup_cfg(text: str) -> list[str]:
+    """setup.cfg's `[options] package_dir` root (`= src`) and `[options.packages.find] where`."""
+    held = _ini(text) if text else None
+    if held is None:
+        return []
+    found = []
+    for line in held.get("options", "package_dir", fallback="").splitlines():
+        name, equals, root = line.partition("=")
+        if equals and not name.strip():
+            found.append(root.strip())
+    return found + held.get("options.packages.find", "where", fallback="").split()
+
+
+def _setup_py(text: str) -> list[str]:
+    """A literal `package_dir={"": "src"}` in setup.py's text, wherever it is written."""
+    tree = _parsed(text)[0] if text else None
+    found = []
+    for node in ast.walk(tree) if tree is not None else ():
+        if isinstance(node, ast.keyword) and node.arg == "package_dir" and isinstance(node.value, ast.Dict):
+            for key, value in zip(node.value.keys, node.value.values, strict=True):
+                if isinstance(key, ast.Constant) and key.value == "" and isinstance(value, ast.Constant):
+                    found += [value.value] if isinstance(value.value, str) else []
+    return found

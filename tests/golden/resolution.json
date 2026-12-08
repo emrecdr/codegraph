@@ -1,15 +1,18 @@
 {
-  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py). They are binding semantics, adk-review's `_Tree.one`, not its blast radius `absolute`: an import resolves to the one file it names, and to none where several could be meant. Each tree gives a file's direct importers, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both. Each may also give `members`: for a class by its id, where each member named is defined, as codegraph's `lookup` reads it, every nearest definition up the class's bases, several where a diamond gives several, checked against CPython (adk-review's cases, amb #764). Known differences, each measured by adk-review and agreed: in members, its single pick in a diamond, which is always one of codegraph's nearest definitions, so the runner holds it as agreeing (amb #764); the base's method where a method sets an attribute of that name on its object, as adk-review shows contracts and every such attribute it measured wrapped the method (amb #801), where lookup answers the attribute as CPython does; a nested class's base, which adk-review reads at module level (amb #791); a star import between a base and its class, where adk-review keeps the module's own base, as it follows no star (amb #744, #830); a star import between a base's import and its class, where adk-review keeps the import's, for the same reason, an import of the base made again after the class and a star chain four deep among them (amb #744, #879, #985); and a base the module defines after its class, where adk-review reads a base by the module's last binding of its name, and Python takes the binding in place when the class statement runs (amb #879). In symbols, a name passed on through a file not read, unknown to both, written '' here and none there; a variable a test's one-file fallback reaches, as adk-review follows functions and classes alone; the import-then-star shape of two imports passing a name on differently (amb #744); and a name a module both defines and imports, where the definition is an except handler's fallback, whose import adk-review follows (amb #778, #827). In importers and symbols, a name only a star import may pass on, where adk-review follows no star: before a submodule, the submodule stands; after a definition, the module's own definition stands (amb #744, #825). In importers, a path git never lists, which adk-review never indexes (amb #762); an import Python cannot run, through a module that is no package (`import a.b` beside `a.py`, however it is written) or past a first part the root it runs from holds as a module or a package, where adk-review binds the file the name's last parts reach; and an import from a package below a folder of no `__init__.py`, where adk-review also reaches another package's `__init__.py` on the way (amb #985).",
+  "about": "Resolution cases shared by codegraph and adk-review's own resolver (adk_review/core/blast.py). They are binding semantics, adk-review's `_Tree.one`, not its blast radius `absolute`: an import resolves to the one file it names, and to none where several could be meant. Each tree gives a file's direct importers, tests included, and the definitions each file's imports reach, in the order of the file's imports. Both tools run this file; a difference is a finding for both. Each may also give `members`: for a class by its id, where each member named is defined, as codegraph's `lookup` reads it, every nearest definition up the class's bases, several where a diamond gives several, checked against CPython (adk-review's cases, amb #764). Known differences, each measured by adk-review and agreed: in members, its single pick in a diamond, which is always one of codegraph's nearest definitions, so the runner holds it as agreeing (amb #764); the base's method where a method sets an attribute of that name on its object, as adk-review shows contracts and every such attribute it measured wrapped the method (amb #801), where lookup answers the attribute as CPython does; a nested class's base, which adk-review reads at module level (amb #791); a star import between a base and its class, where adk-review keeps the module's own base, as it follows no star (amb #744, #830); a star import between a base's import and its class, where adk-review keeps the import's, for the same reason, an import of the base made again after the class and a star chain four deep among them (amb #744, #879, #985); and a base the module defines after its class, where adk-review reads a base by the module's last binding of its name, and Python takes the binding in place when the class statement runs (amb #879). In symbols, a name passed on through a file not read, unknown to both, written '' here and none there; the import-then-star shape of two imports passing a name on differently (amb #744); and a name a module both defines and imports, where the definition is an except handler's fallback, whose import adk-review follows (amb #778, #827). In importers and symbols, a name only a star import may pass on, where adk-review follows no star: before a submodule, the submodule stands; after a definition, the module's own definition stands (amb #744, #825). In importers, a path git never lists, which adk-review never indexes (amb #762); an import Python cannot run, through a module that is no package (`import a.b` beside `a.py`, however it is written) or past a first part the root it runs from holds as a module or a package, where adk-review binds the file the name's last parts reach; and an import from a package below a folder of no `__init__.py`, where adk-review also reaches another package's `__init__.py` on the way (amb #985). A case may give `config`, configuration files' text by path, which codegraph's `build` takes as its `config` (0.4.0): an absolute import resolves only from the folders a run of its file puts on its path, those above it, the roots its configuration declares and those its own sys.path edits, or a conftest's above a test, build from `__file__`; a copy elsewhere in the tree is no answer.",
   "cases": [
     {
-      "name": "a relative import and a src layout both reach the file",
-      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_relative_and_src_layout_imports_both_reach_the_changed_file",
+      "name": "a relative import and a src layout both reach the file, its project packaged",
+      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_relative_and_src_layout_imports_both_reach_the_changed_file; 0.4.0, the run-path rule: src is on a run's path only as the project's install puts it, so the case declares the project packaged (`config`); CPython 3.14, src on the path: tests/test_charge.py imports src/payments/charge.py, and with tests/ alone or the top, ModuleNotFoundError; a real one: codegraph tests/test_imports.py:8 `from codegraph import build`, src/codegraph/__init__.py by hatch's packages",
       "files": {
         "src/payments/__init__.py": "",
         "src/payments/charge.py": "from dataclasses import dataclass\n",
         "src/payments/refund.py": "from .charge import Charge\n",
         "src/payments/report.py": "",
         "tests/test_charge.py": "from payments.charge import charge\n"
+      },
+      "config": {
+        "pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n"
       },
       "importers": {
         "src/payments/charge.py": [
@@ -181,8 +184,8 @@
       }
     },
     {
-      "name": "a copy of a package in another folder hides nothing: two answer, so none is picked",
-      "from": "adk-review tests/test_rules.py::test_a_copy_of_a_package_in_another_folder_hides_nothing (as adk-review's `one`: ambiguous, never picked)",
+      "name": "a copy of a package in a folder off the importer's run path is no answer",
+      "from": "adk-review tests/test_rules.py::test_a_copy_of_a_package_in_another_folder_hides_nothing (as adk-review's `one`: ambiguous, never picked); 0.4.0, the run-path rule: examples/ is on no run of shop/service.py's path, so shop/repo.py is the one; CPython 3.14: `python -m shop.service` from the top imports shop/repo.py, and no run reaches examples/shop/repo.py; a real one: arjancodes-examples 2022/rest_vs_graphql/graphql/schema/author.py:1 `from data import Author`, 2022/rest_vs_graphql/graphql/data.py, read ambiguous with rest/data.py before",
       "files": {
         "shop/repo.py": "def get_user(uid):\n    return uid\n",
         "shop/service.py": "from shop.repo import get_user\n",
@@ -190,8 +193,15 @@
         "examples/shop/repo.py": "def get_user(uid):\n    return uid\n"
       },
       "importers": {
-        "shop/repo.py": [],
+        "shop/repo.py": [
+          "shop/service.py"
+        ],
         "examples/shop/repo.py": []
+      },
+      "symbols": {
+        "shop/service.py": [
+          "shop/repo.py::get_user"
+        ]
       }
     },
     {
@@ -231,8 +241,8 @@
       }
     },
     {
-      "name": "a test reaches a dotted module one file alone holds anywhere",
-      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_a_test_reaches_a_dotted_module_one_file_alone_holds_anywhere",
+      "name": "a test reaches no dotted module one file alone holds off its run's path",
+      "from": "adk-review tests/test_measures.py::TestTheBlastRadius::test_a_test_reaches_a_dotted_module_one_file_alone_holds_anywhere; 0.4.0, the run-path rule, against CPython 3.14: with tests/ on the path, and the top, ModuleNotFoundError: apps/ is on no run's path; a real one: arjancodes-examples emre/05_functional_python/03_railway_oriented_returns/test_railway.py:7 `from returns.maybe import Nothing`, read as 2024/returns/maybe.py, which no run of it reaches",
       "files": {
         "apps/__init__.py": "",
         "apps/app_01/support/__init__.py": "",
@@ -240,16 +250,12 @@
         "tests/test_app_01.py": "from app_01.support.lookup import x\n"
       },
       "importers": {
-        "apps/app_01/support/lookup.py": [
-          "tests/test_app_01.py"
-        ],
-        "apps/app_01/support/__init__.py": [
-          "tests/test_app_01.py"
-        ]
+        "apps/app_01/support/lookup.py": [],
+        "apps/app_01/support/__init__.py": []
       },
       "symbols": {
         "tests/test_app_01.py": [
-          "apps/app_01/support/lookup.py::x"
+          ""
         ]
       }
     },
@@ -308,8 +314,8 @@
       }
     },
     {
-      "name": "library code in a package's plain folder reads no file that alone answers anywhere",
-      "from": "codegraph tests/test_imports.py::test_library_code_in_a_packages_plain_folder_reads_no_file_that_alone_answers_anywhere",
+      "name": "no file reads a file that alone answers a name off its run's path",
+      "from": "codegraph tests/test_imports.py::test_library_code_in_a_packages_plain_folder_reads_no_file_that_alone_answers_anywhere; 0.4.0, the run-path rule: a script reads it no more, as no run of it reaches tests/fixtures (CPython 3.14: `python scripts/run.py` and `-m scripts.run` from the top raise ModuleNotFoundError); a real one: arjancodes-examples emre/05_functional_python/03_railway_oriented_returns/02_improved.py:29 `from returns.maybe import Maybe`, read as 2024/returns/maybe.py",
       "files": {
         "pkg/__init__.py": "",
         "pkg/sub/client.py": "import openai.types\n",
@@ -318,9 +324,7 @@
         "tests/fixtures/openai/types.py": ""
       },
       "importers": {
-        "tests/fixtures/openai/types.py": [
-          "scripts/run.py"
-        ]
+        "tests/fixtures/openai/types.py": []
       }
     },
     {
@@ -1102,6 +1106,155 @@
       "symbols": {
         "proj1/app/m.py": [
           "proj1/app/plugins/__init__.py::R"
+        ]
+      }
+    },
+    {
+      "name": "a script reaches no lone copy in a folder off its run's path",
+      "from": "codegraph 0.4.0, the run-path rule, against CPython 3.14: `python burn/stripe_api_helpers.py`, `-m burn.stripe_api_helpers` from the top and `-m stripe_api_helpers` from burn each raise ModuleNotFoundError; a real one: arjancodes-examples 2024/burn/stripe_api_helpers.py:5 `import stripe`, read as 2026/facade/stripe.py",
+      "files": {
+        "burn/stripe_api_helpers.py": "import stripe\n",
+        "facade/stripe.py": ""
+      },
+      "importers": {
+        "facade/stripe.py": []
+      }
+    },
+    {
+      "name": "of two copies, the one in a folder above the importer is its answer",
+      "from": "codegraph 0.4.0, the run-path rule, against CPython 3.14: `python -m schema.author` from graphql imports graphql/data.py, and no run of it reaches rest/; a real one: arjancodes-examples 2022/rest_vs_graphql/graphql/schema/author.py:1 `from data import Author`, read ambiguous with 2022/rest_vs_graphql/rest/data.py",
+      "files": {
+        "graphql/schema/author.py": "from data import Author\n",
+        "graphql/data.py": "class Author:\n    pass\n",
+        "rest/data.py": "class Author:\n    pass\n"
+      },
+      "importers": {
+        "graphql/data.py": [
+          "graphql/schema/author.py"
+        ],
+        "rest/data.py": []
+      },
+      "symbols": {
+        "graphql/schema/author.py": [
+          "graphql/data.py::Author"
+        ]
+      }
+    },
+    {
+      "name": "two folders above the importer that both hold a name leave it ambiguous",
+      "from": "codegraph 0.4.0, the run-path rule, against CPython 3.14: `python -m c.run` from a/b imports a/b/m.py, `-m b.c.run` from a imports a/m.py; a real one: ruview python/tests/test_bfld.py:24 `import wifi_densepose`, python/wifi_densepose/__init__.py where pytest runs from python/, wifi_densepose/__init__.py where `python -m pytest` runs from the top",
+      "files": {
+        "a/b/c/run.py": "import m\n",
+        "a/m.py": "",
+        "a/b/m.py": ""
+      },
+      "importers": {
+        "a/m.py": [],
+        "a/b/m.py": []
+      }
+    },
+    {
+      "name": "pytest's pythonpath reaches a test, never a script",
+      "from": "codegraph 0.4.0, a root its configuration declares, against CPython 3.14 and pytest 9.2: pytest puts src on the path, so tests/test_main.py imports src/main.py; `python tools/run.py` and `-m tools.run` raise ModuleNotFoundError; a real one: arjancodes-examples 2024/vscode_python/tests/test_main.py:3 `from main import levenshtein_distance`, 2024/vscode_python/src/main.py, read ambiguous among 103 main.py before",
+      "files": {
+        "src/main.py": "def levenshtein_distance():\n    pass\n",
+        "tests/test_main.py": "from main import levenshtein_distance\n",
+        "tools/run.py": "from main import levenshtein_distance\n",
+        "other/main.py": "def levenshtein_distance():\n    pass\n"
+      },
+      "config": {
+        "pyproject.toml": "[tool.pytest.ini_options]\npythonpath = \"src\"\n"
+      },
+      "importers": {
+        "src/main.py": [
+          "tests/test_main.py"
+        ],
+        "other/main.py": []
+      },
+      "symbols": {
+        "tests/test_main.py": [
+          "src/main.py::levenshtein_distance"
+        ],
+        "tools/run.py": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "a packaged project's install root, as setup.py's package_dir names it, reaches its own files",
+      "from": "codegraph 0.4.0, a root its configuration declares, against CPython 3.14: with app on the path, as `pip install` of the project puts it, run.py imports app/idgenerator/__init__.py; with the top alone, ModuleNotFoundError; a real one: arjancodes-examples 2023/package/run.py:1 `from idgenerator import generate_guid`, setup.py's `package_dir={'': 'app'}`",
+      "files": {
+        "app/idgenerator/__init__.py": "def generate_guid():\n    pass\n",
+        "run.py": "from idgenerator import generate_guid\n",
+        "setup.py": "from setuptools import setup\nsetup(package_dir={'': 'app'})\n"
+      },
+      "config": {
+        "setup.py": "from setuptools import setup\nsetup(package_dir={'': 'app'})\n"
+      },
+      "importers": {
+        "app/idgenerator/__init__.py": [
+          "run.py"
+        ]
+      },
+      "symbols": {
+        "run.py": [
+          "app/idgenerator/__init__.py::generate_guid"
+        ]
+      }
+    },
+    {
+      "name": "another project's install root is no answer",
+      "from": "codegraph 0.4.0, the run-path rule, against CPython 3.14: p2's script runs with p2's own folders on its path, and p1's src is installed in p1's environment alone: ModuleNotFoundError; a real one: arjancodes-examples 2024/dataroast/after/src/main.py:4 `from shell import Shell`, read as 2023/shellroast/after/src/shell/__init__.py",
+      "files": {
+        "p1/src/shell/__init__.py": "class Shell:\n    pass\n",
+        "p2/src/main.py": "from shell import Shell\n"
+      },
+      "config": {
+        "p1/pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n",
+        "p2/pyproject.toml": "[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n"
+      },
+      "importers": {
+        "p1/src/shell/__init__.py": []
+      },
+      "symbols": {
+        "p2/src/main.py": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "a sys.path edit built from __file__ reaches its folder for the imports after it",
+      "from": "codegraph 0.4.0, a file's own sys.path edits, against CPython 3.14: `python 03_advanced/pipeline.py` imports 02_improved/invoices.py, after the edit; a real one: arjancodes-examples emre/06_clean_code_and_refactoring/01_clean_code_case_study/03_advanced/pipeline.py:25 `from invoices import create_invoice`, read ambiguous among three invoices.py",
+      "files": {
+        "03_advanced/pipeline.py": "import sys\nfrom pathlib import Path\n\nsys.path.insert(0, str(Path(__file__).parent.parent / \"02_improved\"))\nfrom invoices import create_invoice\n",
+        "02_improved/invoices.py": "def create_invoice():\n    pass\n",
+        "clean_code/after/invoices.py": "def create_invoice():\n    pass\n"
+      },
+      "importers": {
+        "02_improved/invoices.py": [
+          "03_advanced/pipeline.py"
+        ],
+        "clean_code/after/invoices.py": []
+      },
+      "symbols": {
+        "03_advanced/pipeline.py": [
+          "",
+          "",
+          "02_improved/invoices.py::create_invoice"
+        ]
+      }
+    },
+    {
+      "name": "a conftest's sys.path edit reaches the tests below it",
+      "from": "codegraph 0.4.0, a conftest's sys.path edits, against CPython 3.14 and pytest 9.2: tests/conftest.py puts scripts on the path before tests/test_portability.py runs, which imports scripts/measure.py; a real one: adk-review tests/test_portability.py:334 `import measure`, by tests/conftest.py:50's `sys.path.insert(0, str(ROOT / \"scripts\"))`",
+      "files": {
+        "tests/conftest.py": "import sys\nfrom pathlib import Path\n\nROOT = Path(__file__).resolve().parents[1]\nsys.path.insert(0, str(ROOT / \"scripts\"))\n",
+        "tests/test_portability.py": "def test_measure():\n    import measure\n",
+        "scripts/measure.py": ""
+      },
+      "importers": {
+        "scripts/measure.py": [
+          "tests/test_portability.py"
         ]
       }
     }

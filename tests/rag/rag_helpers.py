@@ -43,7 +43,12 @@ def commit(root: Path, files: dict[str, str], message: str = "change") -> str:
 
 
 SHARED = {
-    "pyproject.toml": '[project]\nname = "Shared_Lib"\n\n[tool.hatch.build.targets.wheel]\npackages = ["src/shared"]\n',
+    # a packaged library (a `[build-system]`), as uv installs no other: its tests import it from src/ (0.4.0)
+    "pyproject.toml": (
+        '[project]\nname = "Shared_Lib"\n\n'
+        '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n\n'
+        '[tool.hatch.build.targets.wheel]\npackages = ["src/shared"]\n'
+    ),
     "src/shared/__init__.py": '"""The shared library."""\nfrom .models import Order\n',
     "src/shared/models.py": (
         'class Order:\n    """A customer order, with its lines and total."""\n\n'

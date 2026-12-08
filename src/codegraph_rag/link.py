@@ -17,8 +17,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from pathlib import PurePosixPath
 
 from codegraph import Graph, Import, build
+from codegraph.model import stem_of
 
 from .model import Finding, Link, Pin, Repo, repo_of
 
@@ -74,7 +76,7 @@ def consumer_links(
     files, so a change elsewhere in the workspace leaves it standing (the review of 0.3.0: an edit anywhere rebuilt
     every consumer's, 3.2 s of a 5.1 s open)."""
     sources, withheld = _closure(consumer, others, repos, texts, unread)
-    both = build(sources, commit=CLOSURE, unread=withheld)
+    both = build(sources, commit=CLOSURE, unread=withheld, installed=_installed(others, repos))
     exported = {package for name in others for package in repos[name].packages}
     links, missed = _harvested(consumer, graphs[consumer], both, exported)
     return tuple(sorted(links)), tuple(sorted(missed))
@@ -95,6 +97,21 @@ def _closure(
         sources |= {f"{name}/{path}": text for path, text in texts[name].items() if path in library}
         withheld |= {f"{name}/{path}": why for path, why in unread.get(name, {}).items() if path in library}
     return sources, withheld
+
+
+def _installed(others: set[str], repos: Mapping[str, Repo]) -> list[str]:
+    """The folder each dependency's packages are imported from, under its repository's name: on the consumer's path,
+    as its environment installs them, since codegraph reads an import only from the folders a run puts on its path
+    (0.4.0). A package's root is the folder above its name in each of its library files' paths."""
+    found: set[str] = set()
+    for name in sorted(others):
+        packages = set(repos[name].packages)
+        for path in repos[name].library:
+            parts = PurePosixPath(path).parts
+            at = next((depth for depth, part in enumerate(parts) if stem_of(part) in packages), None)
+            if at is not None:
+                found.add("/".join((name, *parts[:at])))
+    return sorted(found)
 
 
 def _harvested(consumer: str, own: Graph, both: Graph, exported: set[str]) -> tuple[set[Link], set[Finding]]:

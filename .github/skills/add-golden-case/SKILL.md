@@ -13,7 +13,10 @@ description: Add or change a case in tests/golden/resolution.json, the resolutio
    - `importers`: per file, its direct importers, tests included, as `graph.importers(path, tests=True)`;
    - `symbols`: per file, the definition ids its imports reach, in import order, `""` where unknown;
    - `members`: per class id, per member, `list(graph.lookup(cls, member))`.
-4. Give it a `name` that says the rule as a sentence, and a `from` naming the test or the message it came from.
+4. Give it a `name` that says the rule as a sentence, and a `from` naming the test or the message it came from, the
+   answer CPython gave, and one real import the case stands for (repository, file and line), which adk-review runs
+   its own resolver on. A case that needs configuration gives it as `config` (path to text), passed as `build`'s
+   `config`.
 5. Append it with `json.dumps(held, indent=2, ensure_ascii=False)` and a trailing newline, then run
    `uv run pytest -q tests/test_golden.py -k "<a word of its name>"`.
 6. Tell adk-review the case and why: its runner meets it next. A difference it keeps on purpose is recorded in the

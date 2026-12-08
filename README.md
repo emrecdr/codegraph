@@ -48,6 +48,17 @@ A caller that keeps each file's facts (`codegraph.extract.extract(path, text)`, 
 are parsed; every file is linked again. One that parses a file for its own reasons too gets the same facts from its
 tree, `facts_of(path, text, tree)` (the text with a byte-order mark taken off, as `extract` parses it).
 
+An absolute import resolves only from the folders a run of its file puts on its path, so the files that say how the
+code runs are passed as text too, by path as git lists them: `build(sources, commit=sha, config={"pyproject.toml":
+text, "tests/pytest.ini": text})`, any of `pyproject.toml`, `setup.cfg`, `setup.py`, `pytest.ini`, `pytest.toml` and
+`tox.ini`. pytest's `pythonpath` reaches the tests below the file that configures pytest; a packaged project's
+install root (a `[build-system]`, or a `setup.py`: setuptools' `package-dir` and `packages.find`, hatch's wheel
+`packages`, poetry's `from`, uv_build's `module-root`, else `src` where it holds Python, else the project's folder)
+reaches every file of that project, never another's. Left out, a `src` layout's tests read their package as outside.
+`installed=["dep/src"]` puts folders on every file's path, as an environment installs a dependency built in the same
+tree. A file's own `sys.path.insert` or `.append`, built from `__file__`, reaches the imports written after it, and a
+conftest.py's the tests below it; one relative to the working directory is not followed.
+
 The graph may be kept where every tool looks for it, `.codegraph/graph.json` under the project, a folder that
 ignores itself (`store` is the library's only I/O; `build` reads nothing):
 
@@ -66,17 +77,18 @@ Each caller reads files its own way and passes their text: adk-spec from the fil
 adk-review from git objects at a commit. Ranking, weighing and what to read are each caller's own policy.
 
 Resolution follows adk-review's measured rules: relative imports by the file's own folder; absolute ones by the last
-parts of a path, only from an import root (never from inside a package); a standard-library name only on a file at the
+parts of a path, only from an import root (never from inside a package), and only from a root a run of the file puts
+on its path: its own folder or one above it, a root its configuration declares or an environment installs, a folder
+its `sys.path` edits add (a copy elsewhere in the tree is no answer, unless a copy of a package on the way may extend
+its `__path__` or was not read, where every copy stays a candidate); a standard-library name only on a file at the
 top; for library code in a package's own folder, a name whose first part is its own top package from that package's own
 copy, never another copy in the tree, unless a root above the own one holds the name, another root's copy of the top
 package may extend its `__path__` or was not read, or, for a module under the top, the own copy of a package on the way
 may (the package a name ends in is never asked: its parent's `__path__` says which copy runs), or the tree's top is a
-package; the importing file's own folder for a script outside any package and for a test; a dotted name no root answers
-from the nearest folder above that holds it, for a file whose own folder is no package, or else from the one file that
-alone does, for a file no package holds and a test; never a pick where several answer, each listed in `candidates`, nor
-another folder's submodule for a module the tree holds once (a lone copy is still read from a script whose own folder
-lacks the module, or library code whose package is not at the top or whose top lacks it), nor any submodule of a module
-that is no package (`a.py` beside a folder `a/`), however it is imported; a package over a module of the same name; a
+package; the importing file's own folder for a script outside any package and for a test, unless a `sys.path` edit's
+folder holds the name too; a dotted name no root answers from the nearest folder above that holds it, for a file whose
+own folder is no package and for a test; never a pick where several answer, each listed in `candidates`, nor
+another folder's submodule for a module the tree holds once, nor any submodule of a module that is no package (`a.py` beside a folder `a/`), however it is imported; a package over a module of the same name; a
 name a package binds itself (a definition, a name it imports, another module it imports under that name, or one a star
 import may pass on) over its submodule of that name, as `from unittest import main` is the function, and never the
 submodule where the package was not read; every package's `__init__.py` on the way, never the importing file's own.

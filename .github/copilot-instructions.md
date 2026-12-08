@@ -37,14 +37,23 @@ ruff: line length 120, McCabe complexity at most 10: split a function rather tha
 
 ## Architecture
 
-`build(sources, commit=, tests=, unread=, extracted=)` runs two stages over the files sorted by path:
+`build(sources, commit=, tests=, unread=, extracted=, config=, installed=)` runs two stages over the files sorted by
+path:
 
 1. `extract(path, text)` (extract.py): one file alone gives `FileFacts`: symbols (a method's `self.x` attributes
-   among them), imports and bases as written, a literal `__all__`. A cache keys it by path, text and `VERSION`.
-   `facts_of(path, text, tree)` is every step after the parse, for a caller that parsed already (codegraph_rag);
-   `build`'s `extracted` takes facts a caller kept as they are. A new fact goes in `facts_of`.
-2. `link(facts, commit, tests)` (link.py): resolves each import to a file and, through re-exports, to a definition;
-   resolves bases; derives `Covers`.
+   among them), imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where built
+   from `__file__` (syspath.py). A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)` is every
+   step after the parse, for a caller that parsed already (codegraph_rag); `build`'s `extracted` takes facts a caller
+   kept as they are. A new fact goes in `facts_of`.
+2. `link(facts, commit, tests, roots)` (link.py): resolves each import to a file and, through re-exports, to a
+   definition; resolves bases; derives `Covers`. `roots` are what `config` (configuration files' text by path) and
+   `installed` (folders on every file's path) declare, read by config.py.
+
+An absolute import resolves only from the folders a run of its file puts on its path (0.4.0): its own folder and
+those above it, the roots its configuration declares or an environment installs, its own `sys.path` edits before it,
+and for a test pytest's `pythonpath` and each conftest.py's folder and edits above it. A copy elsewhere in the tree is
+no answer, unless a copy of a package on the way may extend its `__path__` or was not read. With no `config`, a `src`
+layout's tests read their package as outside.
 
 model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Covers`) inside `Graph`, whose queries
 (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `unparsed`) build
@@ -55,7 +64,8 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
 
 ## Invariants: never break these
 
-- No network, no runtime dependency (`dependencies = []`), no I/O but `store`'s. Paths are as git lists them:
+- No network, no runtime dependency (`dependencies = []`), no I/O but `store`'s: callers pass text, the
+  configuration's too (`config`). Paths are as git lists them:
   relative, `/`-separated; any other path is listed unparsed and is no import's target.
 - No source text in the graph beyond identifiers, paths and 1-based line numbers: `File.why` is the library's or the
   caller's words, a base that is no name is written `callee()` or `<expression>`.
@@ -65,7 +75,8 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
   submodule; unparsed files go in `unparsed()`, so every answer means "at least". Whether a name is bound two
   ways is asked of the imports that run alone (`_runs`); where it leads is followed through all of them.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
-- Thread-safe parsing; no recursion over input: statements are walked with explicit stacks.
+- Thread-safe parsing; no recursion over input: statements are walked with explicit stacks, and a `sys.path` edit's
+  folder is unwound one step at a time (syspath.py).
 
 ## codegraph_rag: its own invariants
 
@@ -82,7 +93,8 @@ gets a golden case, not only a unit test (see `.github/instructions/golden.instr
   Windows), else here: below two processes or 20 files, and where the pool cannot start or breaks. Its processes
   print nothing (the MCP server's stdout).
 - Each repository's own graph is built as it is, never under its name (two golden cases answer otherwise under a
-  prefix); what crosses repositories comes from one more build of a consumer with its dependencies' library files.
+  prefix), its pyproject.toml and setup.py passed as `config`; what crosses repositories comes from one more build of a
+  consumer with its dependencies' library files, their package roots `installed` on its path.
 - Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a test
   crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it; an id that names
   nothing exactly is refused with what it may be, never taken; a document's code span, or link to a Python file,

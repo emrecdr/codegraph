@@ -8,11 +8,22 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   folder holding `__init__.py` is a package, never a root, nor is any folder inside one, so `from types import` lands
   on no `rules/types.py`. The importing file's own folder is searched first where Python searches it: a script's
   outside any package, and a test's, which pytest puts on the path;
-- a dotted name of two parts or more that no root answers, from a file whose own folder is no package or a test, is
-  read from the nearest folder above the file that holds its whole path, else, for a file no package holds or a test,
-  from the one file that alone answers it (adk-review's rule, its d68ea53: a script importing `src.hardware.csi` from
-  a folder above it read as importing nothing). A single name is never looked for above, and library code inside a
-  package keeps its roots: in a package's plain folder, `import openai.types` read a test fixture as the one file;
+- and only from the folders a run of the importing file puts on its path (0.4.0, against CPython: 50 imports of
+  arjancodes-examples and ruview read a copy in another project, which no run of the file reaches): a root that is
+  its own folder or one above it (a script's, a test's, library code's package root, each a `python -m` run may start
+  from); the roots its project's configuration declares or an environment installs, which the caller passes as text
+  (`config`); the folders its own `sys.path` edits before the import add, where built from `__file__` (`syspath`);
+  and for a test, pytest's `pythonpath`, each conftest.py's folder above it, as pytest's rootdir insertion puts it,
+  and the folders such a conftest's edits add. A copy elsewhere is no answer, but where some root's copy of a package
+  the name runs may extend its `__path__` or was not read, every root's copy stays a candidate: distributions of one
+  namespace are installed together, or a `__path__` may append another root's folder. Where an edit's folder and the
+  file's own both hold the name, it is ambiguous, as an edit may put its folder first;
+- a dotted name of two parts or more that no root on the path answers, from a file whose own folder is no package or
+  a test, is read from the nearest folder above the file that holds its whole path (adk-review's rule, its d68ea53: a
+  script importing `src.hardware.csi` from a folder above it read as importing nothing). A single name is never
+  looked for above, and library code inside a package keeps its roots. The one file that alone answered such a name
+  anywhere, adk-review's second rule, is read no more: no run of the file reaches it (0.4.0: arjancodes-examples'
+  `returns.maybe` read 2024/returns/maybe.py, a test fixture `openai.types` before);
 - a name of the standard library lands only on a file at the top of the tree, which stands in for it;
 - library code in a package's own folder runs as part of its package only where its own package is the one imported,
   so a dotted name whose first part names its top package (its first, through plain folders) reads from that
@@ -40,14 +51,20 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   `other/shop/repo.py`; library code in a package at the tree's top runs only with the top on the path, so a module
   or package there named by the first part is the one over another root's folder of no `__init__.py`. Limits, each
   none in real code: a file in a folder no package holds is read as a script, as adk-review measured, though run
-  as part of a namespace package (`python -m app.views`) its imports may read otherwise; a script elsewhere, or
-  library code below the top, still reads a lone copy, as which roots its path holds is not known; where a root
+  as part of a namespace package (`python -m app.views`) its imports may read otherwise; where a root
   holds the first part as a module or a package lacking the rest, another root's package holding it is taken
   alone, though which runs first decides and Python may raise; a package that extends its `__path__`
   (`pkgutil.extend_path`) is read as holding its own folder alone; and an import that raises past a first part
   the tree holds, `import shop.missing`, depends on no file, though Python runs `shop/__init__.py`;
 - an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`, the
   importing file's own package aside;
+- the run's path has limits, each measured for 0.4.0: the members of a uv workspace, installed together, each read
+  their own roots alone, as does a namespace package split across distributions with no `__init__.py` (3 imports of
+  arjancodes-examples' 2025/workspaces read as outside); an edit is followed only where built from `__file__`, so
+  one relative to the working directory or made by a helper is not (2 imports of adk-spec's research scripts, 7 of
+  the standard library's test_namespace_pkgs.py read as outside), and is taken as made before every import written
+  after it, in any function; and with no configuration passed, a project's install root is none, so a `src` layout's
+  tests read their package as outside (codegraph's own 134, adk-review's 293 through pytest's `pythonpath`);
 - a file at a path git never lists is no import's answer, nor a test's by its name: listed, never read;
 - a name taken from a module is followed to its definition through what that module imports, `PASSED_ON` modules
   deep, and to none where two of its imports pass it on differently (two star imports, or an import and a star), as
@@ -59,10 +76,11 @@ from __future__ import annotations
 import sys
 from bisect import bisect_left
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
 
+from .config import Roots
 from .extract import PYTHON, FileFacts, RawBase, RawImport
 from .model import Covers, File, Graph, Import, Inherit, Status, Symbol, listable, module_parts, stem_of, tested_name
 
@@ -72,6 +90,8 @@ PASSED_ON = 4
 #: files 1,000 folders deep took 20 s and 432 MB to index with every tail of every path a key.
 PARTS_READ = 32
 _STDLIB = frozenset(sys.stdlib_module_names)
+#: An import's line where none is given: every `sys.path` edit of its file is taken as made before it.
+_EVERY = sys.maxsize
 
 _Parts = tuple[str, ...]
 _Bound = tuple[str, str | None]  # a file, and the name taken from it; None for the module itself
@@ -81,14 +101,14 @@ _Found = tuple[str, str]  # a file, and a definition's id in it
 _UNKNOWN: _Found = ("", "")
 
 
-def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool]) -> Graph:
+def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool], roots: Roots | None = None) -> Graph:
     if not isinstance(commit, str):  # the audit of 0.2.11: written as given, it made a graph from_json refuses
         raise TypeError(f"a graph's commit is a string, not {type(commit).__name__}")
     # `bool`: a caller's rule is untyped at run time, and `None` for no test wrote a graph from_json refuses (the review
     # of 0.2.11-0.2.12)
     # pyrefly: ignore[unnecessary-type-conversion]
     files = tuple(sorted(replace(one.file, test=bool(tests(one.file.path))) for one in facts))
-    index = _Index(facts, {one.path for one in files if one.test})
+    index = _Index(facts, {one.path for one in files if one.test}, roots or Roots())
     imports = tuple(sorted(index.resolve(one.file.path, raw) for one in facts for raw in one.imports))
     inherits = tuple(sorted(index.inherit(one.file.path, base) for one in facts for base in one.bases))
     symbols = tuple(sorted(symbol for one in facts for symbol in one.symbols))
@@ -96,9 +116,10 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
 
 
 class _Index:
-    def __init__(self, facts: Sequence[FileFacts], tests: set[str]) -> None:
+    def __init__(self, facts: Sequence[FileFacts], tests: set[str], roots: Roots) -> None:
         self.facts = {one.file.path: one for one in facts}
         self.tests = tests
+        self.roots = roots
         # A file at a path git never lists is listed, never read, and no import's answer: `/abs/a.py` answered
         # `import a` (the audit of v0.2), and a tool reading a target would have read outside the project.
         python = sorted((path for path in self.facts if path.endswith(PYTHON) and listable(path)), key=_precedence)
@@ -108,14 +129,12 @@ class _Index:
         # the standard library (the simplify pass of #13 and #14).
         self.parts_of = {path: parts for parts, path in self.exact.items()}
         self.by_tail: dict[_Parts, set[str]] = defaultdict(set)
-        self.tails: dict[_Parts, set[str]] = defaultdict(set)  # every dotted tail, packages or not: for `_above`
         trie = _trie(self.packages)
         for parts, path in self.exact.items():
-            low = max(0, len(parts) - PARTS_READ)
-            for start in range(low, _first_package(trie, parts)):
+            for start in range(max(0, len(parts) - PARTS_READ), _first_package(trie, parts)):
                 self.by_tail[parts[start:]].add(path)
-            for start in range(low, len(parts) - 1):
-                self.tails[parts[start:]].add(path)
+        self.conftests = {held.parent.parts for path in python if (held := PurePosixPath(path)).name == "conftest.py"}
+        self._declared: dict[str, tuple[_Parts, ...]] = {}
         self.defined: dict[str, dict[str, Symbol]] = {
             path: {symbol.qualname: symbol for symbol in one.symbols} for path, one in self.facts.items()
         }
@@ -129,26 +148,30 @@ class _Index:
         # modules each, took 0.96 s, and 2,000 plain copies of `app`, 3 importers each, 5.73 s; 0.19 s and 0.27 s
         # found once, here and by `_holding_roots` (review round 1 of 0.3.3).
         self.open_tops: dict[str, set[_Parts]] = defaultdict(set)
+        # Every open package by the dotted name it is imported as from its root, for `_unsure`.
+        self.open_names: set[_Parts] = set()
         for package in self.packages:
-            if package and self.tops[package] == len(package) and self._open(package):
-                self.open_tops[package[-1]].add(package[:-1])
+            if package and self._open(package):
+                self.open_names.add(package[max(self.tops[package] - 1, 0) :])
+                if self.tops[package] == len(package):
+                    self.open_tops[package[-1]].add(package[:-1])
         self._holders: dict[_Parts, dict[int, set[_Parts]]] = {}
         self._bound: dict[str, dict[str, _Bound | None]] = {}
         self._followed: dict[tuple[str, str, int], _Found | None] = {}
         self._imported: dict[str, frozenset[str]] = {}
         self._holding: dict[tuple[str, str, str | None], bool] = {}
         self._star_lists: dict[tuple[str, bool], list[RawImport]] = {}
-        self._sources: dict[tuple[str, int, str], FileFacts | None] = {}
+        self._sources: dict[tuple[str, int, int, str], FileFacts | None] = {}
         self._plain_at: dict[str, int] = {}
         self._rebinding: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
         self._lines: dict[str, dict[str, list[int]]] = {}
 
     def resolve(self, path: str, raw: RawImport) -> Import:
         named = _dotted(raw.module)
-        status, target = self.one(path, raw.level, named)
+        status, target = self.one(path, raw.level, named, raw.line)
         symbol = ""
         if raw.name and raw.name != "*":
-            sub_status, sub = self.one(path, raw.level, (*named, raw.name))
+            sub_status, sub = self.one(path, raw.level, (*named, raw.name), raw.line)
             # `from pkg import mod`: the submodule, where the tree holds one and the package binds no `mod` itself
             if sub_status == "local" and self._takes_submodule(path, status, target, raw.name, sub):
                 status, target, named = "local", sub, (*named, raw.name)
@@ -160,7 +183,7 @@ class _Index:
                 # v0.2.5; CPython raises ImportError).
                 status, target, named = "ambiguous", "", (*named, raw.name)
         packages = self._packages(path, raw.level, named, target) if status == "local" else ()
-        candidates = tuple(sorted(self.found(path, named))) if status == "ambiguous" else ()
+        candidates = tuple(sorted(self.found(path, named, raw.line))) if status == "ambiguous" else ()
         written = "." * raw.level + raw.module
         return Import(
             path,
@@ -186,8 +209,8 @@ class _Index:
         target = "" if base.shadowed or not named else self._base(path, base.base, base.qualname, base.line)
         return Inherit(own, base.line, base.base, "" if target == own else target)
 
-    def one(self, importer: str, level: int, parts: _Parts) -> tuple[Status, str]:
-        """The one file a module's dotted parts name from `importer`, `level` dots before them."""
+    def one(self, importer: str, level: int, parts: _Parts, line: int = _EVERY) -> tuple[Status, str]:
+        """The one file a module's dotted parts name from `importer`, `level` dots before them, at `line`."""
         if level:
             folder = PurePosixPath(importer).parent.parts
             if level - 1 > len(folder):
@@ -196,14 +219,17 @@ class _Index:
             if key in self.exact and not self._through_module(self.exact[key], parts):
                 return "local", self.exact[key]
             return "unresolved", ""
-        found = self.found(importer, parts)
+        found = self.found(importer, parts, line)
         if len(found) == 1:
             return "local", next(iter(found))
         return ("ambiguous", "") if found else ("external", "")
 
-    def found(self, importer: str, parts: _Parts) -> set[str]:
-        """Every file an absolute import's dotted parts could name from `importer`: one where it resolves, several where
-        it is ambiguous (run from `examples/`, Python takes `examples/shop`: "the top wins" was a guess)."""
+    def found(self, importer: str, parts: _Parts, line: int = _EVERY) -> set[str]:
+        """Every file an absolute import's dotted parts could name from `importer` at `line`: one where it resolves,
+        several where it is ambiguous (run from `examples/`, Python takes `examples/shop`: "the top wins" was a
+        guess). Only from the folders a run of the file puts on its path: those above it (`_on_path`), those its
+        project's configuration declares or an environment installs, and those its own `sys.path` edits before
+        `line` add; a copy elsewhere in the tree is no answer (`_run_roots`)."""
         if not parts:
             return set()
         if parts[0] in _STDLIB:  # the standard library's, unless a file at the top stands in for it
@@ -211,20 +237,88 @@ class _Index:
         folder = PurePosixPath(importer).parent
         below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
         library = folder.parts in self.packages or below
+        edited = self._at(self._edited(importer, line), parts)
         # First on the path: a script's folder or a test's, or, where the name's first part is library code's own top
-        # package, that package's root (`_own_root`).
+        # package, that package's root (`_own_root`); but a `sys.path` edit before the import may come before it, so
+        # where one holds the name too, which is first is not followed.
         if (first := self._own_root(folder.parts, parts) if library else folder.parts) is not None:
             if (own := first + parts) in self.exact:
-                return self._reached({self.exact[own]}, parts)  # adk-review measured
+                return self._reached({self.exact[own], *edited}, parts)  # adk-review measured
             if self.exact.get(first + parts[:1], "").endswith(".py"):
                 # Its first part is a module or a package there, which Python imports and takes at once, and which
                 # lacks the rest: `from shop import repo` beside `shop/__init__.py` read a lone `other/shop/repo.py`
                 # (the Gemini audit's pass 11 measured; CPython raises ImportError).
                 return set()
-        found = self._reached(self._past_folders(folder.parts, parts, set(self.by_tail.get(parts, ())), library), parts)
-        if not found and (above := self._above(importer, folder, parts, below)) is not None:
+        held = self._on_path(folder.parts, parts) | edited | self._at(self._run_roots(importer), parts)
+        found = self._reached(self._past_folders(folder.parts, parts, held, library), parts)
+        if not found and (above := self._above(importer, folder, parts)) is not None:
             found = self._reached(self._past_folders(folder.parts, parts, {self.exact[above + parts]}, library), parts)
         return found
+
+    def _on_path(self, folder: _Parts, parts: _Parts) -> set[str]:
+        """The files `parts` names from a root that is `folder` or a folder above it: a script's own folder, a test's
+        as pytest inserts it, library code's package root, and each folder a `python -m` run may start from. A copy
+        at another root is on no run's path: 50 imports, 45 of arjancodes-examples' and 5 of ruview's, read a lone
+        copy in another project, which no run of the importer reaches (0.4.0, against CPython; `import stripe` in
+        2024/burn read 2026/facade/stripe.py). Where some root's copy of the name's top package may extend its
+        `__path__` or was not read, distributions of one namespace are installed together, so which roots a run holds
+        is not known, and every root's copy stays a candidate (`_unsure`; the golden case `a top package another copy
+        extends`)."""
+        held = self.by_tail.get(parts, ())
+        if self._unsure(parts):
+            return set(held)
+        return {one for one in held if folder[: len(root := self._root(one, parts))] == root}
+
+    def _unsure(self, parts: _Parts) -> bool:
+        """Whether some root's copy of a package a dotted name runs on the way may extend its `__path__` or was not
+        read: its top, or a package under it but the one the name ends in, which its parent's `__path__` picks
+        (`_own_root`). Then another root's folder may be part of it, installed together or appended to its `__path__`,
+        so no copy is left out (review round 2 of 0.3.2: proj1's `app.plugins`, appending proj2's folder, imports
+        proj2's `app.plugins.extra`, against CPython 3.14)."""
+        return parts[:1] in self.open_names or any(parts[:depth] in self.open_names for depth in range(2, len(parts)))
+
+    def _at(self, roots: Iterable[_Parts], parts: _Parts) -> set[str]:
+        """The files `parts` names from each of `roots`, wherever in the tree, a package's folder among them."""
+        return {self.exact[root + parts] for root in roots if root + parts in self.exact}
+
+    def _edited(self, importer: str, line: int) -> list[_Parts]:
+        """The folders `importer`'s own `sys.path` edits put on its path before `line` (`syspath`). A limit, named in
+        the guide: an edit is taken as made before the imports written after it, so a function's import above an
+        edit that runs first misses it, and one in a function never called is taken."""
+        held = self.facts.get(importer)
+        edits = held.path_edits if held is not None else ()
+        return [_split(edit.folder) for edit in edits if edit.line < line]
+
+    def _run_roots(self, importer: str) -> tuple[_Parts, ...]:
+        """The folders beside those above it that `importer`'s run puts on its path, as text declares them: the
+        folders an environment installs; its project's install roots (`config`); and for a test, pytest's
+        `pythonpath`, the folder of each conftest.py above it that pytest reads (from the one that configures it
+        down), as pytest's rootdir insertion puts it, and each folder such a conftest's own `sys.path` edits add, as
+        it runs before the tests below it. Kept by file."""
+        if (held := self._declared.get(importer)) is None:
+            folder = PurePosixPath(importer).parent.parts
+            found = [*self.roots.installed, *_nearest(self.roots.projects, folder)[1]]
+            if importer in self.tests:
+                found += self._pytest_roots(folder)
+            held = self._declared[importer] = tuple(dict.fromkeys(found))
+        return held
+
+    def _pytest_roots(self, folder: _Parts) -> list[_Parts]:
+        """pytest's `pythonpath` for a test in `folder`, and each conftest.py's folder and edits from there up to the
+        folder of the file that configures pytest, or the top."""
+        cut, found = _nearest(self.roots.pytest, folder)
+        found = list(found)
+        for size in range(len(folder), len(cut) - 1 if cut is not None else -1, -1):
+            if (above := folder[:size]) in self.conftests:
+                found.append(self._basedir(above))
+                found += [_split(edit.folder) for edit in self.facts["/".join((*above, "conftest.py"))].path_edits]
+        return found
+
+    def _basedir(self, folder: _Parts) -> _Parts:
+        """The first folder up from `folder` that is no package: the one pytest's rootdir insertion puts on the path."""
+        while folder and folder in self.packages:
+            folder = folder[:-1]
+        return folder
 
     def _own_root(self, folder: _Parts, parts: _Parts) -> _Parts | None:
         """The root of the importer's own top package, where the name's first part names that package (the module's
@@ -307,26 +401,20 @@ class _Index:
         held = self.parts_of[path]
         return held[: len(held) - len(parts)]
 
-    def _above(self, importer: str, folder: PurePosixPath, parts: _Parts, below: bool) -> _Parts | None:
-        """The folder a dotted name no root answers is read from, for a file Python may run with a folder above it on
-        its path, one whose own folder is no package, or a test: the nearest folder above that holds the name's whole
-        path, else the one whose file alone answers it. adk-review's rule (amb #720, #726), measured on six
-        repositories; a single name is never looked for above, as inside a package it is nearly always an installed
-        package's (measured on LiteLLM). That one file is never looked for from a file `below` a package, as library
-        code in a package's plain folder is (the audit of adk-review: `import openai.types` in `pkg/sub/client.py`
-        read as importing `tests/fixtures/openai/types.py`); the nearest folder above still is, as a script there
-        reads it (the golden case `archive/v1/data/proof/verify.py`). A top-level `__init__.py` makes the top a
-        package, as an ADK agent's folder is, so every file below is library code and none reads that one file (the
-        code review of 0.2.5 asked; `vendor/openai/types.py` for an installed `openai` was a guess)."""
+    def _above(self, importer: str, folder: PurePosixPath, parts: _Parts) -> _Parts | None:
+        """The folder a dotted name no root on the path answers is read from, for a file Python may run with a folder
+        above it on its path, one whose own folder is no package, or a test: the nearest folder above that holds the
+        name's whole path. adk-review's rule (amb #720, #726), measured on six repositories; a single name is never
+        looked for above, as inside a package it is nearly always an installed package's (measured on LiteLLM). A
+        script there reads it (the golden case `archive/v1/data/proof/verify.py`). The one file that alone answered
+        the name anywhere in the tree, adk-review's second rule, is read no more: no run of the file reaches it
+        (0.4.0, against CPython: `returns.maybe` in arjancodes-examples' emre/05_functional_python read
+        2024/returns/maybe.py)."""
         if len(parts) < 2 or (folder.parts in self.packages and importer not in self.tests):
             return None
         for parent in (folder, *folder.parents):
             if parent.parts + parts in self.exact:
                 return parent.parts
-        alone = self.tails.get(parts, set())
-        if len(alone) == 1 and not below:
-            whole = module_parts(next(iter(alone)))
-            return whole[: len(whole) - len(parts)]
         return None
 
     def _packages(self, importer: str, level: int, named: _Parts, target: str) -> tuple[str, ...]:
@@ -420,9 +508,9 @@ class _Index:
         """The module a star import takes its names from, where it is a file here that was read; None where it may
         pass on any name. Kept by the module as written, as a star is asked of every name a module defines and every
         base it reads: 2,000 names after 200 stars took 1.1 s (the review of 0.2.11-0.2.12)."""
-        key = (path, raw.level, raw.module)
+        key = (path, raw.line, raw.level, raw.module)
         if key not in self._sources:
-            status, target = self.one(path, raw.level, _dotted(raw.module))
+            status, target = self.one(path, raw.level, _dotted(raw.module), raw.line)
             self._sources[key] = self.facts[target] if status == "local" and self.facts[target].file.parsed else None
         return self._sources[key]
 
@@ -543,12 +631,13 @@ class _Index:
         named = _dotted(raw.module)
         if not raw.name:
             if _renamed(raw, named):
-                return [(raw.bound, self._module(path, 0, named))]
+                return [(raw.bound, self._module(path, 0, named, raw.line))]
             return [
-                (".".join(named[:depth]), self._module(path, 0, named[:depth])) for depth in range(1, len(named) + 1)
+                (".".join(named[:depth]), self._module(path, 0, named[:depth], raw.line))
+                for depth in range(1, len(named) + 1)
             ]
-        status, base = self.one(path, raw.level, named)
-        sub = self._module(path, raw.level, (*named, raw.name))
+        status, base = self.one(path, raw.level, named, raw.line)
+        sub = self._module(path, raw.level, (*named, raw.name), raw.line)
         if sub is not None and self._takes_submodule(path, status, base, raw.name, sub[0]):
             return [(raw.bound, sub)]
         return [(raw.bound, (base, raw.name) if status == "local" else None)]
@@ -637,12 +726,25 @@ class _Index:
             named = (*named, raw.name)
         elif not _renamed(raw, named):  # `import a.b` binds `a`
             named = named[:1]
-        held = self._module(path, raw.level, named)
+        held = self._module(path, raw.level, named, raw.line)
         return held[0] if held else ""
 
-    def _module(self, path: str, level: int, parts: _Parts) -> _Bound | None:
-        status, target = self.one(path, level, parts)
+    def _module(self, path: str, level: int, parts: _Parts, line: int = _EVERY) -> _Bound | None:
+        status, target = self.one(path, level, parts, line)
         return (target, None) if status == "local" else None
+
+
+def _split(folder: str) -> _Parts:
+    return tuple(folder.split("/")) if folder else ()
+
+
+def _nearest(held: Mapping[_Parts, tuple[_Parts, ...]], folder: _Parts) -> tuple[_Parts | None, tuple[_Parts, ...]]:
+    """The folder nearest up from `folder`, itself first, that `held` holds, with what it holds; None and nothing
+    where none is."""
+    for size in range(len(folder), -1, -1):
+        if (above := folder[:size]) in held:
+            return above, held[above]
+    return None, ()
 
 
 def _dotted(module: str) -> _Parts:

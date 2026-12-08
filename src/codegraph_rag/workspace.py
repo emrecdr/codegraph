@@ -246,6 +246,16 @@ def _held(
     return None
 
 
+def _config(source: discover.Source) -> dict[str, str]:
+    """The configuration codegraph reads a repository's runs from, as read: its pyproject.toml, which declares the
+    roots its tests and scripts import its package from (a `src` layout's), and its setup.py, which may. The source's
+    label hashes both, so a graph is built again when either changes."""
+    found = {"pyproject.toml": source.pyproject} if source.pyproject is not None else {}
+    if "setup.py" in source.files:
+        found["setup.py"] = source.files["setup.py"]
+    return found
+
+
 #: A record as the cache holds it, `[digest, written]`, and as read.
 _Kept = dict[str, tuple[list, records.Record]]
 
@@ -285,9 +295,8 @@ def _linked(
     none."""
     name = source.member.name
     held = {path: one for path, (_written, one) in kept.items()}
-    graph = build(
-        source.files, commit=source.commit, unread=source.unread, extracted={p: r.facts for p, r in held.items()}
-    )
+    facts = {path: one.facts for path, one in held.items()}
+    graph = build(source.files, commit=source.commit, unread=source.unread, extracted=facts, config=_config(source))
     words = records.words_of(name, held, graph)
     if key is not None:
         cache.save_graph(root, name, graph)

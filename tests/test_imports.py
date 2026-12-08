@@ -60,18 +60,25 @@ def test_a_standard_library_name_lands_only_on_a_file_at_the_top() -> None:
     assert [(one.status, one.target) for one in _imports(g, "ns/b.py")] == [("external", "")]
 
 
-def test_a_src_layout_resolves_by_the_paths_suffix() -> None:
-    g = graph(
-        {"src/pkg/__init__.py": "", "src/pkg/mod.py": "def f(): pass\n", "tests/test_mod.py": "from pkg.mod import f\n"}
-    )
+def test_a_src_layout_resolves_by_the_paths_suffix_where_its_project_is_packaged() -> None:
+    """CPython: with src on the path, as an install of the project puts it, pkg.mod is src/pkg/mod.py; a test's run
+    alone, tests/ on the path, raises ModuleNotFoundError (0.4.0: read with no configuration, it took the copy)."""
+    files = {
+        "src/pkg/__init__.py": "",
+        "src/pkg/mod.py": "def f(): pass\n",
+        "tests/test_mod.py": "from pkg.mod import f\n",
+    }
+    packaged = '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+    g = build(files, commit="c", config={"pyproject.toml": packaged})
     (held,) = _imports(g, "tests/test_mod.py")
     assert (held.target, held.symbol, held.status) == ("src/pkg/mod.py", "src/pkg/mod.py::f", "local")
 
 
 def test_a_name_two_files_could_be_is_ambiguous_never_guessed() -> None:
-    g = graph({"a/utils.py": "", "b/utils.py": "", "main.py": "import utils\n"})
-    (held,) = _imports(g, "main.py")
-    assert (held.status, held.target, held.candidates) == ("ambiguous", "", ("a/utils.py", "b/utils.py"))
+    """CPython: `python -m y.main` from x imports x/utils.py, `-m x.y.main` from the top utils.py."""
+    g = graph({"utils.py": "", "x/utils.py": "", "x/y/main.py": "import utils\n"})
+    (held,) = _imports(g, "x/y/main.py")
+    assert (held.status, held.target, held.candidates) == ("ambiguous", "", ("utils.py", "x/utils.py"))
 
 
 def test_a_name_imported_from_a_package_may_be_its_submodule() -> None:
@@ -273,24 +280,26 @@ def test_a_file_at_a_path_git_never_lists_answers_no_import_and_no_test_names_it
 
 def test_library_code_in_a_packages_plain_folder_reads_no_file_that_alone_answers_anywhere() -> None:
     """The audit of adk-review: `import openai.types` in `pkg/sub/client.py`, `sub/` no package, read as importing a
-    test fixture, the one file that alone answers it, where Python imports the installed package; a script outside
-    any package, and a test, still read it, as adk-review measured."""
+    test fixture, the one file that alone answers it, where Python imports the installed package. A script outside
+    any package, and a test, read it too, as adk-review measured, until 0.4.0: CPython reaches it from no run of
+    either (`python scripts/run.py`, `-m scripts.run` from the top, the test with the top on its path)."""
     files = {"pkg/__init__.py": "", "tests/__init__.py": "", "tests/fixtures/openai/types.py": ""}
     used = {"pkg/sub/client.py": "import openai.types\n", "scripts/run.py": "import openai.types\n"}
     g = graph({**files, **used, "tests/test_x.py": "import openai.types\n"})
     assert {one.path: (one.status, one.target) for one in g.imports} == {
         "pkg/sub/client.py": ("external", ""),
-        "scripts/run.py": ("local", "tests/fixtures/openai/types.py"),
-        "tests/test_x.py": ("local", "tests/fixtures/openai/types.py"),
+        "scripts/run.py": ("external", ""),
+        "tests/test_x.py": ("external", ""),
     }
 
 
 def test_from_a_package_two_folders_hold_a_submodule_is_ambiguous_with_both() -> None:
     """The code review of v0.2: `from shop import repo` read as outside the repository where two folders hold
-    `shop/repo.py`, though `from shop.repo import f` was ambiguous."""
-    g = graph({"shop/repo.py": "", "examples/shop/repo.py": "", "app/main.py": "from shop import repo\n"})
-    (held,) = _imports(g, "app/main.py")
-    assert (held.status, held.candidates) == ("ambiguous", ("examples/shop/repo.py", "shop/repo.py"))
+    `shop/repo.py`, though `from shop.repo import f` was ambiguous. CPython: `-m app.main` from x imports
+    x/shop/repo.py, `-m x.app.main` from the top shop/repo.py."""
+    g = graph({"shop/repo.py": "", "x/shop/repo.py": "", "x/app/main.py": "from shop import repo\n"})
+    (held,) = _imports(g, "x/app/main.py")
+    assert (held.status, held.candidates) == ("ambiguous", ("shop/repo.py", "x/shop/repo.py"))
 
 
 def test_a_package_s_init_runs_no_package_of_its_own_on_the_way() -> None:
@@ -478,9 +487,10 @@ def test_a_plain_module_holds_no_submodule_another_folder_holds() -> None:
     """The code review of 0.2.10, against CPython: from library code, `from a import b` beside `lib/a.py` reads no
     `other/a/b.py`, which a root's tail answers: Python imports `lib/a.py`, a module and no package, and raises
     ImportError. `_takes_submodule` decides it, as neither the top nor that file's own root holds a module `a` (the
-    code review of #13 and #14, round 2: no test reached its check)."""
+    code review of #13 and #14, round 2: no test reached its check). lib and other are installed, so on the path
+    (CPython, in either order: ImportError, cannot import name 'b' from lib/a.py)."""
     files = {"lib/a.py": "x = 1\n", "other/a/b.py": "", "pkg/__init__.py": "", "pkg/m.py": "from a import b\n"}
-    (held,) = _imports(graph(files), "pkg/m.py")
+    (held,) = _imports(build(files, commit="c", installed=["lib", "other"]), "pkg/m.py")
     assert (held.status, held.target, held.symbol) == ("local", "lib/a.py", "")
 
 
@@ -527,9 +537,11 @@ def test_a_dotted_name_behind_a_plain_module_picks_no_other_root_s_file_alone(
 ) -> None:
     """The code review of #13 and #14, against CPython: beside `a.py`, `import a.b` in library code answered by `a/b.py`
     and `lib/a/b.py` read `lib/a/b.py` once `a/b.py` was left out, where Python raises whatever the path's order, the
-    top's `a.py` beating a folder of no `__init__.py`; and where `lib/a` is a package, either may run first."""
+    top's `a.py` beating a folder of no `__init__.py`; and where `lib/a` is a package, either may run first. lib is
+    installed, so on the path (CPython: lib first, lib/a/b.py where lib/a is a package; the top first, it raises)."""
     files = {"a.py": "", "a/b.py": "X = 1\n", "lib/a/b.py": "X = 1\n", "pkg/__init__.py": "", **lib}
-    held, taken = _imports(graph({**files, "pkg/m.py": "import a.b\nfrom a.b import X\n"}), "pkg/m.py")
+    files["pkg/m.py"] = "import a.b\nfrom a.b import X\n"
+    held, taken = _imports(build(files, commit="c", installed=["lib"]), "pkg/m.py")
     assert (held.status, held.target, held.candidates) == (status, "", candidates)
     assert (taken.status, taken.symbol) == (status, "")
 
@@ -547,15 +559,16 @@ def test_a_dotted_name_no_root_answers_past_a_plain_module_is_read_from_the_fold
     [
         ("m.py", "shop/__init__.py"),
         ("tests/test_m.py", "tests/shop/__init__.py"),
-        ("scripts/m.py", "other/shop/repo.py"),
+        ("scripts/m.py", "shop/__init__.py"),
     ],
     ids=["a script", "a test", "a script elsewhere"],
 )
 def test_a_dotted_name_s_first_part_beside_a_script_is_the_one_python_imports(importer: str, target: str) -> None:
     """The Gemini audit's pass 11, against CPython: beside `shop/__init__.py`, `from shop import repo` in a script read
     a lone `other/shop/repo.py`, where Python imports the script's own `shop`, first on the path, and raises
-    ImportError; a test's own folder is first too. A script elsewhere keeps the copy, a limit the guide names: which
-    roots its path holds is not known."""
+    ImportError; a test's own folder is first too. A script elsewhere reads the top's, as its one run that finds
+    `shop`, `-m scripts.m` from the top, does (CPython: ImportError, cannot import name 'repo'); it kept the lone
+    copy before 0.4.0, a limit, which no run of it reaches."""
     files = {
         "shop/__init__.py": "",
         "tests/conftest.py": "",
@@ -719,9 +732,10 @@ def test_its_own_copy_lacking_the_module_takes_none_of_another_copy_s() -> None:
 
 
 def test_another_package_s_copies_stay_ambiguous() -> None:
-    """The rule is the importer's own package's alone: two copies of another package stay ambiguous."""
+    """The rule is the importer's own package's alone: two copies of another package stay ambiguous, both projects
+    installed (CPython: proj1 first, proj1's engine; proj2 first, proj2's)."""
     files = {**TWO_PROJECTS, "proj1/lib/__init__.py": "", "proj1/lib/m.py": "import app.database.engine\n"}
-    (held,) = _imports(graph(files), "proj1/lib/m.py")
+    (held,) = _imports(build(files, commit="c", installed=["proj1", "proj2"]), "proj1/lib/m.py")
     assert held.status == "ambiguous"
 
 

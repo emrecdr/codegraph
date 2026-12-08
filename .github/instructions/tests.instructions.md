@@ -5,7 +5,8 @@ applyTo: "tests/**/*.py"
 # The tests
 
 - Build graphs from inline `{path: text}` dicts with `graph()` from tests/conftest.py (`from conftest import graph`),
-  or `build(..., commit="c")` where a test needs `unread=`. There are no fixture trees on disk.
+  or `build(..., commit="c")` where a test needs `unread=`, `config=` or `installed=`. There are no fixture trees on
+  disk.
 - pytest runs with `filterwarnings = ["error"]`: a warning anywhere fails the run.
 - A test for a fix must fail on the commit before the fix. Check it: extract that commit's `src` with `git archive`
   into a temporary folder and run the test with `PYTHONPATH` set to it (see `.github/skills/validate-change`).

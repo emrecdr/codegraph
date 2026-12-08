@@ -8,7 +8,8 @@ applyTo: "src/codegraph/**/*.py"
   imports `tempfile` inside its writer, so a caller that never saves never pays for it.
 - No recursion over input. Statements are walked with explicit stacks (`_Walker.walk`, `_blocks_of`, `_set_on`,
   `_attributes`); expressions are not walked, past a signature's parts, a base's or a decorator's dotted name, a
-  literal `__all__` and the attributes a method sets on its object.
+  literal `__all__` and the attributes a method sets on its object; a `sys.path` edit's folder is unwound one step at
+  a time, at most `syspath._STEPS`. Configuration comes as text (`build`'s `config`), read by config.py.
 - No source text in the graph: identifiers, paths and 1-based lines only. A message (`File.why`) is in the library's
   own words, never the parser's, which may quote the file. A base that is no name is written `callee()` or
   `extract.EXPRESSION`, never with its arguments.

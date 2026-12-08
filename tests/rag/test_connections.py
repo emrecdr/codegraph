@@ -127,17 +127,20 @@ def test_a_method_s_overrides_are_found_by_lookup_across_repositories(tmp_path: 
 def test_an_answer_says_what_it_is_at_least_of(tmp_path: Path) -> None:
     repo(tmp_path, "shared", {**SHARED, "src/shared/broken.py": "def (:\n"})
     repo(tmp_path, "loose", {"run.py": "import shared.models\n"})
-    repo(tmp_path, "r", {"a/utils.py": "", "b/utils.py": "", "main.py": "import utils\n"})
+    # two folders above run.py hold m.py: `-m c.run` from a/b and `-m b.c.run` from a import different ones (0.4.0)
+    repo(tmp_path, "r", {"a/m.py": "", "a/b/m.py": "", "a/b/c/run.py": "import m\n"})
     workspace = Workspace.open(tmp_path)
     unknown = connections(workspace, MODELS).unknown
     assert [(one.kind, one.where) for one in unknown] == [("unparsed", "shared"), ("undeclared", "loose/run.py")]
     broken = connections(workspace, "shared/src/shared/broken.py").unknown
     assert ("unparsed", "shared/src/shared/broken.py") in [(one.kind, one.where) for one in broken]
-    found = connections(workspace, "r/a/utils.py")
-    assert [(one.other, one.ambiguous) for one in by_group(found)["imported by"]] == [("r/main.py", True)]
-    assert found.unknown == (Finding("ambiguous", "r/main.py", 1, "may import r/a/utils.py, one of several answers"),)
+    found = connections(workspace, "r/a/m.py")
+    assert [(one.other, one.ambiguous) for one in by_group(found)["imported by"]] == [("r/a/b/c/run.py", True)]
+    assert found.unknown == (Finding("ambiguous", "r/a/b/c/run.py", 1, "may import r/a/m.py, one of several answers"),)
     text = render.connections(found)
-    assert "  r/main.py:1 (one of several answers)" in text and "At least: what this answer could not follow" in text
+    assert (
+        "  r/a/b/c/run.py:1 (one of several answers)" in text and "At least: what this answer could not follow" in text
+    )
 
 
 def test_an_id_that_is_not_exact_is_refused_naming_its_candidates(tmp_path: Path) -> None:

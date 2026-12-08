@@ -49,15 +49,18 @@ uv run ruff check . && uv run ruff format --check . \
 `build()` (build.py) is a two-stage pipeline over the files sorted by path:
 
 1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, an attribute a method sets on its
-   object among them, imports and bases as written, a literal `__all__`). It depends on nothing but the path and
+   object among them, imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where
+   built from `__file__`, syspath.py). It depends on nothing but the path and
    text, so a caller may cache it by path, text and `VERSION`, never by text alone: each definition's id holds its
    path. It does **not** decide whether a file is a test; that is kept out of the facts on purpose. `facts_of(path,
    text, tree)` is its every step after the parse, for a caller that parsed the file already (codegraph_rag, which
    reads its words from the same tree), and `build(..., extracted={path: facts})` takes facts a caller kept as they
    are: a new fact goes in `facts_of`, so both get it.
-2. **`link(facts, commit, tests)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves each
-   import to a file and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases, and
-   derives `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`).
+2. **`link(facts, commit, tests, roots)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves
+   each import to a file and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases,
+   and derives `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`). `roots` are
+   what `build`'s `config` (configuration files' text by path) and `installed` (folders on every file's path) declare,
+   read by config.py: pytest's `pythonpath` and a packaged project's install roots.
 
 model.py holds the result: frozen, sorted dataclasses inside `Graph`, whose lookups build their indexes once, lazily,
 with `cached_property`. words.py splits identifiers on case and underscores for `Graph.matching`. store.py keeps a
@@ -67,17 +70,24 @@ regular file, up to a cap and only as this version wrote it, every failure a `St
 
 ### Import resolution
 
-The rules are in link.py's module docstring, ported from adk-review's `core/blast.py`. **`tests/golden/resolution.json`
+The rules are in link.py's module docstring, ported from adk-review's `core/blast.py`. Since 0.4.0 an absolute import
+resolves only from the folders a run of its file puts on its path: its own folder and those above it, the roots its
+configuration declares or an environment installs, the folders its own `sys.path` edits before it add, and for a
+test, pytest's `pythonpath` and each conftest.py's folder and edits above it; a copy elsewhere in the tree is no
+answer (50 wrong answers of arjancodes-examples and ruview, against CPython), unless a copy of a package on the way may
+extend its `__path__` or was not read. A caller that passes no `config` gets no install root: a `src` layout's tests
+read their package as outside. **`tests/golden/resolution.json`
 is a contract shared with adk-review**: both tools run it, and a difference is a finding for both. When resolution
 changes, add or adjust a golden case, not only a unit test. Each case has `files` (path → text), `importers` (each
 file's direct importers, tests included), `symbols` (per file, the definition ids its imports reach, in order) and
 `members` (per class id, each member's definitions as `lookup` gives them, checked against CPython; adk-review's
-single pick in a diamond is a known difference, amb #764).
+single pick in a diamond is a known difference, amb #764), and may give `config` (configuration files' text by path,
+passed as `build`'s `config`).
 
 ## Invariants
 
 - **No network or runtime dependency** (`dependencies = []`), **and no I/O but `store`'s.** `build` reads no file;
-  callers pass text. `store` imports `tempfile` inside its writer, so a caller that never saves does not pay for it.
+  callers pass text, the configuration's too (`config`). `store` imports `tempfile` inside its writer, so a caller that never saves does not pay for it.
   Paths are as git lists them (relative, `/`-separated); any other path is listed unparsed, never read, and never an
   import's or a test's target (link indexes listable paths alone). A file the caller withholds, `build(..., unread=
   {path: why})`, is listed unparsed with the caller's words and never read, so an import of it still resolves to it.
@@ -100,7 +110,9 @@ single pick in a diamond is a known difference, amb #764).
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename
   `<codegraph>`, not by `catch_warnings`, which changes state for the whole process. The filter is put first at every
   parse: one installed once is missing from a caller's own filters under `-X context_aware_warnings`.
-- **No recursion over input**: extract.py walks statements with an explicit stack and does not walk expressions.
+- **No recursion over input**: extract.py walks statements with an explicit stack and does not walk expressions;
+  syspath.py, only for a file whose text names `sys.path`, unwinds an edit's folder one step at a time, `_STEPS` at
+  most.
   `RecursionError` or `MemoryError` from `ast.parse` makes the file unparsed. The limits (`PARTS_READ`, the timed
   tests in test_golden.py) come from adk-review's measurements, and the star imports' from the audit of v0.2:
   `_follow` keeps each answer by module, name and depth, so names passed on star to star are looked for once each.
@@ -115,8 +127,9 @@ single pick in a diamond is a known difference, amb #764).
   reads the package's own modules); `records.py` starts its pool's processes. Markdown files are read too, by the same
   rules, for `docs.py` alone.
 - **Each repository's own graph is built as it is, never under its name**: two golden cases answer otherwise under a
-  `<repo>/` prefix. What crosses repositories comes from one more build, a consumer with its dependencies' library
-  files (`link.py`), and only what crosses is kept.
+  `<repo>/` prefix; its pyproject.toml and setup.py go to `build` as `config`. What crosses repositories comes from
+  one more build, a consumer with its dependencies' library files (`link.py`), each dependency's package roots
+  `installed` on the consumer's path, and only what crosses is kept.
 - **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a
   repository with no dependency declared is a finding, never a link; a test crosses by import, never by its name; a
   change reaches a git pin only once the pin's commit holds it; an id that names nothing exactly is refused with what

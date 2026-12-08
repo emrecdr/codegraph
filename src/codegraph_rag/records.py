@@ -28,6 +28,7 @@ from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 import codegraph.extract
 import codegraph.model
+import codegraph.syspath
 import codegraph.words
 from codegraph import Graph
 from codegraph.extract import PYTHON, FileFacts, _parsed, extract, facts_of
@@ -170,7 +171,7 @@ _FACTS = _reader(FileFacts)
 #: The modules whose code makes a record: the cache is keyed by a hash of their source, so a record made by code since
 #: changed is never read, as between two releases, where `VERSION` stays (`test_records` checks each module the record's
 #: code imports is here).
-MAKERS = (codegraph.extract, codegraph.model, codegraph.words, model, search, sys.modules[__name__])
+MAKERS = (codegraph.extract, codegraph.model, codegraph.syspath, codegraph.words, model, search, sys.modules[__name__])
 
 
 def made(work: Sequence[tuple[str, str]]) -> list[Record]:

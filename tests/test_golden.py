@@ -16,7 +16,7 @@ CASES = json.loads((Path(__file__).parent / "golden" / "resolution.json").read_t
 
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
 def test_a_golden_case_resolves_as_both_tools_agree(case: dict) -> None:
-    g = build(case["files"], commit="golden")
+    g = build(case["files"], commit="golden", config=case.get("config"))
     for path, importers in case.get("importers", {}).items():
         assert list(g.importers(path, tests=True)) == importers, path
     for path, symbols in case.get("symbols", {}).items():
@@ -59,8 +59,8 @@ def test_a_deep_path_is_found_by_its_last_parts_and_indexed_by_no_more() -> None
     """adk-review measured 100 files 1,000 folders deep: 20 s and 432 MB with every tail of every path a key."""
     deep = "/".join(["a"] * 1_000)
     started = time.perf_counter()
-    g = build({f"{deep}/f{i}.py": "x = 1\n" for i in range(100)} | {"app.py": "import f7\n"}, commit="c")
-    assert g.importers(f"{deep}/f7.py") == ("app.py",)
+    g = build({f"{deep}/f{i}.py": "x = 1\n" for i in range(100)} | {f"{deep}/app/run.py": "import f7\n"}, commit="c")
+    assert g.importers(f"{deep}/f7.py") == (f"{deep}/app/run.py",)
     assert time.perf_counter() - started < 5.0
 
 
@@ -110,14 +110,15 @@ def test_a_module_of_many_stars_and_classes_on_an_imported_base_builds_in_time()
 def test_many_copies_of_a_deep_package_imported_ambiguously_build_in_time() -> None:
     """The simplify pass of #13 and #14: each ambiguous import asked every candidate for a plain module on its way,
     part by part, so 100 copies of a package 32 deep, imported three ways by 500 files, took 17.3 s, not 86 ms; each
-    path keeps the depth of its deepest plain module now."""
+    path keeps the depth of its deepest plain module now. Every copy is installed, so on the users' path (0.4.0)."""
     chain = [f"p{k}" for k in range(1, 32)]
     files = {"/".join([f"copy{i}", *chain[:k], "__init__.py"]): "" for i in range(100) for k in range(1, 32)}
     files |= {"/".join([f"copy{i}", *chain, "m.py"]): "X = 1\n" for i in range(100)}
     dotted = ".".join([*chain, "m"])
     text = f"import {dotted}\nfrom {'.'.join(chain)} import m\nfrom {dotted} import X\n"
     start = time.perf_counter()
-    g = build({**files, **{f"user{j}.py": text for j in range(500)}}, commit="c")
+    users = {f"user{j}.py": text for j in range(500)}
+    g = build({**files, **users}, commit="c", installed=[f"copy{i}" for i in range(100)])
     assert time.perf_counter() - start < 5.0
     assert {one.status for one in g.imports} == {"ambiguous"}
 
