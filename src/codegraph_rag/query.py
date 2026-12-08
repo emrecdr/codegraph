@@ -162,7 +162,8 @@ def impact(
         mentioned = _mentioned(workspace, repo, own.get(repo, set()) | installed, tests)
         repos.append(RepoImpact(repo, reach, why, files, tests, mentioned))
     repos += _mentioned_alone(workspace, changes, installed, by_repo.keys() | changes.keys(), commit)
-    return Impact(changed, tuple(sorted(repos, key=lambda one: one.repo)), _unknown(workspace, by_repo, changes))
+    repos.sort(key=lambda one: one.repo)
+    return Impact(changed, tuple(repos), _unknown(workspace, [one.repo for one in repos], by_repo, changes))
 
 
 def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | None:
@@ -253,13 +254,16 @@ def _check(workspace: Workspace, changes: Mapping[str, Sequence[str]], commit: s
     """Refuses a change asked wrongly, as `impact` says, each rule from where it was found: a change to no file
     answered "A change to :", reaching nothing (on taking Graphify's near-miss refusals, 0.3.3); a commit asked of two
     repositories read `unknown` in the one that lacks it (the simplify pass of 0.3.3); a repository the workspace
-    lacks is `known`'s (0.3.0); and a path its repository lacks reached nothing (the code review of 0.3.0, round 2)."""
+    lacks is `known`'s (0.3.0), asked first, as one given with no path read "give at least one changed file" (review
+    round 2 of 0.3.3); and a path its repository lacks reached nothing (the code review of 0.3.0, round 2)."""
+    for repo in changes:
+        known(workspace, repo)
     if not any(changes.values()):  # a repository with none beside one with a change is no error (round 1 of 0.3.3)
         raise ValueError("give at least one changed file, by its path in the repository: a change to none reaches none")
     if commit and sum(1 for paths in changes.values() if paths) > 1:  # a commit is one repository's
         raise ValueError("give a commit with one changed repository: a commit belongs to one")
     for repo, paths in changes.items():
-        held = {one.path for one in workspace.graphs[known(workspace, repo)].files}
+        held = {one.path for one in workspace.graphs[repo].files}
         for path in paths:
             if path not in held:
                 found = _like(path, {"": Path(workspace.repos[repo].root)}, held, repo)
@@ -435,9 +439,10 @@ def _import_names(graph: Graph, paths: Iterable[str]) -> dict[str, str]:
 
 def _naming(text: str, names: Collection[str]) -> int | None:
     """The first line of a file's strings that names one of the modules, or one under it (`pkg.push`, `pkg.push.run`),
-    never an entry point (`pkg.push:run`); None where none does. A string that is a statement alone, a docstring among
-    them, does nothing, so it is no use of a module; `ast.walk` meets the statement before its string, and keeps no
-    recursion over input."""
+    never an entry point (`pkg.push:run`); None where none does. A string that is a statement alone, a docstring or an
+    f-string among them, does nothing, so it is no use of a module, nor is a format spec's text (`f"{a:pkg.push}"`:
+    review round 2 of 0.3.3); `ast.walk` meets the statement or the field before its string, and keeps no recursion
+    over input."""
     tree, _why = _parsed(text)
     if tree is None:
         return None
@@ -447,7 +452,11 @@ def _naming(text: str, names: Collection[str]) -> int | None:
     for node in ast.walk(tree):
         if isinstance(node, ast.Expr):
             alone.add(node.value)
-        elif isinstance(node, ast.JoinedStr):
+            if isinstance(node.value, ast.JoinedStr | ast.TemplateStr):
+                alone.update(node.value.values)
+        elif isinstance(node, ast.FormattedValue | ast.Interpolation) and isinstance(node.format_spec, ast.JoinedStr):
+            alone.update(node.format_spec.values)
+        elif isinstance(node, ast.JoinedStr | ast.TemplateStr):  # a t-string's too (PEP 750: review round 2 of 0.3.3)
             fields.update(node.values)
         elif (
             isinstance(node, ast.Constant)
@@ -462,11 +471,12 @@ def _naming(text: str, names: Collection[str]) -> int | None:
 def _names_module(value: str, name: str, field: bool) -> bool:
     """Whether a string is the module's dotted name or one under it, dotted identifiers alone: prose starting with it
     ("pkg.push. failed to load") is no use of it, nor an entry point (`pkg.push.run:main`); an f-string's literal part
-    may end in the dot before its field (an outside audit of 0.3.3's develop)."""
-    if value == name:
-        return True
+    may end in the dot before its field (an outside audit of 0.3.3's develop), under a module below it too
+    (`f"pkg.push.sub.{name}"`: review round 2 of 0.3.3)."""
+    if field:
+        value = value.removesuffix(".")
     rest = value.removeprefix(f"{name}.")
-    return rest != value and ((field and not rest) or all(part.isidentifier() for part in rest.split(".")))
+    return value == name or (rest != value and all(part.isidentifier() for part in rest.split(".")))
 
 
 def _reach(
@@ -559,11 +569,16 @@ def _pin_reach(workspace: Workspace, pin: Pin, commit: str) -> tuple[str, str]:
 
 
 def _unknown(
-    workspace: Workspace, by_repo: Mapping[str, list[Reached]], changes: Mapping[str, Sequence[str]]
+    workspace: Workspace,
+    answered: Iterable[str],
+    by_repo: Mapping[str, list[Reached]],
+    changes: Mapping[str, Sequence[str]],
 ) -> tuple[Finding, ...]:
-    """What the answer is "at least" of, as findings."""
+    """What the answer is "at least" of, as findings: the files not parsed in each repository it holds, those
+    `_mentioned_alone` adds too, as a test there that does not parse may name a changed module (review round 2 of
+    0.3.3)."""
     found = []
-    for repo in sorted(by_repo.keys() | changes.keys()):
+    for repo in sorted(answered):
         if unparsed := workspace.graphs[repo].unparsed():
             detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
             found.append(Finding("unparsed", repo, 0, detail))

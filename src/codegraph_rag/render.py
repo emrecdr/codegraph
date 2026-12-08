@@ -112,7 +112,8 @@ def context(entries: Sequence[Entry], left: int) -> str:
     """Whole snippets under `LIMIT`, the rest counted with those the budget left out: cut at the limit, a snippet was
     cut in two and the line saying what was left out was lost (an outside report's check, reproduced: 52 of 60
     answers at the MCP server's maximums, 42 of them losing that line). A definition longer than an answer alone (a
-    table on one line: snippets are cut by lines) keeps its start, said (review round 1 of 0.3.3)."""
+    table on one line: snippets are cut by lines) keeps its start, said (review round 1 of 0.3.3), and none of it where
+    its heading fills the room (review round 2 of 0.3.3: the cut went below zero and kept all but the code's end)."""
     if not entries:
         return NOTHING
     parts: list[str] = []
@@ -125,7 +126,7 @@ def context(entries: Sequence[Entry], left: int) -> str:
             left += len(entries) - at
             break
         if cost > _ROOM:  # one definition longer than an answer: its start, said
-            keep = _ROOM - _CUT_LINE - len(head)
+            keep = max(0, _ROOM - _CUT_LINE - len(head))
             code = f"{code[:keep]}\n# ... {len(code) - keep:,} more character(s) of this definition"
         part = f"{head}{code}\n```"
         parts.append(part)

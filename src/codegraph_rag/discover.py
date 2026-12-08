@@ -50,7 +50,10 @@ def _closes_fds() -> bool:
     instead. Where CPython never uses posix_spawn (musl, FreeBSD, glibc before 2.24: its
     `subprocess._use_posix_spawn`) it forks either way, and closes them (review round 1 of 0.3.3: left open on every
     system lacking `POSIX_SPAWN_CLOSEFROM`). git inherits a descriptor only where it was made inheritable, and Python
-    makes none so (PEP 446); its stdin, stdout and stderr are /dev/null and two pipes."""
+    makes none so (PEP 446); its stdin, stdout and stderr are /dev/null and two pipes. A limit, weighed against
+    posix_spawn's speed (`_PROGRAM`): where they are left open, git inherits every descriptor this process was handed
+    marked inheritable, as one an MCP client passes on (review round 2 of 0.3.3, reproduced on macOS: a descriptor
+    marked so reached the child, one Python made did not)."""
     return not getattr(subprocess, "_USE_POSIX_SPAWN", False) or hasattr(os, "POSIX_SPAWN_CLOSEFROM")
 
 

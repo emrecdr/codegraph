@@ -62,4 +62,6 @@ A name comes first only where at most three files define it (review round 1 of 0
 first). On 172 commits, against every defining file first, at most 1, 2 and 3 files gave the whole messages MRR +0.009
 [-0.002, +0.024], +0.007 [+0.000, +0.019] and +0.000, and left every other kind as it was, with `--tests` too (+0.010,
 +0.007 and +0.000 on the messages); 3 is kept, the largest that lost nothing. `names first, however many define them`
-measures it again.
+measures it again. Names whose files are more than three together come first neither (review round 2 of 0.3.3: twelve
+names, one file's each, filled every slot); on the same 174 commits and 180 names before and after, every kind's MRR
+stayed as it was, and with tests ranked as code, the whole messages' went down 0.003.

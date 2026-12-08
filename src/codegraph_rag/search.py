@@ -28,7 +28,11 @@ names, against 156 as a tier. Asked "which test checks that ..." (60 tests per r
 says so. A name more than `NAMED_FILES` files define is no tier (review round 1 of 0.3.3: `__init__` put twelve files
 first): on 172 commits, at most 1, 2 or 3 files took whole messages' MRR +0.009 [-0.002, +0.024], +0.007 [+0.000,
 +0.019] and +0.000 against every defining file first, and left every other kind as it was, `--tests` too; 3 is kept,
-the largest that lost nothing. Ranking is this package's own: codegraph leaves it to its callers."""
+the largest that lost nothing. Nor are names whose files are more than `NAMED_FILES` together (review round 2 of
+0.3.3: twelve names, one file's each, filled every slot): on 174 commits and 180 names, before and after on the same
+commits, every kind's MRR stayed as it was (whole messages 0.85, subjects 0.71; by name 1.00, 0.88 and 0.92), and
+with tests ranked as code, whole messages' went down 0.003. Ranking is this package's own: codegraph leaves it to its
+callers."""
 
 from __future__ import annotations
 
@@ -61,8 +65,9 @@ HOP = 0.5
 DEMOTED = 0.5
 #: Reciprocal rank fusion's constant, as in its paper (Cormack et al., 2009).
 FUSE_K = 60
-#: How many files may define a name the question spells as code for those files to come first (`defining`): the
-#: largest of 1, 2 and 3 that lost nothing on any kind of question (measured in the module's docstring).
+#: How many files may define a name the question spells as code, or all its names together, for those files to come
+#: first (`defining`): the largest of 1, 2 and 3 that lost nothing on any kind of question (measured in the module's
+#: docstring).
 NAMED_FILES = 3
 #: A name as code spells it, its dotted parts too (`Graph.definition`).
 _NAME = re.compile(r"[^\W\d]\w*(?:\.[^\W\d]\w*)*")
@@ -121,13 +126,14 @@ def question(text: str) -> list[str]:
 def defining(asked: Iterable[str], named: Mapping[str, Sequence[str]], most: int = NAMED_FILES) -> list[str]:
     """The definitions each name of `asked` is exactly (`named`: `Workspace.named`), where at most `most` files define
     it: a name many define says not which one is meant (review round 1 of 0.3.3: `__init__`, defined in twelve files,
-    put them all first and the file the question's words find out of the top 10)."""
+    put them all first and the file the question's words find out of the top 10); none where those names' files are
+    more than `most` together (review round 2 of 0.3.3: twelve names, one file's each, did the same)."""
     found = []
     for name in asked:
         keys = named.get(name, ())
         if len({file_of(key) for key in keys}) <= most:
             found += keys
-    return found
+    return found if len({file_of(key) for key in found}) <= most else []
 
 
 def names(text: str) -> tuple[str, ...]:

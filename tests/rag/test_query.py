@@ -462,6 +462,17 @@ def test_a_definition_longer_than_an_answer_keeps_its_start_and_what_is_left_out
     assert text.endswith("1 more definition(s) left out for the size budget.")
 
 
+def test_a_definition_whose_heading_fills_an_answer_keeps_none_of_its_code() -> None:
+    """Review round 2 of 0.3.3: a heading longer than the room left for code made the cut negative, which kept all but
+    the code's end, past the limit, and said more characters were left out than the code holds."""
+    from codegraph_rag import render
+    from codegraph_rag.query import Entry
+
+    long = Entry("r/m.py::" + "n" * 23_750, "r/m.py:1-1", "x" * 30_000, ())
+    text = render.context([long], 0)
+    assert len(text) <= render.LIMIT and text.endswith("\n# ... 30,000 more character(s) of this definition\n```")
+
+
 def test_a_test_naming_a_changed_module_in_a_string_is_listed_apart_from_the_graph_s(tmp_path: Path) -> None:
     """Graphify's `cmd_callers` lists what a text search finds and the graph lacks apart: a test that imports the module
     by its name in a string (`importlib.import_module`, `mock.patch`). Never a docstring, an entry point `mod:attr`, a
@@ -571,11 +582,15 @@ def test_a_file_of_another_language_is_said_to_be_no_python_file(tmp_path: Path)
 
 
 def test_a_change_to_no_file_is_refused(tmp_path: Path) -> None:
-    """It answered "A change to :", reaching nothing, as though a change had been asked about."""
+    """It answered "A change to :", reaching nothing, as though a change had been asked about. A repository the
+    workspace lacks is named first, as asked with no path it read "give at least one changed file" (review round 2 of
+    0.3.3)."""
     workspace = opened(tmp_path)
     for changes in ({"shared": []}, {}, {"shared": [], "service": []}):
         with pytest.raises(ValueError, match="give at least one changed file"):
             impact(workspace, changes)
+    with pytest.raises(ValueError, match="no repository 'sahred'"):
+        impact(workspace, {"sahred": []})
 
 
 def test_a_test_naming_a_module_twice_is_one_entry_and_a_one_word_module_is_never_matched(tmp_path: Path) -> None:
@@ -611,6 +626,24 @@ def test_a_dependent_whose_tests_load_a_changed_module_by_its_name_alone_is_list
     assert plugin.mentioned == ("plugin/tests/test_loads.py:3",)
 
 
+def test_a_dependent_listed_for_a_test_naming_a_changed_module_says_what_it_could_not_parse(tmp_path: Path) -> None:
+    """Review round 2 of 0.3.3: a repository no import reaches, listed for a test that names a changed module, was
+    left out of what the answer is at least of, so its test that does not parse, which may name one too, went unsaid."""
+    repo(tmp_path, "shared", SHARED)
+    pyproject = '[project]\nname = "plugin"\ndependencies = ["shared-lib"]\n\n[tool.uv.sources]\n'
+    files = {
+        "pyproject.toml": pyproject + 'shared-lib = { path = "../shared", editable = true }\n',
+        "plugin/__init__.py": "",
+        "tests/test_loads.py": 'import importlib\n\nMODELS = importlib.import_module("shared.models")\n',
+        "tests/test_broken.py": 'MODELS = "shared.models"\ndef (:\n',
+    }
+    repo(tmp_path, "plugin", files)
+    found = impact(Workspace.open(tmp_path), {"shared": ["src/shared/models.py"]})
+    assert [one.repo for one in found.repos] == ["plugin", "shared"]
+    assert [(one.kind, one.where) for one in found.unknown] == [("unparsed", "plugin")]
+    assert "tests/test_broken.py" in found.unknown[0].detail
+
+
 def test_a_repository_given_with_no_path_is_not_changed(tmp_path: Path) -> None:
     """Review round 1 of 0.3.3: a repository given with no changed path read as changed, "the change is made here",
     where its pin says when the change reaches it."""
@@ -634,6 +667,20 @@ def test_a_string_names_a_module_only_as_dotted_names_or_an_f_string_s_prefix() 
     assert _naming('e = "pkg.push.run:main"\n', named) is None
     assert _naming('a = 1\nm = f"pkg.push.{name}"\n', named) == 2
     assert _naming('a = 1\nb = 2\nm = "pkg.push.run"\n', named) == 3
+
+
+def test_an_f_string_or_a_t_string_names_a_module_under_it_and_never_alone_or_as_a_format() -> None:
+    """Review round 2 of 0.3.3: an f-string's part two levels under the module (`f"pkg.push.sub.{name}"`) and a
+    t-string's (`t"pkg.push.{name}"`) were missed; an f-string standing alone, which does nothing, and a format spec's
+    text (`f"{a:pkg.push}"`) counted."""
+    from codegraph_rag.query import _naming
+
+    named = {"pkg.push"}
+    assert _naming('a = 1\nm = f"pkg.push.sub.{name}"\n', named) == 2
+    assert _naming('a = 1\nm = t"pkg.push.{name}"\n', named) == 2
+    unused = 'f"pkg.push.{name}"\nt"pkg.push.{name}"\nm = f"{a:pkg.push}"\nn = t"{a:pkg.push}"\n'
+    assert _naming(unused, named) is None
+    assert _naming('m = f"pkg.push..{name}"\nn = f"other.{name}"\n', named) is None
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a folder linked to another needs privileges on Windows")

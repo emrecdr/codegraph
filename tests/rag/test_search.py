@@ -141,6 +141,16 @@ def test_a_name_many_files_define_puts_none_of_them_first(tmp_path: Path) -> Non
     assert find(workspace, "where are orders written to disk after __init__")[0].file == "r/lib/store.py"
 
 
+def test_names_that_together_more_files_define_put_none_of_them_first(tmp_path: Path) -> None:
+    """Review round 2 of 0.3.3: twelve names, each one file's, put their twelve files first, and the file the
+    question's words find, first without them, out of the top 10."""
+    files = {f"pkg/m{i}.py": f"def fn_{i}():\n    pass\n" for i in range(12)}
+    files["pkg/orders.py"] = 'def ship(order):\n    """Ship the orders to the customers who placed them."""\n'
+    repo(tmp_path, "r", files)
+    asked = "how are orders shipped to customers? see " + " ".join(f"fn_{i}" for i in range(12))
+    assert "r/pkg/orders.py" in [hit.file for hit in find(Workspace.open(tmp_path), asked)]
+
+
 def test_a_hit_that_matches_no_word_of_the_question_says_no_words(tmp_path: Path) -> None:
     """Review round 1 of 0.3.3: a file first for the name it defines may hold none of the question's words, and its
     line ended "(words: )"."""
