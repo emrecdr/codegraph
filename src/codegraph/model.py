@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, fields
 from functools import cache, cached_property
 from itertools import chain, pairwise
@@ -197,7 +197,7 @@ class Graph:
         under a condition, `if TYPE_CHECKING:`, a platform's `if`, a `try`, is taken as the class's own: where it is
         false as the code runs, Python takes a base's, which is then not among these (adk-review, amb #776: 8 in the
         standard library; telling them apart needs a field on `Symbol`, a schema of its own)."""
-        private = name.startswith("__") and not name.endswith("__")
+        private = _private(name)
         found: set[str] = set()
         seen: set[str] = set()
         todo = [cls]
@@ -263,8 +263,9 @@ class Graph:
         reaching it; each of a class whose `__init__` or `__new__` it is, as `lookup` gives them; and each that
         dispatches (`self.m`, a declared type's object) to a member it overrides, which may run instead. Tests left
         apart unless `tests`. "At least": a call resolved nowhere may be one too (`callees` lists those)."""
-        found = self._calls_into.get(symbol, ())
-        return tuple(sorted(one for one in found if tests or one.path not in self._tests))
+        # A use with no symbol is among `_uses_into`'s by the file it reaches, never a call of a definition.
+        calls = (one for one in self._uses_into.get(symbol, ()) if one.symbol and one.kind in _CALLS)
+        return tuple(sorted(one for one in calls if tests or one.path not in self._tests))
 
     def callees(self, user: str) -> tuple[Use, ...]:
         """Every call site in the code of `user`, a definition's id or a file's path for its module's own code (a
@@ -277,7 +278,7 @@ class Graph:
         call dispatching to it may run instead. A private `__x` is the class's own alone, as Python mangles it."""
         path, _, qualname = symbol.rpartition("::")
         owner, _, name = qualname.rpartition(".")
-        if not owner or (name.startswith("__") and not name.endswith("__")):
+        if not owner or _private(name):
             return ()
         found: set[str] = set()
         seen: set[str] = set()
@@ -360,19 +361,9 @@ class Graph:
         return held
 
     @cached_property
-    def _calls_into(self) -> dict[str, list[Use]]:
-        """Each definition, and the call sites that may run it, as `callers` reads them."""
-        into: dict[str, list[Use]] = {}
-        for one in self.uses:
-            if one.kind in _CALLS and one.symbol:
-                for reached in self._runs(one):
-                    into.setdefault(reached, []).append(one)
-        return into
-
-    @cached_property
     def _uses_into(self) -> dict[str, list[Use]]:
-        """Each definition or file, and the uses that may run or use it, as `used_by` and `uses_of` read them, each
-        list in `Use`'s order, as the graph's are."""
+        """Each definition or file, and the uses that may run or use it, as `used_by` and `uses_of` read them, and
+        `callers` those of them that call a definition, each list in `Use`'s order, as the graph's are."""
         into: dict[str, list[Use]] = {}
         for one in self.uses:
             reached = self._runs(one) if one.symbol else {one.target, *one.candidates} - {""}
@@ -579,50 +570,51 @@ def _as_written(graph: Graph) -> None:
     ids = {one.id for one in graph.symbols}
     if len({one.path for one in graph.files}) < len(graph.files) or len(ids) < len(graph.symbols):
         raise ValueError("a graph lists a file or a definition twice")
-    _on_read_files(graph, ids)
+    read = {one.path for one in graph.files if one.parsed}
+    _on_read_files(graph, ids, read)
     if any(not 1 <= one.first <= one.head <= one.last for one in graph.symbols):
         raise ValueError("a definition's lines are not in order, each from 1")
     if any(one.line < 1 for one in chain(graph.imports, graph.inherits)):
         raise ValueError("an import's or a base's line is not from 1")
     if stray := next((one for one in graph.imports if not _agrees(one)), None):
         raise ValueError(f"an import's status, {stray.status!r}, disagrees with what it names")
-    _uses_hold(graph, ids)
+    _uses_hold(graph, ids, read)
 
 
-def _on_read_files(graph: Graph, ids: set[str]) -> None:
+def _on_read_files(graph: Graph, ids: set[str], read: set[str]) -> None:
     """Every definition, import, base and test reached on a file the graph read, and every id among `ids`, the
     definitions'. The ids are a set made for the check and let go: kept as the graph's `_kinds`, a graph a caller
     reads only for its importers would hold one string a definition it never asks for (the code review of 0.2.10)."""
-    read = {one.path for one in graph.files if one.parsed}
     owners = chain(
         (one.path for one in graph.symbols),
         (one.path for one in graph.imports),
         (_file_of(one.symbol) for one in graph.inherits),
         (one.test for one in graph.covers),
     )
-    if stray := next((one for one in owners if one not in read), None):
-        raise ValueError(f"the graph holds a record of {stray!r}, a file it did not read")
     named = chain((one.symbol for one in graph.imports), *((one.symbol, one.target) for one in graph.inherits))
-    if stray := next((one for one in named if one and one not in ids), None):
-        raise ValueError(f"the graph names {stray!r}, none of its definitions")
+    _held(owners, read, named, ids)
     if any(one.test not in graph._tests or one.target in graph._tests for one in graph.covers):
         raise ValueError("a graph's Covers is not from a test to a file that is none")
 
 
-def _uses_hold(graph: Graph, ids: set[str]) -> None:
+def _uses_hold(graph: Graph, ids: set[str], read: set[str]) -> None:
     """Each use by a definition the graph holds, or its module's own code, on a file it read, at a line from 1, reaching
     a definition it holds, its status agreeing with what it reaches as `_agrees_use` reads it. A use names what a tool
     reads, as a definition does: one another hand wrote is held to what `link` makes (the audit of v0.2.5's rule)."""
-    read = {one.path for one in graph.files if one.parsed}
-    if stray := next((one.path for one in graph.uses if one.path not in read), None):
-        raise ValueError(f"the graph holds a record of {stray!r}, a file it did not read")
     named = chain((one.user_id for one in graph.uses if one.user), (one.symbol for one in graph.uses))
-    if stray := next((one for one in named if one and one not in ids), None):
-        raise ValueError(f"the graph names {stray!r}, none of its definitions")
+    _held((one.path for one in graph.uses), read, named, ids)
     if any(one.line < 1 for one in graph.uses):
         raise ValueError("a use's line is not from 1")
     if stray := next((one for one in graph.uses if not _agrees_use(one)), None):
         raise ValueError(f"a use's status, {stray.status!r}, disagrees with what it reaches")
+
+
+def _held(owners: Iterable[str], read: set[str], named: Iterable[str], ids: set[str]) -> None:
+    """Each record's file among those the graph `read`, then each id it names, where it names one, among `ids`."""
+    if stray := next((one for one in owners if one not in read), None):
+        raise ValueError(f"the graph holds a record of {stray!r}, a file it did not read")
+    if stray := next((one for one in named if one and one not in ids), None):
+        raise ValueError(f"the graph names {stray!r}, none of its definitions")
 
 
 def _agrees_use(one: Use) -> bool:
@@ -659,6 +651,12 @@ def _named(graph: Graph) -> Iterator[str]:
                 value = getattr(one, field)
                 for held in value if isinstance(value, tuple) else (value,):
                     yield (_file_of(held) or held) if (name, field) in _IDS else held
+
+
+def _private(name: str) -> bool:
+    """A name Python mangles by the class that writes it, `__x`, so no other class's is it: `lookup` reads it on the
+    class alone, and `overrides` gives none."""
+    return name.startswith("__") and not name.endswith("__")
 
 
 def _file_of(identifier: str) -> str:

@@ -45,12 +45,15 @@ from .model import UseKind
 #: rest are unresolved here, by cause: an untyped `parameter`'s member or call, a `local` bound otherwise (a function's
 #: result, a loop, two ways), an `expression` that is no name (a call's result, a subscript, a lambda).
 Root = Literal["module", "builtin", "import", "own", "super", "string", "parameter", "local", "expression"]
-#: A callee or a dotted name is read from its first parts this many, as link reads a module's (`link.PARTS_READ`).
+#: A callee or a dotted name is read from its first parts this many, as `link` reads a module's and indexes a path by
+#: its last (`link.PARTS_READ`): measured by adk-review, 100 files 1,000 folders deep took 20 s and 432 MB to index
+#: with every tail of every path a key.
 PARTS = 32
 #: An assignment binding more names than this gives its value's uses to the code around it, not to each name: each
 #: name's would make the uses grow with the names times the value's size, which no input may do.
 SHARED = 32
-#: How a callee that is no name is written, as a base is (`extract.EXPRESSION`).
+#: How a base or a callee that is no name is written: a base that is a call by its callee's name, `namedtuple()`
+#: (`extract._base_written`); anything else by this, `extract.EXPRESSION` too.
 EXPRESSION = "<expression>"
 #: The names every module holds that no statement binds: Python's builtins, and the module's own attributes.
 BUILTIN = frozenset(dir(builtins)) | {
@@ -322,7 +325,7 @@ class _Walk:
             self._push([annotation], scope, user, True)
             return
         self._push(targets, scope, user, False)  # each name bound, an attribute's or a subscript's object read
-        names = [one.id for target in targets for one in _leaves(target) if isinstance(one, ast.Name)]
+        names = [one.id for target in targets for one in _names(target)]
         if scope.kind == "module":
             self.defined.update(names)
         users = dict.fromkeys(self._qualname(scope, one, user) for one in names) if names else {user: None}
@@ -717,10 +720,24 @@ def _dotted_text(node: ast.expr) -> str:
     return ""
 
 
-def _leaves(target: ast.expr) -> list[ast.expr]:
-    """What a target sets, unpacked through tuples, lists and starred names by an explicit stack."""
+# Walks of statements and of assignments' targets, each by an explicit stack: extract.py and syspath.py read them
+# from here, the lowest of the three modules, so each is written once (the simplify pass of 0.4.0).
+
+
+def _blocks(node: ast.stmt) -> list[ast.stmt]:
+    """The statements a compound statement holds, in order: a branch's, a loop's, a `with`'s, a `try`'s and its
+    handlers', a `match`'s cases'."""
+    held: list[ast.stmt] = []
+    for name in ("body", "handlers", "orelse", "finalbody", "cases"):
+        for one in getattr(node, name, None) or ():
+            held.extend(one.body if isinstance(one, ast.ExceptHandler | ast.match_case) else [one])
+    return held
+
+
+def _leaves(targets: list[ast.expr]) -> list[ast.expr]:
+    """What `targets` set, in order, unpacked through tuples, lists and starred names by an explicit stack."""
     found: list[ast.expr] = []
-    stack = [target]
+    stack = list(reversed(targets))
     while stack:
         one = stack.pop()
         if isinstance(one, ast.Tuple | ast.List):
@@ -730,6 +747,12 @@ def _leaves(target: ast.expr) -> list[ast.expr]:
         else:
             found.append(one)
     return found
+
+
+def _names(target: ast.expr) -> list[ast.Name]:
+    """The names an assignment's target binds, nested or starred among them: `(a, (b, *c)) = ...` binds each (the
+    audit of v0.2.5: only `a` was read, and a star import's `b` could answer for the module's own)."""
+    return [one for one in _leaves([target]) if isinstance(one, ast.Name)]
 
 
 # pytest's fixtures: what a test or a fixture requests, read by statements alone, as pytest reads a module's top and its
@@ -892,12 +915,3 @@ def _strings(node: ast.expr | None) -> list[str]:
     if isinstance(node, ast.List | ast.Tuple):
         return [name for one in node.elts for name in _strings(one) if isinstance(one, ast.Constant)]
     return []
-
-
-def _blocks(node: ast.stmt) -> list[ast.stmt]:
-    """The statements a compound statement holds, in order: a branch's, a loop's, a `with`'s, a `try`'s handlers'."""
-    held: list[ast.stmt] = []
-    for name in ("body", "handlers", "orelse", "finalbody", "cases"):
-        for one in getattr(node, name, None) or ():
-            held.extend(one.body if isinstance(one, ast.ExceptHandler | ast.match_case) else [one])
-    return held

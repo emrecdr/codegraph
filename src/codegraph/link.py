@@ -96,13 +96,11 @@ from .model import (
     stem_of,
     tested_name,
 )
+from .uses import PARTS as PARTS_READ
 from .uses import RawRequest, RawUse
 
 #: How many modules a name is looked for in, through re-exports, before an import stops at the file it names.
 PASSED_ON = 4
-#: A dotted name is read to its first parts, and a path indexed by its last, this many: measured by adk-review, 100
-#: files 1,000 folders deep took 20 s and 432 MB to index with every tail of every path a key.
-PARTS_READ = 32
 _STDLIB = frozenset(sys.stdlib_module_names)
 #: An import's line where none is given: every `sys.path` edit of its file is taken as made before it.
 _EVERY = sys.maxsize
@@ -149,7 +147,10 @@ class _Index:
         for parts, path in self.exact.items():
             for start in range(max(0, len(parts) - PARTS_READ), _first_package(trie, parts)):
                 self.by_tail[parts[start:]].add(path)
-        self.conftests = {held.parent.parts for path in python if (held := PurePosixPath(path)).name == "conftest.py"}
+        # Each conftest.py by its folder: pytest puts the folder on a test's path, and reads its fixtures (`_Fixtures`).
+        self.conftests = {
+            held.parent.parts: path for path in python if (held := PurePosixPath(path)).name == "conftest.py"
+        }
         self._declared: dict[str, tuple[_Parts, ...]] = {}
         self.defined: dict[str, dict[str, Symbol]] = {
             path: {symbol.qualname: symbol for symbol in one.symbols} for path, one in self.facts.items()
@@ -335,9 +336,10 @@ class _Index:
         cut, found = _nearest(self.roots.pytest, folder)
         found = list(found)
         for size in range(len(folder), len(cut) - 1 if cut is not None else -1, -1):
-            if (above := folder[:size]) in self.conftests:
+            above = folder[:size]
+            if (conftest := self.conftests.get(above)) is not None:
                 found.append(self._basedir(above))
-                found += [_split(edit.folder) for edit in self.facts["/".join((*above, "conftest.py"))].path_edits]
+                found += [_split(edit.folder) for edit in self.facts[conftest].path_edits]
         return found
 
     def _basedir(self, folder: _Parts) -> _Parts:
@@ -922,13 +924,14 @@ class _Uses:
 
     def of(self, path: str, raw: RawUse) -> list[tuple]:
         """The fields of each `Use` a use's name makes, as `Use` takes them."""
-        if raw.kind == "base" and (held := self.bases.get(f"{path}::{raw.user}\0{raw.line}\0{raw.name}")):
-            return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", held, (), False)]  # `Inherit`'s
+        base = self.bases.get(f"{path}::{raw.user}\0{raw.line}\0{raw.name}") if raw.kind == "base" else None
+        if base:
+            return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", base, (), False)]  # `Inherit`'s
         key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at)
         if (reached := self.done.get(key)) is None:
             reached = self.done[key] = tuple(self._reach(path, raw))
         if raw.kind == "base":
-            reached = self._as_inherited(path, raw, reached)
+            reached = _as_inherited(base, reached)
         elif raw.members and raw.kind != "call":  # an object's member no class here is known to hold, read: as an
             reached = tuple(one for one in reached if one[0] != "unresolved")  # untyped local's, no use
         return [(path, raw.user, raw.line, raw.name, raw.kind, *one) for one in reached]
@@ -995,12 +998,10 @@ class _Uses:
     def _binders_of(self, path: str) -> dict[tuple[int, str], list[Import]]:
         """The file's imports, each by the line it stands at (0 for one at the module's top) and the name it binds, and
         the records they resolved to: why a name bound to nothing here reaches nothing, outside the repository or
-        ambiguous, is said by them. The graph's imports are in order by file, so a file's are found by bisection."""
+        ambiguous, is said by them."""
         if (held := self.binders.get(path)) is None:
             held = self.binders[path] = defaultdict(list)
-            imports = self.graph.imports
-            start = bisect_left(imports, path, key=_path_of)
-            for one in imports[start : bisect_right(imports, path, lo=start, key=_path_of)]:
+            for one in _imports_of(self.graph, path):
                 if one.name != "*":
                     held[one.line if one.lazy else 0, one.bound].append(one)
         return held
@@ -1107,16 +1108,24 @@ class _Uses:
             return ("ambiguous", "", "", tuple(sorted(self.index.found(path, parts))), False)
         return (status, "", "", (), False)
 
-    def _as_inherited(self, path: str, raw: RawUse, reached: tuple[_Reach, ...]) -> tuple[_Reach, ...]:
-        """A class's base as `Inherit` resolves it, read where Python reads it: a definition only where it finds one."""
-        held = self.bases.get(f"{path}::{raw.user}\0{raw.line}\0{raw.name}")
-        if held is None:  # no base of the module's classes: a class's inside a function
-            return reached
-        return tuple(one if one[0] != "local" else _NOWHERE for one in reached[:1])  # `Inherit` found no definition
+
+def _imports_of(graph: Graph, path: str) -> tuple[Import, ...]:
+    """A file's imports: the graph's are in order by file, so a file's are found by bisection."""
+    imports = graph.imports
+    start = bisect_left(imports, path, key=_path_of)
+    return imports[start : bisect_right(imports, path, lo=start, key=_path_of)]
 
 
 def _path_of(one: Import) -> str:
     return one.path
+
+
+def _as_inherited(base: str | None, reached: tuple[_Reach, ...]) -> tuple[_Reach, ...]:
+    """A class's base as `Inherit` resolves it, `base` its target, read where Python reads it: a definition only where
+    it finds one."""
+    if base is None:  # no base of the module's classes: a class's inside a function
+        return reached
+    return tuple(one if one[0] != "local" else _NOWHERE for one in reached[:1])  # `Inherit` found no definition
 
 
 def _placed(found: _Found, rest: tuple[str, ...]) -> _Place:
@@ -1194,8 +1203,6 @@ class _Fixtures:
                 name = raw.name or own
                 self.fixtures[ident] = (name, bool(raw.name), raw.autouse)
                 (self.classes[f"{path}::{owner}"] if owner else self.own[path])[name] = ident
-        python = (path for path in index.facts if PurePosixPath(path).name == "conftest.py")
-        self.conftests = {PurePosixPath(path).parent.parts: path for path in python}
         self.spaces: dict[str, dict[str, str]] = {}
         self.chains: dict[tuple[str, str], list[dict[str, str]]] = {}
 
@@ -1261,7 +1268,7 @@ class _Fixtures:
         spaces.append(self._space(path))
         folder = PurePosixPath(path).parent.parts
         for size in range(len(folder), -1, -1):
-            if (conftest := self.conftests.get(folder[:size])) is not None and conftest != path:
+            if (conftest := self.index.conftests.get(folder[:size])) is not None and conftest != path:
                 spaces.append(self._space(conftest))
         self.chains[path, owner] = spaces
         return spaces
@@ -1283,8 +1290,7 @@ class _Fixtures:
         if (held := self.spaces.get(path)) is not None:
             return held
         held = dict(self.own.get(path, {}))
-        start = bisect_left(self.graph.imports, path, key=_path_of)
-        for one in self.graph.imports[start : bisect_right(self.graph.imports, path, lo=start, key=_path_of)]:
+        for one in _imports_of(self.graph, path):
             if one.lazy or one.type_checking:
                 continue
             if one.name == "*" and one.local and one.target not in seen and self.index.facts[one.target].file.parsed:

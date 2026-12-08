@@ -20,7 +20,10 @@ from typing import Literal
 
 from .model import File, Kind, Symbol, listable, stem_of
 from .syspath import PathEdit, path_edits
-from .uses import RawFixture, RawRequest, RawUse, pytest_facts, walk
+
+# `EXPRESSION` and `_blocks` are read from here too: CLAUDE.md names the first, codegraph_rag's clones.py imports
+# the second.
+from .uses import EXPRESSION, RawFixture, RawRequest, RawUse, _blocks, _leaves, _names, pytest_facts, walk
 
 PYTHON = (".py", ".pyi")
 Scope = Literal["module", "class", "function"]
@@ -108,28 +111,25 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     edits = path_edits(path, tree) if "sys.path" in text else ()
     uses = _by_definitions(walk(tree), walker.symbols)
     fixtures, requests = pytest_facts(tree) if "fixture" in text or "def test" in text else ([], [])
-    kept = tuple(dict.fromkeys(replace(one, user=_kept(one.user, walker.symbols)) for one in requests))
-    file = File(path, test=False, parsed=True, main=main)
-    facts = (tuple(fixtures), kept)
     return FileFacts(
-        file, *held, path_edits=edits, extends_path=extends, uses=uses, fixtures=facts[0], requests=facts[1]
+        File(path, test=False, parsed=True, main=main),
+        *held,
+        path_edits=edits,
+        extends_path=extends,
+        uses=uses,
+        fixtures=tuple(fixtures),
+        requests=_by_definitions(requests, walker.symbols),
     )
 
 
-def _kept(qualname: str, symbols: dict[str, Symbol]) -> str:
-    """The nearest definition around `qualname` the file keeps, itself first, or the module's own code."""
-    while qualname and qualname not in symbols:
-        qualname = qualname.rpartition(".")[0]
-    return qualname
-
-
-def _by_definitions(uses: list[RawUse], symbols: dict[str, Symbol]) -> tuple[RawUse, ...]:
-    """Each use by a definition the file keeps: one it does not, a name an augmented assignment alone binds (`X +=
-    1`) or a class defined again in the same list (`_forget`), gives its uses to the nearest definition around it
-    that is kept, or the module's own code, so that every use's user is a definition's id or its module's path."""
+def _by_definitions[T: (RawUse, RawRequest)](made: list[T], symbols: dict[str, Symbol]) -> tuple[T, ...]:
+    """Each use, or fixture request, by a definition the file keeps: what one it does not keep makes, a name an
+    augmented assignment alone binds (`X += 1`) or a class defined again in the same list (`_forget`), goes to the
+    nearest definition around it that is kept, or the module's own code, so that every user is a definition's id or
+    its module's path. Each user's is found once, as one definition makes many uses."""
     kept: dict[str, str] = {}
-    found = []
-    for one in uses:
+    found: list[T] = []
+    for one in made:
         if one.user not in kept:
             held = one.user
             while held and held not in symbols:
@@ -347,20 +347,6 @@ class _Walker:
             self.stubs.discard(name)
 
 
-def _blocks(node: ast.stmt) -> list[ast.stmt]:
-    """The statements a compound statement holds, in order: a loop's, a `with`'s, a `try`'s and its handlers', a
-    `match`'s cases'."""
-    held: list[ast.stmt] = []
-    for name in ("body", "handlers", "orelse", "finalbody", "cases"):
-        for one in getattr(node, name, None) or ():
-            held.extend(one.body if isinstance(one, ast.ExceptHandler | ast.match_case) else [one])
-    return held
-
-
-#: How a base that is no name is written: a call by its callee's name, `namedtuple()`; anything else by this.
-EXPRESSION = "<expression>"
-
-
 def _base_written(base: ast.expr) -> str:
     """A base as the graph writes it: its dotted name, past any subscripts (`Base[int][str]`, `Generic[T]`); a call by
     its callee's dotted name and `()` (`namedtuple('P', 'x y')` is `namedtuple()`, `six.with_metaclass(...)`
@@ -426,33 +412,12 @@ def _attributes(targets: list[ast.expr], me: str) -> list[str]:
     ]
 
 
-def _leaves(targets: list[ast.expr]) -> list[ast.expr]:
-    """What `targets` set, in order, unpacked through tuples, lists and starred names by an explicit stack."""
-    found: list[ast.expr] = []
-    stack = list(reversed(targets))
-    while stack:
-        one = stack.pop()
-        if isinstance(one, ast.Tuple | ast.List):
-            stack.extend(reversed(one.elts))
-        elif isinstance(one, ast.Starred):
-            stack.append(one.value)
-        else:
-            found.append(one)
-    return found
-
-
 def _receiver(method: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
     """The name a method's object goes by, its first parameter; none for a static method or one with no parameter."""
     if any(_dotted(one).rsplit(".", 1)[-1] == "staticmethod" for one in method.decorator_list):
         return ""
     held = [*method.args.posonlyargs, *method.args.args]
     return held[0].arg if held else ""
-
-
-def _names(target: ast.expr) -> list[ast.Name]:
-    """The names an assignment's target binds, nested or starred among them: `(a, (b, *c)) = ...` binds each (the
-    audit of v0.2.5: only `a` was read, and a star import's `b` could answer for the module's own)."""
-    return [one for one in _leaves([target]) if isinstance(one, ast.Name)]
 
 
 def _dotted(node: ast.expr | None) -> str:

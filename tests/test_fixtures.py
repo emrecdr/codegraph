@@ -91,6 +91,18 @@ def test_a_parameter_requests_the_nearest_fixture_of_its_name_as_pytest_resolves
     assert requested(g, "test_top.py::test_top") == [("db", "local", "conftest.py::db")]
 
 
+def test_a_file_at_a_path_git_never_lists_is_no_folder_s_conftest() -> None:
+    """A file at a path git never lists is listed, never read, and never a test's conftest.py: `a/conftest.py/.`, whose
+    parts are `a/conftest.py`'s, hid that conftest's fixtures from the tests below it (the simplify pass of 0.4.0, as
+    pytest's fixtures came to read link's own index of conftest.py files, which holds the paths git lists alone)."""
+    files = {
+        "a/conftest.py": "import pytest\n@pytest.fixture\ndef db():\n    return 1\n",
+        "a/test_x.py": "def test_x(db):\n    pass\n",
+        "a/conftest.py/.": "",
+    }
+    assert requested(graph(files), "a/test_x.py::test_x") == [("db", "local", "a/conftest.py::db")]
+
+
 def test_a_fixture_is_named_by_name_and_found_where_its_module_imports_it() -> None:
     """pytest registers `name='client'` as `client`, never `make_client`, and reads a module's namespace, so a fixture
     imported there is one of the module's (`--fixtures-per-test`: `imported_one @ tests/helpers.py`)."""

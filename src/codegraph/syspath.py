@@ -16,6 +16,8 @@ from __future__ import annotations
 import ast
 from dataclasses import dataclass
 
+from .uses import _blocks, _names
+
 #: The most steps an edit's folder is followed through, `Path(__file__).resolve().parent / "x"` being four: a longer
 #: chain is no folder known.
 _STEPS = 64
@@ -54,13 +56,7 @@ def _statements(tree: ast.Module) -> list[ast.stmt]:
     while stack:
         node = stack.pop()
         found.append(node)
-        inner: list[ast.stmt] = []
-        for name in ("body", "orelse", "finalbody"):
-            held = getattr(node, name, None)
-            inner += held if isinstance(held, list) else []
-        for part in [*getattr(node, "handlers", ()), *getattr(node, "cases", ())]:
-            inner += part.body
-        stack.extend(reversed(inner))
+        stack.extend(reversed(_blocks(node)))
     return sorted(found, key=lambda one: (one.lineno, one.col_offset))
 
 
@@ -136,21 +132,7 @@ def _targets(node: ast.stmt) -> list[str]:
             return [one.asname or one.name.partition(".")[0] for one in aliases]
         case _:
             return []
-    return [name for one in held for name in _names_in(one)]
-
-
-def _names_in(target: ast.expr) -> list[str]:
-    """The names a target binds, through tuples, lists and starred names, with a stack."""
-    found, todo = [], [target]
-    while todo:
-        match todo.pop():
-            case ast.Name(id=name):
-                found.append(name)
-            case ast.Tuple(elts=elts) | ast.List(elts=elts):
-                todo.extend(elts)
-            case ast.Starred(value=value):
-                todo.append(value)
-    return found
+    return [name.id for one in held for name in _names(one)]
 
 
 def _added(node: ast.stmt, names: dict[str, str]) -> ast.expr | None:
