@@ -56,3 +56,17 @@ def test_a_build_table_of_the_wrong_shape_is_read_as_the_layout() -> None:
     """The code review of 0.3.0: a table of the wrong shape raised AttributeError."""
     assert exported('[tool]\nhatch = "x"\n', FILES).packages == ("shop",)
     assert exported("[tool.hatch.build]\ntargets = 1\n", FILES).packages == ("shop",)
+
+
+def test_a_setuptools_package_of_the_wrong_shape_is_left_out() -> None:
+    """The code review of 0.3.0, round 3: `packages = [{...}]` raised AttributeError, and the workspace with it."""
+    config = '[tool.setuptools]\npackages = [{include = "x"}, "shop"]\n[tool.setuptools.package-dir]\n"" = "src"\n'
+    assert exported(config, FILES).packages == ("shop",)
+
+
+def test_uv_s_backend_exports_a_namespace_module_by_its_top_name() -> None:
+    """The code review of 0.3.0, round 3: `module-name = "ns.pkg"` exported nothing."""
+    config = '[project]\nname = "x"\n[build-system]\nbuild-backend = "uv_build"\n[tool.uv.build-backend]\n'
+    held = exported(config + 'module-name = "ns.pkg"\n', ["src/ns/pkg/__init__.py", "src/ns/pkg/m.py"])
+    assert (held.packages, held.library) == (("ns",), ("src/ns/pkg/__init__.py", "src/ns/pkg/m.py"))
+    assert exported(config + 'module-name = ["a", "b"]\n', ["src/a/x.py", "src/b/y.py"]).packages == ("a", "b")

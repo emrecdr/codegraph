@@ -82,13 +82,15 @@ class Impact:
 @dataclass(frozen=True, slots=True)
 class Dependent:
     """A repository that depends on another, as its pin says; for a git pin, how many commits the dependency's HEAD
-    is past it and which of its library files differ since (None where git cannot say)."""
+    is past it, how many it is past HEAD, and which of its library files differ between (None where git cannot
+    say)."""
 
     repo: str
     kind: str
     rev: str
     group: str
     behind: int | None = None
+    ahead: int | None = None
     changed: tuple[str, ...] | None = None
 
 
@@ -107,10 +109,10 @@ def dependents(workspace: Workspace, repo: str) -> tuple[tuple[Dependent, ...], 
     known(workspace, repo)
     found = []
     for pin in sorted(one for one in workspace.pins if one.dependency == repo):
-        behind, changed = None, None
+        behind, ahead, changed = None, None, None
         if pin.kind == "git" and pin.rev:
-            behind, changed = discover.drift(_root(workspace, repo), pin.rev, workspace.repos[repo].library)
-        found.append(Dependent(pin.consumer, pin.kind, pin.rev, pin.group, behind, changed))
+            behind, ahead, changed = discover.drift(_root(workspace, repo), pin.rev, workspace.repos[repo].library)
+        found.append(Dependent(pin.consumer, pin.kind, pin.rev, pin.group, behind, ahead, changed))
     undeclared = tuple(one for one in workspace.findings if one.kind == "undeclared" and one.about == repo)
     return tuple(found), undeclared
 
@@ -148,6 +150,9 @@ def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | N
     """The shortest chain of imports from the file `source` (or a definition's) to the file `target` (or a
     definition's); None where there is none."""
     start, goal = file_of(source), file_of(target)
+    for one in (start, goal):  # a misspelt id is no answer of "no chain" (round 3)
+        if one not in workspace.files:
+            raise ValueError(f"no file {one!r} in the workspace: give repo/path, as `workspace` lists repositories")
     came: dict[str, Step | None] = {start: None}
     todo = deque([start])
     while todo and goal not in came:
@@ -227,10 +232,12 @@ def _reached(workspace: Workspace, changed: Sequence[str], symbols: set[str]) ->
     reached: dict[str, Reached] = {}
     todo: deque[tuple[str, tuple[Step, ...]]] = deque((file, ()) for file in changed)
     seen = set(changed)
+    narrowed = {file_of(one) for one in symbols}  # a named definition narrows its own file alone (round 3)
     while todo:
         here, via = todo.popleft()
         for hop in workspace.back.get(here, ()):
-            if hop.file in seen or (not via and symbols and hop.symbol and not _takes(hop.symbol, symbols)):
+            narrow = not via and here in narrowed and hop.symbol and not _takes(hop.symbol, symbols)
+            if hop.file in seen or narrow:
                 continue
             seen.add(hop.file)
             chain = (*via, Step(hop.file, hop.line, here, _taken(hop.symbol, here), hop.ambiguous))

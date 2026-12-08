@@ -79,10 +79,11 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     found: dict[str, Member] = {}
     skipped: list[Finding] = []
     seen: dict[str, str] = {}
-    children = [child for child in root.iterdir() if child.is_dir() and (child / ".git").exists()]
+    # A link among them is never followed (round 3): it could lead to any repository on the disk.
+    children = [child for child in root.iterdir() if _plain_folder(child) and (child / ".git").exists()]
     children = sorted((child for child in children if child.name not in excluded), key=_main_first)
     with ThreadPoolExecutor(READERS) as pool:
-        commons = list(pool.map(_common_dir, children))
+        commons = list(pool.map(_identity, children))
     for child, common in zip(children, commons, strict=True):
         if common is None:
             skipped.append(Finding("skipped", child.name, 0, "git cannot read it as a repository"))
@@ -94,7 +95,7 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     for entry in config.get("repo", []) if isinstance(config.get("repo"), list) else []:
         if (member := _listed(root, entry)) is None:
             continue
-        common = _common_dir(member.root)
+        common = _identity(member.root)
         if common is None:
             skipped.append(Finding("skipped", member.name, 0, "git cannot read it as a repository"))
             found.pop(member.name, None)
@@ -116,9 +117,16 @@ def _main_first(child: Path) -> tuple[bool, str]:
     return (child / ".git").is_file(), child.name
 
 
-def _common_dir(child: Path) -> str | None:
-    found = git(child, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return found.strip() if found is not None else None
+def _identity(child: Path) -> str | None:
+    """Which repository a folder is and where in it: its git common folder and its path below the working tree's
+    top, so a second working tree of the same folder is one repository, and two folders of a monorepo two (the code
+    review of 0.3.0, round 3: the common folder alone made the second package a copy of the first)."""
+    found = git(child, "rev-parse", "--path-format=absolute", "--git-common-dir", "--show-prefix")
+    return "\0".join(found.strip("\n").split("\n")) if found is not None else None
+
+
+def _plain_folder(child: Path) -> bool:
+    return child.is_dir() and not child.is_symlink() and not child.is_junction()
 
 
 def workspace_config(root: Path) -> dict[str, Any]:
@@ -177,16 +185,18 @@ def contains(root: Path, change: str, pin: str) -> bool | None:
     return done.returncode == 0
 
 
-def drift(root: Path, pin: str, library: tuple[str, ...]) -> tuple[int | None, tuple[str, ...] | None]:
-    """How many commits HEAD is past `pin`, and which of the library's files differ between them; None where git
-    cannot say."""
+def drift(root: Path, pin: str, library: tuple[str, ...]) -> tuple[int | None, int | None, tuple[str, ...] | None]:
+    """How many commits HEAD is past `pin`, how many `pin` is past HEAD (a pin newer than the checkout, or on another
+    line: round 3), and which of the library's files differ between them; None where git cannot say."""
     if not _REVISION.fullmatch(pin):
-        return None, None
-    behind = git(root, "rev-list", "--count", f"{pin}..HEAD")
+        return None, None, None
+    counted = (git(root, "rev-list", "--left-right", "--count", f"{pin}...HEAD") or "").split()
     changed = git(root, "diff", "--relative", "--name-only", "-z", pin, "HEAD")  # paths from the repository's folder
-    count = int(behind) if behind and behind.strip().isdigit() else None
+    ahead, behind = (
+        (int(counted[0]), int(counted[1])) if len(counted) == 2 and "".join(counted).isdigit() else (None, None)
+    )
     files = None if changed is None else tuple(sorted(set(changed.split("\0")) & set(library)))
-    return count, files
+    return behind, ahead, files
 
 
 def git(root: Path, *args: str, errors: str = "replace") -> str | None:

@@ -52,7 +52,9 @@ def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[Findi
         line = f"- {one.repo}, by {one.kind}{f' at {one.rev[:12]}' if one.rev else ''}{_group(one.group)}"
         if one.behind is not None:
             changed = ", ".join(one.changed or ()) or "none"
-            line += f"; {repo}'s HEAD is {one.behind} commit(s) past the pin; library files changed since: {changed}"
+            line += f"; {repo}'s HEAD is {one.behind} commit(s) past the pin"
+            line += f", the pin {one.ahead} past HEAD (not in this checkout)" if one.ahead else ""
+            line += f"; library files that differ: {changed}"
         lines.append(line)
     if undeclared:
         lines += ["", "Imported with no dependency declared (never linked):", *(f"- {said(one)}" for one in undeclared)]

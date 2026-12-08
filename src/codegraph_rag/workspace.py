@@ -55,7 +55,7 @@ class Workspace:
         skipped += [Finding("skipped", one.member.name, 0, one.why) for one in read if one.why]
         sources = [source for source in read if not source.why and (source.files or source.unread)]
         commits = {source.member.name: source.commit for source in sources}
-        if previous is not None and {name: repo.commit for name, repo in previous.repos.items()} == commits:
+        if previous is not None and _same(previous, commits, skipped):
             return previous
         graphs = {source.member.name: _graph(root, source, use_cache) for source in sources}
         words = {source.member.name: _words(root, source, graphs[source.member.name], use_cache) for source in sources}
@@ -75,6 +75,11 @@ class Workspace:
     def tests(self) -> frozenset[str]:
         """The test files, by id, as codegraph's rule tells them."""
         return frozenset(f"{name}/{one.path}" for name, graph in self.graphs.items() for one in graph.files if one.test)
+
+    @cached_property
+    def files(self) -> frozenset[str]:
+        """Every file's id."""
+        return frozenset(f"{name}/{one.path}" for name, graph in self.graphs.items() for one in graph.files)
 
     @cached_property
     def definitions(self) -> frozenset[str]:
@@ -205,6 +210,21 @@ def _kept(got: dict | None) -> tuple[tuple[Link, ...], tuple[Finding, ...]] | No
         links = tuple(
             Link(one[0], one[1], one[2], one[3], one[4], tuple(one[5]), tuple(one[6])) for one in got["links"]
         )
-        return links, tuple(Finding(*one) for one in got["findings"])
+        findings = tuple(Finding(*one) for one in got["findings"])
     except KeyError, IndexError, TypeError:
         return None
+    # Each field of its type, or the record is built again: a line written as a string broke sorting (round 3).
+    typed = all(_typed(astuple(one), (str, str, int, str, str, tuple, tuple)) for one in links)
+    typed = typed and all(_typed(astuple(one), (str, str, int, str, str)) for one in findings)
+    return (links, findings) if typed else None
+
+
+def _typed(values: tuple, kinds: tuple[type, ...]) -> bool:
+    return len(values) == len(kinds) and all(isinstance(value, kind) for value, kind in zip(values, kinds, strict=True))
+
+
+def _same(previous: Workspace, commits: dict[str, str], skipped: list[Finding]) -> bool:
+    """Whether the held workspace is the one read now: every repository at the same commit, and the same folders
+    skipped (round 3: a working tree added since changed no commit, and its finding was missing)."""
+    held = {one for one in previous.findings if one.kind in ("worktree", "skipped")}
+    return {name: repo.commit for name, repo in previous.repos.items()} == commits and held == set(skipped)

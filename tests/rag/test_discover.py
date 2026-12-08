@@ -91,15 +91,15 @@ def test_git_says_whether_a_pin_holds_a_change_and_how_far_a_pin_is_behind(tmp_p
     assert contains(root, pinned, later) is True
     assert contains(root, later, pinned) is False
     assert contains(root, "0" * 40, pinned) is None
-    assert drift(root, pinned, ("src/r/a.py",)) == (2, ("src/r/a.py",))
-    assert drift(root, later, ("src/r/b.py",)) == (1, ())
+    assert drift(root, pinned, ("src/r/a.py",)) == (2, 0, ("src/r/a.py",))
+    assert drift(root, later, ("src/r/b.py",)) == (1, 0, ())
 
 
 def test_a_rev_that_looks_like_an_option_never_reaches_git_as_one(tmp_path: Path) -> None:
     """The code review of 0.3.0: a pin's rev, from a repository's own pyproject, became `git diff --output=...`."""
     root = repo(tmp_path, "r", {"a.py": ""})
     written = tmp_path / "pwned.txt"
-    assert drift(root, f"--output={written}", ()) == (None, None)
+    assert drift(root, f"--output={written}", ()) == (None, None, None)
     assert contains(root, f"--output={written}", "HEAD") is None
     assert not written.exists()
 
@@ -145,7 +145,7 @@ def test_drift_reads_a_repository_rooted_below_its_git_top(tmp_path: Path) -> No
     top = repo(tmp_path, "mono", {"pkg/lib/a.py": "", "README.md": ""})
     pinned = git(top, "rev-parse", "HEAD")
     commit(top, {"pkg/lib/a.py": "x = 1\n"})
-    assert drift(top / "pkg", pinned, ("lib/a.py",)) == (1, ("lib/a.py",))
+    assert drift(top / "pkg", pinned, ("lib/a.py",)) == (1, 0, ("lib/a.py",))
 
 
 def test_a_repository_git_refuses_is_a_finding_and_a_string_is_one_glob(tmp_path: Path) -> None:
@@ -187,3 +187,36 @@ def test_a_file_whose_name_is_no_utf_8_is_listed_unread(tmp_path: Path) -> None:
     (root / os.fsdecode(b"caf\xe9.py")).write_text("x = 1\n")
     source = read(members(tmp_path)[0][0])
     assert list(source.unread.values()) == ["a name that is not UTF-8"]
+
+
+def test_two_packages_of_one_monorepo_are_two_repositories(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 3: two folders of one git repository share its common folder, and the second
+    was skipped as a second working tree."""
+    repo(tmp_path, "mono", {"packages/a/a.py": "", "packages/b/b.py": ""})
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    manifest = (
+        '[[repo]]\nname = "a"\npath = "../mono/packages/a"\n\n[[repo]]\nname = "b"\npath = "../mono/packages/b"\n'
+    )
+    (workspace / MANIFEST).write_text(manifest)
+    found, skipped = members(workspace)
+    assert [one.name for one in found] == ["a", "b"] and skipped == []
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a symbolic link needs a privilege on Windows")
+def test_a_linked_child_folder_is_never_followed(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 3: a link among the workspace's folders was read as one of its repositories."""
+    elsewhere = repo(tmp_path, "elsewhere", {"a.py": ""})
+    workspace = tmp_path / "ws"
+    repo(workspace, "kept", {"b.py": ""})
+    (workspace / "linked").symlink_to(elsewhere, target_is_directory=True)
+    assert [one.name for one in members(workspace)[0]] == ["kept"]
+
+
+def test_a_pin_ahead_of_the_checkout_is_said_ahead(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 3: a pin past HEAD read as HEAD being 0 commits past it, files changed."""
+    root = repo(tmp_path, "r", {"src/r/a.py": ""})
+    git(root, "checkout", "-q", "-b", "next")
+    ahead = commit(root, {"src/r/a.py": "x = 1\n"})
+    git(root, "checkout", "-q", "main")
+    assert drift(root, ahead, ("src/r/a.py",)) == (0, 1, ("src/r/a.py",))

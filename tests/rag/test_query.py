@@ -3,6 +3,7 @@ reaches and when, how one file reaches another, and the code a question names.""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
@@ -261,3 +262,38 @@ def test_a_words_cache_of_the_wrong_shape_is_built_again(tmp_path: Path) -> None
     target = folder_of(tmp_path) / "rag.shared.words.json"
     target.write_text(target.read_text().replace('"definitions":', '"defs":'))
     assert Workspace.open(tmp_path).words["shared"].definitions == first.words["shared"].definitions
+
+
+def test_a_named_definition_narrows_its_own_file_alone(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 3: a definition named in a.py dropped what imports b.py's other definitions."""
+    files = {
+        "a.py": "def f(): pass\n",
+        "b.py": "def g(): pass\n",
+        "x.py": "from b import g\n",
+        "y.py": "from a import f\n",
+    }
+    repo(tmp_path, "r", files)
+    found = impact(Workspace.open(tmp_path), {"r": ["a.py", "b.py"]}, symbols=["a.py::f"])
+    assert [one.file for one in found.repos[0].files] == ["r/x.py", "r/y.py"]
+
+
+def test_a_path_question_with_a_file_not_there_is_refused(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 3: a misspelt id read as no chain of imports, a false answer."""
+    with pytest.raises(ValueError, match="no file"):
+        path(opened(tmp_path), "service/servce/api.py", "shared/src/shared/models.py")
+
+
+def test_a_new_working_tree_is_said_although_no_repository_changed(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 3: the server's workspace was kept while only the skipped folders changed."""
+    first = Workspace.open(editable(tmp_path))
+    git(tmp_path / "shared", "worktree", "add", "-q", str(tmp_path / "shared-copy"))
+    again = Workspace.open(tmp_path, previous=first)
+    assert again is not first and ("worktree", "shared-copy") in {(one.kind, one.where) for one in again.findings}
+
+
+def test_a_links_cache_of_the_wrong_types_is_built_again(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 3: a line written as a string built, then broke sorting with TypeError."""
+    first = opened(tmp_path)
+    target = folder_of(tmp_path) / "rag.service.links.json"
+    target.write_text(re.sub(r'(\["imports", "[^"]+", )(\d+)', r'\1"\2"', target.read_text()))
+    assert Workspace.open(tmp_path).links == first.links

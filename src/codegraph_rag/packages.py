@@ -67,9 +67,12 @@ def _configured(config: Mapping[str, Any]) -> list[str]:
     if isinstance(poetry, list):
         return [_poetry_root(one) for one in poetry if isinstance(one, dict) and isinstance(one.get("include"), str)]
     if _at(config, "build-system", "build-backend") == "uv_build":
-        name = _at(config, "tool", "uv", "build-backend", "module-name") or _module_name(config)
+        names = _at(config, "tool", "uv", "build-backend", "module-name") or _module_name(config)
         root = _at(config, "tool", "uv", "build-backend", "module-root")
-        return [_joined(root if isinstance(root, str) else "src", str(name))] if name else []
+        folder = root if isinstance(root, str) else "src"
+        # A dotted name is a namespace's module, `ns.pkg`, imported by its top `ns`; a list, several (round 3).
+        given = [names] if isinstance(names, str) else [one for one in names if isinstance(one, str)]
+        return [_joined(folder, one.split(".")[0]) for one in given if one]
     setuptools = _at(config, "tool", "setuptools")
     return _setuptools(setuptools) if isinstance(setuptools, dict) else []
 
@@ -93,7 +96,8 @@ def _setuptools(setuptools: Mapping[str, Any]) -> list[str]:
     folder = _at(setuptools, "package-dir", "")
     folder = folder if isinstance(folder, str) else ""
     packages = setuptools.get("packages")
-    roots = [_joined(folder, name.split(".")[0]) for name in packages] if isinstance(packages, list) else []
+    listed = packages if isinstance(packages, list) else []
+    roots = [_joined(folder, name.split(".")[0]) for name in listed if isinstance(name, str)]  # round 3: a table
     modules = setuptools.get("py-modules")
     if isinstance(modules, list):
         roots += [_joined(folder, f"{name}.py") for name in modules if isinstance(name, str)]
