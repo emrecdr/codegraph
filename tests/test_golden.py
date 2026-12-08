@@ -3,6 +3,7 @@ limits on time, made here: a long cycle of imports and a path a thousand folders
 
 from __future__ import annotations
 
+import ast
 import json
 import time
 from pathlib import Path
@@ -145,12 +146,29 @@ def test_many_copies_of_a_top_package_importing_its_own_modules_build_in_time() 
     assert g.importers("sdk/p7/azure/m7_0.py") == ("sdk/p7/azure/m7_4.py",)
 
 
+def _chain(depth: int) -> str:
+    """A function returning a chain of `depth` calls on its parameter, `y.a().a()...`."""
+    return "def g(y):\n    return y" + ".a()" * depth + "\n"
+
+
+def _parses(text: str) -> bool:
+    """Whether this platform's parser takes `text`: its depth follows the C stack."""
+    try:
+        ast.parse(text)
+    except RecursionError, MemoryError:
+        return False
+    return True
+
+
 def test_a_huge_expression_and_a_long_chain_of_calls_are_walked_in_time() -> None:
-    """Expressions are walked with an explicit stack, never by recursion: a list of 50,000 names and a chain of 20,000
-    calls, as deep as the parser takes on 3.14.10 (100,000 raised RecursionError in it, measured), each in time. A
-    callee's name is written from its last `PARTS_READ` parts, so the chain is not unwound again at each call."""
+    """Expressions are walked with an explicit stack, never by recursion: a list of 50,000 names and a chain of calls
+    as deep as this platform's parser takes, each in time. A callee's name is written from its last `PARTS_READ`
+    parts, so the chain is not unwound again at each call. The parser's depth follows the C stack: 20,000 calls parse
+    on an 8 MB one (macOS, Linux; 100,000 raise RecursionError), 5,000 on Windows' 1-2 MB (CI of 0.4.0, measured with
+    `threading.stack_size`); a file deeper than the parser takes is unparsed, never walked. 2,000 is still twice
+    Python's recursion limit, so a recursive walk fails at any depth this test takes."""
     names = "X = [" + ", ".join(f"f{i}" for i in range(50_000)) + "]\n"
-    chain = "def g(y):\n    return y" + ".a()" * 20_000 + "\n"
+    chain = next(text for depth in (20_000, 10_000, 5_000, 2_000) if _parses(text := _chain(depth)))
     started = time.perf_counter()
     g = build({"m.py": "def f7(): pass\n" + names, "c.py": chain}, commit="c")
     assert time.perf_counter() - started < 5.0
