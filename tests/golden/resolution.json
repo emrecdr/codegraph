@@ -1939,6 +1939,83 @@
           "app/repo.py::f"
         ]
       }
+    },
+    {
+      "name": "a name bound once to import_module of a literal is the module the string names, and its call the module's function",
+      "from": "adk-review, amb #1176, codegraph 0.4.1, against CPython 3.14: `handler` is `app.plugins.handler`, called from the module's code and from `go`; it read `external` in the function and the variable `run.py::plugins` at the module's top; adk-review tests/conftest.py:509-510, `git = importlib.import_module(\"adk_review.collect.git\")` then `git.collect_evidence(...)` in `gathered`",
+      "files": {
+        "app/__init__.py": "",
+        "app/plugins.py": "def handler(): ...\n",
+        "run.py": "import importlib\n\ndef go():\n    mod = importlib.import_module('app.plugins')\n    mod.handler()\n\nplugins = importlib.import_module('app.plugins')\nplugins.handler()\n"
+      },
+      "callees": {
+        "run.py": [
+          "app/plugins.py::handler"
+        ],
+        "run.py::go": [
+          "app/plugins.py::handler"
+        ]
+      },
+      "callers": {
+        "app/plugins.py::handler": [
+          "run.py",
+          "run.py::go"
+        ]
+      }
+    },
+    {
+      "name": "a call past the definition it reaches is no call of it: a function's member, a member a class's outside base defines, an attribute's method; what outside code runs is not followed",
+      "from": "codegraph 0.4.1, an outside report on it, against CPython 3.14 and pydantic 2.14.4: `in_the_working_tree.cache_clear` is `functools._lru_cache_wrapper.cache_clear` and the function's body does not run (its cache's misses stay 0); `Report.model_validate` is `pydantic.main.BaseModel.model_validate`, so `parse` never calls the class, though pydantic then runs the overridden `Report.__init__` from it, outside code codegraph does not follow, so `__init__`'s callers here are at least; `o.writer` is an `Agent`, not callable, and `Agent.run_async` is what `by_attribute` runs. Real calls: adk-review tests/test_portability.py:99, `conftest.in_the_working_tree.cache_clear()`; adk apps/app_04_review_gate/review_gate/synthesis/postprocess.py:45, `AspectReport.model_validate(...)`; adk apps/app_03_pr_reviewer/pr_review_orchestrator/agent.py:201, `self.final_writer.run_async(ctx)`",
+      "files": {
+        "agent.py": "class Agent:\n    def run_async(self):\n        pass\n",
+        "m.py": "import functools\n\n\n@functools.cache\ndef in_the_working_tree():\n    return frozenset()\n\n\ndef reset():\n    in_the_working_tree.cache_clear()\n\n\ndef listed():\n    return in_the_working_tree()\n",
+        "orch.py": "from agent import Agent\n\n\nclass Orch:\n    def __init__(self):\n        self.writer = Agent()\n\n    def by_attribute(self):\n        self.writer.run_async()\n",
+        "postprocess.py": "from schemas import Report\n\n\ndef parse():\n    return Report.model_validate({})\n\n\ndef make():\n    return Report(aspect='a')\n",
+        "schemas.py": "from pydantic import BaseModel\n\n\nclass Report(BaseModel):\n    aspect: str = ''\n\n    def __init__(self, **data):\n        super().__init__(**data)\n"
+      },
+      "callees": {
+        "m.py::listed": [
+          "m.py::in_the_working_tree"
+        ],
+        "m.py::reset": [],
+        "orch.py::Orch.by_attribute": [],
+        "postprocess.py::make": [
+          "schemas.py::Report"
+        ],
+        "postprocess.py::parse": []
+      },
+      "callers": {
+        "m.py::in_the_working_tree": [
+          "m.py::listed"
+        ],
+        "orch.py::Orch.writer": [],
+        "schemas.py::Report": [
+          "postprocess.py::make"
+        ],
+        "schemas.py::Report.__init__": [
+          "postprocess.py::make"
+        ]
+      }
+    },
+    {
+      "name": "an object an outside base's factory returns is of no class the code declares, so its method's call reaches none; the constructor's object is the class's",
+      "from": "codegraph 0.4.1, the fix of calls past a definition (it was read as an object the class's constructor made), against CPython 3.14 and pydantic 2.14.4: `Draft.model_validate({})` returns a `Draft`, and `Draft.summary` runs from `loaded` and `made` both; what an outside factory returns is not followed, never guessed, so `loaded`'s call is no caller here and the answer is at least. Real call: arjancodes-examples 2026/flexible/after.py:101, `BookingInput.model_validate(raw_data).to_domain()`, `to_domain` defined at line 62",
+      "files": {
+        "schemas.py": "from pydantic import BaseModel\n\n\nclass Draft(BaseModel):\n    files: list = []\n\n    def summary(self):\n        return len(self.files)\n",
+        "use.py": "from schemas import Draft\n\n\ndef loaded():\n    x = Draft.model_validate({})\n    return x.summary()\n\n\ndef made():\n    x = Draft()\n    return x.summary()\n"
+      },
+      "callees": {
+        "use.py::loaded": [],
+        "use.py::made": [
+          "schemas.py::Draft",
+          "schemas.py::Draft.summary"
+        ]
+      },
+      "callers": {
+        "schemas.py::Draft.summary": [
+          "use.py::made"
+        ]
+      }
     }
   ]
 }

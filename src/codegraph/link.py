@@ -1011,8 +1011,9 @@ class _Uses:
     that defines no such member here (an outside base may), the use reads it, and a call or a decorator is two
     records (`_stop`, `of`): a read of it, and the call as written, which reaches what no graph resolves, outside the
     repository where it stopped at a class with a base outside (`_outside`). Read as a call of what it stopped at,
-    `f.cache_clear()` was a caller of `f`, pydantic's `Model.model_validate()` a call of the class, running its
-    `__init__`, and `self.writer.run_async()` a call of the attribute, never a possible call of `Agent.run_async`
+    `f.cache_clear()` was a caller of `f`, pydantic's `Model.model_validate()` a call of the class, which it never
+    calls (pydantic's own code may run its `__init__`, which is not followed: a golden case shows it), and
+    `self.writer.run_async()` a call of the attribute, never a possible call of `Agent.run_async`
     (an outside report on 0.4.1; in 20 repositories, 8,149 calls went past what they reached, 7,876 past a variable,
     180 past a class and 93 past a function or a method, and 513 decorators). Past a module, each part is what the
     module binds, else its package's submodule of that name; where the module binds the part two ways, or not at
@@ -1222,9 +1223,10 @@ class _Uses:
         """A member of an object of the class `place` names: `lookup`'s on that class, then read on; outside the
         repository where the class is, unresolved where it is no class here or defines no such member. A type whose
         name goes on past a definition is no class here, whatever that definition is: what `Model.model_validate()`
-        or a classmethod returns has no type the code declares, and `x: Model.Missing` names none `lookup` finds. Read
-        as `Model`'s object, `asked.files` reached `Model.files` (the fix of calls past a definition found it: 57 uses
-        in 8 repositories; pydantic's factories most)."""
+        or a classmethod returns has no type the code declares (a golden case), and `x: Model.Missing` names none
+        `lookup` finds. Read as `Model`'s object, `asked.files` reached `Model.files` (the fix of calls past a
+        definition found it: 159 sites in the standard library, site-packages and 6 repositories; pydantic's factories
+        most)."""
         classes = self._walk(place)
         if len(classes) != 1 or classes[0][0] != "local":
             return [one if one[0] in ("external", "ambiguous") and not _past(one) else _NOWHERE for one in classes[:1]]

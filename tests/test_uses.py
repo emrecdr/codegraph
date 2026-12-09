@@ -488,8 +488,10 @@ def test_a_call_past_a_function_reads_it_and_calls_what_no_graph_resolves() -> N
 
 def test_a_call_past_a_class_is_no_call_of_its_init_and_is_outside_where_a_base_is() -> None:
     """The outside report on 0.4.1: pydantic's `Report.model_validate()` reached the class `Report`, so it read as a
-    call of the class, running its `__init__`. A member no class here defines is outside the repository where a base
-    up the class's walk is (`open_bases`), as `_object` reads an object's; else unresolved."""
+    call of the class, running its `__init__`. It calls `BaseModel.model_validate`, never the class; pydantic 2.14.4
+    runs an overridden `__init__` from it, outside code that is not followed, so those callers are at least (a golden
+    case shows it). A member no class here defines is outside the repository where a base up the class's walk is
+    (`open_bases`), as `_object` reads an object's; else unresolved."""
     g = graph(
         {
             "schemas.py": (
