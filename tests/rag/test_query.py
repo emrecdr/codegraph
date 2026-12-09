@@ -748,3 +748,24 @@ def test_a_method_and_its_class_both_found_give_each_line_once(tmp_path: Path) -
     assert [one.lines for one in entries] == ["demo/inv.py:2-3"] and left == 0
     entries, left = context(workspace, "ledger reconcile totals", limit=1)
     assert sorted(one.lines for one in entries) == ["demo/ledger.py:1-73", "demo/ledger.py:72-73"] and left == 0
+
+
+def test_between_two_equally_short_chains_path_takes_the_one_with_fewer_ambiguous_steps(tmp_path: Path) -> None:
+    """An outside report on 0.4.1: a breadth-first search kept the chain it found first, through `x/a_pkg/dup.py`,
+    one of the two files pytest's `pythonpath` answers `import a_pkg.dup` with, over the clear one, as short, through
+    `x/z_clean.py`."""
+    files = {
+        "pyproject.toml": '[project]\nname = "demo"\n[tool.pytest.ini_options]\npythonpath = ["x", "y"]\n',
+        "tests/test_a.py": "import a_pkg.dup\nimport z_clean\n",
+        "x/a_pkg/__init__.py": "",
+        "x/a_pkg/dup.py": "import target\n",
+        "y/a_pkg/__init__.py": "",
+        "y/a_pkg/dup.py": "import target\n",
+        "x/z_clean.py": "import target\n",
+        "x/target.py": "v = 1\n",
+    }
+    repo(tmp_path, "demo", files)
+    assert path(Workspace.open(tmp_path), "demo/tests/test_a.py", "demo/x/target.py") == (
+        Step("demo/tests/test_a.py", 2, "demo/x/z_clean.py"),
+        Step("demo/x/z_clean.py", 1, "demo/x/target.py"),
+    )

@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 834 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 835 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -141,7 +141,9 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   Python file, links to its own repository's code only where it names exactly one definition or file, with Graphify's
   guards for prose words (`docs.py`). What is read from text or from history is listed apart, never among the graph's
   files or tests: the tests naming a changed module in a string (`RepoImpact.mentioned`), the documents naming the
-  changed code (`docs`) and the files that usually change with it (`changed_with`).
+  changed code (`docs`) and the files that usually change with it (`changed_with`). Of the shortest chains of
+  imports, `path` takes the one with the fewest ambiguous steps (an outside report on 0.4.1: it took one through an
+  import two files answer over a clear one as short).
 - Calls and uses across repositories (`calls.py`): a consumer's use its own graph found outside or resolved nowhere,
   that its build with its dependencies resolves into another repository, is kept as codegraph's `Use` under workspace
   ids, in `rag.<consumer>.links.json` beside the links, read back field by field; its own graph's answer stands, and two

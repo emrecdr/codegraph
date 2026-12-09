@@ -525,28 +525,45 @@ def _unparsed(workspace: Workspace, repos: Iterable[str]) -> list[Finding]:
 
 def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | None:
     """The shortest chain of imports from the file `source` (or a definition's) to the file `target` (or a
-    definition's); None where there is none."""
+    definition's); None where there is none. Among chains of that length, the one with the fewest ambiguous steps,
+    each of which Python may take to another file; then the first found (`_chains`), so the answer is one."""
     start, goal = _file(workspace, source), _file(workspace, target)
     for one, given in ((start, source), (goal, target)):  # a misspelt id is no answer of "no chain" (round 3)
         if one not in workspace.files:  # said as written, never cut at a `::` its name holds (0.3.1, round 2)
             roots = {f"{name}/": Path(repo.root) for name, repo in workspace.repos.items()}
             found = [*_like(given, roots, workspace.files), *_named(workspace, given)]
             raise _no_file(given, "the workspace", "give repo/path, as `workspace` lists repositories", found)
-    came: dict[str, Step | None] = {start: None}
-    todo = deque([start])
-    while todo and goal not in came:
-        here = todo.popleft()
-        for hop in workspace.forward.get(here, ()):
-            if hop.file not in came:
-                came[hop.file] = Step(here, hop.line, hop.file, _taken(hop), hop.ambiguous)
-                todo.append(hop.file)
+    came = _chains(workspace.forward, start, goal)
     if goal not in came:
         return None
     chain = []
-    while (step := came[goal]) is not None:
+    while (step := came[goal][2]) is not None:
         chain.append(step)
         goal = step.source
     return tuple(reversed(chain))
+
+
+def _chains(forward: Mapping[str, Sequence[Hop]], start: str, goal: str) -> dict[str, tuple[int, int, Step | None]]:
+    """Each file reached from `start`, breadth first, with its fewest steps, the fewest ambiguous ones among chains of
+    that length, and the step that comes to it on such a chain: the first found where two tie, in the order each file's
+    imports are listed, as a plain breadth-first search found it. An outside report on 0.4.1: that search kept the
+    chain it found first, through an import two files answer, over a clear one as short. A file's steps are final once
+    it is taken from the queue, as every file one step nearer was taken before it; the search stops there for `goal`."""
+    came: dict[str, tuple[int, int, Step | None]] = {start: (0, 0, None)}
+    todo = deque([start])
+    while todo:
+        here = todo.popleft()
+        steps, doubts, _ = came[here]
+        if goal in came and steps >= came[goal][0]:
+            break
+        for hop in forward.get(here, ()):
+            reached = (steps + 1, doubts + hop.ambiguous)
+            held = came.get(hop.file)
+            if held is None:
+                todo.append(hop.file)
+            if held is None or reached < held[:2]:
+                came[hop.file] = (*reached, Step(here, hop.line, hop.file, _taken(hop), hop.ambiguous))
+    return came
 
 
 def find(workspace: Workspace, text: str, limit: int = 10, *, tests: bool = False) -> list[search.Hit]:

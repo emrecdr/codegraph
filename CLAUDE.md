@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (834 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (835 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -190,7 +190,9 @@ case checked with pytest's `--fixtures-per-test`.
   only where it names exactly one definition or file, with Graphify's guards for prose words (`docs.py`). What is read
   from text or from history is listed apart, never among the graph's files or tests: the tests naming a changed
   module in a string (`RepoImpact.mentioned`), the documents naming the changed code (`docs`) and the files that
-  usually change with it (`changed_with`).
+  usually change with it (`changed_with`). Of the shortest chains of imports, `path` takes the one with the fewest
+  ambiguous steps (an outside report on 0.4.1: it took one through an import two files answer over a clear one as
+  short).
 - **Calls and uses across repositories** (`calls.py`): a consumer's use that its own graph found outside the repository
   or resolved nowhere, and that its build with its dependencies resolves into another repository, is kept as codegraph's
   `Use` under workspace ids (`Workspace.uses`), in `rag.<consumer>.links.json` beside the links, read back field by

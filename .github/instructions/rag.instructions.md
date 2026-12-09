@@ -41,7 +41,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   never by a folder's name or a remote's URL, which a local clone or an ssh remote does not share; two that did are
   neither, a `duplicate` finding. A document's code span or link to a Python file counts only where it names exactly one
   definition or file, with Graphify's guards for prose words. An answer says what it is "at least" of. What history
-  says (`RepoImpact.changed_with`) is listed apart, never among the graph's files or tests.
+  says (`RepoImpact.changed_with`) is listed apart, never among the graph's files or tests. Of the shortest chains of
+  imports, `path` takes the one with the fewest ambiguous steps, then the first found (`query._chains`).
 - Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `uses_of` gives, each record saying how;
   never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged). Only what crosses
   repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own graph found the use
