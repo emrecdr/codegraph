@@ -18,9 +18,10 @@ attribute read where its type is unknown, and a function's call of a function or
 of what cannot be known (an untyped parameter's member, a local bound otherwise, a callee that is no name) is kept,
 unresolved, by its name as written, so that a definition's calls are "at least" what the graph lists.
 
-Measured at HEAD (December 2026), built with no configuration, of 5,590, 14,214 and 27,227 calls and decorators in
-codegraph, adk-spec and adk-review, 28%, 19% and 26% are Python's own or a function's own nested ones, and no use; of
-the call sites kept, 17-36% are outside the repository, and of the rest 62%, 67% and 58% resolve to a definition
+Measured at 0.4.0's HEAD (December 2026), built with no configuration, of 6,850, 14,214 and 27,227 calls and
+decorators in codegraph, adk-spec and adk-review, 28%, 19% and 26% are Python's own or a function's own nested ones,
+and no use; of the call sites kept, 17-33% are outside the repository, and of the rest 66%, 67% and 58% resolve to a
+definition
 (the prototype measured 62%, 64% and 51% before the imports' run path, 0.4.0). The walk is about 1.6 times the parse
 on the standard library's top-level modules. A build takes 1.75 to 2.05 times as long as with no uses, best of seven
 at a load of 9-14: 0.08 s, 0.20 s and 0.45 s, then 0.14 s, 0.36 s and 0.80 s; the standard library's 5.1 s, 10.6 s.

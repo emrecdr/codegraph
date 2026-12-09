@@ -55,7 +55,7 @@ CHECKED = {
         "    pass\n"
         "def test_imported(imported_one):\n"
         "    pass\n"
-        "def test_builtins_and_a_plugin_s(tmp_path, monkeypatch, request, mocker):\n"
+        "def test_builtins_and_a_plugin_s(tmp_path, monkeypatch, request, mocker, linecomp, LineMatcher):\n"
         "    pass\n"
         "class TestInClass:\n"
         "    @pytest.fixture\n"
@@ -123,7 +123,8 @@ def test_usefixtures_and_pytestmark_request_by_string_and_parametrize_s_names_re
 
 
 def test_self_and_pytest_s_own_fixtures_reach_nothing_and_a_plugin_s_is_unresolved() -> None:
-    """`tmp_path`, `monkeypatch` and `request` are pytest's own, no code here; `mocker`, defined nowhere here, may be a
+    """`tmp_path`, `monkeypatch`, `request`, and the pytester plugin's `linecomp` and `LineMatcher` (the docs pass of
+    0.4.0: missing, they read unresolved) are pytest's own, no code here; `mocker`, defined nowhere here, may be a
     plugin's or one `pytest_plugins` names, which are not followed: unresolved, so the answer is "at least"."""
     g = graph(CHECKED)
     assert requested(g, "tests/test_rules.py::test_builtins_and_a_plugin_s") == [("mocker", "unresolved", "")]

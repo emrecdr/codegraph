@@ -31,7 +31,8 @@ Code search and change impact across the Python repositories of one workspace, f
 find_code and code_context find the code a question names (BM25 over names, comments and docstrings, one step along
 the import graph); impact says what a change to files reaches, inside its repository and in every repository that
 depends on it, with the chain of imports and the tests, and whether each consumer gets the change now or only on its
-next pin bump; dependents and import_path answer who depends on a repository and how one file reaches another;
+next pin bump, and, apart, the documents that name the changed code and the files its history says usually change
+with it; dependents and import_path answer who depends on a repository and how one file reaches another;
 connections lists every connection of a file, definition, folder or repository, typed, both ways and across
 repositories (imports with the definition each takes, importers, tests, bases, subclasses, overrides, calls, callers,
 uses); callers says who calls a definition, directly or on through its callers, each with its chain; impact given

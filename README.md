@@ -143,9 +143,9 @@ bound otherwise, a callee that is no name) is kept, `unresolved`, by its name as
 a builtin's call, a literal's method (`", ".join`) and a local's own value are no use, as they reach no code here.
 Calling a class runs its `__init__` and `__new__`, which `callers` reads; a call that dispatches may run each
 override (`self.step()` in a base, a subclass's `step`). Measured at HEAD (December 2026) on codegraph, adk-spec and
-adk-review, built with no configuration: of the call sites that can reach repository code (all but the 17-36% outside
-it; codegraph's tests read its `src` package as outside with no `config`), 62%, 67% and 58% resolve to a definition.
-Of all call sites, 35-53% resolve by a name of the module or an import, 1-4% on `self` or `cls`, 1% on a declared
+adk-review, built with no configuration: of the call sites that can reach repository code (all but the 17-33% outside
+it; codegraph's tests read its `src` package as outside with no `config`), 66%, 67% and 58% resolve to a definition.
+Of all call sites, 35-53% resolve by a name of the module or an import, 1-7% on `self` or `cls`, 1% on a declared
 type and under 1% on a constructor's object; unresolved are calls of a local bound otherwise (9-18%), an untyped
 parameter (2-9%), an object a function returns (3-5%: a function's declared return type is not read) and a callee
 that is no name (3-5%). A build takes about twice as long as with no uses, and its JSON is 4-7 times the size.

@@ -1146,6 +1146,8 @@ PYTEST_FIXTURES = frozenset(
         "capsysbinary",
         "capteesys",
         "doctest_namespace",
+        "linecomp",
+        "LineMatcher",
         "monkeypatch",
         "pytestconfig",
         "pytester",

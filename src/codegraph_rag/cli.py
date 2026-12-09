@@ -122,8 +122,8 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m codegraph_rag",
         description="Questions about several repositories' Python code: who depends on what, what a change reaches, "
-        "how one file reaches another, every connection of a file or a definition, who calls a definition, and where "
-        "a question's answer is in the code.",
+        "how one file reaches another, every connection of a file or a definition, who calls a definition, where "
+        "a question's answer is in the code, and the copies of code and code like a definition.",
     )
     parser.add_argument("-C", "--workspace", type=Path, help="the folder that holds the repositories")
     parser.add_argument("--json", action="store_true", help="answer as JSON")
