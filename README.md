@@ -157,44 +157,49 @@ resolves it (each rule checked with its `--fixtures-per-test`): a fixture is a f
 bound to a name at the module's top (`module_fixture = pytest.fixture(scope="module")`, then `@module_fixture`), known
 by its `name=` or the name its module binds it by; a parameter of a test (a `test*` function, at the top or in `Test*`
 classes, of a file the caller's rule marks a test) or of a fixture requests the fixture of its name, and so does a
-`pytest.mark.usefixtures` string on a test, a test class, a class a test class inherits from (wherever it is defined,
-as pytest gives a class's marks to each class below it) or a test module's `pytestmark`, and a mark bound to a name at
-the module's top where the name is applied, as a decorator or in a `pytestmark`. A module's or a class's mark is looked
-up from the class of each test below it, as pytest looks it up from each test: it is the module's or the class's
-request where that class finds what it finds, and that class's, at its first line, where it finds another. The nearest
-answers: the test's class and its bases, in Python's method order (C3, from the bases as written), each class around
-it with its bases, its module (what it defines or imports, a star import passing a fixture on by the name its module
-binds it by, never by its `name=`), then conftest.py in its folder and in each folder above, up to the folder of the
-file that configures pytest (its default `confcutdir`), else the top; a fixture requesting its own name takes the next
-one up. Where a class up a test class's bases writes a base that is no class here before one that is, Python's order
-may hang on that base's own bases, never read, so a name two of the classes here define, neither a base of the other,
-is unknown. A name the module binds two ways, a definition and an import of it, or a definition and a star import run
-after it, is unknown, as for any name: Python, and so pytest, keeps the last binding, which is not followed. An unknown
-name's request is `unresolved`. Not requests, as pytest reads them: a parameter with a default, a positional-only one,
-a method's first, the arguments `mock.patch` and Hypothesis's `@given` fill, and a name a `parametrize` mark gives as a
+`pytest.mark.usefixtures` string on a test, a test class, a class a test class inherits from (wherever it is defined, as
+pytest gives a class's marks to each class below it) or a test module's `pytestmark`, and a mark bound to a name at the
+module's top where the name is applied, as a decorator or in a `pytestmark`. A module's or a class's mark is looked up
+from the class of each test below it, as pytest looks it up from each test: it is the module's or the class's request
+where that class finds what it finds, and that class's, at its first line, where it finds another. The nearest answers:
+the test's class and its bases, in Python's method order (C3, from the bases as written), each class around it with its
+bases, its module (what it defines or imports, a star import passing a fixture on by the name its module binds it by,
+never by its `name=`), then conftest.py in its folder and in each folder above, up to the folder of the file that
+configures pytest (its default `confcutdir`), else the top; a fixture requesting its own name takes the next one up.
+Where a class up a test class's bases writes a base that is no class here before one that is, Python's order may hang on
+that base's own bases, never read, so a name two of the classes here define, neither a base of the other, is unknown. A
+name the module binds two ways, a definition and an import of it, or a definition and a star import run after it, is
+unknown, as for any name: Python, and so pytest, keeps the last binding, which is not followed. An unknown name's
+request is `unresolved`. Not requests, as pytest reads them: a parameter with a default, a positional-only one, a
+method's first, the arguments `mock.patch` and Hypothesis's `@given` fill, and a name a `parametrize` mark gives as a
 value (one bound to a name at the module's top, one a module's or a class's `pytestmark` gives to every function in it,
-and one a class's mark gives to every function of each class below it, wherever the class is defined, among them),
-never one it passes to the fixture of its name (`indirect=True`, or in its `indirect` list; an `indirect` written any
-other way keeps every request). pytest's own fixtures (`tmp_path`, `monkeypatch`, `request` and the rest) reach
-nothing; a name no fixture here answers is `unresolved`, a plugin's or one `pytest_plugins` names, which are not
-followed. An autouse fixture is one use by each test module's own code in its scope, at line 1, or by a test class: a
-use by a test module's or class's own code stands for every test in it. A fixture's `name=` that is a string but no
-identifier is a name no request can give, so the fixture answers none, and only its autouse runs count, by its
-function's name, so that no text of the string enters the graph. So `callers` of a fixture are the tests and fixtures
-that request it, and `used_by(..., tests=True, transitive=True)` walks through a conftest.py fixture to them, as it
-walks every test file's code with `tests`. Limits: a fixture's own requests are read from where it is defined, where
-pytest reads them from each test using it (none of seven repositories differs); a fixture's `name=` that is no literal
-is read as none, the fixture known by its function's name; the file that configures pytest is taken as the nearest one
-up from the test, so a run pytest configures from a folder above it reads more conftest.py files; a parameter of a
-`test*` method of a `unittest.TestCase` class is read as a request, which pytest never passes (140 unresolved in the
-standard library, whose helpers fill such parameters; none in the seven); and a `test*` method a test class inherits
-is read for the class defining it alone: one a class that is no test class defines (a mixin of tests) requests
-nothing, one a test class defines is looked up from that class, so a class below it that defines a fixture of the name
-is not reached, and a test class whose every test is inherited has no autouse use of its own (one instance in ten
-repositories: arjancodes-examples' `PaymentContract`, whose four tests three test classes inherit, 12 requests of each
-class's own `method` not read). Measured on 40 commits each of seven repositories (33 of
-task-service), the test files changed with a commit or its next three that impact reaches by definition rose from 84%
-to 90% in adk-spec, 80% to 86% in adk-review and 43% to 74% in task-service, and stayed in four.
+and one a class's mark gives to every function of each class below it, wherever the class is defined, among them), never
+one it passes to the fixture of its name (`indirect=True`, or in its `indirect` list; an `indirect` written any other
+way keeps every request). pytest's own fixtures (`tmp_path`, `monkeypatch`, `request` and the rest) reach nothing; a
+name no fixture here answers is `unresolved`, a plugin's or one `pytest_plugins` names, which are not followed. An
+autouse fixture is one use by each test module's own code in its scope, at line 1, or by a test class: a use by a test
+module's or class's own code stands for every test in it. A fixture's `name=` that is a string but no identifier is a
+name no request can give, so the fixture answers none, and only its autouse runs count, by its function's name, so that
+no text of the string enters the graph. So `callers` of a fixture are the tests and fixtures that request it, and
+`used_by(..., tests=True, transitive=True)` walks through a conftest.py fixture to them, as it walks every test file's
+code with `tests`. Limits: a fixture's own requests are read from where it is defined, where pytest reads them from each
+test using it (none of seven repositories differs); a fixture's `name=` that is no literal is read as none, the fixture
+known by its function's name; the file that configures pytest is taken as the nearest one up from the test, so a run
+pytest configures from a folder above it reads more conftest.py files; a parameter of a `test*` method of a
+`unittest.TestCase` class is read as a request, which pytest never passes (140 unresolved in the standard library, whose
+helpers fill such parameters; none in the seven); and a `test*` method a test class inherits is read for the class
+defining it alone: one a class that is no test class defines (a mixin of tests) requests nothing, one a test class
+defines is looked up from that class, so a class below it that defines a fixture of the name is not reached, and a test
+class whose every test is inherited has no autouse use of its own (one instance in ten repositories:
+arjancodes-examples' `PaymentContract`, whose four tests three test classes inherit, 12 requests of each class's own
+`method` not read); and, each checked with pytest 9.2 and found nowhere in the ten repositories, these read another
+fixture than pytest's or none: a class fixture requesting its own name where a base class defines it too (pytest skips
+the base's copy for the conftest's), a conftest autouse fixture a test class overrides by a plain fixture of its name
+(the module still reads the conftest's, the class's is not read), a stored mark or `fixture(...)` call imported from
+another module, `fixture` bound to a name with no call, and a fixture made by assignment (`x = pytest.fixture(f)`).
+Measured on 40 commits each of seven repositories (33 of task-service), the test files changed with a commit or its next
+three that impact reaches by definition rose from 84% to 90% in adk-spec, 80% to 86% in adk-review and 43% to 74% in
+task-service, and stayed in four.
 
 Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
 Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a
