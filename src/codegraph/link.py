@@ -54,11 +54,16 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   none in real code: a file in a folder no package holds is read as a script, as adk-review measured, though run
   as part of a namespace package (`python -m app.views`) its imports may read otherwise; where a root
   holds the first part as a module or a package lacking the rest, another root's package holding it is taken
-  alone, though which runs first decides and Python may raise; a package that extends its `__path__`
-  (`pkgutil.extend_path`) is read as holding its own folder alone; and an import that raises past a first part
-  the tree holds, `import shop.missing`, depends on no file, though Python runs `shop/__init__.py`;
+  alone, though which runs first decides and Python may raise; and a package that extends its `__path__`
+  (`pkgutil.extend_path`) is read as holding its own folder alone;
+- a regular package or a module comes before another root's namespace portion of its name, a folder of no
+  `__init__.py`, in any order on the path, as Python takes portions only where no root holds a regular one: beside
+  ns/a.py, with lib/ns/__init__.py on the path, `import ns.a` is lib/ns/a.py (0.4.1, against CPython 3.14; it was
+  ambiguous); several regular ones stay ambiguous, as the first on the path wins (`_regular`);
 - an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`, the
-  importing file's own package aside;
+  importing file's own package aside; one outside the repository too, where its leading parts are packages here,
+  `from pkg.fast._native import encode` with `_native` compiled or not listed (0.4.1, adk-review's proposal P1:
+  `import shop.missing` read as depending on no file, though Python runs `shop/__init__.py`);
 - the run's path has limits, each measured for 0.4.0: the members of a uv workspace, installed together, each read
   their own roots alone, as does a namespace package split across distributions with no `__init__.py` (3 imports of
   arjancodes-examples' 2025/workspaces read as outside); an edit is followed only where built from `__file__`, so
@@ -202,7 +207,10 @@ class _Index:
                 # folder's: `from shop import repo` beside `shop/__init__.py` is no `other/shop/repo.py` (the audit of
                 # v0.2.5; CPython raises ImportError).
                 status, target, named = "ambiguous", "", (*named, raw.name)
-        packages = self._packages(path, raw.level, named, target) if status == "local" else ()
+        if status == "local":
+            packages = self._packages(path, raw.level, named, target)
+        else:
+            packages = self._on_the_way(path, named, raw.line) if status == "external" else ()
         candidates = tuple(sorted(self.found(path, named, raw.line))) if status == "ambiguous" else ()
         written = "." * raw.level + raw.module
         return Import(
@@ -271,18 +279,61 @@ class _Index:
         # package, that package's root (`_own_root`); but a `sys.path` edit before the import may come before it, so
         # where one holds the name too, which is first is not followed.
         if (first := self._own_root(folder.parts, parts) if library else folder.parts) is not None:
-            if (own := first + parts) in self.exact:
-                return self._reached({self.exact[own], *edited}, parts)  # adk-review measured
+            if first + parts in self.exact:
+                return self._reached(self._own_first(importer, first, parts, edited), parts)  # adk-review measured
             if self.exact.get(first + parts[:1], "").endswith(".py"):
                 # Its first part is a module or a package there, which Python imports and takes at once, and which
                 # lacks the rest: `from shop import repo` beside `shop/__init__.py` read a lone `other/shop/repo.py`
                 # (the Gemini audit's pass 11 measured; CPython raises ImportError).
                 return set()
-        held = self._on_path(folder.parts, parts) | edited | self._at(self._run_roots(importer), parts)
-        found = self._reached(self._past_folders(folder.parts, parts, held, library), parts)
+        held = self._held(importer, parts, edited)
+        found = self._reached(self._regular(self._past_folders(folder.parts, parts, held, library), parts), parts)
         if not found and (above := self._above(importer, folder, parts)) is not None:
             found = self._reached(self._past_folders(folder.parts, parts, {self.exact[above + parts]}, library), parts)
         return found
+
+    def _held(self, importer: str, parts: _Parts, edited: set[str]) -> set[str]:
+        """The files `parts` names from each root a run of `importer` puts on its path: those above it, those its own
+        edits add (`edited`, already asked), and those its configuration declares or an environment installs."""
+        folder = PurePosixPath(importer).parent.parts
+        return self._on_path(folder, parts) | edited | self._at(self._run_roots(importer), parts)
+
+    def _own_first(self, importer: str, first: _Parts, parts: _Parts, edited: set[str]) -> set[str]:
+        """The files a name may be where the root first on the importer's path holds it, its `sys.path` edits' copies
+        beside it: that root's copy, unless the name's first part there is a namespace portion, a folder of no
+        `__init__.py`, and another root on the path holds a regular package or a module of a part, which Python takes
+        in any order (`_regular`: beside ns/a.py, a script's `import ns.a` read ns/a.py where an installed
+        lib/ns/__init__.py holds a.py too)."""
+        own = self.exact[first + parts]
+        mine = {own, *edited}
+        if len(parts) > 1 and not self._regular_at(first + parts[:1]):
+            wider = self._regular(mine | self._held(importer, parts, edited), parts)
+            return mine & wider if own in wider else wider
+        return self._regular(mine, parts)
+
+    def _regular(self, found: set[str], parts: _Parts) -> set[str]:
+        """Of the files `found` a dotted name may be, those Python may import: at the first part where some root holds a
+        regular package or a module and another a namespace portion, a folder of no `__init__.py`, the former, in any
+        order on the path, as Python takes portions only where no root holds a regular one (0.4.1, against CPython
+        3.14: beside ns/a.py, with lib/ns/__init__.py and lib/ns/a.py on the path first or last, `import ns.a` is
+        lib's; it was ambiguous, or ns/a.py where the importer's own folder held it; 0 such imports in eight
+        repositories). Of several regular ones the first on the path wins, which is not known: they stay ambiguous. A
+        module among them stays for `_reached`, as Python imports it and raises ("'ns' is not a package"). Not where a
+        package on the way may extend its `__path__` or was not read (`_unsure`, or the regular copy itself): its
+        `__path__` may hold the portion's folder, as `pkgutil.extend_path` takes each folder of its name on the path."""
+        if len(found) < 2 or self._unsure(parts):
+            return found
+        for depth in range(1, len(parts)):
+            at = {one: self._root(one, parts) + parts[:depth] for one in found}
+            regular = {one for one, folder in at.items() if self._regular_at(folder)}
+            if regular:  # all regular asks no copy whether it is open: 100 copies, 1,500 imports, 0.17 s more
+                return found if regular == found or any(self._open(at[one]) for one in regular) else regular
+        return found
+
+    def _regular_at(self, folder: _Parts) -> bool:
+        """Whether a root holds the module `folder` names as a regular package or a module, either of which Python's
+        finder takes before a namespace portion: a stub alone, which Python never imports, leaves the folder one."""
+        return folder in self.packages or _plain(self.exact.get(folder, ""))
 
     def _on_path(self, folder: _Parts, parts: _Parts) -> set[str]:
         """The files `parts` names from a root that is `folder` or a folder above it: a script's own folder, a test's
@@ -459,6 +510,25 @@ class _Index:
         # Never the importer: a package's `__init__.py` importing its own module runs no other, and read as its own
         # package a test package's `__init__.py` was among its own tests (the audit of v0.2.5).
         return tuple(one for one in found if one and one not in (target, importer) and stem_of(one) == "__init__")
+
+    def _on_the_way(self, importer: str, named: _Parts, line: int) -> tuple[str, ...]:
+        """The packages an absolute import outside the repository runs here on the way: where its longest leading parts
+        the run path resolves here are a package, that package's `__init__.py` and each above it, as Python runs them
+        before it loads the rest, a compiled or unlisted module, or raises (0.4.1, adk-review's proposal P1, against
+        CPython 3.14: `from pkg.fast._native import encode` runs pkg/__init__.py and pkg/fast/__init__.py; 7 imports
+        of eight repositories read as running none, 4 of adk-review's tests, 2 of arjancodes-examples', 1 of ruview's).
+        None where those parts are a plain module, which holds no submodule (Python raises at it), or two copies
+        answer them, as which runs is not known; and only by the run-path rule, so a package that runs under another
+        run alone is none: arjancodes-examples' skypulse app/core/config.py, `from core.logging import ...`, reaches
+        app/core/ only run from inside the package `app`."""
+        for depth in range(len(named) - 1, 0, -1):
+            status, target = self.one(importer, 0, named[:depth], line)
+            if status == "local" and stem_of(target) == "__init__":
+                ran = (*self._packages(importer, 0, named[:depth], target), target)
+                return tuple(one for one in ran if one != importer)
+            if status != "external":
+                return ()
+        return ()
 
     def _follow(self, path: str, name: str, depth: int) -> _Found | None:
         """Where `name`, as the module at `path` holds it, is defined: in it, or on through what it imports. A file

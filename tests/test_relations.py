@@ -181,6 +181,23 @@ def test_the_tests_for_a_file_are_those_that_import_or_name_it_and_on_through_ot
     assert g.tests_for("app/store.py", transitive=True) == ("tests/test_cli.py", "tests/test_store.py")
 
 
+def test_importers_and_tests_for_count_an_ambiguous_imports_candidates_only_when_asked() -> None:
+    """adk-review's proposal P2: an import two files answer is ambiguous, and binding semantics count it for neither,
+    as adk-review asked and adk-spec reads; `candidates=True` counts it for each, a "may" answer. CPython 3.14: `-m
+    c.run` from a/b imports a/b/m.py, `-m b.c.run` from a imports a/m.py, each candidate some run's (ruview's 36
+    ambiguous imports: 22 importer edges more, 21 confirmed by some run, and 14 test importers, all confirmed)."""
+    files = {"a/m.py": "", "a/b/m.py": "", "a/b/c/run.py": "import m\n", "a/b/c/test_run.py": "import m\n"}
+    files |= {"a/b/c/user.py": "import run\n", "a/b/c/test_user.py": "import user\n"}
+    g = graph(files)
+    assert g.importers("a/m.py", tests=True) == () and g.tests_for("a/m.py", transitive=True) == ()
+    assert g.importers("a/m.py", candidates=True) == ("a/b/c/run.py",)
+    assert g.importers("a/b/m.py", tests=True, candidates=True) == ("a/b/c/run.py", "a/b/c/test_run.py")
+    assert g.importers("a/m.py", transitive=True, candidates=True) == ("a/b/c/run.py", "a/b/c/user.py")
+    assert g.tests_for("a/m.py", candidates=True) == ("a/b/c/test_run.py",)
+    reached = g.tests_for("a/m.py", transitive=True, candidates=True)
+    assert reached == ("a/b/c/test_run.py", "a/b/c/test_user.py")
+
+
 def test_a_test_file_is_no_bridge_to_what_it_imports() -> None:
     """Measured on adk-spec: every test imports conftest.py, which imports the CLI, and so every test reached every
     file."""

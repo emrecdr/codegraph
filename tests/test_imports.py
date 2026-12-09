@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from conftest import graph
 
-from codegraph import build
+from codegraph import Graph, build
 
 
 def _imports(g, path: str):
@@ -161,6 +161,47 @@ def test_an_import_runs_every_package_on_the_way() -> None:
     g = graph({"pkg/__init__.py": "", "pkg/sub/__init__.py": "", "pkg/sub/x.py": "", "m.py": "import pkg.sub.x\n"})
     (held,) = _imports(g, "m.py")
     assert (held.target, held.packages) == ("pkg/sub/x.py", ("pkg/__init__.py", "pkg/sub/__init__.py"))
+
+
+def test_an_import_of_a_submodule_the_tree_does_not_hold_runs_every_package_on_the_way() -> None:
+    """adk-review's proposal P1, against CPython 3.14: `from pkg.fast._native import encode`, `_native` compiled or not
+    listed, runs pkg/__init__.py and pkg/fast/__init__.py, then loads it or raises. Outside the repository, with both
+    packages, so a change to either reaches the importer: it read as reaching none (7 imports of eight repositories,
+    adk-review's tests/test_catalog.py:405 `adk_review.judge.rules` among them)."""
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/fast/__init__.py": "",
+        "app.py": "from pkg.fast._native import encode\nimport pkg.fast._native\n",
+        "tests/test_app.py": "import pkg.fast._native\n",
+    }
+    g = graph(files)
+    on_the_way = ("external", "", ("pkg/__init__.py", "pkg/fast/__init__.py"))
+    assert [(one.status, one.target, one.packages) for one in _imports(g, "app.py")] == [on_the_way, on_the_way]
+    assert g.importers("pkg/fast/__init__.py") == ("app.py",)
+    assert g.importers("pkg/__init__.py", tests=True) == ("app.py", "tests/test_app.py")
+    assert g.tests_for("pkg/fast/__init__.py") == ("tests/test_app.py",)
+    assert Graph.from_json(g.to_json()) == g
+
+
+@pytest.mark.parametrize(
+    ("files", "importer", "packages"),
+    [
+        ({"ns/pkg/__init__.py": "", "app.py": "import ns.pkg._native\n"}, "app.py", ("ns/pkg/__init__.py",)),
+        ({"other/pkg/__init__.py": "", "tools/run.py": "import pkg._native\n"}, "tools/run.py", ()),
+        ({"a.py": "", "m.py": "import a.b\n"}, "m.py", ()),
+        ({"pkg/__init__.py": "import pkg._speedups\n"}, "pkg/__init__.py", ()),
+        ({"a/m/__init__.py": "", "a/b/m/__init__.py": "", "a/b/c/run.py": "import m.x\n"}, "a/b/c/run.py", ()),
+    ],
+    ids=["namespace folder", "off the run path", "plain module", "own package", "ambiguous"],
+)
+def test_an_import_outside_runs_only_the_packages_its_run_path_resolves_here(files, importer, packages) -> None:
+    """CPython 3.14 for each: a folder of no `__init__.py` runs nothing, only ns/pkg/__init__.py; a package in a folder
+    no run of the file puts on its path runs under another run alone (arjancodes-examples' skypulse `core.logging`, left
+    out so); a plain module holds no submodule, so Python raises at it ("'a' is not a package"); a package's
+    `__init__.py` importing its own module runs no other (the importing file's own package aside, as for an import
+    here); and where two copies answer the leading parts, which runs is not known, never guessed."""
+    (held,) = _imports(graph(files), importer)
+    assert (held.status, held.packages) == ("external", packages)
 
 
 def test_a_name_bound_two_ways_binds_nothing() -> None:

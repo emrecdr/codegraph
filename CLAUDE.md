@@ -60,10 +60,12 @@ uv run ruff check . && uv run ruff format --check . \
    tree), and `build(..., extracted={path: facts})` takes facts a caller kept as they are: a new fact goes in
    `facts_of`, so both get it.
 2. **`link(facts, commit, tests, roots)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves
-   each import to a file and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases,
-   and derives `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`). `roots` are
-   what `build`'s `config` (configuration files' text by path) and `installed` (folders on every file's path) declare,
-   read by config.py: pytest's `pythonpath` and a packaged project's install roots. Then `_Uses` resolves each use
+   each import to a file (and the packages on the way, to a module outside too where its leading parts are packages
+   here) and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases, and derives
+   `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`). `roots` are what `build`'s
+   `config` (configuration files' text by path) and `installed` (folders on every file's path) declare, read by
+   config.py: pytest's `pythonpath` and a packaged project's install roots (a `setup.py` in a package's folder that
+   calls no `setup` is a module of it, no project's). Then `_Uses` resolves each use
    through the same machinery (`_bindings`, `_follow`, packages, submodules) and `Graph.lookup` for a member.
 
 model.py holds the result: frozen, sorted dataclasses inside `Graph`, whose lookups build their indexes once, lazily,
@@ -117,7 +119,9 @@ case checked with pytest's `--fixtures-per-test`.
   string is read (`import_module("a.b")`, `getattr(x, "m")`) only where it is a dotted name.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
   the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
-- **Never guess**: an import that two files answer is `ambiguous`, each in `candidates`; a name bound two ways (two
+- **Never guess**: an import that two files answer is `ambiguous`, each in `candidates` (`importers` and `tests_for`
+  count them only with `candidates=True`, a "may" answer; a regular package or a module before another root's
+  namespace portion, as CPython takes it in any order, two regular ones still ambiguous); a name bound two ways (two
   imports, or a definition and an import that runs, as a `try:`/`except ImportError:` fallback binds it, or a star
   run after the definition that may pass it on), or passed on differently by two imports (two star imports, or an
   import and a star), binds nothing, as which runs last is not followed; an unparsed or withheld file stops

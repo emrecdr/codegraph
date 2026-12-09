@@ -8,9 +8,10 @@ pytest's configuration is the first of its files in pytest's own order that conf
 `tox.ini`'s `[pytest]`, `setup.cfg`'s `[tool:pytest]`, as pytest 9.2's `CONFIG_LOADERS_BY_NAME`), the nearest folder
 up from a test, its `pythonpath` relative to that folder. A project is the nearest folder up from a file holding a
 `pyproject.toml` or a `setup.py`, packaged only where its `pyproject.toml` has a `[build-system]` or it has a
-`setup.py`, as uv installs a project only then: its roots are those its backend names (setuptools' `package-dir` and
-`packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's `package_dir` and
-`packages.find`, a literal `package_dir` in setup.py), else `src` where it holds Python, else its own folder.
+`setup.py`, as uv installs a project only then; a `setup.py` in a package's folder that calls no `setup` is a module
+of the package, no project's (0.4.1, `_module_of`). Its roots are those its backend names (setuptools' `package-dir`
+and `packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's `package_dir`
+and `packages.find`, a literal `package_dir` in setup.py), else `src` where it holds Python, else its own folder.
 Measured for 0.4.0 against CPython (the prototype's options.py): arjancodes-examples' and ruview's tests and scripts
 reached their own `src` this way, 146 imports read as outside or ambiguous before. A limit: the members of a uv
 workspace are installed together, but each reads only its own roots (three imports of arjancodes-examples'
@@ -49,15 +50,18 @@ class Roots:
 
 def declared(config: Mapping[str, str], python: Iterable[str], installed: Iterable[str] = ()) -> Roots:
     """The roots `config`, each configuration file's text by its path, declares in a tree of the `python` files, and
-    the `installed` folders. A path git would not list, or of another name, is no configuration and is not read."""
+    the `installed` folders. A path git would not list, or of another name, is no configuration and is not read; nor
+    is a module of a package that is named setup.py (`_module_of`)."""
+    files = [PurePosixPath(path) for path in python]
+    folders = {one.parent.parts for one in files}
+    packages = {one.parent.parts for one in files if one.name == "__init__.py"}
     by_folder: dict[_Parts, dict[str, str]] = defaultdict(dict)
     for path, text in config.items():
         if not isinstance(text, str):
             raise TypeError(f"the configuration {path!r} is text, not {type(text).__name__}")
         held = PurePosixPath(path)
-        if listable(path) and held.name in NAMES:
+        if listable(path) and held.name in NAMES and not _module_of(held, text, packages):
             by_folder[held.parent.parts][held.name] = text
-    folders = {PurePosixPath(path).parent.parts for path in python}
     pytest: dict[_Parts, tuple[_Parts, ...]] = {}
     projects: dict[_Parts, tuple[_Parts, ...]] = {}
     for folder, texts in sorted(by_folder.items()):
@@ -66,6 +70,25 @@ def declared(config: Mapping[str, str], python: Iterable[str], installed: Iterab
         if "pyproject.toml" in texts or "setup.py" in texts:
             projects[folder] = _within(folder, _installs(folder, texts, folders))
     return Roots(pytest, projects, _within((), _folders(installed)))
+
+
+def _module_of(held: PurePosixPath, text: str, packages: set[_Parts]) -> bool:
+    """Whether a `setup.py` is a module of its package, no project's: in a folder holding an `__init__.py`, and calling
+    no `setup` (0.4.1). netlens's src/netlens/geoip/setup.py, which downloads databases, put its folder on the path of
+    its package's files, where CPython, the project's install root on the path, imports none by a single name; ruview's
+    archive/v1/setup.py, beside an `__init__.py` too, calls setuptools' `setup(package_dir={"": "."})`, and read as no
+    project, 139 imports its install reaches read as outside (the corpus diff of 0.4.1). One that does not parse calls
+    none."""
+    if held.name != "setup.py" or held.parent.parts not in packages:
+        return False
+    tree = _parsed(text)[0]
+    calls = (node.func for node in ast.walk(tree) if isinstance(node, ast.Call)) if tree is not None else ()
+    return not any(isinstance(one, ast.Name | ast.Attribute) and _named(one) == "setup" for one in calls)
+
+
+def _named(node: ast.Name | ast.Attribute) -> str:
+    """A callee's own name: `setup` for `setup(...)` and `setuptools.setup(...)` alike."""
+    return node.id if isinstance(node, ast.Name) else node.attr
 
 
 def _folders(installed: Iterable[str]) -> list[str]:

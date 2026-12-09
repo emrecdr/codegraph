@@ -37,6 +37,20 @@ def test_json_reads_back_an_ambiguous_imports_candidates() -> None:
     assert Graph.from_json(held.to_json()) == held
 
 
+def test_json_reads_back_an_import_outside_that_runs_packages_here_and_refuses_one_naming_nothing_that_does() -> None:
+    """0.4.1, adk-review's proposal P1: an import outside the repository lists the packages here it runs on the way,
+    `import pkg._native` pkg/__init__.py; an unresolved one, a relative import naming no file, runs none known."""
+    held = graph({"pkg/__init__.py": "", "m.py": "import pkg._native\nfrom .x import y\n"})
+    assert [(one.status, one.packages) for one in held.imports] == [
+        ("external", ("pkg/__init__.py",)),
+        ("unresolved", ()),
+    ]
+    assert Graph.from_json(held.to_json()) == held
+    crafted = replace(held, imports=(held.imports[0], replace(held.imports[1], packages=("pkg/__init__.py",))))
+    with pytest.raises(ValueError, match="status"):
+        Graph.from_json(crafted.to_json())
+
+
 def test_json_another_version_wrote_is_refused() -> None:
     """A fix to extraction changes the facts with no new schema (the code review of v0.2)."""
     text = graph(FILES).to_json()

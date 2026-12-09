@@ -1784,6 +1784,56 @@
       "callers": {
         "tests/conftest.py::x": []
       }
+    },
+    {
+      "name": "an import of a submodule the tree does not hold runs every package here on the way",
+      "from": "adk-review's proposal P1, codegraph 0.4.1, against CPython 3.14 (`python app.py`, and `python -m pytest` from the top for the test): both pkg/__init__.py and pkg/fast/__init__.py run, then `_native`, compiled or not listed, loads or ModuleNotFoundError is raised; the import stays outside the repository, with both packages on the way; a real one: arjancodes-examples 2024/build_deploy_host_backend/skypulse/app/database/tables.py:2 `from app.database.engine import engine`, which runs app/__init__.py and app/database/__init__.py, no engine.py there (adk-review tests/test_catalog.py:405 `import adk_review.judge.rules as folder`, a folder of no __init__.py below two packages, the same way)",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/fast/__init__.py": "",
+        "app.py": "from pkg.fast._native import encode\n",
+        "tests/test_app.py": "import pkg.fast._native\n"
+      },
+      "importers": {
+        "pkg/__init__.py": [
+          "app.py",
+          "tests/test_app.py"
+        ],
+        "pkg/fast/__init__.py": [
+          "app.py",
+          "tests/test_app.py"
+        ]
+      },
+      "symbols": {
+        "app.py": [
+          ""
+        ]
+      }
+    },
+    {
+      "name": "a regular package comes before a namespace portion of its name, in any order on the path",
+      "from": "codegraph 0.4.1, against CPython 3.14 and pytest 9.2, the study of codegraph against adk-review (scenario `namespace portion vs a regular package of the same name`): with `pythonpath = . lib` or `lib .`, pytest imports lib/ns/a.py, as Python takes a namespace portion (ns/, no __init__.py) only where no folder on the path holds a regular package or a module of the name; `python run.py` has the top alone on its path and imports ns/a.py; no real one: none in the eight repositories the study read",
+      "files": {
+        "ns/a.py": "",
+        "lib/ns/__init__.py": "",
+        "lib/ns/a.py": "",
+        "tests/test_n.py": "import ns.a\n",
+        "run.py": "import ns.a\n"
+      },
+      "config": {
+        "pytest.ini": "[pytest]\npythonpath = . lib\n"
+      },
+      "importers": {
+        "lib/ns/a.py": [
+          "tests/test_n.py"
+        ],
+        "lib/ns/__init__.py": [
+          "tests/test_n.py"
+        ],
+        "ns/a.py": [
+          "run.py"
+        ]
+      }
     }
   ]
 }

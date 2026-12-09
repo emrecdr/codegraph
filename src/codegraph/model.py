@@ -18,7 +18,7 @@ from .words import words_of
 SCHEMA = 3
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
@@ -63,7 +63,8 @@ class Symbol:
 class Import:
     """An import, as written (`module` with its leading dots), the name it binds, and where it resolved: `target` the
     file it names, `symbol` the definition's id where the name is one (through re-exports, maybe in another file),
-    `packages` the `__init__.py` files Python runs on the way."""
+    `packages` the `__init__.py` files Python runs on the way: to a module outside the repository too, where its
+    leading parts are packages here (0.4.1: `pkg.fast._native`, compiled, runs pkg's and pkg/fast's)."""
 
     path: str
     line: int
@@ -154,14 +155,20 @@ class Graph:
         held = self._by_last.get(name.rpartition(".")[2], ())
         return tuple(symbol for symbol in held if _names(self._modules[symbol.path], symbol, name))
 
-    def importers(self, path: str, *, transitive: bool = False, tests: bool = False) -> tuple[str, ...]:
+    def importers(
+        self, path: str, *, transitive: bool = False, tests: bool = False, candidates: bool = False
+    ) -> tuple[str, ...]:
         """The files that import `path`, or run it as a package on the way to what they import; tests left apart
-        unless `tests`; with `transitive`, those that import them too, and on."""
+        unless `tests`; with `transitive`, those that import them too, and on. With `candidates`, an ambiguous import
+        counts too where `path` is one of its candidates, a "may" answer (0.4.1, adk-review's proposal P2: ruview's 36
+        ambiguous imports gave 22 importer edges more, 21 of them some run's against CPython). Left out by default:
+        binding semantics count an import for the one file it names, as adk-review asked and adk-spec reads."""
+        into = self._into_may if candidates else self._into
         leave = set() if tests else self._tests
         found: set[str] = set()
         todo = [path]
         while todo:
-            for importer in sorted(self._into.get(todo.pop(), ())):
+            for importer in sorted(into.get(todo.pop(), ())):
                 if importer not in found and importer not in leave:
                     found.add(importer)
                     if transitive:
@@ -169,15 +176,17 @@ class Graph:
         found.discard(path)
         return tuple(sorted(found))
 
-    def tests_for(self, path: str, *, transitive: bool = False) -> tuple[str, ...]:
+    def tests_for(self, path: str, *, transitive: bool = False, candidates: bool = False) -> tuple[str, ...]:
         """The test files that import `path`, name it (`test_x.py` for `x.py`), or take a definition it holds through
         a re-export, as `users` reads them (the Graphify reading: adk-spec took them from `users` by hand, and 13 were
         missed across adk-spec, adk-review and codegraph); with `transitive`, those that reach it through other files
         too, never through a test file: measured on adk-spec, every test imports `conftest.py`, which imports the
-        command line, and through it every test reached every file."""
+        command line, and through it every test reached every file. With `candidates`, an ambiguous import counts for
+        each of its candidates, as `importers` reads it (ruview: 14 tests more, each some run's against CPython)."""
+        into = self._into_may if candidates else self._into
         reached = set(self._covered.get(path, ()))
-        for one in {path, *(self.importers(path, transitive=True) if transitive else ())}:
-            reached |= (self._into.get(one, set()) | self._takes.get(one, set())) & self._tests
+        for one in {path, *(self.importers(path, transitive=True, candidates=candidates) if transitive else ())}:
+            reached |= (into.get(one, set()) | self._takes.get(one, set())) & self._tests
         return tuple(sorted(reached))
 
     def parents(self, symbol: str) -> tuple[str, ...]:
@@ -398,11 +407,23 @@ class Graph:
 
     @cached_property
     def _into(self) -> dict[str, set[str]]:
-        """Each file, and the files that import it or run it as a package on the way."""
+        """Each file, and the files that import it or run it as a package on the way, to a module here or, its leading
+        parts here, outside (0.4.1: a compiled or unlisted submodule's packages)."""
         into: dict[str, set[str]] = {}
         for one in self.imports:
-            if one.local:
-                for target in (one.target, *one.packages):
+            if one.local or one.status == "external":  # an import of its own file counts no package, as before
+                for target in (one.target, *one.packages) if one.local else one.packages:
+                    into.setdefault(target, set()).add(one.path)
+        return into
+
+    @cached_property
+    def _into_may(self) -> dict[str, set[str]]:
+        """`_into`, and each ambiguous import's candidates: built apart, at the first question that asks, so a caller
+        of binding semantics alone holds no more."""
+        into = {target: set(held) for target, held in self._into.items()}
+        for one in self.imports:
+            for target in one.candidates if one.status == "ambiguous" else ():
+                if target != one.path:
                     into.setdefault(target, set()).add(one.path)
         return into
 
@@ -635,12 +656,15 @@ def _agrees_use(one: Use) -> bool:
 
 def _agrees(one: Import) -> bool:
     """An import's status as `link` gives it: a file it names exactly where local, with the packages it runs and the
-    definition it reaches; two candidates or more exactly where ambiguous."""
+    definition it reaches; two candidates or more exactly where ambiguous; outside the repository, no file but the
+    packages here it runs on the way (0.4.1); unresolved, nothing."""
     match one.status:
         case "local":
             return bool(one.target) and not one.candidates
         case "ambiguous":
             return len(one.candidates) >= 2 and not (one.target or one.symbol or one.packages)
+        case "external":
+            return not (one.candidates or one.target or one.symbol)
         case _:
             return not (one.candidates or one.target or one.symbol or one.packages)
 

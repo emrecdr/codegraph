@@ -1,6 +1,6 @@
 [project]
 name = "codegraph-ast"
-version = "0.4.0"
+version = "0.4.1"
 description = "A small, deterministic graph of a Python repository's code, from its text, with the standard library's ast; and codegraph_rag, questions about several repositories at once from those graphs. No dependency."
 readme = "README.md"
 # Apache-2.0, the owner's choice of 2026-12-09. The distribution is `codegraph-ast`: PyPI's `codegraph` is another

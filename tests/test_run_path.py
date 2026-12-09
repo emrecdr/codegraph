@@ -11,6 +11,7 @@ import pytest
 from conftest import graph
 
 from codegraph import build
+from codegraph.config import declared
 from codegraph.extract import extract
 
 UV_ROOT = '[tool.uv.build-backend]\nmodule-root = "lib"\n'
@@ -75,6 +76,49 @@ def test_a_copy_of_a_top_package_another_root_extends_stays_a_candidate() -> Non
     assert _answers(g, "proj1/azure/blob.py") == [
         ("ambiguous", "", ("proj1/azure/__init__.py", "proj2/azure/__init__.py"))
     ]
+
+
+EXTENDS = "__path__ = __import__('pkgutil').extend_path(__path__, __name__)\n"
+
+
+@pytest.mark.parametrize(
+    ("files", "answer"),
+    [
+        ({"ns/a.py": "", "lib/ns/__init__.py": "", "lib/ns/a.py": ""}, ("local", "lib/ns/a.py", ())),
+        (
+            {"r1/ns/__init__.py": "", "r1/ns/a.py": "", "r2/ns/__init__.py": "", "r2/ns/a.py": "", "r3/ns/a.py": ""},
+            ("ambiguous", "", ("r1/ns/a.py", "r2/ns/a.py")),
+        ),
+        ({"r1/ns/sub/a.py": "", "r2/ns/sub/__init__.py": "", "r2/ns/sub/a.py": ""}, ("local", "r2/ns/sub/a.py", ())),
+        ({"r1/ns.py": "", "r1/ns/a.py": "", "r2/ns/a.py": ""}, ("external", "", ())),
+        (
+            {"r1/ns/a.py": "", "r2/ns/__init__.py": EXTENDS, "r2/ns/a.py": ""},
+            ("ambiguous", "", ("r1/ns/a.py", "r2/ns/a.py")),
+        ),
+    ],
+    ids=["regular", "two regular", "below namespace parents", "a module", "extends its path"],
+)
+def test_a_regular_package_or_a_module_comes_before_a_namespace_portion_in_any_order(files, answer) -> None:
+    """CPython 3.14, each root first in turn: namespace portions (folders of no `__init__.py`) are taken only where no
+    root holds the name as a regular package or a module, so lib/ns/a.py, ns/a.py never; of two regular copies the
+    first on the path, which is not known, r3's never; below parents that are portions, the regular `sub` at any
+    depth; r1's module `ns`, which then raises ("'ns' is not a package"); and a regular copy that extends its
+    `__path__` holds r1's folder too, as it held it before. It was ambiguous, or the script's own folder's copy where
+    that was a portion; 0 such imports in eight repositories (the study of codegraph against adk-review)."""
+    roots = sorted({path.partition("/")[0] for path in files} - {"ns"})  # the top's own ns/ is the script's folder's
+    named = "ns.sub.a" if any("/sub/" in path for path in files) else "ns.a"
+    g = build({**files, "run.py": f"import {named}\n"}, commit="c", installed=roots)
+    assert _answers(g, "run.py") == [answer]
+
+
+def test_a_regular_package_on_pytests_pythonpath_comes_before_the_tests_portion_but_never_a_scripts() -> None:
+    """The study's scenario, against CPython 3.14: with `pythonpath = . lib`, pytest imports lib/ns/a.py for the test
+    in either order (it was ambiguous); `python run.py` has the top alone on its path, and imports ns/a.py."""
+    files = {"ns/a.py": "", "lib/ns/__init__.py": "", "lib/ns/a.py": ""}
+    files |= {"tests/test_n.py": "import ns.a\n", "run.py": "import ns.a\n"}
+    g = build(files, commit="c", config={"pytest.ini": "[pytest]\npythonpath = . lib\n"})
+    assert _answers(g, "tests/test_n.py") == [("local", "lib/ns/a.py", ())]
+    assert _answers(g, "run.py") == [("local", "ns/a.py", ())]
 
 
 # (b) the roots the configuration declares
@@ -157,6 +201,43 @@ def test_a_projects_roots_reach_its_own_files_alone() -> None:
     g = build(files, commit="c", config={"p1/pyproject.toml": PACKAGED, "p2/pyproject.toml": PACKAGED})
     assert _answers(g, "p1/tests/test_a.py") == [("local", "p1/src/shop/__init__.py", ())]
     assert _answers(g, "p2/tests/test_b.py") == [("external", "", ())]
+
+
+def test_a_setup_py_inside_a_package_is_a_module_of_it_and_no_project() -> None:
+    """netlens's src/netlens/geoip/setup.py is a module of its package, and was read as a project whose install root,
+    its own folder, was on the path of each file there: CPython 3.14, src on the path as the project's install puts
+    it, `import helper` in src/pkg/geo/m.py raises ModuleNotFoundError, and `import pkg.geo.setup` imports the module.
+    A setup.py in a folder of no `__init__.py` still declares its project (`test_each_build_backend_...`)."""
+    files = {
+        "src/pkg/__init__.py": "",
+        "src/pkg/geo/__init__.py": "",
+        "src/pkg/geo/setup.py": "def download():\n    pass\n",
+        "src/pkg/geo/m.py": "import helper\n",
+        "src/pkg/geo/helper.py": "",
+        "tests/test_m.py": "import pkg.geo.m\n",
+    }
+    config = {"pyproject.toml": PACKAGED, "src/pkg/geo/setup.py": files["src/pkg/geo/setup.py"]}
+    g = build(files, commit="c", config=config)
+    assert _answers(g, "src/pkg/geo/m.py") == [("external", "", ())]
+    assert _answers(g, "tests/test_m.py") == [("local", "src/pkg/geo/m.py", ())]
+    assert dict(declared(config, files).projects) == {(): (("src",),)}
+
+
+def test_a_setup_py_beside_an_init_py_that_calls_setup_still_declares_its_project() -> None:
+    """ruview's archive/v1 holds an `__init__.py` and a setup.py calling setuptools' `setup(package_dir={"": "."},
+    packages=find_packages(include=["src", "src.*"]))`: installed so, archive/v1 is on the path, and CPython 3.14
+    imports `src.database.models` from archive/v1/src/database/models.py. Read as no project, its 139 imports of `src`
+    read as outside (the corpus diff of 0.4.1); a setup.py is a module of its package only where it calls no `setup`."""
+    setup = "from setuptools import setup, find_packages\nsetup(package_dir={'': '.'}, packages=find_packages())\n"
+    files = {
+        "archive/v1/__init__.py": "",
+        "archive/v1/setup.py": setup,
+        "archive/v1/src/__init__.py": "",
+        "archive/v1/src/models.py": "",
+        "archive/v1/src/app.py": "import src.models\n",
+    }
+    g = build(files, commit="c", config={"archive/v1/setup.py": setup})
+    assert _answers(g, "archive/v1/src/app.py") == [("local", "archive/v1/src/models.py", ())]
 
 
 def test_a_conftests_folder_is_on_the_path_of_the_tests_below_it() -> None:

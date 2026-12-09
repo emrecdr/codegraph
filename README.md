@@ -9,9 +9,9 @@ from codegraph import build
 
 graph = build({"pkg/__init__.py": "", "pkg/core.py": "class Engine: ...\n"}, commit="abc123")
 graph.definition("Engine")  # every definition a name could be
-graph.importers("pkg/core.py")  # who imports a file (tests=True, transitive=True)
+graph.importers("pkg/core.py")  # who imports a file (tests=True, transitive=True, candidates=True)
 graph.users("pkg/core.py")  # its importers, and who takes its definitions through a re-export (tests=True)
-graph.tests_for("pkg/core.py")  # the tests that import it, name it or take its definitions (transitive=True too)
+graph.tests_for("pkg/core.py")  # the tests that import it, name it or take its definitions (transitive=, candidates=)
 graph.parents("pkg/core.py::Engine")  # a class's bases
 graph.lookup("pkg/core.py::Engine", "run")  # where a member is defined: its own, else the nearest up each base
 graph.open_bases("pkg/core.py::Engine")  # bases no class here answers, by their import's full name where one binds them
@@ -34,8 +34,9 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
 - `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`: `status`
   is `local` (`target` the file it names), `external`, `ambiguous` (`candidates` each file that answers, or one behind a
   module of no package that keeps another from standing alone) or `unresolved`; `symbol` the definition a name reaches
-  through re-exports, empty where unknown; `packages` the `__init__.py` files it runs on the way; `lazy` inside a
-  function, `type_checking` under `TYPE_CHECKING`.
+  through re-exports, empty where unknown; `packages` the `__init__.py` files it runs on the way, an import outside's
+  too where its leading parts are packages here (`pkg.fast._native`, compiled); `lazy` inside a function,
+  `type_checking` under `TYPE_CHECKING`.
 - `Inherit(symbol, line, base, target)`: a class's base as written (`namedtuple()` for a call, `<expression>` for
   anything else no name writes), `target` its definition's id where resolved.
 - `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
@@ -65,9 +66,10 @@ runs are passed as text too, by path as git lists them:
 `build(sources, commit=sha, config={"pyproject.toml": text, "tests/pytest.ini": text})`, any of `pyproject.toml`,
 `setup.cfg`, `setup.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini` and `tox.ini`. pytest's `pythonpath`
 reaches the tests below the file that configures pytest; a packaged project's install root (a `[build-system]`, or a
-`setup.py`: setuptools' `package-dir` and `packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's
-`module-root`, setup.cfg's or setup.py's `package_dir`, else `src` where it holds Python, else the project's folder)
-reaches every file of that project, never another's. Left out, a `src` layout's tests read their package as outside.
+`setup.py`, never one in a package's folder that calls no `setup`, a module of it: setuptools' `package-dir` and
+`packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's or setup.py's
+`package_dir`, else `src` where it holds Python, else the project's folder) reaches every file of that project, never
+another's. Left out, a `src` layout's tests read their package as outside.
 `installed=["dep/src"]` puts folders on every file's path, as an environment installs a dependency built in the same
 tree. A file's own `sys.path.insert` or `.append`, built from `__file__`, reaches the imports written after it, each
 step taken as CPython takes it (`os.path.dirname` and `.parent` drop the last part as written, a literal `..` among
@@ -95,19 +97,25 @@ Resolution follows adk-review's measured rules: relative imports by the file's o
 parts of a path, only from an import root (never from inside a package), and only from a root a run of the file puts
 on its path: its own folder or one above it, a root its configuration declares or an environment installs, a folder
 its `sys.path` edits add (a copy elsewhere in the tree is no answer, unless a copy of a package on the way may extend
-its `__path__` or was not read, where every copy stays a candidate); a standard-library name only on a file at the
-top; for library code in a package's own folder, a name whose first part is its own top package from that package's own
-copy, never another copy in the tree, unless a root above the own one holds the name, another root's copy of the top
-package may extend its `__path__` or was not read, or, for a module under the top, the own copy of a package on the way
-may (the package a name ends in is never asked: its parent's `__path__` says which copy runs), or the tree's top is a
-package; the importing file's own folder for a script outside any package and for a test, unless a `sys.path` edit's
-folder holds the name too; a dotted name no root answers from the nearest folder above that holds it, for a file whose
-own folder is no package and for a test; never a pick where several answer, each listed in `candidates`, nor
+its `__path__` or was not read, where every copy stays a candidate); a regular package or a module before another
+root's namespace portion of its name (a folder of no `__init__.py`), in any order on the path, as Python takes
+portions only where no root holds a regular one, several regular ones ambiguous; a standard-library name only on a
+file at the top; for library code in a package's own folder, a name whose first part is its own top package from that
+package's own copy, never another copy in the tree, unless a root above the own one holds the name, another root's copy
+of the top package may extend its `__path__` or was not read, or, for a module under the top, the own copy of a package
+on the way may (the package a name ends in is never asked: its parent's `__path__` says which copy runs), or the tree's
+top is a package; the importing file's own folder for a script outside any package and for a test, unless a `sys.path`
+edit's folder holds the name too; a dotted name no root answers from the nearest folder above that holds it, for a file
+whose own folder is no package and for a test; never a pick where several answer, each listed in `candidates`, nor
 another folder's submodule for a module the tree holds once, nor any submodule of a module that is no package
 (`a.py` beside a folder `a/`), however it is imported; a package over a module of the same name; a
 name a package binds itself (a definition, a name it imports, another module it imports under that name, or one a star
 import may pass on) over its submodule of that name, as `from unittest import main` is the function, and never the
-submodule where the package was not read; every package's `__init__.py` on the way, never the importing file's own.
+submodule where the package was not read; every package's `__init__.py` on the way, never the importing file's own,
+to a module outside the repository too (a compiled or unlisted submodule), as Python runs each before it loads the
+rest or raises. `importers` and `tests_for` count an import for the one file it names; with `candidates=True`,
+an ambiguous import counts for each of its candidates too, a "may" answer (on ruview, 22 importer edges more, 21 of
+them some run's against CPython, and 14 tests).
 
 A name an import takes is followed to its definition through what its module imports, four modules deep; to none
 where the module both defines and imports it (an optional dependency's `try:`/`except ImportError:` fallback), or a
