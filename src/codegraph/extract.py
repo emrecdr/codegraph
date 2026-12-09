@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 import warnings
 from dataclasses import dataclass, field, replace
 from typing import Literal
@@ -32,6 +33,11 @@ Scope = Literal["module", "class", "function"]
 #: not safe where a caller parses on several threads, as adk-review does.
 _PARSED_AS = "<codegraph>"
 _QUIET = re.escape(_PARSED_AS)
+#: What a syntax error may be, said beside its line: syntax newer than the running Python's, which parses the file (the
+#: audit of 0.4.0: a file using Python 3.15's `lazy import` said only "syntax error at line 1", and its importers and
+#: callers were gone, counted only as "at least"). The library's own words, never the parser's message; no parentheses,
+#: as codegraph_rag puts a why in its own.
+_NEWER = f", or syntax newer than Python {sys.version_info.major}.{sys.version_info.minor}"
 #: A line's end as Python's tokenizer reads it: CRLF, as git checks files out on Windows, a lone CR, or LF.
 _LINE_END = re.compile(r"\r\n|\r|\n")
 
@@ -152,8 +158,8 @@ def _parsed(text: str) -> tuple[ast.Module | None, str]:
     warnings.filterwarnings("ignore", category=SyntaxWarning, module=_QUIET)
     try:
         return ast.parse(text, filename=_PARSED_AS), ""
-    except SyntaxError as exc:  # newer syntax than the running Python's among them
-        return None, f"syntax error at line {exc.lineno}"
+    except SyntaxError as exc:
+        return None, f"syntax error at line {exc.lineno}{_NEWER}"
     except RecursionError, MemoryError:  # checked on 3.14.10: a 200,000-term expression
         return None, "too deeply nested to parse"
     except ValueError:

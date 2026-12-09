@@ -63,8 +63,24 @@ def test_a_file_of_another_language_is_listed_unparsed() -> None:
     assert [file.path for file in g.unparsed()] == ["web/app.ts"]
 
 
+#: What a file that does not parse may be, said with its line: the Python running codegraph reads it (the audit of
+#: 0.4.0: a file in Python 3.15's syntax said only "syntax error at line 1").
+NEWER = f", or syntax newer than Python {sys.version_info.major}.{sys.version_info.minor}"
+
+
 def test_a_syntax_error_is_listed_with_its_line() -> None:
-    assert _why(graph({"bad.py": "def f(:\n"}), "bad.py") == "syntax error at line 1"
+    assert _why(graph({"bad.py": "def f(:\n"}), "bad.py") == f"syntax error at line 1{NEWER}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "import os\nlazy import json\n",  # PEP 810, Python 3.15
+        "import os\nflat = [*part for part in parts]\n",  # PEP 798, Python 3.15
+    ],
+)
+def test_a_file_in_newer_syntax_is_said_to_be_so_perhaps_in_the_library_s_own_words(text: str) -> None:
+    assert _why(graph({"new.py": text}), "new.py") == f"syntax error at line 2{NEWER}"
 
 
 def test_an_expression_too_deep_for_the_parser_is_listed_not_raised() -> None:
@@ -80,7 +96,7 @@ def test_a_byte_order_mark_is_read_as_python_reads_it() -> None:
 
 def test_why_a_file_did_not_parse_holds_none_of_its_text() -> None:
     """The parser's message may quote a character of the file; the graph holds no source text."""
-    assert _why(graph({"q.py": "x = \u201ca\u201d\n"}), "q.py") == "syntax error at line 1"
+    assert _why(graph({"q.py": "x = \u201ca\u201d\n"}), "q.py") == f"syntax error at line 1{NEWER}"
 
 
 def test_a_warning_the_parser_gives_is_silenced() -> None:
