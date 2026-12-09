@@ -229,7 +229,9 @@ def _parser() -> argparse.ArgumentParser:
         "--budget", type=_between(BUDGET_LEAST, BUDGET_MOST), default=12_000, help="the most characters of code"
     )
     context.add_argument("--tests", action="store_true", help=TESTS)
-    commands.add_parser("findings", help="what could not be followed: undeclared imports, skipped copies")
+    commands.add_parser(
+        "findings", help="what could not be followed: undeclared imports, skipped copies, oversized caches"
+    )
     _clone_commands(commands)
     return parser
 
