@@ -4,12 +4,16 @@ for, each answering in text, and a repository not in the workspace a tool error,
 from __future__ import annotations
 
 import asyncio
+import threading
+import time
 from pathlib import Path
 
 import pytest
-from rag_helpers import editable, repo
+from rag_helpers import SHARED, editable, repo, write
 
 pytest.importorskip("mcp")
+
+from mcp.server.mcpserver import MCPServer
 
 from codegraph_rag.mcp_server import build_server
 
@@ -158,3 +162,76 @@ def test_who_calls_a_definition_is_one_tool_and_each_answer_says_what_it_is_at_l
     assert "by definition: 1 definition(s)" in changed
     for name in ("callers", "connections", "impact"):
         assert "at least" in (tools[name].description or "").lower(), name
+
+
+#: A burst of first calls, as Claude Code sends read-only tools in parallel (the audit of 0.4.0's six).
+BURST = [
+    ("workspace", {}),
+    ("dependents", {"repo": "shared"}),
+    ("impact", {"repo": "shared", "paths": ["src/shared/models.py"]}),
+    ("connections", {"id": "shared/src/shared/models.py::Order"}),
+    ("callers", {"id": "shared/src/shared/models.py::Order.total", "tests": True}),
+    ("find_code", {"question": "customer order total"}),
+]
+
+
+def asked_at_once(server: MCPServer, calls: list[tuple[str, dict]]) -> list[str]:
+    """Each call's text, the calls sent together, each on a worker thread of its own as the SDK runs a tool."""
+
+    async def asked() -> list[str]:
+        return [text_of(one) for one in await asyncio.gather(*(server.call_tool(n, a) for n, a in calls))]
+
+    return asyncio.run(asked())
+
+
+def asked_in_turn(server: MCPServer, calls: list[tuple[str, dict]]) -> list[str]:
+    async def asked() -> list[str]:
+        return [text_of(await server.call_tool(n, a)) for n, a in calls]
+
+    return asyncio.run(asked())
+
+
+def test_calls_at_once_open_the_workspace_once_and_once_more_after_an_edit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The audit of 0.4.0: six first calls at once each opened the workspace (16.2 s and 1.7 GB on twelve repositories,
+    against 7.0 s and 0.83 GB one after another), and after a one-file edit each built the edited repository again.
+    The answers are those of the same calls one after another."""
+    from codegraph_rag import workspace as opening
+
+    root = editable(tmp_path)
+    built: list[int] = []
+    real = opening._built
+
+    def slow(*args: object, **kwargs: object) -> object:
+        built.append(1)
+        time.sleep(0.2)  # every call comes while the first builds
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(opening, "_built", slow)
+    at_once, in_turn = build_server(root), build_server(root)  # two servers over the same repositories
+    assert asked_at_once(at_once, BURST) == asked_in_turn(in_turn, BURST)
+    assert len(built) == 1 + 1  # one open at once, one in turn
+    edit = {"src/shared/models.py": SHARED["src/shared/models.py"] + "\n    def discount(self):\n        return 1\n"}
+    write(root / "shared", edit)
+    assert asked_at_once(at_once, BURST) == asked_in_turn(in_turn, BURST)
+    assert len(built) == 2 + 2
+
+
+def test_questions_on_an_open_workspace_are_answered_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One open at a time, never one question at a time: two questions meet inside the query, which they could not
+    if one waited for the other."""
+    from codegraph_rag import query
+
+    server = build_server(editable(tmp_path))
+    meet = threading.Barrier(2, timeout=5)
+    real = query.dependents
+
+    def met(*args: object, **kwargs: object) -> object:
+        meet.wait()
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(query, "dependents", met)
+    found = asked_at_once(server, [("dependents", {"repo": "shared"})] * 2)
+    assert found[0] == found[1]
+    assert found[0].startswith("1 repositories depend on shared")

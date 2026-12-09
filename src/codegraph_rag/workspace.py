@@ -5,12 +5,13 @@ search indexes made (`search`), and each repository's documents linked to its co
 
 from __future__ import annotations
 
+import os
+import threading
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import astuple, dataclass, field
-from functools import cached_property
 from pathlib import Path
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, Self, overload
 
 from codegraph import Graph, Use, build
 
@@ -23,6 +24,46 @@ from .packages import exported
 
 if TYPE_CHECKING:
     from .clones import Clones
+
+
+class Once[T]:
+    """`functools.cached_property`, made by one thread: the first to ask makes the value under a lock of the
+    instance's own for that name, and one that asks meanwhile waits and takes the same value, where `cached_property`,
+    with no lock since Python 3.12, let each make its own. The MCP server answers on several threads, and six first
+    calls at once each made `calls` and `clones` (the audit of 0.4.0: 1.7 GB against 0.83 GB one after another; the
+    UseIndex made four times over two bursts). A lock per name, so two indexes are made at once; and a value made is
+    read with none, from the instance's dict, which Python reads before this descriptor, as `cached_property`'s."""
+
+    def __init__(self, make: Callable[[Any], T]) -> None:
+        self._make = make
+        self._name = make.__name__
+        self.__doc__ = make.__doc__
+
+    def __set_name__(self, owner: type, name: str) -> None:
+        self._name = name
+
+    @overload
+    def __get__(self, instance: None, owner: type | None = None) -> Self: ...
+    @overload
+    def __get__(self, instance: object, owner: type | None = None) -> T: ...
+    def __get__(self, instance: object | None, owner: type | None = None) -> Self | T:
+        if instance is None:
+            return self
+        held = instance.__dict__
+        with _lock_of(held, self._name):
+            if self._name not in held:
+                held[self._name] = self._make(instance)
+            return held[self._name]
+
+
+def _lock_of(held: dict[str, Any], name: str) -> threading.Lock:
+    """An instance's lock for `name`, kept in its dict: `setdefault` is one step, so two threads that ask at once take
+    the same lock."""
+    return held.setdefault(_LOCKS, {}).setdefault(name, threading.Lock())
+
+
+#: Where an instance keeps its locks (`Once`).
+_LOCKS = "_once_locks"
 
 
 class Hop(NamedTuple):
@@ -92,28 +133,28 @@ class Workspace:
         labels = {source.member.name: source.docs_label for source in sources}
         return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses, labels)
 
-    @cached_property
+    @Once
     def tests(self) -> frozenset[str]:
         """The test files, by id, as codegraph's rule tells them."""
         return frozenset(f"{name}/{one.path}" for name, graph in self.graphs.items() for one in graph.files if one.test)
 
-    @cached_property
+    @Once
     def collected(self) -> frozenset[str]:
         """The test files a runner may collect, by id (`collectable`): one set every answer asks (the simplify pass over
         0.4.0: the rule was applied at seven places)."""
         return frozenset(filter(collectable, self.tests))
 
-    @cached_property
+    @Once
     def files(self) -> frozenset[str]:
         """Every file's id."""
         return frozenset(f"{name}/{one.path}" for name, graph in self.graphs.items() for one in graph.files)
 
-    @cached_property
+    @Once
     def definitions(self) -> frozenset[str]:
         """Every definition's id."""
         return frozenset(f"{name}/{one.id}" for name, graph in self.graphs.items() for one in graph.symbols)
 
-    @cached_property
+    @Once
     def named(self) -> dict[str, tuple[str, ...]]:
         """The definitions by qualified name and by its last part (`Graph.definition`, `definition`), each name's
         sorted: one lookup for the names a question spells as code (`query.find`) and a refusal's candidates (the
@@ -125,7 +166,7 @@ class Workspace:
                 found[name].append(key)
         return {name: tuple(keys) for name, keys in found.items()}
 
-    @cached_property
+    @Once
     def forward(self) -> dict[str, list[Hop]]:
         """Each file's imports, inside its repository and across: one list, which `back`, `near` and the queries
         all read (the review of 0.3.0: three versions of it disagreed)."""
@@ -139,7 +180,7 @@ class Workspace:
             found[importer] += [hops[file] for file in sorted(hops.keys() - {importer})]
         return dict(found)
 
-    @cached_property
+    @Once
     def back(self) -> dict[str, list[Hop]]:
         """Each file's importers: `forward` read the other way."""
         found: dict[str, list[Hop]] = defaultdict(list)
@@ -148,7 +189,7 @@ class Workspace:
                 found[hop.file].append(Hop(importer, hop.line, hop.symbol, hop.ambiguous, hop.ran))
         return dict(found)
 
-    @cached_property
+    @Once
     def near(self) -> dict[str, set[str]]:
         """Each file's neighbours, both ways, for search's one step along the graph."""
         found: dict[str, set[str]] = defaultdict(set)
@@ -161,22 +202,24 @@ class Workspace:
     def history(self, repo: str) -> tuple[tuple[str, ...], ...]:
         """The Python files each of the repository's last commits changed (`discover.history`), read the first time
         an impact asks, never at `open` (0.08-0.46 s a repository, measured for 0.4.0), and kept while the workspace
-        is: a server asked again with nothing changed keeps the workspace (`open`'s `previous`)."""
-        if repo not in self._histories:
-            self._histories[repo] = _history(self.root, self.repos[repo], self.use_cache)
-        return self._histories[repo]
+        is: a server asked again with nothing changed keeps the workspace (`open`'s `previous`). Read by one thread,
+        under the repository's lock, as `Once` makes an index: one asking meanwhile waits for it."""
+        with _lock_of(self.__dict__, f"history {repo}"):
+            if repo not in self._histories:
+                self._histories[repo] = _history(self.root, self.repos[repo], self.use_cache)
+            return self._histories[repo]
 
-    @cached_property
+    @Once
     def _histories(self) -> dict[str, tuple[tuple[str, ...], ...]]:
         return {}
 
-    @cached_property
+    @Once
     def calls(self) -> UseIndex:
         """Every use of the workspace's code, by workspace ids, both ways (`calls.py`): made at the first question of
         calls or uses that asks, never at `open`, and kept while the workspace is."""
         return UseIndex(self)
 
-    @cached_property
+    @Once
     def clones(self) -> Clones:
         """Every definition's fingerprints, for the questions of copies and of similar code: from the cache, or made
         at the first such question, which is the only one that pays for them."""
@@ -184,13 +227,77 @@ class Workspace:
 
         return Clones(self)
 
-    @cached_property
+    @Once
     def file_index(self) -> search.Index:
         return search.Index({key: bag for words in self.words.values() for key, bag in words.files.items()})
 
-    @cached_property
+    @Once
     def definition_index(self) -> search.Index:
         return search.Index({key: bag for words in self.words.values() for key, bag in words.definitions.items()})
+
+
+class Opener:
+    """The workspace at `root`, opened again at each call and kept between calls, as the MCP server asks it: from many
+    threads at once, as each tool runs on a worker thread and Claude Code sends read-only tools in parallel. One open
+    runs at a time, with the newest workspace as `previous`, so the newest is the one kept and an older one never
+    takes its place. A call that comes while one runs waits for it to end, then shares one more open with every call
+    that came meanwhile: an answer is never older than the call, as the open under way may have read a file before an
+    edit that came before the call; and that open, given the one before as `previous`, builds only what changed and
+    returns it whole where nothing did. Six first calls at once on twelve repositories took 16.2 s and 1.7 GB, each
+    opening the workspace (the audit of 0.4.0); a question asked once the workspace is open takes no lock here."""
+
+    def __init__(self, root: str | os.PathLike[str]) -> None:
+        self.root = Path(root)
+        self._turn = threading.Condition()
+        self._held: Workspace | None = None
+        self._running: _Open | None = None
+        #: The open the calls that came while one runs share, to start when it ends.
+        self._next: _Open | None = None
+
+    def __call__(self) -> Workspace:
+        with self._turn:
+            if self._running is None:
+                mine = self._running = _Open()
+            else:
+                if self._next is None:
+                    self._next = _Open()
+                mine = self._next
+                self._turn.wait_for(lambda: mine.done or self._running is None)
+                if mine.done:  # another call that waited with this one opened it
+                    return mine.answer()
+                self._running, self._next = mine, None
+            previous = self._held
+        try:
+            workspace = Workspace.open(self.root, previous=previous)
+        except BaseException as exc:
+            self._ended(mine, None, exc)
+            raise
+        self._ended(mine, workspace, None)
+        return workspace
+
+    def _ended(self, mine: _Open, workspace: Workspace | None, error: BaseException | None) -> None:
+        """The open done: its workspace kept, the newest, as opens run one at a time; and the calls that wait told."""
+        with self._turn:
+            if workspace is not None:
+                self._held = workspace
+            mine.workspace, mine.error, mine.done = workspace, error, True
+            self._running = None
+            self._turn.notify_all()
+
+
+@dataclass
+class _Open:
+    """One open, shared by the calls it answers: its workspace, or the error each of them raises (as
+    `concurrent.futures.Future` raises one error in each thread that waits)."""
+
+    workspace: Workspace | None = None
+    error: BaseException | None = None
+    done: bool = False
+
+    def answer(self) -> Workspace:
+        if self.workspace is not None:
+            return self.workspace
+        raise self.error or RuntimeError("the workspace was not opened")
 
 
 def collectable(test: str) -> bool:

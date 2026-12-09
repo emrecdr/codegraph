@@ -148,6 +148,11 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   `impact` gives the changed repository first, then the soonest reached, and every repository's tests to run before any
   long list; JSON holds every record. The command line refuses what the MCP schema refuses, exit 2 (`cli._between`),
   and the API a limit, a budget or a depth below 1 (`query.at_least_one`).
+- Asked on several threads at once (each MCP tool runs on a worker thread; Claude Code sends read-only tools in
+  parallel): one open at a time (`workspace.Opener`), a call that comes meanwhile sharing the next one, given the
+  newest workspace as `previous`, so an answer is never older than the call and nothing is built twice; a lazy index
+  of `Workspace` or `Clones` is a `Once`, never a `cached_property`, which lets each thread make its own (the audit of
+  0.4.0: six first calls at once, 10.6-10.9 s and 1.3 GB on nine repositories, now 3.6-3.8 s and 0.57 GB).
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark

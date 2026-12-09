@@ -39,7 +39,6 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from fractions import Fraction
-from functools import cached_property
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
@@ -49,6 +48,7 @@ from codegraph.words import words_of
 
 from . import cache, query, records, search
 from .model import Finding, file_of, name_of, outer_of, repo_of
+from .workspace import Once
 
 if TYPE_CHECKING:
     from .workspace import Workspace
@@ -296,13 +296,13 @@ class Clones:
         )
         return sorted(kept, key=lambda one: (_ORDER[one.how], -one.score, one.other))
 
-    @cached_property
+    @Once
     def near(self) -> Near:
         """Every definition of `RENAMED_FLOOR` statements or more, by its pieces: each file read again once."""
         wanted = {key for key, one in self.prints.items() if one.size >= RENAMED_FLOOR}
         return Near(dict(_shapes(self._graphs, self._texts, wanted)))
 
-    @cached_property
+    @Once
     def uses(self) -> dict[str, frozenset[str]]:
         """What each definition's body uses: the definition an import takes, the file it binds, or the module outside
         the repository it names (`ext:` its dotted name), or a definition of its own file."""
@@ -315,7 +315,7 @@ class Clones:
             found[key] = frozenset(names[name] for name in one.names if name in names)
         return found
 
-    @cached_property
+    @Once
     def holders(self) -> dict[str, list[str]]:
         """The definitions that use each use."""
         found: dict[str, list[str]] = defaultdict(list)
@@ -324,7 +324,7 @@ class Clones:
                 found[use].append(key)
         return dict(found)
 
-    @cached_property
+    @Once
     def weights(self) -> dict[str, float]:
         """How rare each use is: its inverse document frequency over every definition."""
         return {use: math.log(len(self.uses) / len(keys)) for use, keys in self.holders.items()}

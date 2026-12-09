@@ -48,6 +48,10 @@ applyTo: "src/codegraph_rag/**/*.py"
   where its MRR interval is above zero on the kind of question it aims at, with no loss beyond its interval on the
   others. Embeddings need 5 points of recall@10 on questions with the code words taken out (the owner's gates of
   2026-12-08).
+- The MCP server asks a workspace on several threads at once: it opens through `workspace.Opener`, one open at a time,
+  never `Workspace.open` alone, and a lazy index of `Workspace` or `Clones` is a `Once`, never a `cached_property`
+  (which lets each thread make its own: the audit of 0.4.0 measured six first calls at once each building the
+  workspace and its indexes).
 - An answer stays under `render.LIMIT` characters and says what it left out: what it is at least of first, after its
   counts, and each list cut on its own (`render.Page`, `limit` and `offset`), the rest counted with how to ask for it,
   so no list pushes another out; a chain one step a line, nearest first, whole where `detailed`; in `impact`, every

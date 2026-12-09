@@ -7,9 +7,11 @@ version the three repositories share, as an optional extra; never a server writt
 The workspace is the one the server was started for, and no tool names another: an agent misled by text it read could
 otherwise point the server at any folder of the person's (adk-spec's MCP server, after its outside audit). Each call
 reads the workspace again, from the cache where nothing changed (1.5 s for 20 repositories, measured), so an answer is
-never older than the call. Thirteen tools, each a few words for the agent to choose by (Anthropic's "Writing effective
-tools for agents"); every answer is text, under 24,000 characters, saying what it left out, each list of it cut on its
-own and paged with `limit` and `offset` (the audit of 0.4.0: "ask a narrower question" could not be followed)."""
+never older than the call; calls that come together share one open (`workspace.Opener`), as each tool runs on a
+worker thread and Claude Code sends read-only tools in parallel. Thirteen tools, each a few words for the agent to
+choose by (Anthropic's "Writing effective tools for agents"); every answer is text, under 24,000 characters, saying
+what it left out, each list of it cut on its own and paged with `limit` and `offset` (the audit of 0.4.0: "ask a
+narrower question" could not be followed)."""
 
 from __future__ import annotations
 
@@ -42,7 +44,7 @@ from .cli import (
     WITHIN,
     workspace_root,
 )
-from .workspace import Workspace
+from .workspace import Opener, Workspace
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 #: The groups `connections` answers, by name (`query.GROUPS`), for its `groups` parameter.
@@ -80,14 +82,14 @@ MATCHES = (
 def build_server(root: Path) -> MCPServer:
     """The server for the workspace at `root`, with its thirteen tools."""
     server = MCPServer(name="codegraph", instructions=INSTRUCTIONS)
-    held: list[Workspace] = []
+    opener = Opener(root)
 
     def opened() -> Workspace:
-        """The workspace read now: the one held where every repository was read at the same commits."""
+        """The workspace read since the call came: the one held where every repository was read at the same labels,
+        one open shared by the calls that come together (`Opener`; the audit of 0.4.0: six first calls at once each
+        opened it, 16.2 s and 1.7 GB on twelve repositories, against 7.0 s and 0.83 GB one after another)."""
         # A manifest that does not parse is a tool error saying so (an outside review of 0.3.0, F3).
-        workspace = _asked(Workspace.open, root, previous=held[0] if held else None)
-        held[:] = [workspace]
-        return workspace
+        return _asked(opener)
 
     @server.tool(
         description="The repositories, the dependencies between them, and what could not be followed.",
