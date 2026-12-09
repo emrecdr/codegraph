@@ -22,12 +22,15 @@ A test that also passes before the fix tests nothing. Unpack the earlier `src` a
 
 ```bash
 before=$(mktemp -d) && git archive HEAD src | tar -x -C "$before"
-PYTHONPATH="$before/src" uv run pytest -q -p no:cacheprovider -k "<the new tests>" tests/
+PYTHONPATH="$before/src" uv run pytest -q -p no:cacheprovider --continue-on-collection-errors \
+  -k "<the new tests>" tests/
 rm -rf "$before"
 ```
 
 Each new test should fail there for the reason its name gives; a guard that pins behaviour already right passes on
-both, and says so.
+both, and says so. A test module that imports a name the change adds cannot be collected there (`ImportError`): without
+`--continue-on-collection-errors` that one error stops every other module's run. A new test in such a module fails for
+no reason its name gives, so show its behaviour failing before with a probe against `$before/src` instead.
 
 ## 3. The graphs of real code, before and after
 
@@ -42,7 +45,10 @@ callers' own code to change rarely; where they do, say how in the commit and to 
 
 Each corpus is built with no configuration (`build`'s `config` and `installed` left out), as a caller that passes
 none: a change to what config.py reads moves no record here, and is measured with the configuration passed by hand,
-against CPython (`.github/skills/cpython-ground-truth`), as 0.4.0's run path was.
+against CPython (`.github/skills/cpython-ground-truth`), as 0.4.0's run path was. It builds codegraph's graphs alone:
+a change to codegraph_rag moves no record here, and is measured on its answers (`tests/rag`), on a scratch workspace
+of `git clone --shared` copies opened with `Workspace.open(folder, use_cache=False)`, and for ranking with
+`.github/skills/rag-benchmark`.
 
 Pitfalls met before: comparing records by a key (path, line, name) collides where one line imports two modules;
 compare whole records, as the script does. A corpus that another session edits between the two builds moves on its

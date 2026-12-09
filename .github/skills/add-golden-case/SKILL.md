@@ -10,10 +10,13 @@ description: Add or change a case in tests/golden/resolution.json, the resolutio
 1. Write the smallest layout that shows the rule, as `files` (path to text). A case whose answer depends on how the
    code runs gives the configuration too, as `config` (path to text: a `pyproject.toml`, a `setup.py`, a
    `pytest.ini`...), which the runner passes as `build`'s `config`.
-2. Check each expected answer against CPython (`.github/skills/cpython-ground-truth`); a fixture request against
-   pytest's own `--fixtures-per-test` (`-v` shows a fixture whose name starts with `_`).
+2. Check each expected answer against CPython 3.14 (`.github/skills/cpython-ground-truth`: each root first in turn
+   where a namespace portion meets a regular package); a fixture request against pytest's own `--fixtures-per-test`
+   (`-v` shows a fixture whose name starts with `_`).
 3. Give the answers under the keys the case needs:
-   - `importers`: per file, its direct importers, tests included, as `graph.importers(path, tests=True)`;
+   - `importers`: per file, its direct importers, tests included, as `graph.importers(path, tests=True)`: binding
+     semantics, an import that runs it as a package on the way among them, an ambiguous one's candidates never (the
+     runner never asks `candidates=True`, a "may" answer);
    - `symbols`: per file, the definition ids its imports reach, in import order, `""` where unknown;
    - `members`: per class id, per member, `list(graph.lookup(cls, member))`;
    - `callers`: per definition id, `sorted({one.user_id for one in graph.callers(id, tests=True)})`;

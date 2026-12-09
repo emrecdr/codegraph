@@ -22,4 +22,8 @@ applyTo: "tests/**/*.py"
 - tests/ is not type-checked by pyrefly, but ruff checks and formats it.
 - `tests/rag/` holds codegraph_rag's tests: real git repositories made in `tmp_path` by `rag_helpers.py` (discovery,
   commit labels, pins and the cache all ask git), their files inline text. `test_mcp.py` runs where the `mcp` extra
-  is installed (`uv sync --locked --all-extras`), and is skipped where it is not.
+  is installed (`uv sync --locked --all-extras`), and is skipped where it is not; `test_scripts.py` runs the console
+  scripts `uv sync` installed with the project. `test_concurrency.py` asks a workspace from six threads at once, a
+  slow fake open or index making each thread ask while the first is still at it: a new lazy index or shared state is
+  tested so. `test_diff.py` keeps, beside each assertion that a git call runs or writes nothing, a probe that git
+  itself does without the guard (a filter, a submodule's `git status`, a partial clone's fetch): a new guard gets one.

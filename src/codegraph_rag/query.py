@@ -10,7 +10,10 @@
 - `connections`: every connection of a file, a definition, a folder or a repository, typed and both ways, its calls
   and uses among them;
 - `callers`: who calls a definition (or a file's, a folder's, a repository's), directly or on through its callers,
-  each with its chain of calls, and the calls no graph resolves that are named like it, apart;
+  each with its chain of calls, and the calls no graph resolves that are named like it, apart, as are the uses that
+  read it as a value;
+- `callees`: what a definition (or a file's, a folder's, a repository's code) calls, directly or on down through
+  what they call, each with its chain, the calls no graph resolves in the code read counted;
 - `find` and `context`: the code a question names, ranked, and the snippets to hand a model;
 - `impact_of_diff`: `impact` of the change git's diff says, each changed line of code mapped to the innermost
   definition holding it.

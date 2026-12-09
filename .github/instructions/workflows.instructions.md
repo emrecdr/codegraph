@@ -14,6 +14,8 @@ applyTo: ".github/workflows/**"
 - The gate is `ci.yml`: `uv sync --locked --all-extras` (the `mcp` extra, which the type check and its tests need),
   `ruff check`, `ruff format --check`, `pyrefly check` for the host and for `--python-platform windows`, then
   `pytest -q`, on Windows, Ubuntu and macOS. A new step keeps that order. `copilot-setup-steps.yml` syncs the same.
+  The sync installs the project itself, whose console scripts `tests/rag/test_scripts.py` runs: no
+  `--no-install-project`.
 - A release waits for the run of the workflow named `ci` on the pushed commit, never the commit's first run: a change
   to `copilot-setup-steps.yml` runs that workflow too (`.github/skills/release`).
 - `copilot-setup-steps.yml` prepares Copilot's cloud agent: it must keep a single job named `copilot-setup-steps`,

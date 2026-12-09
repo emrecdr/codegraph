@@ -4,9 +4,9 @@ applyTo: "src/codegraph_rag/**/*.py"
 
 # codegraph_rag's source
 
-- Standard library and codegraph alone, but `mcp_server.py`, the optional extra `codegraph-ast[mcp]` (`mcp` at the version
-  codegraph, adk-spec and adk-review share). `tests/rag/test_boundaries.py` checks it, and that codegraph never imports
-  codegraph_rag.
+- Standard library and codegraph alone, but `mcp_server.py`, the optional extra `codegraph-ast[mcp]` (`mcp` at the
+  version codegraph, adk-spec and adk-review share). `tests/rag/test_boundaries.py` checks it, and that codegraph never
+  imports codegraph_rag.
 - All I/O is in `discover.py` (git, and reading the repositories' files) and `cache.py`
   (`<workspace>/.codegraph/rag.*.json`, written by `codegraph.store`'s rules). The repositories are read, never written;
   git runs with no optional lock, `core.fsmonitor` off and no transport (`protocol.allow=never`), never as `git status`,
@@ -20,7 +20,9 @@ applyTo: "src/codegraph_rag/**/*.py"
   (`codegraph.config.NAMES`) git lists, at any depth, is read and passed to `build` as `config`, in the code's label
   (`discover._configuration`). Markdown files are read for `docs.py` alone, under a label of their own
   (`Source.docs_label`), so a document edited alone rebuilds nothing else: their code spans and links to Python files
-  become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost).
+  become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost). A cache an open reads that
+  is past what a reader takes (`codegraph.store.LOAD_MAX_BYTES`) is refused and built again at every open: a `cache`
+  finding says so (`cache.past_cap`).
 - A file's record (`records.py`) is its facts and words from one parse, kept by path and text hash under `VERSION`,
   Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in `MAKERS`.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: a golden case of
@@ -42,8 +44,9 @@ applyTo: "src/codegraph_rag/**/*.py"
 - `impact_of_diff` maps each changed line of code (tokenized: a comment or a blank line outside a string is none) to
   the innermost definitions holding it, each line on its own side: the old text's from git's objects, the new text's
   from the graph (or git's objects, for a range). A file changed outside its definitions, or losing one, is followed
-  whole; an added, renamed, binary or unparsed one too; a deleted one, or one of another language, is said, never
-  followed. Then it calls `impact` unchanged, with a range's end as `commit`.
+  whole; an added, renamed, binary or unparsed one too; a deleted one, one of another language, or one changing no line
+  of code (comments, blank lines, its mode) is said, never followed. Then it calls `impact` unchanged, with a range's
+  end as `commit`.
 - Ranking is measured: run `.github/skills/rag-benchmark` before and after a change to `search.py`, and keep it only
   where its MRR interval is above zero on the kind of question it aims at, with no loss beyond its interval on the
   others. Embeddings need 5 points of recall@10 on questions with the code words taken out (the owner's gates of
@@ -51,7 +54,13 @@ applyTo: "src/codegraph_rag/**/*.py"
 - The MCP server asks a workspace on several threads at once: it opens through `workspace.Opener`, one open at a time,
   never `Workspace.open` alone, and a lazy index of `Workspace` or `Clones` is a `Once`, never a `cached_property`
   (which lets each thread make its own: the audit of 0.4.0 measured six first calls at once each building the
-  workspace and its indexes).
+  workspace and its indexes); `tests/rag/test_concurrency.py` holds each with threads. Every tool is registered on
+  `mcp_server._TextServer`, structured output off, so it answers in text alone (the audit of 0.4.0: each answer was
+  sent twice, as `structuredContent` too).
+- A function that takes a folder takes `str | os.PathLike` and makes it a `Path` at once (`Workspace.open`, `Opener`;
+  the audit of 0.4.0: a string raised AttributeError). `cli.main` and `mcp_server.main` take an optional `argv` and
+  are the console scripts `codegraph-rag` and `codegraph-mcp` (pyproject.toml's `[project.scripts]`,
+  `tests/rag/test_scripts.py`), which exit with what `main` returns.
 - An answer stays under `render.LIMIT` characters and says what it left out: what it is at least of first, after its
   counts, and each list cut on its own (`render.Page`, `limit` and `offset`), the rest counted with how to ask for it,
   so no list pushes another out; a chain one step a line, nearest first, whole where `detailed`; in `impact`, every

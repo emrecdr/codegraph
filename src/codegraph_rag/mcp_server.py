@@ -1,17 +1,19 @@
 """The workspace's questions as the tools of an MCP server, over stdio: installed from git, never from PyPI, whose
 `codegraph` is another author's (`pip install "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"`), then
-`python -m codegraph_rag.mcp_server --root <workspace>` (the owner's choice of 2026-12-08: the official SDK, at the
-version the three repositories share, as an optional extra; never a server written by hand, as the protocol's
-2026-07-28 revision dropped its handshake and a hand-written one would speak two protocols).
+`python -m codegraph_rag.mcp_server --root <workspace>`, or its console script `codegraph-mcp --root <workspace>`,
+which `uvx --from "codegraph-ast[mcp] @ git+..."` runs with no environment to manage (the owner's choice of
+2026-12-08: the official SDK, at the version the three repositories share, as an optional extra; never a server
+written by hand, as the protocol's 2026-07-28 revision dropped its handshake and a hand-written one would speak two
+protocols).
 
 The workspace is the one the server was started for, and no tool names another: an agent misled by text it read could
 otherwise point the server at any folder of the person's (adk-spec's MCP server, after its outside audit). Each call
 reads the workspace again, from the cache where nothing changed (1.5 s for 20 repositories, measured), so an answer is
 never older than the call; calls that come together share one open (`workspace.Opener`), as each tool runs on a
 worker thread and Claude Code sends read-only tools in parallel. Thirteen tools, each a few words for the agent to
-choose by (Anthropic's "Writing effective tools for agents"); every answer is text, under 24,000 characters, saying
-what it left out, each list of it cut on its own and paged with `limit` and `offset` (the audit of 0.4.0: "ask a
-narrower question" could not be followed)."""
+choose by (Anthropic's "Writing effective tools for agents"); every answer is text alone (`_TextServer`), under 24,000
+characters, saying what it left out, each list of it cut on its own and paged with `limit` and `offset` (the audit of
+0.4.0: "ask a narrower question" could not be followed)."""
 
 from __future__ import annotations
 

@@ -75,9 +75,11 @@ codegraph's own, below the shared part.
 
 A wrong definite answer (an import, a definition, a member or a call Python resolves otherwise, or a fixture pytest
 takes otherwise, checked with `.github/skills/cpython-ground-truth`); a broken invariant below; a crash or a hang on
-some input; a graph that `store` should refuse and reads. In codegraph_rag, a write into a repository it reads, or a
-link or an answer it guesses (CLAUDE.md, "codegraph_rag"). A missing answer where one is certain, a documented limit
-or a nit is no major.
+some input; a graph that `store` should refuse and reads. In codegraph_rag, a write into a repository it reads, a git
+call that fetches or runs a program a repository's configuration names, a race that gives one thread's answer from
+an older workspace or makes an index twice at once, an answer whose cut drops what it is at least of, or a link or an
+answer it guesses (CLAUDE.md, "codegraph_rag"). A missing answer where one is certain, a documented limit or a nit is
+no major.
 
 ### The invariants
 
@@ -90,6 +92,31 @@ or a nit is no major.
 - Deterministic: sorted records, no set's order in the output, the same bytes under any hash seed.
 - No recursion over input: explicit stacks; McCabe complexity at most 10; line length 120.
 - Thread-safe parsing: the warnings filter keyed to `<codegraph>`, never `catch_warnings`.
+
+### Where codegraph_rag breaks (0.4.1)
+
+Read each of these with its tests, and probe what the tests do not hold:
+
+- **Several threads at once.** The MCP server answers each tool on a worker thread, and Claude Code sends read-only
+  tools in parallel. One open runs at a time (`workspace.Opener`): look for two opens at once, an older workspace kept
+  over a newer one, a call answered by an open that started before it came, an open's error lost or raised in a call
+  it did not answer. A lazy index of `Workspace` or `Clones` is a `Once` (`workspace.Once`, `_lock_of`), never a
+  `cached_property`, which since Python 3.12 lets each thread make its own; `history` reads each repository under a
+  lock of its own. `tests/rag/test_concurrency.py` holds each with threads; a new lazy index or shared state is
+  probed the same way, with a slow fake and six threads.
+- **git.** Every call goes through `discover._run`, so through `_GIT` (no optional lock, `core.fsmonitor` off,
+  `protocol.allow=never`: a partial clone's fetch ran its own `core.sshCommand`); never `git status`; a diff by
+  plumbing alone (`diff-index`, `diff-tree`), with every option of `_DIFF` and every filter driver turned off
+  (`_unfiltered`); a revision never read as an option (`_REVISION`), a diff's resolved to its whole commit id first
+  (`_commit`) and given after `--end-of-options`. A new call that reads a blob or the working tree takes the same
+  guards, and its probe in `tests/rag/test_diff.py` shows git itself running or writing the thing the guard stops,
+  beside the assertion that this read does not.
+- **Paging and cut answers.** Every answer says what it is at least of first, after its counts; each list is cut on
+  its own (`render.Page`, `LINES` unless asked), the rest counted with how to ask for it, and `bounded` cuts at `LIMIT`
+  only as a last resort. Look for a list that pushes another out, an offset past the end, a count that disagrees with
+  what was listed, and a JSON answer that is cut (it holds every record whole). The command line refuses what the MCP
+  schema refuses (`cli._between`, its bounds shared with `mcp_server`), and the API a limit, a budget or a depth below
+  1 (`query.at_least_one`); every tool answers in text alone (`mcp_server._TextServer`).
 
 ### The discipline
 

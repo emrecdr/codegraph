@@ -5,25 +5,32 @@ applyTo: "src/codegraph/**/*.py"
 # The library's source
 
 - Standard library only: `dependencies = []` stays empty. `build` reads no file; only `store` does I/O, and `store`
-  imports `tempfile` inside its writer, so a caller that never saves never pays for it.
+  imports `tempfile` inside its writer, so a caller that never saves never pays for it. `store` takes a folder as a
+  `str` or any path-like, a `Path` at once (`path_of`; the audit of 0.4.0: a string raised TypeError).
 - No recursion over input. Statements are walked with explicit stacks (extract.py's `_Walker.walk`, `_blocks_of` and
   `_set_on`, syspath.py's `_statements`, uses.py's `pytest_facts`), an assignment's targets by uses.py's `_leaves`,
-  which extract.py and syspath.py import with `_blocks` and `_names` so that each walk is written once, and
+  which extract.py imports with `_blocks` and `_names`, and syspath.py those two, so that each walk is written once, and
   statements and expressions together by uses.py's `_Walk`, its stack four lists so that it makes few objects the
   garbage collector counts; a declared type and a callee are unwound with loops, a callee's written name from its
   last `uses.PARTS` parts, so a chain of calls is not unwound again at each call; a `sys.path` edit's folder is
   unwound one step at a time, at most `syspath._STEPS`. Configuration comes as text (`build`'s `config`), read by
-  config.py.
-- An absolute import resolves only from the folders a run of its file puts on its path (link.py's docstring).
+  config.py; a `setup.py` in a package's folder that calls no `setup` is a module of it, no project's
+  (`config._module_of`).
+- An absolute import resolves only from the folders a run of its file puts on its path (link.py's docstring). A regular
+  package or a module on every run's path comes before another root's namespace portion of its name (`_regular`,
+  `_every_run`), and an import outside lists the packages here it runs on the way (`_on_the_way`), each checked
+  against CPython 3.14. `Graph.importers` and `tests_for` keep binding semantics by default, as adk-spec and
+  adk-review read them: an ambiguous import counts for its candidates only with `candidates=True`.
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
   `unresolved`, a call kept by its name as written. A fixture request resolves as pytest 9.2 resolves it
   (`link._Fixtures`), checked with its `--fixtures-per-test`.
 - codegraph_rag imports some private helpers from here, one rule for both packages (`extract._parsed` and `_blocks`,
   `link._packages_of`, `model._private`, `store._write` among them): a rename moves its imports too.
 - No source text in the graph: identifiers, paths and 1-based lines only. A message (`File.why`) is in the library's
-  own words, never the parser's, which may quote the file. A base that is no name is written `callee()` or
-  `extract.EXPRESSION`, never with its arguments, and a callee that is none so too (`make().run`); a string is read
-  only where it is a dotted name.
+  own words, never the parser's, which may quote the file: a syntax error says its line and that the syntax may be
+  newer than the running Python's (`extract._NEWER`), with no parentheses, as codegraph_rag puts a why in its own. A
+  base that is no name is written `callee()` or `extract.EXPRESSION`, never with its arguments, and a callee that is
+  none so too (`make().run`); a string is read only where it is a dotted name.
 - Never guess. Where Python's answer depends on what runs first, or two answers stand, the answer is unknown (`""`,
   `link._UNKNOWN`, `ambiguous` with `candidates`), never one picked.
 - Deterministic: every record tuple sorted; no set's order reaches the output.

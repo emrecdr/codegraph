@@ -1,5 +1,6 @@
-"""`python -m codegraph_rag`: the workspace's questions from a terminal, or from an agent's shell (the owner's choice
-of 2026-12-08: a command line beside the Python API, standard library only, and an MCP server as an optional extra).
+"""`python -m codegraph_rag`, or its console script `codegraph-rag`: the workspace's questions from a terminal, or
+from an agent's shell (the owner's choice of 2026-12-08: a command line beside the Python API, standard library only,
+and an MCP server as an optional extra).
 
 The workspace is the folder given with `-C`; else, run from inside a repository, the folder that holds it (it and its
 siblings); else the current folder. Answers are written as UTF-8, whatever the shell's own encoding."""
@@ -46,7 +47,7 @@ GROUPS = "the groups to answer, by name (repeat); every group where none is name
 WITHIN = "a repository, folder (repo/folder) or file: only the groups with a member there"
 
 #: The bounds the command line shares with the MCP schema, so the two refuse alike: `find --limit 0` answered "Nothing
-#: found" with exit 0 where the MCP tool refuses it (the audit of 0.4.0). The first four are `mcp_server`'s own
+#: found" with exit 0 where the MCP tool refuses it (the audit of 0.4.0). The first five are `mcp_server`'s own
 #: (`find_code`, `code_context`, `similar_code`), which test_answers holds equal.
 FIND_MOST, CONTEXT_MOST, SIMILAR_MOST = 50, 20, 50
 BUDGET_LEAST, BUDGET_MOST = 1_000, 20_000

@@ -2,10 +2,12 @@
 read, never written: its Python and Markdown files as git lists them (tracked, and untracked but not ignored), and the
 files that say how its code runs, at any depth (codegraph's `config.NAMES`); its pyproject.toml and uv.lock; once
 an impact asks, which Python files its last commits changed (`history`); and, once a diff is asked, git's diff of
-its work or of a range, with the blobs it names (`diff`, `blob`). git runs with no optional lock and
-`core.fsmonitor` off, and never as `git status`, which rewrites the index and runs the repository's own hooks and
-filters (the code review of 0.3.0): no repository's configuration runs a program of its choosing, and nothing in a
-repository is written. A revision a repository names (a pin) never reaches git as an option.
+its work or of a range, with the blobs it names (`diff`, `blob`). git runs with no optional lock, `core.fsmonitor`
+off and no transport (`_GIT`: a partial clone's fetch of a missing blob ran its own `core.sshCommand`, 0.4.1), and
+never as `git status`, which rewrites the index and runs the repository's own hooks and filters (the code review of
+0.3.0); `diff` runs git's plumbing alone, never `git diff`, which rewrote the index, every filter driver turned off
+(`_DIFF`, `_unfiltered`): no repository's configuration runs a program of its choosing, and nothing in a repository is
+written. A revision a repository names (a pin) never reaches git as an option.
 
 Zero configuration: every child folder of the workspace that is a git working tree is a repository, named by its
 folder; a second working tree of one already found is skipped (the review of the plan: `adk_review-adk2151`, a

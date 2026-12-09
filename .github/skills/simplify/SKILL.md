@@ -37,16 +37,23 @@ Code's `/simplify`.
 codegraph's own, below the shared part.
 
 - **Helpers to reuse.** In link.py: `one`, `found`, `_module`, `_dotted`, `_names_imported`, `_bindings`,
-  `_star_source`, `_stars_of`, `_holds`, `_imports_of`; in model.py the cached indexes (`_tests`, `_into`, `_kinds`,
-  `_bases`, `_takes`, `_covered`, `_by_last`), `_file_of` and `_private`; in extract.py `_end`; in uses.py `_leaves`,
-  `_names`, `_blocks` and `EXPRESSION` (extract.py and syspath.py import them).
+  `_star_source`, `_stars_of`, `_holds`, `_imports_of`; in model.py the cached indexes (`_tests`, `_into`, `_into_may`,
+  `_kinds`, `_bases`, `_takes`, `_covered`, `_by_last`), `_file_of` and `_private`; in extract.py `_end`; in uses.py
+  `_leaves`, `_names`, `_blocks` and `EXPRESSION` (extract.py imports them, syspath.py `_blocks` and `_names`). In
+  codegraph_rag: `discover.git` and `_run` for any git call; `workspace.Once` for a lazy index; `render.Page`,
+  `_paged`, `_listed`, `_at_least` and `bounded` for an answer's lists; `query.known`, `at_least_one` and `_first`;
+  `cli._between` and `_paging` for an option and its bounds.
 - **Efficiency here.** Time `link` on facts extracted once, over the standard library and over a crafted worst case.
   Under about 5% of `build` on real code is no finding, unless a crafted file stalls a caller; then a timed test
   beside those in tests/test_golden.py holds it.
 - **What a cleanup keeps.** The standard library alone, the same bytes for the same code, explicit stacks over input,
   McCabe complexity at most 10, lines of 120. `_binds_itself`, `_holds` and `_star_holds` are asked while `_bindings`
   is being built: they never follow an import's binding, which would ask it again. Python 3.14 syntax such as
-  `except A, B:` is valid.
+  `except A, B:` is valid. In codegraph_rag, what 0.4.1 made safe stays so, however plain another form looks: a
+  `Once` never goes back to a `cached_property` (each thread made its own), the MCP server opens through
+  `workspace.Opener` alone, every git call goes through `discover._run` (`_GIT`), and each option of `_DIFF` and each
+  setting `_unfiltered` gives stays, as each was probed (`tests/rag/test_diff.py`); each list of an answer stays cut
+  on its own, what it is at least of first.
 - **The proof.** Every answer the graph gives stays as it was:
 
   ```bash
@@ -55,7 +62,8 @@ codegraph's own, below the shared part.
   ```
 
   The corpus diff must say no record changed: a change that moves a record is no cleanup. It builds codegraph's
-  graphs alone: in codegraph_rag, `tests/rag` holds its answers, and a cleanup near its search or index runs
+  graphs alone: in codegraph_rag, `tests/rag` holds its answers (`test_concurrency.py` its threads, `test_diff.py`
+  what git is asked, `test_answers.py` its pages), and a cleanup near its search or index runs
   `.github/skills/rag-benchmark`, whose scores must not move.
 - **Limits.** codegraph runs no model. adk-spec and adk-review are read from here, never run: no `uv run` or
   `python` inside them.

@@ -11,14 +11,20 @@ full guide) and `.github/copilot-instructions.md` first; they say the same rules
 Work in this order, and do not skip a step:
 
 1. **Reproduce.** Before changing code, show the defect with a probe:
-   `uv run python - <<'EOF'` building a tiny graph with `from codegraph import build`. Where the question is what
-   Python does, or which fixture pytest takes, ask CPython or pytest (`.github/skills/cpython-ground-truth`). If the
-   claim does not reproduce, stop and say so.
+   `uv run python - <<'EOF'` building a tiny graph with `from codegraph import build`; for codegraph_rag, opening a
+   scratch workspace of small repositories or `git clone --shared` copies with
+   `Workspace.open(folder, use_cache=False)`, never the person's own workspace or its `.codegraph`. Where the question
+   is what Python does, or which fixture pytest takes, ask CPython 3.14 or pytest
+   (`.github/skills/cpython-ground-truth`). If the claim does not reproduce, stop and say so.
 2. **Decide the smallest change that is right.** Prefer "unknown" over a guess. Weigh the size of a change against
    what it buys; a big change for a small gain is left out, and you say so.
 3. **Test first.** Write the test, run it, see it fail for the reason its name gives.
 4. **Change the code.** Keep the invariants: no dependency, no I/O outside `store`, no source text in the graph,
-   deterministic output, explicit stacks over input, McCabe complexity at most 10, line length 120.
+   deterministic output, explicit stacks over input, McCabe complexity at most 10, line length 120. In codegraph_rag
+   too: git only through `discover._run` and its guards (`_GIT`; `_DIFF` and `_unfiltered` for a diff), a lazy index
+   of `Workspace` or `Clones` a `workspace.Once`, an open of the MCP server's through `workspace.Opener`, each list of
+   an answer cut on its own with what it is at least of first (`render.Page`), and a new option in the command line
+   and the MCP tool alike, with the same bounds (`.github/skills/code-review`, "Where codegraph_rag breaks").
 5. **Validate** with `.github/skills/validate-change`: the gate, the new tests failing on the commit before, and the
    corpus diff with every changed record explained. A record you cannot explain is a defect in your change. A change
    to codegraph_rag's ranking or index also passes `.github/skills/rag-benchmark`'s gate.
@@ -31,7 +37,7 @@ Work in this order, and do not skip a step:
    `.github/skills/code-review` by validated majors, at most three; skipped for a version bump, a very small change
    or docs only, which you decide and say why. Build each approved task on a feature branch from `develop`,
    and run them once over `develop` before it merges into `main`, never once a task, and never while a task the owner
-   asked for is still in progress.
+   asked for is still in progress, unless the owner clearly approves or asks to deploy what `develop` holds now.
 9. **Commit** on a branch with a `codegraph:` subject and a body that gives the rationale and the measurements. Never
    merge or push without the owner's word; `main` moves only once the `ci` workflow on `develop` is green on all
    three systems (`.github/skills/release`).

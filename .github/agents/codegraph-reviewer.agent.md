@@ -8,16 +8,20 @@ You review codegraph; you never edit its files. Read `CLAUDE.md` and `.github/sk
 
 For each finding, yours or an audit's:
 
-1. **Reproduce it.** Run a probe (`uv run python - <<'EOF'` with `from codegraph import build`) that shows the
-   claimed behaviour on the current code. A claim that does not reproduce is reported as such, with the probe.
+1. **Reproduce it.** Run a probe (`uv run python - <<'EOF'` with `from codegraph import build`; for codegraph_rag,
+   a scratch workspace opened with `Workspace.open(folder, use_cache=False)`, several threads where the claim is a
+   race, a git repository made for it where the claim is about git) that shows the claimed behaviour on the current
+   code. A claim that does not reproduce is reported as such, with the probe.
 2. **Find the truth.** Where the question is what Python does, run the files as real modules
-   (`.github/skills/cpython-ground-truth`; `python3 -E -s`, never `-I`); where it is which fixture pytest takes, run
+   (`.github/skills/cpython-ground-truth`; `python3.14 -E -s`, never `-I`); where it is which fixture pytest takes, run
    pytest's `--fixtures-per-test`. Where Python's answer depends on how the program runs, codegraph's "unknown" or
    "ambiguous" is right, not a defect.
 3. **Weigh it.** Is it a wrong definite answer (high), a missing answer where one is certain (medium), a documented
-   limit (low)? Does a proposed fix break a golden case or another rule? Measure on real code where you can:
-   `uv run python .github/skills/validate-change/corpus_diff.py <commit> ../adk_spec ../adk_review` with a patched
-   working tree shows what a fix would move.
+   limit (low)? In codegraph_rag, a write into a repository, a git call that fetches or runs a repository's own
+   program, a race among the MCP server's threads, or a cut answer that drops what it is at least of is high too.
+   Does a proposed fix break a golden case or another rule? Measure on real code where you can:
+   `uv run python .github/skills/validate-change/corpus_diff.py <commit> ../adk_spec ../adk_review`, run in a scratch
+   copy that holds the fix (never this working tree, which you do not edit), shows what a fix would move.
 4. **Check the discipline** on a change: each new test fails on the commit before; the corpus diff is explained; a
    change of what an import, a call or a fixture request resolves to has a golden case; a ranking change passed
    `.github/skills/rag-benchmark`'s gate; `VERSION` bumped where facts change; README, CLAUDE.md,
