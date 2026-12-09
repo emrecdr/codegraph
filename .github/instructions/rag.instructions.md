@@ -52,7 +52,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   others. Embeddings need 5 points of recall@10 on questions with the code words taken out (the owner's gates of
   2026-12-08).
 - The MCP server asks a workspace on several threads at once: it opens through `workspace.Opener`, one open at a time,
-  never `Workspace.open` alone, and a lazy index of `Workspace` or `Clones` is a `Once`, never a `cached_property`
+  never `Workspace.open` alone, and a lazy index of `Workspace`, `Clones` or `UseIndex` is a `Once` (`once.py`), never
+  a `cached_property`
   (which lets each thread make its own: the audit of 0.4.0 measured six first calls at once each building the
   workspace and its indexes); `tests/rag/test_concurrency.py` holds each with threads. Every tool is registered on
   `mcp_server._TextServer`, structured output off, so it answers in text alone (the audit of 0.4.0: each answer was

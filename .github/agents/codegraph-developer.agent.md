@@ -22,9 +22,9 @@ Work in this order, and do not skip a step:
 4. **Change the code.** Keep the invariants: no dependency, no I/O outside `store`, no source text in the graph,
    deterministic output, explicit stacks over input, McCabe complexity at most 10, line length 120. In codegraph_rag
    too: git only through `discover._run` and its guards (`_GIT`; `_DIFF` and `_unfiltered` for a diff), a lazy index
-   of `Workspace` or `Clones` a `workspace.Once`, an open of the MCP server's through `workspace.Opener`, each list of
-   an answer cut on its own with what it is at least of first (`render.Page`), and a new option in the command line
-   and the MCP tool alike, with the same bounds (`.github/skills/code-review`, "Where codegraph_rag breaks").
+   of `Workspace`, `Clones` or `UseIndex` a `once.Once`, an open of the MCP server's through `workspace.Opener`, each
+   list of an answer cut on its own with what it is at least of first (`render.Page`), and a new option in the command
+   line and the MCP tool alike, with the same bounds (`.github/skills/code-review`, "Where codegraph_rag breaks").
 5. **Validate** with `.github/skills/validate-change`: the gate, the new tests failing on the commit before, and the
    corpus diff with every changed record explained. A record you cannot explain is a defect in your change. A change
    to codegraph_rag's ranking or index also passes `.github/skills/rag-benchmark`'s gate.

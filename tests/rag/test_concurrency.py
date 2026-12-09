@@ -16,6 +16,7 @@ from rag_helpers import editable
 
 from codegraph_rag import Repo, Workspace, clones
 from codegraph_rag import workspace as opening
+from codegraph_rag.calls import UseIndex
 from codegraph_rag.workspace import Opener
 
 #: How long a fake open or index takes: long enough that every thread asks while the first is still at it.
@@ -146,6 +147,39 @@ def test_a_lazy_index_asked_at_once_is_made_once(
     workspace = Workspace.open(editable(tmp_path))
     made = counted(monkeypatch, module, name)
     found = together(lambda: getattr(workspace, index))
+    assert len(made) == 1
+    assert all(one is found[0] for one in found)
+
+
+@pytest.mark.parametrize(("index", "read"), [("calls_of", "into"), ("by_name", "unresolved"), ("_below", "bases")])
+def test_a_use_index_s_own_indexes_asked_at_once_are_each_made_once(tmp_path: Path, index: str, read: str) -> None:
+    """`callees` reads `calls_of` and `by_name`, and an override `_below`, each made at the first question that asks:
+    as `cached_property`s, each thread of a burst of first calls made its own (the simplify pass over 0.4.1). Each is
+    counted by the read its making starts with, made slow."""
+    uses = UseIndex(Workspace.open(editable(tmp_path)))
+    made: list[int] = []
+
+    def slowly() -> None:
+        made.append(threading.get_ident())
+        time.sleep(SLOW)
+
+    class SlowDict(dict):
+        def values(self):
+            slowly()
+            return super().values()
+
+        def items(self):
+            slowly()
+            return super().items()
+
+    class SlowList(list):
+        def __iter__(self):
+            slowly()
+            return super().__iter__()
+
+    held = getattr(uses, read)
+    setattr(uses, read, SlowList(held) if isinstance(held, list) else SlowDict(held))
+    found = together(lambda: getattr(uses, index))
     assert len(made) == 1
     assert all(one is found[0] for one in found)
 

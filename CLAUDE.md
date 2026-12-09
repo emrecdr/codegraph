@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (814 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (818 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -211,12 +211,12 @@ case checked with pytest's `--fixtures-per-test`.
 - **Asked on several threads at once**: each MCP tool runs on a worker thread, and Claude Code sends read-only tools in
   parallel. One open runs at a time (`workspace.Opener`): a call that comes while one runs waits, then shares one more
   open with every call that came meanwhile, given the newest workspace as `previous`, so an answer is never older than
-  the call and nothing is built twice; a question on an open workspace takes no lock. A lazy index of `Workspace` or
-  `Clones` is a `Once`, made by one thread under a lock of its own, never a `cached_property`, which since Python 3.12
-  lets each thread make its own (the audit of 0.4.0: six first calls at once took 10.6-10.9 s and 1.3 GB on nine
-  repositories, each opening the workspace; 3.6-3.8 s and 0.57 GB since, as one after another). Every tool answers in
-  text alone (`mcp_server._TextServer`, structured output off: each answer was sent twice). A folder is taken as a
-  string or any path-like (`Workspace.open`, `Opener`).
+  the call and nothing is built twice; a question on an open workspace takes no lock. A lazy index of `Workspace`,
+  `Clones` or `UseIndex` is a `Once` (`once.py`), made by one thread under a lock of its own, never a `cached_property`,
+  which since Python 3.12 lets each thread make its own (the audit of 0.4.0: six first calls at once took 10.6-10.9 s
+  and 1.3 GB on nine repositories, each opening the workspace; 3.6-3.8 s and 0.57 GB since, as one after another).
+  Every tool answers in text alone (`mcp_server._TextServer`, structured output off: each answer was sent twice). A
+  folder is taken as a string or any path-like (`Workspace.open`, `Opener`).
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **A file is parsed once, and only where its text changed** (`records.py`, 0.4.0): one parse gives a record, its

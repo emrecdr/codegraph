@@ -17,10 +17,8 @@ from .calls import Affected, PossibleCall, UseStep, how
 from .clones import EXACT_FLOOR, Duplicates, Groups, Lead
 from .model import Finding, file_of, name_of, repo_of
 from .query import (
-    NOW,
-    ON_BUMP,
-    ON_RELEASE,
-    UNKNOWN,
+    _SOONEST,
+    CHANGED,
     WRITTEN,
     Callees,
     Callers,
@@ -36,6 +34,7 @@ from .query import (
     Step,
     _first,
     _group,
+    _nearest,
 )
 from .search import Hit
 from .workspace import Workspace
@@ -67,7 +66,7 @@ PAGE = Page()
 #: The order `impact` gives its repositories: the one the change is made in, then the soonest it reaches, `unknown`
 #: before a pin's as it may be now (`query._soonest`), then by name. By name alone, a consumer on a pin came before the
 #: repository the change is made in (the audit of 0.4.0).
-_REACHES = ("changed", NOW, UNKNOWN, ON_BUMP, ON_RELEASE)
+_REACHES = (CHANGED, *_SOONEST)
 #: The label of the tests to run, said for every repository before any long list: the answer by file's.
 TESTS_TO_RUN = "Tests to run (by file: each test that reaches a changed file, by its imports or by its name)"
 #: The label of the uses that read a definition asked of as a value: no call, so never callers.
@@ -170,8 +169,8 @@ def impact(found: Impact, page: Page = PAGE) -> str:
     lines += _at_least(found.unknown, "follow", page)
     if any(repo.tests for repo in repos):
         lines += ["", f"{TESTS_TO_RUN}:"]
-        for repo in (one for one in repos if one.tests):
-            lines += [f"  {repo.repo}:", *_paged([f"    {test}" for test in repo.tests], page, "    ")]
+        for repo in repos:
+            lines += _section(repo.repo, [f"    {test}" for test in repo.tests], page)
     for repo in repos:
         if body := [*_by_definition(repo, page), *_by_file(repo, page)]:
             lines += ["", f"{repo.repo}:", *body]
@@ -197,7 +196,12 @@ def _by_file(repo: RepoImpact, page: Page) -> list[str]:
 def _reached(one: Reached, page: Page) -> str:
     """A file a change reaches: its chain of imports whole where detailed, else the import that reaches it, which
     leads to a file listed above it."""
-    return f"{one.file}, {one.hops} import(s) away: {_chain(one.via if page.detailed else one.via[-1:])}"
+    return f"{one.file}, {one.hops} import(s) away: {_chain(_shown(one.via, page))}"
+
+
+def _shown[T](via: Sequence[T], page: Page) -> Sequence[T]:
+    """The steps of a chain a line shows: every one where detailed, else the last, which leads to one listed above."""
+    return via if page.detailed else via[-1:]
 
 
 def _section(label: str, lines: list[str], page: Page) -> list[str]:
@@ -222,8 +226,7 @@ def _by_definition(repo: RepoImpact, page: Page) -> list[str]:
     """A repository's answer by definition, nearest first, before its answer by file: narrower, so a long answer cut
     at its end keeps it. Its headings say it is the call graph's, never the tests to run, as replayed on history
     (`query._by_definition`)."""
-    nearest = sorted(repo.definitions, key=lambda one: (one.hops, one.definition))
-    used = [f"    {one.definition}, {one.hops} use(s) away: {_uses(one, page)}" for one in nearest]
+    used = [f"    {one.definition}, {one.hops} use(s) away: {_uses(one, page)}" for one in _nearest(repo.definitions)]
     label = "by definition, what may run or use a changed one (calls; the files to check are by file)"
     lines = _section(label, used, page)
     lines += _section(CALLING_TESTS, [f"    {one}" for one in repo.definition_tests], page)
@@ -272,30 +275,29 @@ def _last(step: UseStep) -> str:
     """A step on a line that names its user already: what it uses, and where in it, `b.py::f <- line 3 (as f)`. The
     user's path and name said again took half of each line (the 462 callers of `link` took 123,000 characters so,
     against the audit's 56,553 for a line each: the audit of 0.4.0)."""
-    used = how(step.kind, step.name, step.used, step.through, step.dispatch)
-    return f"{step.used} <- line {step.line} ({used}){_maybe(step.ambiguous)}"
+    return f"{step.used} <- line {step.line} {_used(step)}"
 
 
 def _calls(one: Affected, page: Page) -> str:
     """A callee's calls from the subject down, each where it is written: every one where detailed, else the last,
     whose user is listed above it: `a.py:3 f (as g) -> b.py:9 g (as h)`."""
-    return " -> ".join(map(_call, one.via if page.detailed else one.via[-1:]))
+    return " -> ".join(map(_call, _shown(one.via, page)))
 
 
 def _uses_chain(one: Affected) -> str:
     """From the changed or asked definition outward, each user and the use it makes of the one before:
     `a.py::f <- b.py:3 g (as f) <- c.py:9 h (as g)`."""
-    return one.via[0].used + "".join(map(_use_step, one.via)) if one.via else ""
-
-
-def _use_step(step: UseStep) -> str:
-    return f" <- {_call(step)}"
+    return one.via[0].used + "".join(f" <- {_call(step)}" for step in one.via) if one.via else ""
 
 
 def _call(step: UseStep) -> str:
     """A use where it is written, and how: `b.py:3 g (as f)`."""
-    used = how(step.kind, step.name, step.used, step.through, step.dispatch)
-    return f"{_place(step.user, step.line, '')} ({used}){_maybe(step.ambiguous)}"
+    return f"{_place(step.user, step.line, '')} {_used(step)}"
+
+
+def _used(step: UseStep) -> str:
+    """How a step uses what it reaches, and whether that is one of several answers: `(as f)`."""
+    return f"({how(step.kind, step.name, step.used, step.through, step.dispatch)}){_maybe(step.ambiguous)}"
 
 
 def _possible(one: PossibleCall, indent: str) -> str:

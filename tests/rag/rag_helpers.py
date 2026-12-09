@@ -42,6 +42,32 @@ def commit(root: Path, files: dict[str, str], message: str = "change") -> str:
     return git(root, "rev-parse", "HEAD")
 
 
+def partial_clone(source: Path, root: Path) -> Path:
+    """A clone of `source` at `root` that holds no blob and checks nothing out (`--filter=blob:none`): git fetches a
+    blob it lacks when it needs it, wherever a transport is allowed."""
+    git(source, "config", "uploadpack.allowFilter", "true")
+    subprocess.run(
+        ["git", "clone", "-q", "--no-checkout", "--filter=blob:none", source.as_uri(), str(root)],
+        capture_output=True,
+        check=True,
+    )
+    return root
+
+
+def tripwire(folder: Path, name: str, *, then: str) -> tuple[Path, Path]:
+    """A program at `folder/name` that leaves a marker, `folder/ran`, wherever it runs, then runs `then`: a program a
+    repository configures, which nothing the package runs may start. It runs by its shebang, on POSIX alone."""
+    script, marker = folder / name, folder / "ran"
+    script.write_text(f"#!/bin/sh\ntouch {marker}\n{then}\n")
+    script.chmod(0o755)
+    return script, marker
+
+
+def text_of(result: object) -> str:
+    """The text blocks of an MCP tool's result, as a client reads them."""
+    return "\n".join(getattr(block, "text", "") for block in getattr(result, "content", ()))
+
+
 SHARED = {
     # a packaged library (a `[build-system]`), as uv installs no other: its tests import it from src/ (0.4.0)
     "pyproject.toml": (

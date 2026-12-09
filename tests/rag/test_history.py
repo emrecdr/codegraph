@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 
 import pytest
-from rag_helpers import commit, editable, git, repo
+from rag_helpers import commit, editable, git, repo, text_of
 
 from codegraph import VERSION
 from codegraph_rag import CoChange, Workspace, discover, impact, render
@@ -231,5 +231,5 @@ def test_the_mcp_server_s_impact_shows_them(tmp_path: Path) -> None:
     lib(tmp_path)
     server = build_server(tmp_path)
     result = asyncio.run(server.call_tool("impact", {"repo": "lib", "paths": ["pkg/a.py"]}))
-    text = "\n".join(getattr(block, "text", "") for block in getattr(result, "content", ()))
+    text = text_of(result)
     assert "usually changes with (history, not the graph):\n    lib/pkg/b.py: in 3 of the 5 commits" in text

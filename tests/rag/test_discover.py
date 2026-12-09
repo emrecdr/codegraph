@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from rag_helpers import commit, git, repo, write
+from rag_helpers import commit, git, partial_clone, repo, tripwire, write
 
 from codegraph_rag import Workspace, discover
 from codegraph_rag.discover import MANIFEST, WITHHELD, contains, drift, members, read
@@ -175,17 +175,8 @@ def test_drift_in_a_partial_clone_fetches_nothing_and_runs_no_ssh_command_of_its
     pinned = git(source, "rev-parse", "HEAD")
     (source / "src/lib/a.py").rename(source / "src/lib/b.py")
     commit(source, {"src/lib/b.py": (source / "src/lib/b.py").read_text() + "y = 1\n"})
-    git(source, "config", "uploadpack.allowFilter", "true")
-    root = tmp_path / "ws" / "lib"
-    subprocess.run(
-        ["git", "clone", "-q", "--no-checkout", "--filter=blob:none", source.as_uri(), str(root)],
-        capture_output=True,
-        check=True,
-    )
-    marker = tmp_path / "ran"
-    program = tmp_path / "ssh"
-    program.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
-    program.chmod(0o755)
+    root = partial_clone(source, tmp_path / "ws" / "lib")
+    program, marker = tripwire(tmp_path, "ssh", then="exit 1")
     git(root, "config", "core.sshCommand", str(program))
     git(root, "config", "remote.origin.url", "ssh://example.invalid/lib")
     drift(root, pinned, ("src/lib/b.py",))

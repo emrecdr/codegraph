@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 
 import pytest
-from rag_helpers import repo, write
+from rag_helpers import repo, text_of, write
 from test_calls import LOOSE, ORDER, ORDERS, PAGE, REPORT, SUMMARY, TOTAL, billing
 from test_clones import workspace as copies
 
@@ -269,7 +269,7 @@ def test_the_mcp_tools_take_the_narrowing_and_callees_is_a_tool(tmp_path: Path) 
     async def asked() -> tuple[dict, str]:
         tools = {tool.name: tool for tool in await server.list_tools()}
         found = await server.call_tool("callees", {"id": PAGE, "transitive": True})
-        return tools, "\n".join(getattr(one, "text", "") for one in getattr(found, "content", ()))
+        return tools, text_of(found)
 
     tools, found = asyncio.run(asked())
     props = {name: tool.input_schema["properties"] for name, tool in tools.items()}

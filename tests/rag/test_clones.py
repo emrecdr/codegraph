@@ -15,7 +15,7 @@ import weakref
 from pathlib import Path
 
 import pytest
-from rag_helpers import repo, write
+from rag_helpers import repo, text_of, write
 
 from codegraph_rag import Workspace, clones, duplicate_groups, duplicates, similar
 from codegraph_rag.cache import folder_of
@@ -394,7 +394,7 @@ def test_the_mcp_server_has_a_tool_for_each_question(tmp_path: Path) -> None:
         found = await server.call_tool("duplicates", {"target": "app/pkg/login.py"})
         groups = await server.call_tool("duplicate_groups", {})
         leads = await server.call_tool("similar_code", {"definition": "app/pkg/login.py::keep_private"})
-        return names, *(_text(one) for one in (found, groups, leads))
+        return names, *(text_of(one) for one in (found, groups, leads))
 
     names, found, groups, leads = asyncio.run(asked())
     assert {"duplicates", "duplicate_groups", "similar_code"} <= names
@@ -402,10 +402,6 @@ def test_the_mcp_server_has_a_tool_for_each_question(tmp_path: Path) -> None:
     assert "app/pkg/login.py::keep_private" in groups
     assert leads.startswith("Leads like app/pkg/login.py::keep_private")
     assert "1. tool/tool/interfaces/login.py::keep_private (score " in leads
-
-
-def _text(result: object) -> str:
-    return "\n".join(getattr(block, "text", "") for block in getattr(result, "content", ()))
 
 
 def test_code_that_differs_where_a_list_holds_no_node_is_no_copy(tmp_path: Path) -> None:

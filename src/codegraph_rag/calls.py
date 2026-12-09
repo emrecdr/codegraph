@@ -18,7 +18,6 @@ from __future__ import annotations
 from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
-from functools import cached_property
 from typing import TYPE_CHECKING, NamedTuple
 
 from codegraph import Graph, Use
@@ -26,6 +25,7 @@ from codegraph.model import _CALLS as CALLS  # the kinds of use that run what th
 from codegraph.model import _private  # a name Python mangles by its class: codegraph's `lookup` and `overrides`' rule
 
 from .model import Finding, file_of, name_of, repo_of
+from .once import Once
 
 if TYPE_CHECKING:
     from .workspace import Workspace
@@ -250,7 +250,7 @@ class UseIndex:
                         found.add(member)
         return sorted(found)
 
-    @cached_property
+    @Once
     def _below(self) -> dict[str, list[str]]:
         below: dict[str, list[str]] = defaultdict(list)
         for cls, bases in self.bases.items():
@@ -258,24 +258,23 @@ class UseIndex:
                 below[base].append(cls)
         return below
 
-    @cached_property
+    @Once
     def calls_of(self) -> dict[str, list[Ref]]:
         """What each user's code calls, by the user's id (a definition, or a file's for its module code), for
-        `callees`: each call, decorator and fixture request (`CALLS`) to what it reaches directly, and to what it may
-        run besides (`_runs`: a class's `__init__` and `__new__`, each override where it dispatches), `through` what it
-        reaches, as `callers` reads the same uses the other way."""
+        `callees`: `into` read the other way, its calls, decorators and fixture requests (`CALLS`), each to what it
+        reaches directly or may run besides (a class's `__init__` and `__new__`, each override where it dispatches),
+        `through` what it reaches, as `callers` reads them. `into` leaves out a definition's use of itself, which
+        `down` never takes, as the subject is seen first (the simplify pass over 0.4.1, against a reading of `out` and
+        `_runs` again: the same transitive callees for all 10,854 definitions of three repositories, and the same
+        35,552 calls, user by user, on four, 65 uses crossing between two)."""
         found: dict[str, list[Ref]] = defaultdict(list)
-        for refs in self.out.values():
+        for refs in self.into.values():
             for ref in refs:
-                if ref.kind not in CALLS:
-                    continue
-                found[ref.user].append(ref)
-                if ref.end in self.kinds:
-                    for end in self._runs(ref.end, ref.kind == "call", ref.dispatch):
-                        found[ref.user].append(ref._replace(end=end, through=ref.end, ambiguous=False))
+                if ref.kind in CALLS:
+                    found[ref.user].append(ref)
         return found
 
-    @cached_property
+    @Once
     def by_name(self) -> dict[str, list[Ref]]:
         """The calls no graph resolves, by the last part of their name as written: `thing.total` by `total`."""
         found: dict[str, list[Ref]] = defaultdict(list)
@@ -290,7 +289,6 @@ def walk(
     *,
     kinds: Collection[str] | None = None,
     leave: Collection[str] = frozenset(),
-    transitive: bool = True,
     inside: Callable[[str], bool] = lambda _one: False,
     max_depth: int | None = None,
 ) -> dict[str, Affected]:
@@ -298,8 +296,8 @@ def walk(
     reached once, by its shortest chain. A user in a file of `leave` (the tests, where they are left out) is neither
     listed nor walked through; a test file not left out is walked through, as a helper or a fixture there takes the
     code for the tests that call it (as `query._reached` walks a test file); a user `inside` the subject is never
-    listed nor walked through. With `transitive` off, the direct users alone; with `max_depth`, those at most that
-    many uses away (breadth first, so each is at its shortest chain's length)."""
+    listed nor walked through. With `max_depth`, those at most that many uses away (breadth first, so each is at its
+    shortest chain's length), the direct users alone at 1."""
     found: dict[str, Affected] = {}
     seen = set(starts)
     todo: deque[tuple[str, tuple[UseStep, ...]]] = deque((one, ()) for one in sorted(seen))
@@ -313,7 +311,7 @@ def walk(
             seen.add(ref.user)
             chain = (*via, as_step(ref, here))
             found[ref.user] = Affected(ref.user, len(chain), chain)
-            if transitive and (max_depth is None or len(chain) < max_depth):
+            if max_depth is None or len(chain) < max_depth:
                 todo.append((ref.user, chain))
     return found
 

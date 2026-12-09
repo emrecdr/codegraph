@@ -244,8 +244,11 @@ class _Index:
         """The one file a module's dotted parts name from `importer`, `level` dots before them, at `line`. Kept by what
         it asks: a module's bindings (`_bindings`) ask again what its imports asked, and a use of an imported name asks
         for them, so each import was resolved twice (calls and uses, 0.4.0: 40,000 imports of one module took 4.9-6.5
-        s to build, against 2.0-3.0 s before uses, on a machine at load 23)."""
-        key = (importer, level, parts, line)
+        s to build, against 2.0-3.0 s before uses, on a machine at load 23). The answer hangs on `line` only through the
+        file's `sys.path` edits before it (`_edited`), so it is kept by how many there are: the imports of a file with
+        no edit, or between two, share one answer (the simplify pass over 0.4.1: the deep chain's timed test, 0.50 s,
+        then 0.37 s; `to_json()` the same)."""
+        key = (importer, level, parts, self._edits_before(importer, line))
         if (held := self._ones.get(key)) is None:
             held = self._ones[key] = self._one(importer, level, parts, line)
         return held
@@ -388,6 +391,13 @@ class _Index:
     def _at(self, roots: Iterable[_Parts], parts: _Parts) -> set[str]:
         """The files `parts` names from each of `roots`, wherever in the tree, a package's folder among them."""
         return {self.exact[root + parts] for root in roots if root + parts in self.exact}
+
+    def _edits_before(self, importer: str, line: int) -> int:
+        """How many of `importer`'s own `sys.path` edits come before `line` (`_edited`'s): they are in order by line
+        (`syspath.path_edits`), `_EVERY` after every one."""
+        held = self.facts.get(importer)
+        edits = held.path_edits if held is not None else ()
+        return bisect_left(edits, line, key=lambda edit: edit.line) if edits else 0
 
     def _edited(self, importer: str, line: int) -> list[_Parts]:
         """The folders `importer`'s own `sys.path` edits put on its path before `line` (`syspath`). A limit, named in

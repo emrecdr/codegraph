@@ -11,9 +11,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from rag_helpers import SHARED, commit, git, repo, service, write
+from rag_helpers import SHARED, commit, git, partial_clone, repo, service, text_of, tripwire, write
 
-from codegraph_rag import ChangedFile, Workspace, impact_of_diff
+from codegraph_rag import ChangedFile, Workspace, discover, impact_of_diff
 from codegraph_rag.cli import DONE, USAGE, main
 from codegraph_rag.discover import diff
 
@@ -217,10 +217,7 @@ def test_nothing_a_repository_configures_runs_and_nothing_in_it_is_written(tmp_p
     commit(root, {".gitattributes": "*.py filter=evil diff=evil\n"})  # before any program is configured
     (root / ".git" / "info").mkdir(exist_ok=True)
     (root / ".git" / "info" / "attributes").write_text("*.py filter=other\n")
-    marker = tmp_path / "ran"
-    program = tmp_path / "program"
-    program.write_text(f"#!/bin/sh\ntouch {marker}\ncat\n")
-    program.chmod(0o755)
+    program, marker = tripwire(tmp_path, "program", then="cat")
     for key in (
         "filter.evil.clean",
         "filter.other.process",
@@ -256,22 +253,39 @@ def test_a_partial_clone_fetches_no_missing_blob_and_runs_no_ssh_command_of_its_
     source = lib(tmp_path / "source")
     first = git(source, "rev-parse", "HEAD")
     later = commit(source, {"pkg/core.py": CORE.replace("return 1", "return 10")})
-    git(source, "config", "uploadpack.allowFilter", "true")
-    root = tmp_path / "ws" / "lib"
-    subprocess.run(
-        ["git", "clone", "-q", "--no-checkout", "--filter=blob:none", source.as_uri(), str(root)],
-        capture_output=True,
-        check=True,
-    )
-    marker = tmp_path / "ran"
-    program = tmp_path / "ssh"
-    program.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
-    program.chmod(0o755)
+    root = partial_clone(source, tmp_path / "ws" / "lib")
+    program, marker = tripwire(tmp_path, "ssh", then="exit 1")
     git(root, "config", "core.sshCommand", str(program))
     git(root, "config", "remote.origin.url", "ssh://example.invalid/lib")
     with pytest.raises(ValueError, match="git could not read the diff"):
         diff(root, f"{first}..{later}")
     assert not marker.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a program runs by its shebang on POSIX alone")
+def test_a_partial_clone_s_blobs_are_read_at_once_and_one_missing_is_its_own_alone(tmp_path: Path) -> None:
+    """The blobs a diff maps are read by one `cat-file --batch` (`discover.blobs`), which git 2.56 ends whole, exit
+    128, at a blob a partial clone lacks (probed): each is then read alone, so the range answers as the full repository
+    does, a missing blob is its own alone, and nothing is fetched or run."""
+    source = lib(tmp_path / "source")
+    old = commit(source, {"pkg/other.py": LIB["pkg/other.py"].replace("use()", "use_it()")})
+    first = git(source, "rev-parse", "HEAD")
+    later = commit(source, {"pkg/core.py": CORE.replace("return 1", "return 10")})
+    root = partial_clone(source, tmp_path / "ws" / "lib")
+    git(root, "reset", "-q", "--hard")  # the files at `later`, fetched
+    kept = git(root, "rev-parse", f"{first}:pkg/core.py")
+    git(root, "cat-file", "blob", kept)  # the text `first` had, fetched: the diff's both sides are here
+    missing = git(root, "rev-parse", f"{old}~1:pkg/other.py")  # never fetched
+    program, marker = tripwire(tmp_path, "ssh", then="exit 1")
+    git(root, "config", "core.sshCommand", str(program))
+    git(root, "config", "remote.origin.url", "ssh://example.invalid/lib")
+    assert changed(tmp_path / "ws", f"{first}..{later}") == changed(tmp_path / "source", f"{first}..{later}")
+    one_by_one = {name: discover.blob(root, name) for name in (kept, missing)}
+    assert one_by_one == {kept: CORE, missing: None}
+    assert discover.blobs(root, [kept, missing, "not-an-id"]) == {kept: CORE}
+    assert not marker.exists()
+    asked = ["git", "-C", str(root), "-c", "protocol.allow=never", "cat-file", "-e", missing]
+    assert subprocess.run(asked, capture_output=True, check=False).returncode != 0  # still missing: never fetched
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a program runs by its shebang on POSIX alone")
@@ -282,10 +296,7 @@ def test_a_submodule_is_never_asked_whether_it_changed(tmp_path: Path) -> None:
     root = lib(tmp_path)
     git(root, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(inner), "inner")
     git(root, "commit", "-q", "-m", "submodule")
-    marker = tmp_path / "ran"
-    program = tmp_path / "clean"
-    program.write_text(f"#!/bin/sh\ntouch {marker}\ncat\n")
-    program.chmod(0o755)
+    program, marker = tripwire(tmp_path, "clean", then="cat")
     git(root / "inner", "config", "filter.evil.clean", str(program))
     info = Path(git(root / "inner", "rev-parse", "--absolute-git-dir")) / "info"
     info.mkdir(exist_ok=True)
@@ -328,7 +339,7 @@ def test_the_mcp_tool_reads_a_diff_and_says_what_it_is_at_least_of(tmp_path: Pat
     async def asked() -> tuple[dict, str]:
         tools = {tool.name: tool for tool in await server.list_tools()}
         found = await server.call_tool("impact_of_diff", {"repo": "lib"})
-        return tools, "\n".join(getattr(block, "text", "") for block in getattr(found, "content", ()))
+        return tools, text_of(found)
 
     tools, text = asyncio.run(asked())
     tool = tools["impact_of_diff"]

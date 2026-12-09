@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 814 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 818 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -154,7 +154,8 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
 - Asked on several threads at once (each MCP tool runs on a worker thread; Claude Code sends read-only tools in
   parallel): one open at a time (`workspace.Opener`), a call that comes meanwhile sharing the next one, given the
   newest workspace as `previous`, so an answer is never older than the call and nothing is built twice; a lazy index
-  of `Workspace` or `Clones` is a `Once`, never a `cached_property`, which lets each thread make its own (the audit of
+  of `Workspace`, `Clones` or `UseIndex` is a `Once` (`once.py`), never a `cached_property`, which lets each thread
+  make its own (the audit of
   0.4.0: six first calls at once, 10.6-10.9 s and 1.3 GB on nine repositories, now 3.6-3.8 s and 0.57 GB). Every tool
   answers in text alone (`mcp_server._TextServer`, structured output off); a folder is taken as a string or any
   path-like (`Workspace.open`, `Opener`).

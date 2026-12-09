@@ -47,8 +47,7 @@ GROUPS = "the groups to answer, by name (repeat); every group where none is name
 WITHIN = "a repository, folder (repo/folder) or file: only the groups with a member there"
 
 #: The bounds the command line shares with the MCP schema, so the two refuse alike: `find --limit 0` answered "Nothing
-#: found" with exit 0 where the MCP tool refuses it (the audit of 0.4.0). The first five are `mcp_server`'s own
-#: (`find_code`, `code_context`, `similar_code`), which test_answers holds equal.
+#: found" with exit 0 where the MCP tool refuses it (the audit of 0.4.0).
 FIND_MOST, CONTEXT_MOST, SIMILAR_MOST = 50, 20, 50
 BUDGET_LEAST, BUDGET_MOST = 1_000, 20_000
 LINES_MOST, OFFSET_MOST, DEPTH_MOST = 500, 1_000_000, 100
@@ -216,7 +215,7 @@ def _parser() -> argparse.ArgumentParser:
         help="every connection of a file, definition, folder or repository, typed, both ways: its calls among them",
     )
     joined.add_argument("id", help="repo/path, repo/path::Name, a folder as repo/path, or a repository's name")
-    names = [name for name, _outward, _edges in query.GROUPS]
+    names = query.GROUP_NAMES
     joined.add_argument(
         "--group", action="append", choices=names, metavar="GROUP", help=f"{GROUPS}: {', '.join(names)}"
     )

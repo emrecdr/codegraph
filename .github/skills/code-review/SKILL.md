@@ -100,7 +100,7 @@ Read each of these with its tests, and probe what the tests do not hold:
 - **Several threads at once.** The MCP server answers each tool on a worker thread, and Claude Code sends read-only
   tools in parallel. One open runs at a time (`workspace.Opener`): look for two opens at once, an older workspace kept
   over a newer one, a call answered by an open that started before it came, an open's error lost or raised in a call
-  it did not answer. A lazy index of `Workspace` or `Clones` is a `Once` (`workspace.Once`, `_lock_of`), never a
+  it did not answer. A lazy index of `Workspace`, `Clones` or `UseIndex` is a `Once` (`once.Once`, `_lock_of`), never a
   `cached_property`, which since Python 3.12 lets each thread make its own; `history` reads each repository under a
   lock of its own. `tests/rag/test_concurrency.py` holds each with threads; a new lazy index or shared state is
   probed the same way, with a slow fake and six threads.

@@ -29,18 +29,23 @@ from pydantic import Field
 
 from . import clones, query, render
 from .cli import (
+    BUDGET_LEAST,
+    BUDGET_MOST,
     CALLEES_IN_TESTS,
     CALLEES_TRANSITIVE,
     CALLERS_IN_TESTS,
+    CONTEXT_MOST,
     COPIES_IN_TESTS,
     DEPTH_MOST,
     DETAILED,
     DIFF,
+    FIND_MOST,
     LIMIT,
     LINES_MOST,
     MAX_DEPTH,
     OFFSET,
     OFFSET_MOST,
+    SIMILAR_MOST,
     TESTS,
     TRANSITIVE,
     WITHIN,
@@ -50,8 +55,12 @@ from .cli import (
 from .workspace import Opener, Workspace
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
-#: The groups `connections` answers, by name (`query.GROUPS`), for its `groups` parameter.
-NAMES = [name for name, _outward, _edges in query.GROUPS]
+#: The parameters several tools take, each typed once, with the bounds the command line shares (`cli`).
+Lines = Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)]
+Offset = Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)]
+Detailed = Annotated[bool, Field(description=DETAILED)]
+MaxDepth = Annotated[int | None, Field(description=MAX_DEPTH, ge=1, le=DEPTH_MOST)]
+Id = Annotated[str, Field(description="repo/path::Name, repo/path, a folder as repo/path, or a repository")]
 INSTRUCTIONS = """\
 Code search and change impact across the Python repositories of one workspace, from a deterministic code graph:
 find_code and code_context find the code a question names (BM25 over names, comments and docstrings, one step along
@@ -147,9 +156,9 @@ def build_server(root: Path) -> MCPServer:
             Field(description="Changed definitions, as path::Name: adds the answer by definition; none for all"),
         ] = None,
         commit: Annotated[str, Field(description="The change's commit, where it is committed")] = "",
-        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
-        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
-        detailed: Annotated[bool, Field(description=DETAILED)] = False,
+        limit: Lines = render.LINES,
+        offset: Offset = 0,
+        detailed: Detailed = False,
     ) -> str:
         changes = {repo: paths}
         found = _asked(query.impact, opened(), changes, symbols=symbols or (), commit=commit)
@@ -171,9 +180,11 @@ def build_server(root: Path) -> MCPServer:
     )
     def connections(
         id: Annotated[str, Field(description="repo/path, repo/path::Name, a folder as repo/path, or a repository")],
-        groups: Annotated[list[str] | None, Field(description=f"The groups to answer, of: {', '.join(NAMES)}")] = None,
-        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
-        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
+        groups: Annotated[
+            list[str] | None, Field(description=f"The groups to answer, of: {', '.join(query.GROUP_NAMES)}")
+        ] = None,
+        limit: Lines = render.LINES,
+        offset: Offset = 0,
     ) -> str:
         found = _asked(query.connections, opened(), id, groups=groups)
         return render.bounded(render.connections(found, render.Page(limit, offset)))
@@ -187,13 +198,13 @@ def build_server(root: Path) -> MCPServer:
         annotations=READS,
     )
     def callers(
-        id: Annotated[str, Field(description="repo/path::Name, repo/path, a folder as repo/path, or a repository")],
+        id: Id,
         transitive: Annotated[bool, Field(description=TRANSITIVE)] = False,
         tests: Annotated[bool, Field(description=CALLERS_IN_TESTS)] = False,
-        max_depth: Annotated[int | None, Field(description=MAX_DEPTH, ge=1, le=DEPTH_MOST)] = None,
-        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
-        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
-        detailed: Annotated[bool, Field(description=DETAILED)] = False,
+        max_depth: MaxDepth = None,
+        limit: Lines = render.LINES,
+        offset: Offset = 0,
+        detailed: Detailed = False,
     ) -> str:
         found = _asked(query.callers, opened(), id, transitive=transitive, tests=tests, max_depth=max_depth)
         return render.bounded(render.callers(found, render.Page(limit, offset, detailed)))
@@ -201,7 +212,7 @@ def build_server(root: Path) -> MCPServer:
     @server.tool(description=f"The files and definitions a question names, best first. {MATCHES}", annotations=READS)
     def find_code(
         question: Annotated[str, Field(description="The question, with the names the code may use")],
-        limit: Annotated[int, Field(description="How many files", ge=1, le=50)] = 10,
+        limit: Annotated[int, Field(description="How many files", ge=1, le=FIND_MOST)] = 10,
         tests: Annotated[bool, Field(description=TESTS)] = False,
     ) -> str:
         return render.bounded(render.hits(query.find(opened(), question, limit=limit, tests=tests)))
@@ -212,8 +223,10 @@ def build_server(root: Path) -> MCPServer:
     )
     def code_context(
         question: Annotated[str, Field(description="The question, with the names the code may use")],
-        limit: Annotated[int, Field(description="How many files to take definitions from", ge=1, le=20)] = 8,
-        budget: Annotated[int, Field(description="The most characters of code", ge=1_000, le=20_000)] = 12_000,
+        limit: Annotated[int, Field(description="How many files to take definitions from", ge=1, le=CONTEXT_MOST)] = 8,
+        budget: Annotated[
+            int, Field(description="The most characters of code", ge=BUDGET_LEAST, le=BUDGET_MOST)
+        ] = 12_000,
         tests: Annotated[bool, Field(description=TESTS)] = False,
     ) -> str:
         entries, left = query.context(opened(), question, limit=limit, budget=budget, tests=tests)
@@ -237,13 +250,13 @@ def _callees_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
         annotations=READS,
     )
     def callees(
-        id: Annotated[str, Field(description="repo/path::Name, repo/path, a folder as repo/path, or a repository")],
+        id: Id,
         transitive: Annotated[bool, Field(description=CALLEES_TRANSITIVE)] = False,
         tests: Annotated[bool, Field(description=CALLEES_IN_TESTS)] = False,
-        max_depth: Annotated[int | None, Field(description=MAX_DEPTH, ge=1, le=DEPTH_MOST)] = None,
-        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
-        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
-        detailed: Annotated[bool, Field(description=DETAILED)] = False,
+        max_depth: MaxDepth = None,
+        limit: Lines = render.LINES,
+        offset: Offset = 0,
+        detailed: Detailed = False,
     ) -> str:
         found = _asked(query.callees, opened(), id, transitive=transitive, tests=tests, max_depth=max_depth)
         return render.bounded(render.callees(found, render.Page(limit, offset, detailed)))
@@ -264,9 +277,9 @@ def _diff_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     def impact_of_diff(
         repo: Annotated[str, Field(description="The changed repository's name")],
         base: Annotated[str, Field(description=DIFF)] = "HEAD",
-        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
-        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
-        detailed: Annotated[bool, Field(description=DETAILED)] = False,
+        limit: Lines = render.LINES,
+        offset: Offset = 0,
+        detailed: Detailed = False,
     ) -> str:
         found = _asked(query.impact_of_diff, opened(), repo, base)
         return render.bounded(render.diff(found, render.Page(limit, offset, detailed)))
@@ -284,8 +297,8 @@ def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     def duplicates(
         target: Annotated[str, Field(description="repo/path::Name, repo/path, or a folder: repo/folder or repo")],
         tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False,
-        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
-        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
+        limit: Lines = render.LINES,
+        offset: Offset = 0,
     ) -> str:
         found = _asked(clones.duplicates, opened(), target, tests=tests)
         return render.bounded(render.duplicates(found, render.Page(limit, offset)))
@@ -299,8 +312,8 @@ def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     def duplicate_groups(
         tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False,
         within: Annotated[str, Field(description=WITHIN)] = "",
-        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
-        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
+        limit: Lines = render.LINES,
+        offset: Offset = 0,
     ) -> str:
         found = _asked(clones.duplicate_groups, opened(), tests=tests, within=within)
         return render.bounded(render.groups(found, render.Page(limit, offset)))
@@ -312,7 +325,7 @@ def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     )
     def similar_code(
         definition: Annotated[str, Field(description="repo/path::Name")],
-        limit: Annotated[int, Field(description="How many leads", ge=1, le=50)] = 10,
+        limit: Annotated[int, Field(description="How many leads", ge=1, le=SIMILAR_MOST)] = 10,
         tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False,
     ) -> str:
         leads = _asked(clones.similar, opened(), definition, limit=limit, tests=tests)

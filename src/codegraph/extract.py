@@ -95,15 +95,29 @@ class FileFacts:
 def extract(path: str, text: str) -> FileFacts:
     """The facts of the file at `path`: unparsed, with why, where its path is none git lists, it is no Python, or it
     does not parse. Whether it is a test is the caller's rule, which `link` applies."""
-    if not listable(path):
-        return FileFacts(File(path, test=False, parsed=False, why="not a path git lists"))
-    if not path.endswith(PYTHON):
-        return FileFacts(File(path, test=False, parsed=False, why="not Python"))
     text = text.removeprefix("﻿")  # a byte-order mark, as Windows editors save it: Python's import takes it
-    tree, why = _parsed(text)
+    tree, why = _tree(path, text)
     if tree is None:
         return FileFacts(File(path, test=False, parsed=False, why=why))
     return facts_of(path, text, tree)
+
+
+def symbols_of(path: str, text: str) -> tuple[Symbol, ...] | None:
+    """The definitions `extract` gives the file at `path`, read alone: the parse and the walk of its statements, and
+    none of its other facts (its uses, its fixtures, its `sys.path` edits); None where `extract` gives it unparsed.
+    For a caller that reads no other fact: codegraph_rag's diff reads a file's text as it was for its definitions."""
+    text = text.removeprefix("﻿")
+    tree, _why = _tree(path, text)
+    return None if tree is None else tuple(_walked(path, text, tree).symbols.values())
+
+
+def _tree(path: str, text: str) -> tuple[ast.Module | None, str]:
+    """The file's tree, or why there is none: its path is none git lists, it is no Python, or it does not parse."""
+    if not listable(path):
+        return None, "not a path git lists"
+    if not path.endswith(PYTHON):
+        return None, "not Python"
+    return _parsed(text)
 
 
 def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
@@ -111,8 +125,7 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     a byte-order mark taken off, and `tree` its parse. A caller that reads more of the same tree parses each file once:
     codegraph_rag's words, which, with a walk of statements alone for the docstrings, took 20 repositories' graphs and
     words from 18.7-19.5 s of CPU to 11.9-12.7 s (measured for 0.4.0)."""
-    walker = _Walker(path, _LINE_END.split(text) if "\r" in text else text.split("\n"))  # str.split: 5x faster
-    walker.walk(tree)
+    walker = _walked(path, text, tree)
     main = walker.main or stem_of(path) == "__main__"
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
     extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
@@ -130,6 +143,13 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
         requests=_by_definitions(requests, walker.symbols),
         values=tuple(dict.fromkeys(values)),
     )
+
+
+def _walked(path: str, text: str, tree: ast.Module) -> _Walker:
+    """The walk of the file's statements: its definitions, imports, bases and `__all__`."""
+    walker = _Walker(path, _LINE_END.split(text) if "\r" in text else text.split("\n"))  # str.split: 5x faster
+    walker.walk(tree)
+    return walker
 
 
 def _by_definitions[T: (RawUse, RawRequest)](made: list[T], symbols: dict[str, Symbol]) -> tuple[T, ...]:

@@ -48,7 +48,7 @@ from codegraph.words import words_of
 
 from . import cache, query, records, search
 from .model import Finding, file_of, name_of, outer_of, repo_of
-from .workspace import Once
+from .once import Once
 
 if TYPE_CHECKING:
     from .workspace import Workspace
@@ -186,7 +186,7 @@ def duplicate_groups(workspace: Workspace, *, tests: bool = False, within: str =
     repository, a folder or a file), the groups with a member there alone, each whole, as its copies elsewhere are the
     lead: on four repositories, 836 groups and 237 KB of JSON, with nothing to narrow them (the audit of 0.4.0).
     `ValueError` for a place the workspace does not hold, naming its repositories."""
-    place = _place(workspace, within) if within else ""
+    place, kind = _place(workspace, within) if within else ("", "")
     held = workspace.clones
     found: list[CloneGroup] = []
     for how, floor in _FLOORS:
@@ -205,26 +205,24 @@ def duplicate_groups(workspace: Workspace, *, tests: bool = False, within: str =
         ]
     found.sort(key=lambda one: (-one.statements, _ORDER[one.how], one.members))
     if place:
-        found = [one for one in found if any(_under(member, place) for member in one.members)]
+        there = set(held.under(place, kind))
+        found = [one for one in found if not there.isdisjoint(one.members)]
     return Groups(tuple(found), held.unknown, place)
 
 
-def _place(workspace: Workspace, given: str) -> str:
-    """A repository, a folder or a file the workspace holds, as `duplicate_groups` narrows to it; `ValueError` naming
-    the repositories otherwise."""
+def _place(workspace: Workspace, given: str) -> tuple[str, str]:
+    """A repository, a folder or a file the workspace holds, as `duplicate_groups` narrows to it, and which it is
+    (`file`, or `folder` for a repository too, as `Clones.under` reads them); `ValueError` naming the repositories
+    otherwise."""
     place = given.rstrip("/")
-    if place in workspace.files or any(one.startswith(f"{place}/") for one in workspace.files):
-        return place
+    if place in workspace.files:
+        return place, "file"
+    if any(one.startswith(f"{place}/") for one in workspace.files):
+        return place, "folder"
     raise ValueError(
         f"no repository, folder or file {given!r} in the workspace: give repo, repo/folder or repo/path; the "
         f"repositories are {', '.join(sorted(workspace.repos))}"
     )
-
-
-def _under(member: str, place: str) -> bool:
-    """Whether a definition is in the file or under the folder `place` names."""
-    file = file_of(member)
-    return file == place or file.startswith(f"{place}/")
 
 
 def similar(workspace: Workspace, definition: str, *, limit: int = 10, tests: bool = False) -> tuple[Lead, ...]:

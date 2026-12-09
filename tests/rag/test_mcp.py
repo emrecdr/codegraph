@@ -9,18 +9,13 @@ import time
 from pathlib import Path
 
 import pytest
-from rag_helpers import SHARED, editable, repo, write
+from rag_helpers import SHARED, editable, repo, text_of, write
 
 pytest.importorskip("mcp")
 
 from mcp.server.mcpserver import MCPServer
 
 from codegraph_rag.mcp_server import build_server
-
-
-def text_of(result: object) -> str:
-    """The text blocks of a tool's result, as a client reads them."""
-    return "\n".join(getattr(block, "text", "") for block in getattr(result, "content", ()))
 
 
 def test_thirteen_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:

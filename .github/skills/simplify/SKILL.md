@@ -40,7 +40,7 @@ codegraph's own, below the shared part.
   `_star_source`, `_stars_of`, `_holds`, `_imports_of`; in model.py the cached indexes (`_tests`, `_into`, `_into_may`,
   `_kinds`, `_bases`, `_takes`, `_covered`, `_by_last`), `_file_of` and `_private`; in extract.py `_end`; in uses.py
   `_leaves`, `_names`, `_blocks` and `EXPRESSION` (extract.py imports them, syspath.py `_blocks` and `_names`). In
-  codegraph_rag: `discover.git` and `_run` for any git call; `workspace.Once` for a lazy index; `render.Page`,
+  codegraph_rag: `discover.git` and `_run` for any git call; `once.Once` for a lazy index; `render.Page`,
   `_paged`, `_listed`, `_at_least` and `bounded` for an answer's lists; `query.known`, `at_least_one` and `_first`;
   `cli._between` and `_paging` for an option and its bounds.
 - **Efficiency here.** Time `link` on facts extracted once, over the standard library and over a crafted worst case.

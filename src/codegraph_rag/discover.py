@@ -2,7 +2,7 @@
 read, never written: its Python and Markdown files as git lists them (tracked, and untracked but not ignored), and the
 files that say how its code runs, at any depth (codegraph's `config.NAMES`); its pyproject.toml and uv.lock; once
 an impact asks, which Python files its last commits changed (`history`); and, once a diff is asked, git's diff of
-its work or of a range, with the blobs it names (`diff`, `blob`). git runs with no optional lock, `core.fsmonitor`
+its work or of a range, with the blobs it names (`diff`, `blobs`). git runs with no optional lock, `core.fsmonitor`
 off and no transport (`_GIT`: a partial clone's fetch of a missing blob ran its own `core.sshCommand`, 0.4.1), and
 never as `git status`, which rewrites the index and runs the repository's own hooks and filters (the code review of
 0.3.0); `diff` runs git's plumbing alone, never `git diff`, which rewrote the index, every filter driver turned off
@@ -24,7 +24,7 @@ import re
 import shutil
 import subprocess
 import tomllib
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -470,6 +470,37 @@ def blob(root: Path, name: str) -> str | None:
     return git(root, "cat-file", "blob", name) if _COMMIT.fullmatch(name) else None
 
 
+def blobs(root: Path, names: Iterable[str]) -> dict[str, str]:
+    """Each blob's text, by its id, as `blob` reads it, one id that names none left out; read by one `cat-file --batch`
+    on a pipe of its own, where `blob` started git for each (3.6 ms a blob: `impact_of_diff` of codegraph's
+    3b19aae..HEAD took 0.71-0.75 s, then 0.42 s, the simplify pass over 0.4.1). Where the batch fails, as it does whole
+    at a blob a partial clone lacks (exit 128, probed with git 2.56), each is read alone, so a missing blob is its own
+    file's alone."""
+    wanted = sorted({name for name in names if _COMMIT.fullmatch(name)})
+    if not wanted:
+        return {}
+    done = _run(root, "cat-file", "--batch", input="".join(f"{name}\n" for name in wanted).encode())
+    if done is None or done.returncode != 0:
+        return {name: text for name in wanted if (text := blob(root, name)) is not None}
+    return _batched(done.stdout)
+
+
+def _batched(out: bytes) -> dict[str, str]:
+    """`cat-file --batch`'s answer: each object as `<id> <type> <size>`, a line, then its bytes and a newline, decoded
+    as `git` decodes; `<id> missing` for one git has not, and an object of another type, left out."""
+    found: dict[str, str] = {}
+    at = 0
+    while at < len(out):
+        end = out.index(b"\n", at)
+        head, at = out[at:end].split(b" "), end + 1
+        if len(head) == 3:
+            name, kind, size = head[0].decode(), head[1], int(head[2])
+            if kind == b"blob":
+                found[name] = out[at : at + size].decode("utf-8", "replace")
+            at += size + 1
+    return found
+
+
 def _revisions(root: Path, given: str) -> tuple[str, str]:
     """The commits a diff compares: from, and to (empty for the working tree)."""
     if "..." in given:
@@ -643,12 +674,14 @@ def _utf8(path: str) -> bool:
     return True
 
 
-def _run(root: Path, *args: str) -> subprocess.CompletedProcess[bytes] | None:
-    """git run in `root`, its stdin /dev/null, never the stream an MCP server reads its requests from."""
+def _run(root: Path, *args: str, input: bytes | None = None) -> subprocess.CompletedProcess[bytes] | None:
+    """git run in `root`, its stdin /dev/null, never the stream an MCP server reads its requests from; given `input`,
+    a pipe of its own that git reads it from."""
     try:
         return subprocess.run(
             [*_GIT, "-C", str(root), *args],
-            stdin=subprocess.DEVNULL,
+            input=input,
+            stdin=subprocess.DEVNULL if input is None else None,
             capture_output=True,
             close_fds=_CLOSE_FDS,
             timeout=_GIT_TIMEOUT_S,

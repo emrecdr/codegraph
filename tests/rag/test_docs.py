@@ -13,7 +13,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from rag_helpers import SHARED, commit, editable, repo, write
+from rag_helpers import SHARED, commit, editable, repo, text_of, write
 
 from codegraph import build
 from codegraph_rag import Workspace, find, impact, link, render
@@ -301,6 +301,6 @@ def test_the_command_line_and_the_mcp_server_carry_the_documents(
 
     async def asked() -> str:
         found = await server.call_tool("impact", {"repo": "shared", "paths": ["src/shared/models.py"]})
-        return "\n".join(getattr(block, "text", "") for block in getattr(found, "content", ()))
+        return text_of(found)
 
     assert "    shared/docs/make.md:1" in asyncio.run(asked())

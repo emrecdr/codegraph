@@ -37,7 +37,7 @@ from pathlib import Path, PurePosixPath
 
 from codegraph import File, Graph, Symbol
 from codegraph.config import NAMES
-from codegraph.extract import PYTHON, _parsed, extract
+from codegraph.extract import PYTHON, _parsed, symbols_of
 from codegraph.link import _first_package, _packages_of, _trie  # how link reads roots: one rule for both packages
 from codegraph.model import _EVERY_CLASS, _private, module_parts
 
@@ -64,8 +64,9 @@ from .manifest import LOCKED
 from .model import Finding, Pin, file_of, name_of, outer_of, repo_of
 from .workspace import Hop, Workspace
 
-#: When a change reaches a consumer.
+#: When a change reaches a consumer; `CHANGED`, the repository the change is made in.
 NOW, ON_BUMP, ON_RELEASE, UNKNOWN = "now", "on the next pin bump", "on a release", "unknown"
+CHANGED = "changed"
 #: The reaches, soonest first: `unknown` may be now.
 _SOONEST = (NOW, UNKNOWN, ON_BUMP, ON_RELEASE)
 #: The pins that take a dependency as it is on disk.
@@ -264,7 +265,8 @@ def callers(
     leave = frozenset() if tests else workspace.collected
     starts = _ends(index, subject)
     deep = transitive or max_depth is not None
-    found = walk(index, starts, kinds=CALLS, leave=leave, transitive=deep, inside=subject.holds, max_depth=max_depth)
+    depth = max_depth if deep else 1
+    found = walk(index, starts, kinds=CALLS, leave=leave, inside=subject.holds, max_depth=depth)
     narrowed = {subject.definition} if subject.definition else set()  # a file's, a folder's: every import counts
     files = {*subject.files, *_reached(workspace, sorted(subject.files), narrowed)}
     files |= {_file(workspace, one) for one in found}
@@ -323,12 +325,12 @@ def callees(
     subject = _subject(workspace, identifier)
     index = workspace.calls
     leave = frozenset() if tests else workspace.collected
-    depth = max_depth if max_depth is not None or transitive else 1
+    deep = transitive or max_depth is not None
+    depth = max_depth if deep else 1
     found = down(index, _users(index, subject), leave=leave, inside=subject.holds, max_depth=depth)
     walked = {one for one, held in found.items() if one in index.kinds and (depth is None or held.hops < depth)}
     repos = {repo_of(one) for one in subject.files} | {repo_of(one) for one in found}
     unknown = _unparsed(workspace, repos) + _ambiguous_uses(found.values()) + _unresolved_down(index, subject, walked)
-    deep = transitive or max_depth is not None
     return Callees(subject.id, subject.kind, deep, tests, _nearest(found.values()), tuple(unknown), max_depth)
 
 
@@ -390,9 +392,8 @@ def _users(index: UseIndex, subject: Subject) -> list[str]:
 def _unresolved_down(index: UseIndex, subject: Subject, walked: Collection[str]) -> list[Finding]:
     """The calls no graph resolves in the code `callees` read, counted, never callees: the subject's own, which may
     call more than its answer lists, and its callees' that it walked through, which may too."""
-    mine = _in_its_code(index, subject)
     theirs = [ref for ref in index.unresolved if ref.user in walked]
-    found = _unresolved_mine(subject, mine)
+    found = _unresolved_mine(index, subject)
     if theirs:
         said = f"{len(theirs)} call(s) in its callees' code resolve to no definition, e.g. {first_call(theirs)}"
         found.append(Finding("unresolved", subject.id, 0, f"{said}: they may call more"))
@@ -887,7 +888,7 @@ def _reach(
     repository it takes, `unknown` before a pin's, as it may be now (an outside audit of 0.3.2: the one reached first
     was asked alone, so a consumer taking one change now and another on the next pin bump read as the later)."""
     if repo in changes or not reached:
-        return "changed", "the change is made here"
+        return CHANGED, "the change is made here"
     return _soonest(workspace, repo, {repo_of(one.via[0].target) for one in reached}, commit)
 
 
@@ -1117,11 +1118,10 @@ def connections(workspace: Workspace, identifier: str, *, groups: Collection[str
 
 def _asked_groups(groups: Collection[str] | None) -> frozenset[str]:
     """The groups asked for, every one where none is named; `ValueError` for a name that is no group, naming them."""
-    names = [name for name, _outward, _edges in GROUPS]
     for name in groups or ():
-        if name not in names:
-            raise ValueError(f"no group {name!r}: the groups are {', '.join(names)}")
-    return frozenset(groups or names)
+        if name not in GROUP_NAMES:
+            raise ValueError(f"no group {name!r}: the groups are {', '.join(GROUP_NAMES)}")
+    return frozenset(groups or GROUP_NAMES)
 
 
 def _subject(workspace: Workspace, given: str) -> Subject:
@@ -1339,6 +1339,8 @@ GROUPS: tuple[tuple[str, bool, Callable[[Workspace, Subject], Iterable[Edge] | N
     ("depends on", True, _depends_on),
     ("depended on by", False, _depended_on_by),
 )
+#: The groups' names, in order: what `connections`' `groups`, the command's `--group` and the MCP tool's take.
+GROUP_NAMES = tuple(name for name, _outward, _edges in GROUPS)
 
 
 def _inheritance(workspace: Workspace) -> list[tuple[str, int, str, str]]:
@@ -1456,7 +1458,7 @@ def _unresolved_of(workspace: Workspace, subject: Subject) -> list[Finding]:
     Measured at HEAD on codegraph, adk-spec and adk-review, 33-42% of the call sites that can reach repository code
     resolve to none (codegraph's README)."""
     index = workspace.calls
-    found = _unresolved_mine(subject, _in_its_code(index, subject))
+    found = _unresolved_mine(index, subject)
     names = names_of(index, _defined(index, subject))
     maybe = {ref for name in names for ref in index.by_name.get(name, ()) if not subject.holds(ref.user)}
     if maybe:
@@ -1465,17 +1467,14 @@ def _unresolved_of(workspace: Workspace, subject: Subject) -> list[Finding]:
     return found
 
 
-def _in_its_code(index: UseIndex, subject: Subject) -> list[Ref]:
-    """The calls no graph resolves in the subject's own code: a definition's, or every code of its files."""
-    return [
+def _unresolved_mine(index: UseIndex, subject: Subject) -> list[Finding]:
+    """The finding that counts the calls no graph resolves in the subject's own code (a definition's, or every code of
+    its files), where there are any."""
+    mine = [
         ref
         for ref in index.unresolved
         if ref.file in subject.files and (not subject.definition or ref.user == subject.definition)
     ]
-
-
-def _unresolved_mine(subject: Subject, mine: Sequence[Ref]) -> list[Finding]:
-    """The finding that counts the calls no graph resolves in the subject's own code, where there are any."""
     if not mine:
         return []
     detail = f"{len(mine)} call(s) in its code resolve to no definition, e.g. {first_call(mine)}: it may call more"
@@ -1552,10 +1551,14 @@ def impact_of_diff(workspace: Workspace, repo: str, revisions: str = "HEAD") -> 
     too, so a file holding one maps lines below it elsewhere (found in none of codegraph's own files). `ValueError` as
     `discover.diff` says, and for a repository the workspace lacks."""
     known(workspace, repo)
-    read = discover.diff(_root(workspace, repo), revisions)
+    root = _root(workspace, repo)
+    read = discover.diff(root, revisions)
     held = {one.path: one for one in workspace.graphs[repo].files}
-    files = [_followed(workspace, repo, read, one, held) for one in read.changes]
-    files += [_followed(workspace, repo, read, discover.Change(path, "A"), held) for path in read.untracked]
+    changes = [*read.changes, *(discover.Change(path, "A") for path in read.untracked)]
+    said = [(one, _unmapped(repo, one, held)) for one in changes]
+    # The blobs of every file mapped by its lines, read by one git call (`discover.blobs`).
+    texts = discover.blobs(root, [name for one, done in said if done is None for name in (one.blob, one.now)])
+    files = [done if done is not None else _mapped(workspace, repo, read, one, texts) for one, done in said]
     given = [one for one in files if not one.left]
     paths = [one.file.partition("/")[2] for one in given]
     named = [definition for one in given if not one.whole for definition in one.definitions]
@@ -1563,17 +1566,16 @@ def impact_of_diff(workspace: Workspace, repo: str, revisions: str = "HEAD") -> 
     return DiffImpact(repo, read.base, read.head, tuple(sorted(files)), found)
 
 
-def _followed(
-    workspace: Workspace, repo: str, read: discover.Diff, change: discover.Change, held: Mapping[str, File]
-) -> ChangedFile:
-    """How one changed file is followed: not at all, whole, or by the definitions its changed lines touch."""
+def _unmapped(repo: str, change: discover.Change, held: Mapping[str, File]) -> ChangedFile | None:
+    """How one changed file is followed where its lines are not mapped: not at all, or whole; None where the
+    definitions its changed lines touch follow it (`_mapped`)."""
     file, was = f"{repo}/{change.path}", f"{repo}/{change.was}" if change.was else ""
     kind = _CHANGE.get(change.status, "modified")
     if left := _left(change, held):
         return ChangedFile(file, kind, was, left=left)
     if kind != "modified" or change.binary or not held[change.path].parsed:
         return ChangedFile(file, kind, was, whole=_whole(change, held[change.path]))
-    return _mapped(workspace, repo, read, change)
+    return None
 
 
 def _left(change: discover.Change, held: Mapping[str, File]) -> str:
@@ -1603,15 +1605,17 @@ def _whole(change: discover.Change, file: File) -> str:
     return BINARY if change.binary else f"not parsed ({file.why}): no definition of it is known"
 
 
-def _mapped(workspace: Workspace, repo: str, read: discover.Diff, change: discover.Change) -> ChangedFile:
+def _mapped(
+    workspace: Workspace, repo: str, read: discover.Diff, change: discover.Change, texts: Mapping[str, str]
+) -> ChangedFile:
     """A modified file by the innermost definitions holding its changed lines of code, each line on its own side: the
-    removed ones in the text as it was, the added ones in the text as it is. Followed whole where a line of code lies
-    outside every definition, or a definition it touches is gone from the graph."""
+    removed ones in the text as it was, the added ones in the text as it is, each read from git's objects (`texts`, by
+    blob) but the working tree's. Followed whole where a line of code lies outside every definition, or a definition it
+    touches is gone from the graph."""
     file = f"{repo}/{change.path}"
-    root = _root(workspace, repo)
-    old = _side(change.path, discover.blob(root, change.blob)) if change.removed else ((), frozenset())
+    old = _side(change.path, texts.get(change.blob)) if change.removed else ((), frozenset())
     if read.head:
-        new = _side(change.path, discover.blob(root, change.now)) if change.added else ((), frozenset())
+        new = _side(change.path, texts.get(change.now)) if change.added else ((), frozenset())
     else:  # the working tree's, as the graph was built from it
         symbols = tuple(one for one in workspace.graphs[repo].symbols if one.path == change.path)
         new = (symbols, _code_lines(workspace.texts[repo][change.path]))
@@ -1637,9 +1641,9 @@ def _mapped(workspace: Workspace, repo: str, read: discover.Diff, change: discov
 def _side(path: str, text: str | None) -> tuple[tuple[Symbol, ...], frozenset[int]] | None:
     """A side of a change read from git's objects: its definitions and its lines of code; None where it does not
     parse."""
-    if text is None or not (facts := extract(path, text)).file.parsed:
+    if text is None or (symbols := symbols_of(path, text)) is None:
         return None
-    return facts.symbols, _code_lines(text)
+    return symbols, _code_lines(text)
 
 
 def _code_lines(text: str) -> frozenset[int]:
