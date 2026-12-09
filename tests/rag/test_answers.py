@@ -185,6 +185,44 @@ def test_a_dispatching_call_s_callees_are_what_it_reaches_and_each_override(tmp_
     assert "as order.total, reaching Order.total, which it overrides" in render.callees(found)
 
 
+LIB = {
+    "pyproject.toml": (
+        '[project]\nname = "lib"\n[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'
+        '[tool.hatch.build.targets.wheel]\npackages = ["lib"]\n'
+    ),
+    "lib/__init__.py": "",
+    "lib/core.py": "def app_calls_me():\n    pass\n\n\ndef only_tests_call_me():\n    pass\n",
+}
+SVC = {
+    "pyproject.toml": '[project]\nname = "svc"\ndependencies = ["lib"]\n[tool.uv.sources]\nlib = { path = "../lib" }\n',
+    "svc/__init__.py": "",
+    "svc/app.py": "from lib.core import app_calls_me\n\n\ndef run(job):\n    app_calls_me()\n    job.go()\n",
+    "tests/test_app.py": (
+        "from lib.core import only_tests_call_me\n\n\ndef test_x(thing):\n    only_tests_call_me()\n    thing.start()\n"
+    ),
+}
+
+
+def test_callees_of_a_repository_or_a_folder_read_its_tests_code_only_with_tests(tmp_path: Path) -> None:
+    """Review round 1 of 0.4.1: without `tests`, `callees` of a repository listed what only its tests call, and counted
+    the tests' calls no graph resolves, as it read every user of its files. A definition or a file asked by name is
+    read whatever it is, as asked."""
+    repo(tmp_path, "lib", LIB)
+    repo(tmp_path, "svc", SVC)
+    workspace = Workspace.open(tmp_path)
+
+    def asked(subject: str, *, tests: bool = False) -> tuple[list[str], list[str]]:
+        found = callees(workspace, subject, tests=tests)
+        unresolved = [one.detail.partition(" in its code")[0] for one in found.unknown if one.kind == "unresolved"]
+        return [one.definition for one in found.callees], unresolved
+
+    assert asked("svc") == (["lib/lib/core.py::app_calls_me"], ["1 call(s)"])  # `job.go()`
+    tested = ["lib/lib/core.py::app_calls_me", "lib/lib/core.py::only_tests_call_me"]
+    assert asked("svc", tests=True) == (tested, ["3 call(s)"])  # `thing.start()` and the request of `thing` too
+    assert asked("svc/tests") == ([], [])
+    assert asked("svc/tests/test_app.py")[0] == ["lib/lib/core.py::only_tests_call_me"]
+
+
 def test_a_definition_read_as_a_value_is_said_apart_from_its_callers(tmp_path: Path) -> None:
     """The audit, A5: `records._chunk`, passed to `pool.map`, read "0 caller(s), 0 possible": 3.9% of the functions of
     twelve repositories are so."""

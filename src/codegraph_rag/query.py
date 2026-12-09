@@ -316,8 +316,9 @@ def callees(
     run each override, each said `through` what it reaches, as `callers` reads the same uses the other way), each
     callee once with its chain from the subject down, nearest first, then by id; with `transitive`, what those call,
     and on; with `max_depth`, that many calls down at most, `transitive` or not; the code of the tests a runner
-    collects left out unless `tests`. A definition's own code, as `connections` reads it: a class's methods are their
-    own, asked of each or of the file. What it is at least of: the calls no graph resolves in the code walked, counted,
+    collects left out unless `tests`, a folder's or a repository's own among them, but a file or a definition asked by
+    name (`_read`). A definition's own code, as `connections` reads it: a class's methods are their own, asked of each
+    or of the file. What it is at least of: the calls no graph resolves in the code walked, counted,
     never callees; the files not parsed; each call that may reach another file. "What does it call" had no answer past
     one step, `connections`' (the audit of 0.4.0). `ValueError` as `callers` refuses."""
     if max_depth is not None:
@@ -327,10 +328,11 @@ def callees(
     leave = frozenset() if tests else workspace.collected
     deep = transitive or max_depth is not None
     depth = max_depth if deep else 1
-    found = down(index, _users(index, subject), leave=leave, inside=subject.holds, max_depth=depth)
+    found = down(index, _users(index, subject, leave), leave=leave, inside=subject.holds, max_depth=depth)
     walked = {one for one, held in found.items() if one in index.kinds and (depth is None or held.hops < depth)}
     repos = {repo_of(one) for one in subject.files} | {repo_of(one) for one in found}
-    unknown = _unparsed(workspace, repos) + _ambiguous_uses(found.values()) + _unresolved_down(index, subject, walked)
+    unresolved = _unresolved_down(index, subject, walked, leave)
+    unknown = _unparsed(workspace, repos) + _ambiguous_uses(found.values()) + unresolved
     return Callees(subject.id, subject.kind, deep, tests, _nearest(found.values()), tuple(unknown), max_depth)
 
 
@@ -381,19 +383,28 @@ def _values(index: UseIndex, ends: Iterable[str], leave: Collection[str], subjec
     )
 
 
-def _users(index: UseIndex, subject: Subject) -> list[str]:
-    """Whose code `callees` reads: a definition's own; else each user in the subject's files, a definition or a
-    file's module code."""
+def _users(index: UseIndex, subject: Subject, leave: frozenset[str]) -> list[str]:
+    """Whose code `callees` reads: a definition's own; else each user in the subject's files it reads (`_read`), a
+    definition or a file's module code."""
     if subject.definition:
         return [subject.definition]
-    return sorted({ref.user for file in subject.files for ref in index.out.get(file, ())})
+    return sorted({ref.user for file in _read(subject, leave) for ref in index.out.get(file, ())})
 
 
-def _unresolved_down(index: UseIndex, subject: Subject, walked: Collection[str]) -> list[Finding]:
+def _read(subject: Subject, leave: frozenset[str]) -> frozenset[str]:
+    """The subject's files whose code is read: a folder's or a repository's but the tests of `leave`, those a runner
+    collects where `tests` is not given (review round 1 of 0.4.1: `callees` of a repository listed what only its tests
+    call, and counted their calls no graph resolves); a file or a definition asked by name, whatever it is."""
+    return subject.files if subject.kind in ("file", "definition") else subject.files - leave
+
+
+def _unresolved_down(
+    index: UseIndex, subject: Subject, walked: Collection[str], leave: frozenset[str]
+) -> list[Finding]:
     """The calls no graph resolves in the code `callees` read, counted, never callees: the subject's own, which may
     call more than its answer lists, and its callees' that it walked through, which may too."""
     theirs = [ref for ref in index.unresolved if ref.user in walked]
-    found = _unresolved_mine(index, subject)
+    found = _unresolved_mine(index, subject, leave)
     if theirs:
         said = f"{len(theirs)} call(s) in its callees' code resolve to no definition, e.g. {first_call(theirs)}"
         found.append(Finding("unresolved", subject.id, 0, f"{said}: they may call more"))
@@ -1495,13 +1506,14 @@ def _unresolved_of(workspace: Workspace, subject: Subject) -> list[Finding]:
     return found
 
 
-def _unresolved_mine(index: UseIndex, subject: Subject) -> list[Finding]:
+def _unresolved_mine(index: UseIndex, subject: Subject, leave: frozenset[str] = frozenset()) -> list[Finding]:
     """The finding that counts the calls no graph resolves in the subject's own code (a definition's, or every code of
-    its files), where there are any."""
+    the files it reads, `_read`), where there are any."""
+    files = _read(subject, leave)
     mine = [
         ref
         for ref in index.unresolved
-        if ref.file in subject.files and (not subject.definition or ref.user == subject.definition)
+        if ref.file in files and (not subject.definition or ref.user == subject.definition)
     ]
     if not mine:
         return []

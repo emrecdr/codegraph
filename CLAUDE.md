@@ -260,11 +260,12 @@ empty): a patch's target, checked by patching it under CPython.
   file or by definition lists, the rest counted. A use that reads the asked definition as a value (a callback passed on,
   a `key=`) is listed apart from its callers (`Callers.values`), never a caller. `callees` reads the same uses down
   (`calls.down`), a class call's `__init__` and a dispatching call's overrides among them, each `through` what it
-  reaches, its code's unresolved calls counted. Which unresolved call is named like a definition is codegraph's rule
-  (`model._written_as`, `_called_name`, `Graph.possible_callers`'), never a copy here; which files are looked in is
-  this package's. `impact` given definitions adds, beside the answer by file (kept as it
-  was), the definitions that may run or use them, transitively and across repositories, with each chain, and the tests
-  that reach them: narrower than the answer by file, and never in its place, as replayed on history
+  reaches, its code's unresolved calls counted; a folder's or a repository's collected tests read only with `tests`, a
+  file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). Which unresolved call is named
+  like a definition is codegraph's rule (`model._written_as`, `_called_name`, `Graph.possible_callers`'), never a copy
+  here; which files are looked in is this package's. `impact` given definitions adds, beside the answer by file (kept
+  as it was), the definitions that may run or use them, transitively and across repositories, with each chain, and
+  the tests that reach them: narrower than the answer by file, and never in its place, as replayed on history
   (`query._by_definition`).
 - **Every answer says what it is at least of, first** (`render.py`), after its counts. Each list of an answer in text
   is cut on its own (`render.Page`: `limit` lines from `offset`, `LINES` unless asked), the rest counted with how to

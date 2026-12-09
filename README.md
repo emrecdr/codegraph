@@ -670,7 +670,8 @@ no graph follows.
 `callees` answers the other way: what a definition's code (or a file's, a folder's, a repository's) calls, directly or
 on down (`transitive`, `max_depth`), across repositories, a call of a class running its `__init__`, and a dispatching
 call said so, with each override it may run; the calls no graph resolves in the code it reads are counted in what it is
-at least of, never callees.
+at least of, never callees. A folder's or a repository's tests a runner collects are read only with `tests`; a file or
+a definition asked by name is read whatever it is.
 
 `impact` given definitions adds, beside the answer by file, which stays as it was, the answer by definition: the
 definitions that may run or use a changed one (a class's methods, and the attributes a changed method sets, change with
