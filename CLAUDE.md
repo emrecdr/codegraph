@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (890 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (897 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -102,12 +102,14 @@ delta.py compares two graphs of one repository, before and after a change (`diff
 review of a change, amb #1179-#1181): pure, no text or I/O; `Delta` is no part of a stored graph, so `SCHEMA` holds.
 `removed` and `added` by id; a use matched by path, user, name and kind, an import by path, module, name and bound,
 lines ignored, pairing in line order (`_paired`), a base path read at its head path where the caller's `moved` (git's
-rename detection) says the file moved (amb #1182); broken where the base reached `lost`, gone at the head, and the head
-reaches nothing in its place, `unresolved`, `external` but for a class's member (a base outside may define it), or
-only the module `lost` was looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import
-or star of it, no folder of the name); `ambiguous` apart, a
-candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each removed definition. A head record
-reaching a definition still there is never broken, and a file the head lists unparsed removes nothing.
+rename detection) says the file moved (amb #1182), and a base `read` whose key the head lacks paired with the head's
+call written the same (`_reads_called`: a call past a definition is a read and a call, and where the definition is gone
+the call stays alone); broken where the base reached `lost`, gone at the head, and the head reaches nothing in its
+place, `unresolved`, `external` but for a class's member (a base outside may define it), or only the module `lost` was
+looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of it, no folder of
+the name); `ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each
+removed definition. A head record reaching a definition still there is never broken, and a file the head lists unparsed
+removes nothing.
 
 ### Import resolution
 

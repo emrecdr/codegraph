@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 890 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 897 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -86,11 +86,12 @@ test module's own code in its scope, or by a test class, standing for every test
 library's only I/O.
 delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181) compares two graphs of one repository, before and
 after a change, pure and outside the stored graph (`SCHEMA` holds): `removed` and `added` by id; uses and imports
-matched by what they are, lines ignored, a moved file at its head path where the caller's `moved` says so (git's
-rename detection, amb #1182), broken where the base reached what the head holds no more and the head
-reaches nothing in its place (`unresolved`, `external` but for a class's member, which a base outside may define, or
-only the module it was looked up in, which binds its name no way); `ambiguous` apart; `possibly_broken`, the head's
-`possible_callers` of each removed definition. A head record reaching a definition still there is never broken.
+matched by what they are, lines ignored, a moved file at its head path where the caller's `moved` says so (git's rename
+detection, amb #1182), a base read the head lacks paired with the head's call written the same (a call past a definition
+is a read and a call), broken where the base reached what the head holds no more and the head reaches nothing in its
+place (`unresolved`, `external` but for a class's member, which a base outside may define, or only the module it was
+looked up in, which binds its name no way); `ambiguous` apart; `possibly_broken`, the head's `possible_callers` of each
+removed definition. A head record reaching a definition still there is never broken.
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see

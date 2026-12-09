@@ -2413,6 +2413,77 @@
         "imports": [],
         "possibly": []
       }
+    },
+    {
+      "name": "an attribute renamed whose method is still called past it is a broken use",
+      "from": "the graph diff's pairing of a read with the call written the same, the two records codegraph makes of a call past the definition it reaches: at the head, `writer` gone, the read is no more and the call stays, resolved nowhere. Against CPython 3.14, the base's `A().go()` runs and the head's raises AttributeError: 'A' object has no attribute 'writer'. It stands for adk's apps/app_03_pr_reviewer/pr_review_orchestrator/agent.py:201, `self.final_writer.run_async(ctx)`",
+      "files": {
+        "a.py": "class Writer:\n    def run(self):\n        pass\n\n\nclass A:\n    def __init__(self):\n        self.writer = Writer()\n\n    def go(self):\n        self.writer.run()\n"
+      },
+      "head": {
+        "a.py": "class Writer:\n    def run(self):\n        pass\n\n\nclass A:\n    def __init__(self):\n        self.out = Writer()\n\n    def go(self):\n        self.writer.run()\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "a.py",
+            "A.go",
+            "self.writer.run",
+            "call",
+            "a.py::A.writer"
+          ]
+        ],
+        "imports": [],
+        "possibly": []
+      }
+    },
+    {
+      "name": "a module variable renamed whose method is still called past it is a broken use",
+      "from": "the graph diff's pairing of a read with the call written the same: the head's call reaches only module a.py, which binds `AGENT` no way. Against CPython 3.14, the base's `go()` runs and the head's raises AttributeError: module 'a' has no attribute 'AGENT'. It stands for adk_review's adk_review/collect/change.py:276 at 63ce4e4, `SUBMODULE.search(...)`, a call past a variable adk_review/collect/diff.py defines",
+      "files": {
+        "a.py": "class Agent:\n    def run(self):\n        pass\n\n\nAGENT = Agent()\n",
+        "b.py": "import a\n\n\ndef go():\n    a.AGENT.run()\n"
+      },
+      "head": {
+        "a.py": "class Agent:\n    def run(self):\n        pass\n\n\nRUNNER = Agent()\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "b.py",
+            "go",
+            "a.AGENT.run",
+            "call",
+            "a.py::AGENT"
+          ]
+        ],
+        "imports": [],
+        "possibly": []
+      }
+    },
+    {
+      "name": "a function renamed whose attribute is still called past it is a broken use",
+      "from": "the graph diff's pairing of a read with the call written the same: the head's call reaches only module a.py, which binds `f` no way. Against CPython 3.14, the base's `go()` runs (`functools.cache` gives `f` its `cache_clear`) and the head's raises AttributeError: module 'a' has no attribute 'f'. It stands for adk_review's tests/test_portability.py:99, `conftest.in_the_working_tree.cache_clear()`",
+      "files": {
+        "a.py": "import functools\n\n\n@functools.cache\ndef f():\n    return 1\n",
+        "b.py": "import a\n\n\ndef go():\n    a.f.cache_clear()\n"
+      },
+      "head": {
+        "a.py": "import functools\n\n\n@functools.cache\ndef g():\n    return 1\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "b.py",
+            "go",
+            "a.f.cache_clear",
+            "call",
+            "a.py::f"
+          ]
+        ],
+        "imports": [],
+        "possibly": []
+      }
     }
   ]
 }

@@ -13,25 +13,29 @@ its path, its user, its name as written and its kind; an import by its path, mod
 Several with one key pair up in line order, and one at the head past the base's count with the base's last, as code
 that adds a call of a name pairs it with the calls of it there were. A file the change moved is read at its head path
 where the caller says so (`moved`, as git's rename detection gives it: amb #1182): without it, a break inside a moved
-file has no counterpart and goes unreported; with it, nothing is guessed, as the caller's git said it.
+file has no counterpart and goes unreported; with it, nothing is guessed, as the caller's git said it. A base `read`
+whose key the head holds no record of pairs with the head's call or decorator written the same by the same user: the
+graph makes the two of one expression written past the definition it reaches (`self.writer.run()`, a read of `writer`
+and a call resolved nowhere), and where that definition is gone the head keeps the call alone, so the read's break
+would have no counterpart (`_reads_called`).
 
-Broken: the base's record was `local` and reached `lost` (its definition, else its file); the head holds `lost` no
-more; and the head's reaches nothing in its place: `unresolved`; `external`, but where `lost` was a class's member,
-which a base outside the repository may define (`self.get` of a `dict` subclass whose `get` was renamed runs dict's);
-or only the module `lost` was looked up in (a definition's file, a module's package), which binds the name no way: a
-file read, with no definition, import or star import of it, and for a package no folder of the name. Python then
-raises where the code runs it,
-AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under 3.14's
-deferred annotations, raises only where it is read). Never guessed: a head record that reaches a definition that
-still exists is not broken, as Python may run that one; one whose base or head is `ambiguous`, where a candidate or
-the reach is gone, is listed apart; and a file the head lists unparsed is not known, so none of its definitions is
-removed and nothing that reached one broken, every answer "at least" (`head.unparsed()`)."""
+Broken: the base's record was `local` and reached `lost` (its definition, else its file); the head holds `lost` no more;
+and the head's reaches nothing in its place: `unresolved`; `external`, but where `lost` was a class's member, which a
+base outside the repository may define (`self.get` of a `dict` subclass whose `get` was renamed runs dict's); or only
+the module `lost` was looked up in (a definition's file, a module's package), which binds the name no way: a file read,
+with no definition, import or star import of it, and for a package no folder of the name. Python then raises where the
+code runs it, AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under
+3.14's deferred annotations, raises only where it is read). Never guessed: a head record that reaches a definition that
+still exists is not broken, as Python may run that one; one whose base or head is `ambiguous`, where a candidate or the
+reach is gone, is listed apart; and a file the head lists unparsed is not known, so none of its definitions is removed
+and nothing that reached one broken, every answer "at least" (`head.unparsed()`)."""
 
 from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import chain
 from pathlib import PurePosixPath
 
 from .model import Graph, Import, Symbol, Use, _file_of
@@ -83,7 +87,8 @@ def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> De
     unread = {one.path for one in base.files if not one.parsed}
     removed = tuple(one for one in base.symbols if after.gone(one.id, definition=True))
     added = tuple(one for one in head.symbols if one.id not in base._kinds and one.path not in unread)
-    uses, maybe_uses = _judged(_paired(base.uses, head.uses, _use_key, where), after, BrokenUse)
+    pairs = chain(_paired(base.uses, head.uses, _use_key, where), _reads_called(base.uses, head.uses, where))
+    uses, maybe_uses = _judged(pairs, after, BrokenUse)
     imports, maybe_imports = _judged(_paired(base.imports, head.imports, _import_key, where), after, BrokenImport)
     told = {one.head for one in (*uses, *maybe_uses)}
     leads = {one for gone in removed for one in head.possible_callers(gone.id, tests=True)} - told
@@ -169,6 +174,14 @@ def _use_key(one: Use, path: str) -> Hashable:
     return path, one.user, one.name, one.kind
 
 
+def _written_key(one: Use, path: str) -> Hashable:
+    return path, one.user, one.name
+
+
+#: The kinds of use a read past a definition is written beside: what the graph makes of `x.y.z()` and `@x.y.z`.
+_CALLED = frozenset({"call", "decorator"})
+
+
 def _import_key(one: Import, path: str) -> Hashable:
     return path, one.module, one.name, one.bound
 
@@ -189,13 +202,27 @@ def _paired[R: (Use, Import)](
             seen[at] += 1
 
 
+def _reads_called(base: Sequence[Use], head: Sequence[Use], moved: Mapping[str, str]) -> Iterator[tuple[Use, Use]]:
+    """Each base `read` whose key (`_use_key`) the head holds no record of, with the head's call or decorator of the
+    same path, user and name as written, in line order (`_paired`). The graph makes a read and a call of one expression
+    written past the definition it reaches (`self.writer.run()`, `a.f.cache_clear()`: a read of `writer` or `f`, and the
+    call, resolved nowhere); where that definition is gone the read is no more, an object's member no class holds being
+    no use, or the call stops at the module, and the call stays. The pairing is exact: the two are written the same, by
+    the same user; a read the head still holds pairs with it alone."""
+    held = {_use_key(one, one.path) for one in head}
+    reads = [one for one in base if one.kind == "read" and _use_key(one, moved.get(one.path, one.path)) not in held]
+    calls = [one for one in head if one.kind in _CALLED]
+    return _paired(reads, calls, _written_key, moved) if reads else iter(())
+
+
 def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
     pairs: Iterator[tuple[R, R]], after: _After, make: Callable[[R, R, str], B]
 ) -> tuple[list[B], list[B]]:
-    """The broken records among `pairs`, and apart, the ambiguous: a base `ambiguous` with a candidate gone, once a
-    candidate; a base reaching `lost`, gone, whose head is `ambiguous`."""
+    """The broken records among `pairs`, each head record once, the first pair's, and apart, the ambiguous: a base
+    `ambiguous` with a candidate gone, once a candidate; a base reaching `lost`, gone, whose head is `ambiguous`."""
     broken: list[B] = []
     ambiguous: list[B] = []
+    told: set[R] = set()
     for was, now in pairs:
         if was.status == "ambiguous":
             ambiguous += [make(was, now, one) for one in was.candidates if after.gone(one, definition=False)]
@@ -206,6 +233,7 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
             continue
         if now.status == "ambiguous":
             ambiguous.append(make(was, now, lost))
-        elif after.nothing(now, lost, definition=definition):
+        elif now not in told and after.nothing(now, lost, definition=definition):
+            told.add(now)
             broken.append(make(was, now, lost))
     return broken, ambiguous

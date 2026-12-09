@@ -169,3 +169,58 @@ def test_a_use_whose_definition_moved_with_its_file_is_not_broken_and_a_module_m
     base, after = changed(files, head)
     assert diff(base, after).broken_uses == ()
     assert uses_of(diff(base, after, {"m.py": "n.py"})) == [("b.py", "run", "m.old", 4, 4, "m.py::old")]
+
+
+WRITER = (
+    "class Writer:\n    def run(self):\n        pass\n\n\n"
+    "class A:\n    def __init__(self):\n        self.writer = Writer()\n\n"
+    "    def go(self):\n        self.writer.run()\n"
+)
+
+
+def test_an_attribute_renamed_whose_method_is_still_called_past_it_is_a_broken_use() -> None:
+    """codegraph reads a call past the definition it reaches as two records, a `read` of it and the call, resolved
+    nowhere (develop's fix of calls past a definition). At the head, `writer` gone, the read is no more and the call
+    stays: the base's read pairs with that call, written the same, and its break is found (CPython 3.14:
+    AttributeError: 'A' object has no attribute 'writer')."""
+    delta = diff(*changed({"a.py": WRITER}, {"a.py": WRITER.replace("self.writer = ", "self.out = ")}))
+    assert uses_of(delta) == [("a.py", "A.go", "self.writer.run", 11, 11, "a.py::A.writer")]
+    assert [(one.base.kind, one.head.kind) for one in delta.broken_uses] == [("read", "call")]
+
+
+AGENT = {
+    "a.py": "class Agent:\n    def run(self):\n        pass\n\n\nAGENT = Agent()\n",
+    "b.py": "import a\n\n\ndef go():\n    a.AGENT.run()\n",
+}
+
+
+def test_a_module_variable_renamed_whose_method_is_still_called_past_it_is_a_broken_use() -> None:
+    """The head's call reaches only module a.py, which binds `AGENT` no way: the base's read of it pairs with that call
+    (CPython 3.14: AttributeError: module 'a' has no attribute 'AGENT')."""
+    delta = diff(*changed(AGENT, {"a.py": AGENT["a.py"].replace("AGENT", "RUNNER")}))
+    assert uses_of(delta) == [("b.py", "go", "a.AGENT.run", 5, 5, "a.py::AGENT")]
+
+
+CACHED = {
+    "a.py": "import functools\n\n\n@functools.cache\ndef f():\n    return 1\n",
+    "b.py": "import a\n\n\ndef go():\n    a.f.cache_clear()\n",
+}
+
+
+def test_a_function_renamed_whose_attribute_is_still_called_past_it_is_a_broken_use() -> None:
+    """`a.f.cache_clear()`, `f` renamed: the base's read of `f` pairs with the head's call, which reaches only a.py
+    (CPython 3.14: AttributeError: module 'a' has no attribute 'f')."""
+    delta = diff(*changed(CACHED, {"a.py": CACHED["a.py"].replace("def f", "def g")}))
+    assert uses_of(delta) == [("b.py", "go", "a.f.cache_clear", 5, 5, "a.py::f")]
+
+
+def test_a_call_past_a_definition_that_still_exists_is_not_broken_and_no_read_pairs_across_names() -> None:
+    """The read pairs only with the call written the same, by the same user: where the definition is still there the
+    read pairs with the head's own read, and nothing is broken; a call of another name, or another user's, takes no
+    base read."""
+    renamed_method = WRITER.replace("    def run(self)", "    def start(self)")
+    assert diff(*changed({"a.py": WRITER}, {"a.py": renamed_method})).broken_uses == ()
+    elsewhere = WRITER.replace("self.writer = ", "self.out = ").replace("self.writer.run()", "self.out.run()")
+    assert diff(*changed({"a.py": WRITER}, {"a.py": elsewhere})).broken_uses == ()
+    moved_user = WRITER.replace("self.writer = ", "self.out = ").replace("def go(self)", "def went(self)")
+    assert diff(*changed({"a.py": WRITER}, {"a.py": moved_user})).broken_uses == ()

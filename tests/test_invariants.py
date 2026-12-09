@@ -181,7 +181,8 @@ def renamed(seed: int) -> tuple[dict[str, str], dict[str, str]]:
 
 
 def _diff_holds(base: Graph, head: Graph, seed: int) -> None:
-    """What every delta holds: nothing against itself; removed and added by id; each broken record matched by its key,
+    """What every delta holds: nothing against itself; removed and added by id; each broken record matched by its key
+    (a read past which its code called, by the call written the same),
     reaching nothing gone at the head in its place; the ambiguous an ambiguous record's; the possibly broken unresolved
     calls none of the broken holds; each list sorted."""
     assert diff(base, base) == Delta(), seed
@@ -189,12 +190,9 @@ def _diff_holds(base: Graph, head: Graph, seed: int) -> None:
     ids, files = {one.id for one in head.symbols}, {one.path for one in head.files}
     assert not {one.id for one in delta.removed} & ids and not {one.id for one in delta.added} & set(base._kinds), seed
     for one in delta.broken_uses:
-        assert (one.base.path, one.base.user, one.base.name, one.base.kind) == (
-            one.head.path,
-            one.head.user,
-            one.head.name,
-            one.head.kind,
-        ), seed
+        assert (one.base.path, one.base.user, one.base.name) == (one.head.path, one.head.user, one.head.name), seed
+        kinds = (one.base.kind, one.head.kind)
+        assert kinds[0] == kinds[1] or kinds in (("read", "call"), ("read", "decorator")), seed
     for one in (*delta.broken_uses, *delta.broken_imports):
         assert one.base.status == "local" and one.lost == (one.base.symbol or one.base.target), seed
         assert one.lost not in ids | files and one.head.status != "ambiguous" and not one.head.symbol, seed
