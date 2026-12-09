@@ -21,7 +21,8 @@ unresolved, by its name as written, so that a definition's calls are "at least" 
 A string is read only where it is a dotted name, and only in these places: a module `import_module("a.b")` imports, a
 member `getattr(x, "m")` reads, and a patch's target (`_patch_target`): `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`,
 `monkeypatch.setattr("a.b.c", v)` and `monkeypatch.delattr("a.b.c")`, a read of what the string names (root `patch`),
-and `patch.object(x, "m")`'s, a read of `x.m`, each by the name as written and kept with its callee (`patcher`) for
+and `patch.object(x, "m")`'s, `monkeypatch.setattr(x, "m", v)`'s and `monkeypatch.delattr(x, "m")`'s, a read of
+`x.m` (`_patched_member`), each by the name as written and kept with its callee (`patcher`) for
 `link` to say whether the callee is a patch, by the imports or the request that bind it. A patch reads its target and
 replaces it, never calls it; a test that patches a target a change renamed fails as it runs, which a comparison of two
 graphs finds only where the graph holds the patch (adk-review, amb #1180; a read, no new kind, amb #1187).
@@ -95,7 +96,7 @@ _MAKERS = frozenset({"__new__", "__init_subclass__", "__class_getitem__"})
 #: fixture here answers (`_Uses._patches`); any other patch's callee is bound by imports (amb #1180, #1187).
 PATCHING = frozenset({"monkeypatch", "mocker"})
 #: The fixtures' methods that take their target from a dotted string, by how many arguments they are given then: pytest
-#: 9.2 reads `setattr(target, value)` and `delattr(target)` so, a name and a value after an object otherwise.
+#: 9.2 reads `setattr(target, value)` and `delattr(target)` so, and an object's member otherwise (`_patched_member`).
 _BY_FIXTURE: dict[tuple[str, ...], int] = {("monkeypatch", "setattr"): 2, ("monkeypatch", "delattr"): 1}
 #: Each node type's fields that may hold a node with a name in it, read once a type.
 _FIELDS: dict[type, tuple[str, ...]] = {}
@@ -822,24 +823,35 @@ def _patch_target(node: ast.Call) -> tuple[tuple[str, ...], tuple[str, ...], boo
     """A call that may be a patch, by its callee's parts as written: the callee, its target's dotted parts, and whether
     a string gives them whole: `patch("a.b.c")` and `mocker.patch("a.b.c")`, as `unittest.mock` takes the string
     (`pkgutil.resolve_name`), and `monkeypatch.setattr("a.b.c", value)` or `monkeypatch.delattr("a.b.c")`, as pytest 9.2
-    takes it with no name given; or an object and its member's name, `patch.object(Cls, "m")`. A string must be a
-    dotted name of two parts or more, as both refuse a single name (`TypeError`), and no text of another enters the
-    graph. None for any other call, as for one whose target is no literal (amb #1180, #1187). Its last name is asked
-    first: this is asked of every call."""
+    takes it with no name given; or an object and its member's name (`_patched_member`). A string must be a dotted name
+    of two parts or more, as both refuse a single name (`TypeError`), and no text of another enters the graph. None
+    for any other call, as for one whose target is no literal (amb #1180, #1187). Its last name is asked first: this is
+    asked of every call."""
     if _last(node.func) not in _PATCH_LAST or (callee := _chain(node.func)) is None:
         return None
-    args, fixture = node.args, callee[0] in PATCHING
-    if callee[-2:] == ("patch", "object") and (not fixture or callee == ("mocker", "patch", "object")):
-        held = _chain(args[0]) if len(args) >= 2 else None
-        member = _identifier(args[1]) if held is not None else ""
-        return (callee, (*held, member), False) if held is not None and member else None
-    if callee[-1] == "patch" and (not fixture or callee == ("mocker", "patch")):
+    if (member := _patched_member(node, callee)) is not None:
+        return callee, member, False
+    args = node.args
+    if callee[-1] == "patch" and (callee[0] not in PATCHING or callee == ("mocker", "patch")):
         given = bool(args)
     else:  # pytest takes a string where no name or value follows it
         named = any(one.arg in ("name", "value") for one in node.keywords)
         given = _BY_FIXTURE.get(callee) == len(args) and not named
     parts = tuple(_dotted_text(args[0]).split(".")) if given else ()
     return (callee, parts, True) if len(parts) >= 2 else None
+
+
+def _patched_member(node: ast.Call, callee: tuple[str, ...]) -> tuple[str, ...] | None:
+    """An object's member a patch names, as the object's dotted name and the member's: `patch.object(Cls, "m")` and
+    `mocker.patch.object`'s, and pytest's `monkeypatch.setattr(obj, "m", value)` and `monkeypatch.delattr(obj, "m")`,
+    which pytest 9.2 reads as the member of the object where it is given one (adk-review's only patch form, 393 times,
+    amb #1180). None where the first argument is no dotted name, a string among them, or the second no name."""
+    fixture = callee[0] in PATCHING
+    by_object = callee[-2:] == ("patch", "object") and (not fixture or callee == ("mocker", "patch", "object"))
+    if not (by_object or callee in _BY_FIXTURE) or len(node.args) < 2:
+        return None
+    held, member = _chain(node.args[0]), _identifier(node.args[1])
+    return (*held, member) if held is not None and member else None
 
 
 #: The last names of the callees `_patch_target` reads.

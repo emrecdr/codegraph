@@ -2600,6 +2600,50 @@
           ]
         }
       }
+    },
+    {
+      "name": "monkeypatch.setattr on an object reads the member it names, unresolved where renamed",
+      "from": "adk-review, amb #1180, #1187, codegraph 0.4.1, against CPython 3.14 and pytest 9.2: `monkeypatch` is pytest's own (`--fixtures-per-test`: _pytest/monkeypatch.py); `setattr(pricing, \"fetch_rate\", ...)` replaces `shop.pricing.fetch_rate`, which `total` calls, and `setattr(Cart, \"save\", ...)` replaces `shop.cart.Cart.save`, which `checkout` calls through `self`, and both tests pass; `setattr(pricing, \"fetch_rate_v1\", ...)` raises AttributeError, `<module 'shop.pricing'> has no attribute 'fetch_rate_v1'`, so the read is kept, unresolved; no test is a caller. Real patches: adk-review tests/conftest.py:1045, `monkeypatch.setattr(FakeModel, \"generate_content_async\", recorded)` in the fixture `asked`, the class at line 200 defining the method at line 210; adk-review tests/test_failures.py:1207, `monkeypatch.setattr(push, \"review\", reviewed)`; netlens tests/test_cli_exploit.py:79, `monkeypatch.setattr(exploit, \"load_exploit_allowlist\", lambda: [])`",
+      "files": {
+        "shop/__init__.py": "",
+        "shop/pricing.py": "def fetch_rate():\n    return 1.0\n\n\ndef total(n):\n    return n * fetch_rate()\n",
+        "shop/cart.py": "class Cart:\n    def save(self):\n        return \"db\"\n\n    def checkout(self):\n        return self.save()\n",
+        "tests/test_monkey.py": "from shop import pricing\nfrom shop.cart import Cart\n\n\ndef test_rate(monkeypatch):\n    monkeypatch.setattr(pricing, \"fetch_rate\", lambda: 2.0)\n    assert pricing.total(3) == 6.0\n\n\ndef test_save(monkeypatch):\n    monkeypatch.setattr(Cart, \"save\", lambda self: \"mocked\")\n    assert Cart().checkout() == \"mocked\"\n\n\ndef test_renamed(monkeypatch):\n    monkeypatch.setattr(pricing, \"fetch_rate_v1\", lambda: 0.0)\n"
+      },
+      "reads": {
+        "tests/test_monkey.py::test_rate": {
+          "pricing.fetch_rate": [
+            [
+              "local",
+              "shop/pricing.py::fetch_rate"
+            ]
+          ]
+        },
+        "tests/test_monkey.py::test_renamed": {
+          "pricing.fetch_rate_v1": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        },
+        "tests/test_monkey.py::test_save": {
+          "Cart.save": [
+            [
+              "local",
+              "shop/cart.py::Cart.save"
+            ]
+          ]
+        }
+      },
+      "callers": {
+        "shop/cart.py::Cart.save": [
+          "shop/cart.py::Cart.checkout"
+        ],
+        "shop/pricing.py::fetch_rate": [
+          "shop/pricing.py::total"
+        ]
+      }
     }
   ]
 }

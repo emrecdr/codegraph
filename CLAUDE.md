@@ -85,7 +85,8 @@ definition reached) or `target` (a file), `candidates` where ambiguous, `dispatc
 (an outside report on 0.4.1). A patch's target is a `read` of what it names, by the name as written:
 `mock.patch("a.b.c")`'s and `mocker.patch("a.b.c")`'s string, `monkeypatch.setattr("a.b.c", v)`'s and
 `monkeypatch.delattr("a.b.c")`'s, read as `mock.patch` reads it (its longest module an absolute import from the file,
-then names and members), and `patch.object(x, "m")`'s member; only where `unittest.mock` or the `mock` package
+then names and members), and the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", v)` and
+`monkeypatch.delattr(x, "m")` name, read as any member is; only where `unittest.mock` or the `mock` package
 binds the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`
 (`link._Uses._patches`); a target a module binds no way, or a class here does not define, kept, `unresolved`, as
 patching it raises AttributeError and a comparison of two graphs looks for it (adk-review, amb #1180, #1187; the

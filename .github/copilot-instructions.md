@@ -81,8 +81,9 @@ may run instead. A call or a decorator whose name goes on past the definition it
 `self.writer.run()`) is a `read` of it and the call as written, `unresolved` (`external` past a class with a base
 outside), never a call of it. A patch's target is a `read` of what it names, by the name as written:
 `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", v)` and `monkeypatch.delattr("a.b.c")` by
-their string, read as `mock.patch` reads it, and `patch.object(x, "m")` by its member; only where `unittest.mock` or the
-`mock` package binds the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`
+their string, read as `mock.patch` reads it, and `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", v)` and
+`monkeypatch.delattr(x, "m")` by their member, read as any member is; only where `unittest.mock` or the `mock` package
+binds the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`
 (`link._Uses._patches`); a target a module binds no way, or a class here does not define, kept `unresolved`, as patching
 it raises AttributeError and a comparison of two graphs looks for it (adk-review, amb #1180, #1187; the owner's approval
 of 2026-12-09). A `fixture` use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule

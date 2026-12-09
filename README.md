@@ -240,7 +240,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   an object a subclass may make, so each of `overrides(symbol)` may run instead. A call or a decorator whose name goes
   on past the definition it reaches (`f.cache_clear()`, `self.writer.run()`) is two records: a `read` of it, and the
   call, `unresolved` (`external` past a class with a base outside). A patch's target is a `read` by the name as
-  written (`mock.patch("app.db.save")`, `patch.object(Repo, "save")`), `unresolved` where renamed.
+  written (`mock.patch("app.db.save")`, `patch.object(Repo, "save")`, `monkeypatch.setattr(Repo, "save", fake)`),
+  `unresolved` where renamed.
 
 `graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
 reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in
@@ -437,7 +438,8 @@ is of no class here); a module `importlib.import_module("a.b")` or `__import__` 
 `import_module("a.b")`, a function's local or the module's own, as that module (CPython's answer); a member
 `getattr(x, "m")` names; a patch's target, a `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`,
 `monkeypatch.setattr("a.b.c", value)` or `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest
-module, then its names and members), or of the member `patch.object(x, "m")` names, where `unittest.mock` or the `mock`
+module, then its names and members), or of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or
+`monkeypatch.delattr(x, "m")` names, read as any member is, where `unittest.mock` or the `mock`
 package binds the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`: a
 patch reads its target and replaces it, never calls it, and one a module binds no way, or a class here does not define,
 is kept, `unresolved`, as entering the patch raises AttributeError (CPython 3.14). Past a function or a variable a name stops there, its value's type not followed, so a use
@@ -604,8 +606,10 @@ takes, one import a line (the one that reaches the file, from a file listed abov
 
 `impact` also lists, apart from the tests the graph finds, each other test that names a changed module by its dotted
 name in a string (`import_module("shared.models")`, `mock.patch("shared.models.Order")`), once, at its first such line,
-in each repository the change reaches and each whose pin names a changed one: a string is read, never resolved, so these
-are to check.
+in each repository the change reaches and each whose pin names a changed one: this list reads the string as text, never
+resolving it, so these are to check. The graph's uses resolve such a string too, `import_module`'s and a patch's, so
+where `impact` is given definitions, a test that names one of them so is in the answer by definition as well (below);
+the list leaves out only the tests the answer by file holds, as it did.
 
 And, apart again, the documents to check: each Markdown file git lists in a changed repository whose code spans or links
 to Python files name a changed file or a definition in it (`Order.total`, `src/shared/models.py`,

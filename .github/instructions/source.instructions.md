@@ -36,7 +36,8 @@ applyTo: "src/codegraph/**/*.py"
   bound twice, beside a star, by `__import__` (the top package) or to a relative name. A fixture request resolves as
   pytest 9.2 resolves it (`link._Fixtures`), checked with its `--fixtures-per-test`. A patch's target
   (`uses._patch_target`: `mock.patch("a.b.c")`, `mocker.patch`, `monkeypatch.setattr("a.b.c", v)` and `delattr`,
-  `patch.object(x, "m")`) is a `read`, kept with its callee (`RawUse.patcher`) for `link._Uses._patches` to say
+  `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", v)` and `delattr(x, "m")`, `_patched_member`) is a `read`,
+  kept with its callee (`RawUse.patcher`) for `link._Uses._patches` to say
   whether that is a patch, by every import that binds it or pytest's request (amb #1180, #1187); a string is read as
   `mock.patch` reads it (`_Uses._patched`), and a target renamed stays an `unresolved` read, never dropped
   (`_walk`'s and `_object`'s `strict`).

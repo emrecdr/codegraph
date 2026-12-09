@@ -73,17 +73,15 @@ def test_a_dotted_string_mock_patch_takes_is_a_read_of_what_it_names_however_pat
 
 def test_monkeypatch_setattr_and_delattr_of_a_dotted_string_read_what_it_names() -> None:
     """pytest's `monkeypatch.setattr("a.b.c", value)` and `monkeypatch.delattr("a.b.c")` take the target from the
-    string, in a test or a fixture; given an object and a name, or a string with a value after a name, they take no
-    dotted target, and are nothing here."""
+    string, in a test or a fixture; a string with a name and a value after it takes no dotted target (pytest reads the
+    name on the string object), and is nothing here."""
     files = {
         **LIBRARY,
         "tests/test_monkey.py": (
             "import pytest\n"
-            "from pkg import mod\n"
             "def test_set(monkeypatch):\n"
             "    monkeypatch.setattr('pkg.mod.func', lambda: 3)\n"
             "    monkeypatch.delattr('pkg.mod.Thing.run', raising=False)\n"
-            "    monkeypatch.setattr(mod, 'func', lambda: 3)\n"
             "    monkeypatch.setattr('pkg.mod', 'func', 3)\n"
             "@pytest.fixture\n"
             "def patched(monkeypatch: pytest.MonkeyPatch):\n"
@@ -91,10 +89,46 @@ def test_monkeypatch_setattr_and_delattr_of_a_dotted_string_read_what_it_names()
         ),
     }
     assert reads(graph(files), "tests/test_monkey.py") == [
-        ("patched", 10, "pkg.mod.client", "local", "pkg/mod.py::client"),
-        ("test_set", 4, "pkg.mod.func", "local", "pkg/mod.py::func"),
-        ("test_set", 5, "pkg.mod.Thing.run", "local", "pkg/mod.py::Thing.run"),
+        ("patched", 8, "pkg.mod.client", "local", "pkg/mod.py::client"),
+        ("test_set", 3, "pkg.mod.func", "local", "pkg/mod.py::func"),
+        ("test_set", 4, "pkg.mod.Thing.run", "local", "pkg/mod.py::Thing.run"),
     ]
+
+
+def test_monkeypatch_setattr_and_delattr_on_an_object_read_its_member_as_patch_object_does() -> None:
+    """`monkeypatch.setattr(obj, "name", value)` and `monkeypatch.delattr(obj, "name")` read `name` looked up on what
+    `obj` is, as `patch.object(obj, "name")` does: a module's function, a class's method, an object's of a class here;
+    one the target holds no way is kept, unresolved (pytest 9.2 raises AttributeError), outside where a base is; an
+    object of no class known is no use. adk-review patches by this form alone, 393 times (amb #1180)."""
+    files = {
+        **LIBRARY,
+        "tests/test_object.py": (
+            "from pkg import mod\n"
+            "from pkg.mod import Open, Thing\n"
+            "def test_object(monkeypatch, made):\n"
+            "    monkeypatch.setattr(mod, 'func', lambda: 3)\n"
+            "    monkeypatch.setattr(Thing, 'run', lambda self: 3)\n"
+            "    monkeypatch.delattr(Thing, 'run')\n"
+            "    monkeypatch.setattr(mod, 'missing', 3)\n"
+            "    monkeypatch.setattr(Open, 'missing', 3)\n"
+            "    thing = Thing()\n"
+            "    monkeypatch.setattr(thing, 'missing', 3)\n"
+            "    monkeypatch.setattr(made, 'run', 3)\n"
+        ),
+        "tests/test_helper.py": (
+            "from pkg import mod\ndef helper(monkeypatch):\n    monkeypatch.setattr(mod, 'func', 3)\n"
+        ),
+    }
+    g = graph(files)
+    assert reads(g, "tests/test_object.py") == [
+        ("test_object", 4, "mod.func", "local", "pkg/mod.py::func"),
+        ("test_object", 5, "Thing.run", "local", "pkg/mod.py::Thing.run"),
+        ("test_object", 6, "Thing.run", "local", "pkg/mod.py::Thing.run"),
+        ("test_object", 7, "mod.missing", "unresolved", ""),
+        ("test_object", 8, "Open.missing", "external", ""),
+        ("test_object", 10, "thing.missing", "unresolved", ""),
+    ]
+    assert reads(g, "tests/test_helper.py") == []
 
 
 def test_mocker_patch_and_patch_object_read_what_they_name() -> None:
