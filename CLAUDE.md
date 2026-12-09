@@ -116,8 +116,9 @@ the call stays alone); broken where the base reached `lost`, gone at the head, a
 place, `unresolved`, `external` but for a class's member (a base outside may define it), or only the module `lost` was
 looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of it, no folder of
 the name); `ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each
-removed definition. A head record reaching a definition still there is never broken, and a file the head lists unparsed
-removes nothing.
+removed definition, and each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`:
+one from outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1). A
+head record reaching a definition still there is never broken, and a file the head lists unparsed removes nothing.
 
 ### Import resolution
 

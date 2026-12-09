@@ -97,7 +97,9 @@ so (git's rename detection, amb #1182), a base read the head lacks paired with t
 past a definition is a read and a call), broken where the base reached what the head holds no more and the head reaches
 nothing in its place (`unresolved`, `external` but for a class's member, which a base outside may define, or only the
 module it was looked up in, which binds its name no way); `ambiguous` apart; `possibly_broken`, the head's
-`possible_callers` of each removed definition. A head record reaching a definition still there is never broken.
+`possible_callers` of each removed definition, and each use `unresolved` in a file where a star import that runs may
+bind any name (`delta._open`: from outside, from a file not read, or through a module such a star binds names in;
+review round 1 of 0.4.1). A head record reaching a definition still there is never broken.
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see

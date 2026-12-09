@@ -27,8 +27,11 @@ with no definition, import or star import of it, and for a package no folder of 
 code runs it, AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under
 3.14's deferred annotations, raises only where it is read). Never guessed: a head record that reaches a definition that
 still exists is not broken, as Python may run that one; one whose base or head is `ambiguous`, where a candidate or the
-reach is gone, is listed apart; and a file the head lists unparsed is not known, so none of its definitions is removed
-and nothing that reached one broken, every answer "at least" (`head.unparsed()`)."""
+reach is gone, is listed apart; a use `unresolved` in a file where a star import that runs may bind any name (`_open`)
+is a lead, listed with `possibly_broken`, as Python runs that module's name where it has one and raises NameError where
+it lacks it (review round 1 of 0.4.1, CPython 3.14: `def join` removed under `from os.path import *` runs
+`os.path.join`); and a file the head lists unparsed is not known, so none of its definitions is removed and nothing
+that reached one broken, every answer "at least" (`head.unparsed()`)."""
 
 from __future__ import annotations
 
@@ -67,7 +70,8 @@ class Delta:
     """`diff`'s answer, each tuple sorted: the definitions `removed` and `added`, by id (one moved is one of each);
     the uses and imports `broken`; those `ambiguous`, uses first, a candidate or the reach gone where Python's answer
     turns on how the code runs, apart; and `possibly_broken`, the head's calls no graph resolves named like a removed
-    definition (`Graph.possible_callers`), apart again: leads, never breaks."""
+    definition (`Graph.possible_callers`), and its uses that lost their definition where a star import may bind the
+    name in its place (`_open`), apart again: leads, never breaks."""
 
     removed: tuple[Symbol, ...] = ()
     added: tuple[Symbol, ...] = ()
@@ -88,10 +92,11 @@ def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> De
     removed = tuple(one for one in base.symbols if after.gone(one.id, definition=True))
     added = tuple(one for one in head.symbols if one.id not in base._kinds and one.path not in unread)
     pairs = chain(_paired(base.uses, head.uses, _use_key, where), _reads_called(base.uses, head.uses, where))
-    uses, maybe_uses = _judged(pairs, after, BrokenUse)
-    imports, maybe_imports = _judged(_paired(base.imports, head.imports, _import_key, where), after, BrokenImport)
+    uses, maybe_uses, starred = _judged(pairs, after, BrokenUse)
+    imports, maybe_imports, _ = _judged(_paired(base.imports, head.imports, _import_key, where), after, BrokenImport)
     told = {one.head for one in (*uses, *maybe_uses)}
-    leads = {one for gone in removed for one in head.possible_callers(gone.id, tests=True)} - told
+    leads = {one for gone in removed for one in head.possible_callers(gone.id, tests=True)} | set(starred)
+    leads -= told
     return Delta(
         removed,
         added,
@@ -113,6 +118,7 @@ class _After:
         self.files = {one.path: one for one in head.files}
         self.binds = {(one.path, one.bound) for one in head.imports if one.name != "*"}
         self.stars = {one.path for one in head.imports if one.name == "*"}
+        self.open = _open(head)
         self.folders = {str(folder) for one in head.files for folder in PurePosixPath(one.path).parents}
 
     def gone(self, lost: str, *, definition: bool) -> bool:
@@ -135,6 +141,12 @@ class _After:
             return not (definition and f"{path}::{qualname.rpartition('.')[0]}" in self.classes)
         return now.status == "local" and not now.symbol and self._binds_not(now.target, lost, definition=definition)
 
+    def starred(self, now: Use | Import) -> bool:
+        """Whether the head's use, reaching nothing, is in a file where a star import may bind any name (`_open`): its
+        name, looked up at the module's top, may be that module's, so a lead, never a break. An import's module is no
+        name a star binds."""
+        return isinstance(now, Use) and now.status == "unresolved" and now.path in self.open
+
     def _binds_not(self, module: str, lost: str, *, definition: bool) -> bool:
         """Whether `module` is the one `lost` was looked up in, its definition's file or, for a module, its package's
         `__init__.py`, at its head path where the change moved it, and binds its name no way: read, with no definition,
@@ -149,6 +161,31 @@ class _After:
         unbound = file is not None and file.parsed and f"{module}::{name}" not in self.ids
         unbound = unbound and (module, name) not in self.binds and module not in self.stars
         return unbound and (PurePosixPath(module).name != "__init__.py" or _beside(module, name) not in self.folders)
+
+
+def _open(head: Graph) -> frozenset[str]:
+    """The files where a star import that runs may bind any name at the top: one from outside the repository, from a
+    file not read, or from a module two files answer (`link._UNKNOWN`), and one from a file here that is itself open, as
+    a star passes on the names another bound there (review round 1 of 0.4.1, CPython 3.14). The graph keeps no
+    `__all__`, so a module whose literal `__all__` passes no such name is read open too: a lead where Python raises,
+    never a break where it may not. A star under `TYPE_CHECKING` never runs, and binds nothing."""
+    read = {one.path for one in head.files if one.parsed}
+    found: set[str] = set()
+    starring: dict[str, set[str]] = defaultdict(set)
+    for one in head.imports:
+        if one.name != "*" or one.lazy or one.type_checking:
+            continue
+        if one.status == "local" and one.target in read:
+            starring[one.target].add(one.path)
+        else:
+            found.add(one.path)
+    stack = list(found)
+    while stack:
+        for path in starring.get(stack.pop(), ()):
+            if path not in found:
+                found.add(path)
+                stack.append(path)
+    return frozenset(found)
 
 
 def _looked_up_in(lost: str, *, definition: bool) -> tuple[str, str] | None:
@@ -217,11 +254,13 @@ def _reads_called(base: Sequence[Use], head: Sequence[Use], moved: Mapping[str, 
 
 def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
     pairs: Iterator[tuple[R, R]], after: _After, make: Callable[[R, R, str], B]
-) -> tuple[list[B], list[B]]:
+) -> tuple[list[B], list[B], list[R]]:
     """The broken records among `pairs`, each head record once, the first pair's, and apart, the ambiguous: a base
-    `ambiguous` with a candidate gone, once a candidate; a base reaching `lost`, gone, whose head is `ambiguous`."""
+    `ambiguous` with a candidate gone, once a candidate; a base reaching `lost`, gone, whose head is `ambiguous`; and
+    the head's uses a star import may bind in place of `lost` (`_After.starred`), leads."""
     broken: list[B] = []
     ambiguous: list[B] = []
+    leads: list[R] = []
     told: set[R] = set()
     for was, now in pairs:
         if was.status == "ambiguous":
@@ -235,5 +274,8 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
             ambiguous.append(make(was, now, lost))
         elif now not in told and after.nothing(now, lost, definition=definition):
             told.add(now)
-            broken.append(make(was, now, lost))
-    return broken, ambiguous
+            if after.starred(now):
+                leads.append(now)
+            else:
+                broken.append(make(was, now, lost))
+    return broken, ambiguous, leads

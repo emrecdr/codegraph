@@ -2644,6 +2644,28 @@
           "shop/pricing.py::total"
         ]
       }
+    },
+    {
+      "name": "a definition removed where a star import from outside may bind its name is possibly broken, never broken",
+      "from": "review round 1 of 0.4.1, against CPython 3.14: the base's `main()` runs app.py's own `join` and returns 'a'; the head's runs `os.path.join` through the star and returns 'a/b', and a name `os.path` lacks raises NameError: what a module outside binds is not read, so the use is a lead, never a break; it stands for arjancodes-examples 2022/quick_tips_shorts/09_wildcard_imports/before.py:6 at 792ffaf, `choices(ascii_uppercase, k=length)`, names only its star imports from `random` and `string` bind",
+      "files": {
+        "app.py": "from os.path import *\n\n\ndef join(a, b):\n    return a\n\n\ndef main():\n    return join(\"a\", \"b\")\n"
+      },
+      "head": {
+        "app.py": "from os.path import *\n\n\ndef main():\n    return join(\"a\", \"b\")\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "possibly": [
+          [
+            "app.py",
+            "main",
+            "join",
+            5
+          ]
+        ]
+      }
     }
   ]
 }

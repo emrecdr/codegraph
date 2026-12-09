@@ -224,3 +224,48 @@ def test_a_call_past_a_definition_that_still_exists_is_not_broken_and_no_read_pa
     assert diff(*changed({"a.py": WRITER}, {"a.py": elsewhere})).broken_uses == ()
     moved_user = WRITER.replace("self.writer = ", "self.out = ").replace("def go(self)", "def went(self)")
     assert diff(*changed({"a.py": WRITER}, {"a.py": moved_user})).broken_uses == ()
+
+
+JOIN = 'from os.path import *\n\n\ndef join(a, b):\n    return a\n\n\ndef main():\n    return join("a", "b")\n'
+
+
+def possibly_of(delta: Delta) -> list[tuple[str, str, str]]:
+    """Each possibly broken use: its path, user and name."""
+    return [(one.path, one.user, one.name) for one in delta.possibly_broken]
+
+
+def test_a_name_a_star_from_outside_may_bind_is_possibly_broken_never_broken() -> None:
+    """Review round 1 of 0.4.1: a star import from outside the repository may bind any name (`link._UNKNOWN`), so a
+    use of a removed definition it may replace is a lead, never a break. CPython 3.14: `def join` removed, `join("a",
+    "b")` runs `os.path.join`; a name `os.path` lacks raises NameError. A read, `pick = join`, is a lead too."""
+    head = JOIN.replace("def join(a, b):\n    return a\n\n\n", "") + "\n\npick = join\n"
+    delta = diff(*changed({"app.py": JOIN + "\n\npick = join\n"}, {"app.py": head}))
+    assert [one.id for one in delta.removed] == ["app.py::join"]
+    assert delta.broken_uses == ()
+    assert possibly_of(delta) == [("app.py", "main", "join"), ("app.py", "pick", "join")]
+
+
+def test_a_star_from_a_file_not_read_or_through_a_module_whose_star_may_bind_any_name_makes_a_lead() -> None:
+    """Review round 1 of 0.4.1: a star from a file withheld or not parsed may pass on any name, and a star from a module
+    here passes on what a star there bound (no literal `__all__`: every public name of its namespace, CPython 3.14)."""
+    files = {"pkg/__init__.py": "", "pkg/c.py": "X = 1\n", "pkg/app.py": "from .c import *\n\n\ndef foo():\n    pass\n"}
+    files["pkg/app.py"] += "\n\ndef main():\n    foo()\n"
+    head = {"pkg/app.py": files["pkg/app.py"].replace("def foo():\n    pass\n\n\n", "")}
+    after = {**files, **head}
+    base = build(files, commit="a", unread={"pkg/c.py": "withheld"})
+    delta = diff(base, build(after, commit="b", unread={"pkg/c.py": "withheld"}))
+    assert (delta.broken_uses, possibly_of(delta)) == ((), [("pkg/app.py", "main", "foo")])
+    through = {"pkg/c.py": "from os.path import *\n"}
+    delta = diff(*changed({**files, **through}, {**head, **through}))
+    assert (delta.broken_uses, possibly_of(delta)) == ((), [("pkg/app.py", "main", "foo")])
+
+
+def test_a_star_from_a_module_here_that_binds_no_such_name_or_one_that_never_runs_still_breaks() -> None:
+    """Never picked the other way: a star from a module read here that binds no such name, or one under
+    `TYPE_CHECKING`, which never runs, leaves the name bound no way, and Python raises NameError (CPython 3.14)."""
+    files = {"pkg/__init__.py": "", "pkg/c.py": "def other():\n    pass\n"}
+    never_runs = "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from os.path import *\n"
+    for star in ("from .c import *\n", never_runs):
+        app = star + "\n\ndef foo():\n    pass\n\n\ndef main():\n    foo()\n"
+        delta = diff(*changed({**files, "pkg/app.py": app}, {"pkg/app.py": app.replace("def foo():\n    pass\n", "")}))
+        assert [(one.head.name, one.lost) for one in delta.broken_uses] == [("foo", "pkg/app.py::foo")], star
