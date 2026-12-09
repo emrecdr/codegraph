@@ -1,5 +1,192 @@
 # codegraph
 
+A deterministic graph of Python repositories, built from their files' text with the standard library's `ast` and no
+other dependency, and the questions it answers across them: who calls a definition and what it calls; what a change
+affects, by file, by definition or read from git's diff, in its own repository and in each one that depends on it, with
+whether each consumer's pin holds it yet; every connection of a file, a definition, a folder or a repository; which code
+is copied or alike; and where the code a question names is, as search hits or as snippets to hand a model. Every answer
+says what it is "at least" of: what it could not resolve is counted, never guessed. It reads the repositories and never
+writes them. Ask from Claude Code or another MCP client, from a terminal, or from Python.
+
+## Install
+
+Python 3.14. The distribution is `codegraph-ast`, installed from git: PyPI's `codegraph` is another author's project.
+The import names stay `codegraph` and `codegraph_rag`. The extra `[mcp]` adds the MCP server; the library and the
+command line need nothing more.
+
+```bash
+pip install "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"         # in a Python 3.14 environment
+uv add "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"              # in a project on Python 3.14
+uv tool install --python 3.14 "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"  # the commands, on PATH
+```
+
+To pin a commit, end the URL with `@<sha>`. Two commands come with it: `codegraph-rag`, the command line (the same as
+`python -m codegraph_rag`), and `codegraph-mcp`, the MCP server (`python -m codegraph_rag.mcp_server`). `uvx` runs
+either with nothing installed:
+
+```bash
+uvx --python 3.14 --from "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph" codegraph-rag -C ~/work repos
+```
+
+## MCP setup for Claude Code
+
+```bash
+claude mcp add --scope user codegraph -- codegraph-mcp --root ~/work
+```
+
+`--root` is the folder that holds the repositories, and the server answers for it alone. `--scope user` adds the server
+to every project; leave it out to add it to the current one only. With nothing installed, `uvx` fetches it:
+
+```bash
+claude mcp add --scope user codegraph -- \
+  uvx --python 3.14 --from "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph" codegraph-mcp --root ~/work
+```
+
+In JSON, as a project's `.mcp.json` or another client's configuration holds it, with `codegraph-mcp` on PATH and the
+root as a full path:
+
+```json
+{
+  "mcpServers": {
+    "codegraph": {"command": "codegraph-mcp", "args": ["--root", "/path/to/work"]}
+  }
+}
+```
+
+## Five questions from a terminal
+
+Run in a folder of git repositories, here `~/work`, which holds a clone of codegraph and one of task-service, a FastAPI
+service of 129 Python files. The output is real, its long lines cut with "…".
+
+```console
+$ cd ~/work
+$ codegraph-rag repos
+2 repositories in …/work:
+- codegraph at 0bdd2f63e5bc (codegraph-ast): exports codegraph, codegraph_rag
+- task-service at 8c14f4e1ffa1 (task-service): exports app
+
+Dependencies between them:
+- none declared
+
+0 links cross repositories; 0 findings.
+```
+
+Who calls `link`, and who calls those, nearest first, each with the call that makes it a caller:
+
+```console
+$ codegraph-rag callers codegraph/src/codegraph/link.py::link --transitive
+Who calls codegraph/src/codegraph/link.py::link, a definition (…): 14 caller(s), 0 possible, 0 read as a value
+
+callers, nearest first:
+  codegraph/src/codegraph/build.py::build, 1 call(s) away: codegraph/src/codegraph/link.py::link <- line 55 (as link)
+  …
+  codegraph/src/codegraph_rag/link.py::consumer_links, 2 call(s) away: …/build.py::build <- line 86 (as build)
+  …
+  codegraph/src/codegraph_rag/workspace.py::_built, 3 call(s) away: …/workspace.py::_linked <- line 360 (as _linked)
+  …
+  codegraph/src/codegraph_rag/__main__.py, 6 call(s) away: …/cli.py::main <- line 5 (as main)
+```
+
+What `build` calls; a call that resolves to no definition is counted in what the answer is at least of:
+
+```console
+$ codegraph-rag callees codegraph/src/codegraph/build.py::build
+What codegraph/src/codegraph/build.py::build, a definition, calls (directly, tests left out): 4 callee(s)
+
+At least: what this answer could not follow
+- …/build.py::build: 1 call(s) in its code resolve to no definition, e.g. …/build.py:53 withheld.items: it may call more
+
+callees, nearest first:
+  codegraph/src/codegraph/build.py::_withheld, 1 call(s) away: codegraph/src/codegraph/build.py:53 build (as _withheld)
+  codegraph/src/codegraph/config.py::declared, 1 call(s) away: codegraph/src/codegraph/build.py:54 build (as declared)
+  codegraph/src/codegraph/extract.py::extract, 1 call(s) away: codegraph/src/codegraph/build.py:51 build (as extract)
+  codegraph/src/codegraph/link.py::link, 1 call(s) away: codegraph/src/codegraph/build.py:55 build (as link)
+```
+
+What a change affects, read from git's diff, here after one line of `ensure_utc` was edited and not committed: the
+definitions its lines touch, the tests to run, what may run the changed code, and the documents that name it:
+
+```console
+$ codegraph-rag impact task-service --diff
+The diff of task-service: the working tree against 8c14f4e1ffa1, 1 file(s) changed.
+
+By definition:
+  task-service/app/core/datetime_utils.py::ensure_utc
+
+A change to task-service/app/core/datetime_utils.py:
+Changed definitions: task-service/app/core/datetime_utils.py::ensure_utc
+
+task-service: changed (…); 8 file(s), 20 test(s), 2 document(s) naming it; by definition: 12 definition(s), …
+
+Tests to run (by file: each test that reaches a changed file, by its imports or by its name):
+  task-service:
+    task-service/tests/contract/test_workflow_repository_interface.py
+    task-service/tests/e2e/test_schemathesis.py
+    …
+
+task-service:
+  by definition, what may run or use a changed one (calls; the files to check are by file):
+    …/datetime_utils.py::iso_z, 1 use(s) away: …/datetime_utils.py::ensure_utc <- line 16 (as ensure_utc)
+    …
+    task-service/app/main.py::app, 5 use(s) away: task-service/app/main.py::create_app <- line 114 (as create_app)
+    …
+  documents that name a changed definition or file (check them):
+    task-service/README.md:84
+    task-service/docs/TIS.md:386
+```
+
+Every connection of a file, here two kinds of them:
+
+```console
+$ codegraph-rag connections task-service/app/core/datetime_utils.py --group "imported by" --group "called by"
+Connections of task-service/app/core/datetime_utils.py, a file:
+  imported by: 5
+  called by: 3
+
+At least: what this answer could not follow
+- task-service/app/core/datetime_utils.py: 2 call(s) in its code resolve to no definition, e.g. …
+
+imported by:
+  task-service/app/core/diagnose.py:30, takes iso_z
+  task-service/app/services/tags/application/dto.py:6, takes IsoUtcDatetime
+  task-service/app/services/tasks/application/dto.py:7, takes IsoUtcDatetime
+  task-service/app/services/workflows/application/dto.py:5, takes IsoUtcDatetime
+  task-service/app/services/workflows/infrastructure/repository.py:9, takes ensure_utc
+
+called by:
+  task-service/app/core/diagnose.py:111 diagnose -> iso_z, as iso_z
+  task-service/…/repository.py:65 SQLModelWorkflowRepository.get_active -> ensure_utc, as ensure_utc
+  task-service/…/repository.py:85 SQLModelWorkflowRepository.replace_active -> ensure_utc, as ensure_utc
+```
+
+The other questions are `dependents`, `path`, `find`, `context`, `duplicates`, `duplicate-groups`, `similar` and
+`findings`; `codegraph-rag --help` lists them, and `--json` answers any of them as records.
+
+## Workspace, cache and exit codes
+
+- **The workspace** is the folder given with `-C` (the server's `--root`); else, run inside a repository, the folder
+  that holds it, so the repository and its siblings; else the current folder. Each child folder that is a git
+  repository is one of its repositories, and a `codegraph-workspace.toml` there may name others.
+- **The cache** is `<workspace>/.codegraph/`: JSON files written whole or not at all, in a folder git ignores, and one
+  that cannot be read is built again. For the two repositories above (192 Python files) it holds 9.1 MB, 9.4 MB once
+  history and copies were asked for; the first run took 0.64 s and each later one 0.20 s. For 0.4.0, twelve
+  repositories of about 3,950 Python files measured 113 MB, 7.9 s on the first run and 2.3 s after. `--no-cache` reads
+  and builds everything again and writes nothing.
+- **Exit codes**: 0, an answer; 1, no answer (`path` found no chain of imports); 2, a question asked wrongly (an option
+  out of its range, an id or a repository the workspace does not hold, a `codegraph-workspace.toml` that does not
+  parse), with the reason on stderr.
+
+## Licence
+
+Apache-2.0: see [LICENSE](LICENSE).
+
+---
+
+The rest of this page is the reference: [the library](#the-library-codegraph),
+[how names resolve](#resolution-rules) and [codegraph_rag](#several-repositories-at-once-codegraph_rag).
+
+## The library: codegraph
+
 A small, deterministic graph of a Python repository's code, built from the files' text with the standard library's
 `ast`: no network, no dependency, and no I/O but `store`'s. It holds no source text beyond identifiers, paths and
 line numbers (1-based).
@@ -23,6 +210,8 @@ graph.used_by("pkg/core.py::Engine", transitive=True)  # the definitions whose c
 graph.uses_of("pkg/core.py::Engine")  # the Use records behind used_by, each saying how (tests=True)
 graph.unparsed()  # what every answer is "at least" of
 ```
+
+### Records
 
 A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
 
@@ -52,6 +241,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
 reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in
 order, each on a file the graph read, each id a definition's), `ValueError` otherwise.
 
+### What `build` takes
+
 A file the caller lists but will not give, as one holding a private key, is passed by its path and the caller's words,
 `build(sources, commit=sha, unread={"app/keys.py": "holds a private key"})`: listed unparsed with them, never read, its
 text ignored where `sources` holds it too, so an import of it still resolves to it.
@@ -75,6 +266,8 @@ tree. A file's own `sys.path.insert` or `.append`, built from `__file__`, reache
 step taken as CPython takes it (`os.path.dirname` and `.parent` drop the last part as written, a literal `..` among
 them), and a conftest.py's the tests below it; one relative to the working directory is not followed.
 
+### Keeping a graph: `store`
+
 The graph may be kept where every tool looks for it, `.codegraph/graph.json` under the project, a folder that
 ignores itself (`store` is the library's only I/O; `build` reads nothing):
 
@@ -93,74 +286,92 @@ Each caller reads files its own way and passes their text: adk-spec from the fil
 adk-review from git objects at a commit, codegraph_rag from the files git lists in each repository of a workspace.
 Ranking, weighing and what to read are each caller's own policy.
 
+### Paths, platforms and line endings
+
+Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
+Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a
+separator. Line endings (LF, CRLF as git checks files out on Windows, a lone CR) and a byte-order mark are read as
+Python reads them. A file of another language, one that does not parse, or one whose path git would not list is listed
+unparsed, with why; one whose path git would not list is never an import's target either.
+
+## Resolution rules
+
+### Imports
+
 Resolution follows adk-review's measured rules: relative imports by the file's own folder; absolute ones by the last
-parts of a path, only from an import root (never from inside a package), and only from a root a run of the file puts
-on its path: its own folder or one above it, a root its configuration declares or an environment installs, a folder
-its `sys.path` edits add (a copy elsewhere in the tree is no answer, unless a copy of a package on the way may extend
-its `__path__` or was not read, where every copy stays a candidate); a regular package or a module on every run's
-path (where the file starts, a root its configuration declares or an environment installs, a folder its edits add)
-before another root's namespace portion of its name (a folder of no `__init__.py`), in any order, as Python takes
-portions only where no root holds a regular one, so a file only a portion holds past it is no answer (Python raises),
-several regular ones ambiguous, as are a regular copy and a portion at two folders above the file, each a run's
-start; a standard-library name only on a
-file at the top; for library code in a package's own folder, a name whose first part is its own top package from that
-package's own copy, never another copy in the tree, unless a root above the own one holds the name, another root's copy
-of the top package may extend its `__path__` or was not read, or, for a module under the top, the own copy of a package
-on the way may (the package a name ends in is never asked: its parent's `__path__` says which copy runs), or the tree's
-top is a package; the importing file's own folder for a script outside any package and for a test, unless a `sys.path`
-edit's folder holds the name too; a dotted name no root answers from the nearest folder above that holds it, for a file
-whose own folder is no package and for a test; never a pick where several answer, each listed in `candidates`, nor
-another folder's submodule for a module the tree holds once, nor any submodule of a module that is no package
-(`a.py` beside a folder `a/`), however it is imported; a package over a module of the same name; a
+parts of a path, only from an import root (never from inside a package), and only from a root a run of the file puts on
+its path: its own folder or one above it, a root its configuration declares or an environment installs, a folder its
+`sys.path` edits add (a copy elsewhere in the tree is no answer, unless a copy of a package on the way may extend its
+`__path__` or was not read, where every copy stays a candidate); a regular package or a module on every run's path
+(where the file starts, a root its configuration declares or an environment installs, a folder its edits add) before
+another root's namespace portion of its name (a folder of no `__init__.py`), in any order, as Python takes portions only
+where no root holds a regular one, so a file only a portion holds past it is no answer (Python raises), several regular
+ones ambiguous, as are a regular copy and a portion at two folders above the file, each a run's start; a
+standard-library name only on a file at the top; for library code in a package's own folder, a name whose first part is
+its own top package from that package's own copy, never another copy in the tree, unless a root above the own one holds
+the name, another root's copy of the top package may extend its `__path__` or was not read, or, for a module under the
+top, the own copy of a package on the way may (the package a name ends in is never asked: its parent's `__path__` says
+which copy runs), or the tree's top is a package; the importing file's own folder for a script outside any package and
+for a test, unless a `sys.path` edit's folder holds the name too; a dotted name no root answers from the nearest folder
+above that holds it, for a file whose own folder is no package and for a test; never a pick where several answer, each
+listed in `candidates`, nor another folder's submodule for a module the tree holds once, nor any submodule of a module
+that is no package (`a.py` beside a folder `a/`), however it is imported; a package over a module of the same name; a
 name a package binds itself (a definition, a name it imports, another module it imports under that name, or one a star
 import may pass on) over its submodule of that name, as `from unittest import main` is the function, and never the
-submodule where the package was not read; every package's `__init__.py` on the way, never the importing file's own,
-to a module outside the repository too (a compiled or unlisted submodule), as Python runs each before it loads the
-rest or raises. `importers` and `tests_for` count an import for the one file it names; with `candidates=True`,
-an ambiguous import counts for each of its candidates too, a "may" answer (on ruview, 22 importer edges more, 21 of
-them some run's against CPython, and 14 tests).
+submodule where the package was not read; every package's `__init__.py` on the way, never the importing file's own, to a
+module outside the repository too (a compiled or unlisted submodule), as Python runs each before it loads the rest or
+raises.
 
-A name an import takes is followed to its definition through what its module imports, four modules deep; to none
-where the module both defines and imports it (an optional dependency's `try:`/`except ImportError:` fallback), or a
-star import run after the definition may pass it on (`operator`'s `from _operator import *`), or two imports there
-pass it on differently (two star imports, or an import and a star), or one that may pass it on cannot
-be read (a file not read, a star from outside the repository): Python keeps the last, but which runs last is not
-followed. `users` takes no definition through a star import, which imports the package alone. A class's base is read
-where Python reads it, a nested class's in the body around it first, never a definition the module makes after the
-class, and none where a star import run between the base's definition or import and the class may bind it again (a
-limit: an import in a class body is read as the module's, and a star and an import in two branches, `try:` and
-`except ImportError:` or an `if` and its `else`, as both run, so the later stands); its members are looked up as
-Python's own (`lookup`), every nearest definition up its bases where a diamond gives several, a private `__x` the
-class's own alone, as Python mangles it, and none of `object`'s, never an open base. A member defined under a
-condition (`if TYPE_CHECKING:`, a platform's `if`) is taken as the class's own, where Python takes a base's when it is
-false. A method's bare annotation, `self.x: int`, sets nothing; a class body's, `x: int`, is a member, as a dataclass,
-a NamedTuple or a pydantic model declares one. A class defined in the same list of statements as a plain name of its
-own, `Enum = None` before `class Enum`, is the class; in another branch, an alternative.
+`importers` and `tests_for` count an import for the one file it names; with `candidates=True`, an ambiguous import
+counts for each of its candidates too, a "may" answer (on ruview, 22 importer edges more, 21 of them some run's against
+CPython, and 14 tests).
 
-The cases both tools run are in `tests/golden/resolution.json`: imports (a case's configuration among them), the
-definitions they reach, members, calls (`callers`, `callees`) and fixture requests, each checked against CPython,
-pytest's `--fixtures-per-test` or by reading, each call case standing for a real call.
+### Names, bases and members
+
+A name an import takes is followed to its definition through what its module imports, four modules deep; to none where
+the module both defines and imports it (an optional dependency's `try:`/`except ImportError:` fallback), or a star
+import run after the definition may pass it on (`operator`'s `from _operator import *`), or two imports there pass it on
+differently (two star imports, or an import and a star), or one that may pass it on cannot be read (a file not read, a
+star from outside the repository): Python keeps the last, but which runs last is not followed. `users` takes no
+definition through a star import, which imports the package alone.
+
+A class's base is read where Python reads it, a nested class's in the body around it first, never a definition the
+module makes after the class, and none where a star import run between the base's definition or import and the class may
+bind it again (a limit: an import in a class body is read as the module's, and a star and an import in two branches,
+`try:` and `except ImportError:` or an `if` and its `else`, as both run, so the later stands); its members are looked up
+as Python's own (`lookup`), every nearest definition up its bases where a diamond gives several, a private `__x` the
+class's own alone, as Python mangles it, and none of `object`'s, never an open base. A member defined under a condition
+(`if TYPE_CHECKING:`, a platform's `if`) is taken as the class's own, where Python takes a base's when it is false. A
+method's bare annotation, `self.x: int`, sets nothing; a class body's, `x: int`, is a member, as a dataclass, a
+NamedTuple or a pydantic model declares one. A class defined in the same list of statements as a plain name of its own,
+`Enum = None` before `class Enum`, is the class; in another branch, an alternative.
+
+### Uses and calls
 
 What a definition's code uses is read with Python's scopes (a function's names are those it binds anywhere in it, a
-class body's are read by the body alone, a comprehension, a lambda and type parameters have their own) and resolved
-as its imports are, never by a name matched across files: a name of the module, an import's (`from x import f`,
+class body's are read by the body alone, a comprehension, a lambda and type parameters have their own) and resolved as
+its imports are, never by a name matched across files: a name of the module, an import's (`from x import f`,
 `import a.b`, `import a.b as c`, a function's own import), through re-exports, packages and submodules; a member of
 `self` or `cls` as `lookup` gives it for the method's class, of `super()` for its bases; a member of an object whose
-class is declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's annotation) or made by the
-class (`r = Repo()`, `Repo().save()`); a module `importlib.import_module("a.b")` or `__import__` names, a member
+class is declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's annotation) or made by the class
+(`r = Repo()`, `Repo().save()`); a module `importlib.import_module("a.b")` or `__import__` names, a member
 `getattr(x, "m")` names. Past a function or a variable a name stops there, its value's type not followed, so a use
 reaches the deepest definition it can. A member no class here defines is outside the repository where a base is, as
 Python finds it there; unresolved otherwise. A call of what cannot be known (an untyped parameter's member, a local
-bound otherwise, a callee that is no name) is kept, `unresolved`, by its name as written, so `callees` is "at least";
-a builtin's call, a literal's method (`", ".join`) and a local's own value are no use, as they reach no code here.
-Calling a class runs its `__init__` and `__new__`, which `callers` reads; a call that dispatches may run each
-override (`self.step()` in a base, a subclass's `step`). Measured at HEAD (December 2026) on codegraph, adk-spec and
-adk-review, built with no configuration: of the call sites that can reach repository code (all but the 17-33% outside
-it; codegraph's tests read its `src` package as outside with no `config`), 66%, 67% and 58% resolve to a definition.
-Of all call sites, 35-53% resolve by a name of the module or an import, 1-7% on `self` or `cls`, 1% on a declared
-type and under 1% on a constructor's object; unresolved are calls of a local bound otherwise (9-18%), an untyped
-parameter (2-9%), an object a function returns (3-5%: a function's declared return type is not read) and a callee
-that is no name (3-5%). A build takes about twice as long as with no uses, and its JSON is 4-7 times the size.
+bound otherwise, a callee that is no name) is kept, `unresolved`, by its name as written, so `callees` is "at least"; a
+builtin's call, a literal's method (`", ".join`) and a local's own value are no use, as they reach no code here. Calling
+a class runs its `__init__` and `__new__`, which `callers` reads; a call that dispatches may run each override
+(`self.step()` in a base, a subclass's `step`).
+
+Measured at HEAD (December 2026) on codegraph, adk-spec and adk-review, built with no configuration: of the call sites
+that can reach repository code (all but the 17-33% outside it; codegraph's tests read its `src` package as outside with
+no `config`), 66%, 67% and 58% resolve to a definition. Of all call sites, 35-53% resolve by a name of the module or an
+import, 1-7% on `self` or `cls`, 1% on a declared type and under 1% on a constructor's object; unresolved are calls of a
+local bound otherwise (9-18%), an untyped parameter (2-9%), an object a function returns (3-5%: a function's declared
+return type is not read) and a callee that is no name (3-5%). A build takes about twice as long as with no uses, and its
+JSON is 4-7 times the size.
+
+### pytest fixtures
 
 A test that requests a pytest fixture runs it, so the request is a use too, of kind `fixture`, resolved as pytest 9.2
 resolves it (each rule checked with its `--fixtures-per-test`): a fixture is a function its module's imports make
@@ -172,51 +383,58 @@ classes, of a file the caller's rule marks a test) or of a fixture requests the 
 pytest gives a class's marks to each class below it) or a test module's `pytestmark`, and a mark bound to a name at the
 module's top where the name is applied, as a decorator or in a `pytestmark`. A module's or a class's mark is looked up
 from the class of each test below it, as pytest looks it up from each test: it is the module's or the class's request
-where that class finds what it finds, and that class's, at its first line, where it finds another. The nearest answers:
-the test's class and its bases, in Python's method order (C3, from the bases as written), each class around it with its
-bases, its module (what it defines or imports, a star import passing a fixture on by the name its module binds it by,
-never by its `name=`), then conftest.py in its folder and in each folder above, up to the folder of the file that
-configures pytest (its default `confcutdir`), else the top; a fixture requesting its own name takes the next one up.
-Where a class up a test class's bases writes a base that is no class here before one that is, Python's order may hang on
-that base's own bases, never read, so a name two of the classes here define, neither a base of the other, is unknown. A
-name the module binds two ways, a definition and an import of it, or a definition and a star import run after it, is
-unknown, as for any name: Python, and so pytest, keeps the last binding, which is not followed. An unknown name's
-request is `unresolved`. Not requests, as pytest reads them: a parameter with a default, a positional-only one, a
-method's first, the arguments `mock.patch` and Hypothesis's `@given` fill, and a name a `parametrize` mark gives as a
-value (one bound to a name at the module's top, one a module's or a class's `pytestmark` gives to every function in it,
-and one a class's mark gives to every function of each class below it, wherever the class is defined, among them), never
-one it passes to the fixture of its name (`indirect=True`, or in its `indirect` list; an `indirect` written any other
-way keeps every request). pytest's own fixtures (`tmp_path`, `monkeypatch`, `request` and the rest) reach nothing; a
-name no fixture here answers is `unresolved`, a plugin's or one `pytest_plugins` names, which are not followed. An
-autouse fixture is one use by each test module's own code in its scope, at line 1, or by a test class: a use by a test
-module's or class's own code stands for every test in it. A fixture's `name=` that is a string but no identifier is a
-name no request can give, so the fixture answers none, and only its autouse runs count, by its function's name, so that
-no text of the string enters the graph. So `callers` of a fixture are the tests and fixtures that request it, and
+where that class finds what it finds, and that class's, at its first line, where it finds another.
+
+The nearest answers: the test's class and its bases, in Python's method order (C3, from the bases as written), each
+class around it with its bases, its module (what it defines or imports, a star import passing a fixture on by the name
+its module binds it by, never by its `name=`), then conftest.py in its folder and in each folder above, up to the folder
+of the file that configures pytest (its default `confcutdir`), else the top; a fixture requesting its own name takes the
+next one up. Where a class up a test class's bases writes a base that is no class here before one that is, Python's
+order may hang on that base's own bases, never read, so a name two of the classes here define, neither a base of the
+other, is unknown. A name the module binds two ways, a definition and an import of it, or a definition and a star import
+run after it, is unknown, as for any name: Python, and so pytest, keeps the last binding, which is not followed. An
+unknown name's request is `unresolved`.
+
+Not requests, as pytest reads them: a parameter with a default, a positional-only one, a method's first, the arguments
+`mock.patch` and Hypothesis's `@given` fill, and a name a `parametrize` mark gives as a value (one bound to a name at
+the module's top, one a module's or a class's `pytestmark` gives to every function in it, and one a class's mark gives
+to every function of each class below it, wherever the class is defined, among them), never one it passes to the fixture
+of its name (`indirect=True`, or in its `indirect` list; an `indirect` written any other way keeps every request).
+pytest's own fixtures (`tmp_path`, `monkeypatch`, `request` and the rest) reach nothing; a name no fixture here answers
+is `unresolved`, a plugin's or one `pytest_plugins` names, which are not followed.
+
+An autouse fixture is one use by each test module's own code in its scope, at line 1, or by a test class: a use by a
+test module's or class's own code stands for every test in it. A fixture's `name=` that is a string but no identifier is
+a name no request can give, so the fixture answers none, and only its autouse runs count, by its function's name, so
+that no text of the string enters the graph. So `callers` of a fixture are the tests and fixtures that request it, and
 `used_by(..., tests=True, transitive=True)` walks through a conftest.py fixture to them, as it walks every test file's
-code with `tests`. Limits: a fixture's own requests are read from where it is defined, where pytest reads them from each
-test using it (none of seven repositories differs); a fixture's `name=` that is no literal is read as none, the fixture
-known by its function's name; the file that configures pytest is taken as the nearest one up from the test, so a run
-pytest configures from a folder above it reads more conftest.py files; a parameter of a `test*` method of a
-`unittest.TestCase` class is read as a request, which pytest never passes (140 unresolved in the standard library, whose
-helpers fill such parameters; none in the seven); and a `test*` method a test class inherits is read for the class
-defining it alone: one a class that is no test class defines (a mixin of tests) requests nothing, one a test class
-defines is looked up from that class, so a class below it that defines a fixture of the name is not reached, and a test
-class whose every test is inherited has no autouse use of its own (one instance in ten repositories:
-arjancodes-examples' `PaymentContract`, whose four tests three test classes inherit, 12 requests of each class's own
-`method` not read); and, each checked with pytest 9.2 and found nowhere in the ten repositories, these read another
-fixture than pytest's or none: a class fixture requesting its own name where a base class defines it too (pytest skips
-the base's copy for the conftest's), a conftest autouse fixture a test class overrides by a plain fixture of its name
-(the module still reads the conftest's, the class's is not read), a stored mark or `fixture(...)` call imported from
-another module, `fixture` bound to a name with no call, and a fixture made by assignment (`x = pytest.fixture(f)`).
+code with `tests`.
+
+Limits: a fixture's own requests are read from where it is defined, where pytest reads them from each test using it
+(none of seven repositories differs); a fixture's `name=` that is no literal is read as none, the fixture known by its
+function's name; the file that configures pytest is taken as the nearest one up from the test, so a run pytest
+configures from a folder above it reads more conftest.py files; a parameter of a `test*` method of a `unittest.TestCase`
+class is read as a request, which pytest never passes (140 unresolved in the standard library, whose helpers fill such
+parameters; none in the seven); and a `test*` method a test class inherits is read for the class defining it alone: one
+a class that is no test class defines (a mixin of tests) requests nothing, one a test class defines is looked up from
+that class, so a class below it that defines a fixture of the name is not reached, and a test class whose every test is
+inherited has no autouse use of its own (one instance in ten repositories: arjancodes-examples' `PaymentContract`, whose
+four tests three test classes inherit, 12 requests of each class's own `method` not read); and, each checked with pytest
+9.2 and found nowhere in the ten repositories, these read another fixture than pytest's or none: a class fixture
+requesting its own name where a base class defines it too (pytest skips the base's copy for the conftest's), a conftest
+autouse fixture a test class overrides by a plain fixture of its name (the module still reads the conftest's, the
+class's is not read), a stored mark or `fixture(...)` call imported from another module, `fixture` bound to a name with
+no call, and a fixture made by assignment (`x = pytest.fixture(f)`).
+
 Measured on 40 commits each of seven repositories (33 of task-service), the test files changed with a commit or its next
 three that impact reaches by definition rose from 84% to 90% in adk-spec, 80% to 86% in adk-review and 43% to 74% in
 task-service, and stayed in four.
 
-Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
-Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a
-separator. Line endings (LF, CRLF as git checks files out on Windows, a lone CR) and a byte-order mark are read as
-Python reads them. A file of another language, one that does not parse, or one whose path git would not list is listed
-unparsed, with why; one whose path git would not list is never an import's target either.
+### The golden cases
+
+The cases both tools run are in `tests/golden/resolution.json`: imports (a case's configuration among them), the
+definitions they reach, members, calls (`callers`, `callees`) and fixture requests, each checked against CPython,
+pytest's `--fixtures-per-test` or by reading, each call case standing for a real call.
 
 ## Several repositories at once: codegraph_rag
 
@@ -230,6 +448,8 @@ file's facts and words by a hash of its text, so a re-open parses only the files
 edited alone, which has a label of its own, builds nothing else again. The files to parse are parsed on a pool of
 Python 3.14's interpreters where they are 20 or more and hold more than a million characters, an interpreter a million
 up to the CPUs.
+
+### Python API
 
 ```python
 from pathlib import Path
@@ -269,72 +489,99 @@ duplicate_groups(workspace, within="shared")  # those with a member in a reposit
 similar(workspace, "shared/src/shared/models.py::Order")  # definitions like it, by words and imports, with scores
 ```
 
+### Ids, pins and what every answer holds
+
 Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`. A consumer's pin says when a change reaches it: a folder (`path`,
 `editable`, a uv workspace member) at once; a git commit once the commit holds it, else on its next pin bump; a version
 from an index on a release. What crosses repositories is found by codegraph's own resolution, never guessed: an import
 two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency on is a
 finding, never a link. Every answer says what it is "at least" of, first, after its counts. Each list of an answer in
 text shows its first 30 lines and counts the rest, paged with `limit` and `offset` (`--limit`, `--offset`), so a long
-list never pushes out the next; JSON holds every record whole. `impact` lists the repository the change is made in
-first, then the soonest the change reaches, and every repository's tests to run (the answer by file's) before any long
-list. `impact`'s chain of imports names the definition each import takes, one import a line (the one that reaches the
-file, from a file listed above it), the chain whole with `detailed` (`--detailed`). `connections` takes a file, a
-definition, a folder (`repo/path`) or a repository and lists, by kind, what it imports and what imports it (each with
-the definition the import takes, through re-exports too), the tests that reach it, its bases and subclasses, what a
-method overrides and where it is overridden, what it calls and uses and who calls and uses it (the tests apart, as for
-imports), and a repository's pins; a definition's calls are its own code's, and a folder or a repository adds up its
-files', leaving out the edges inside it; an id that names none of these exactly is refused with what it may be. It
-answers the groups asked for alone with `groups` (`--group`). `context` names, under each snippet, the tests that reach
-its file (four, the rest counted). `impact` also lists, apart from the tests the graph finds, each other test that names
-a changed module by its dotted name in a string (`import_module("shared.models")`, `mock.patch("shared.models.Order")`),
-once, at its first such line, in each repository the change reaches and each whose pin names a changed one: a string is
-read, never resolved, so these are to check. And, apart again, the documents to check: each Markdown file git lists in a
-changed repository whose code spans or links to Python files name a changed file or a definition in it (`Order.total`,
-`src/shared/models.py`, `[text](src/shared/models.py#L1)`), at its first such line; given definitions, only those naming
-one of them, one inside it or the class holding it. A span or link counts only where it names one definition or file
-exactly (a link read as a path is, its anchor left out), a bare method only where its class is cited in the same section
-or one holding it, and a bare word (`run`) only where its file or another of its definitions is. Measured on 1,010
-commits of three repositories, 0.12 of the documents listed changed in the same commit (0.24 within the next three), and
-0.73 of the documents a commit changed were listed. A document's words never enter the search index. Last, under a
-heading of its own, it lists up to five files of a changed repository that its history says usually change with the
-change (`RepoImpact.changed_with`, each with the commits that say so): changed together in two or more of its last 1,000
-commits, and in half or more of those that changed the changed file, a merge and a commit of more than 30 Python files
-left out; never a file the answer lists already. History is read only when an impact asks, and kept by HEAD's commit; it
-is never mixed into the graph's answer. Replayed on 454 commits of three repositories, each rule mined from the commit's
-ancestors alone, it listed for each change 0.34 files that changed with it against 0.9 that did not, found a file the
-graph missed in 35% of the commits, and raised impact's recall from 0.56 to 0.62. Search ranks by BM25 over names,
-comments and docstrings with one step along the import graph, a test counting for half unless asked for (`--tests`), and
-the files defining a name the question spells exactly first, where at most three do; measured on 170 commits of three
-repositories, a changed file was in the top 10 for 98% of the commit messages, and a name asked for was its defining
-file's first for 100% of bare names (`.github/skills/rag-benchmark`).
+list never pushes out the next; JSON holds every record whole.
+
+### `impact`
+
+`impact` lists the repository the change is made in first, then the soonest the change reaches, and every repository's
+tests to run (the answer by file's) before any long list. `impact`'s chain of imports names the definition each import
+takes, one import a line (the one that reaches the file, from a file listed above it), the chain whole with `detailed`
+(`--detailed`).
+
+`impact` also lists, apart from the tests the graph finds, each other test that names a changed module by its dotted
+name in a string (`import_module("shared.models")`, `mock.patch("shared.models.Order")`), once, at its first such line,
+in each repository the change reaches and each whose pin names a changed one: a string is read, never resolved, so these
+are to check.
+
+And, apart again, the documents to check: each Markdown file git lists in a changed repository whose code spans or links
+to Python files name a changed file or a definition in it (`Order.total`, `src/shared/models.py`,
+`[text](src/shared/models.py#L1)`), at its first such line; given definitions, only those naming one of them, one inside
+it or the class holding it. A span or link counts only where it names one definition or file exactly (a link read as a
+path is, its anchor left out), a bare method only where its class is cited in the same section or one holding it, and a
+bare word (`run`) only where its file or another of its definitions is. Measured on 1,010 commits of three repositories,
+0.12 of the documents listed changed in the same commit (0.24 within the next three), and 0.73 of the documents a commit
+changed were listed. A document's words never enter the search index.
+
+Last, under a heading of its own, it lists up to five files of a changed repository that its history says usually change
+with the change (`RepoImpact.changed_with`, each with the commits that say so): changed together in two or more of its
+last 1,000 commits, and in half or more of those that changed the changed file, a merge and a commit of more than 30
+Python files left out; never a file the answer lists already. History is read only when an impact asks, and kept by
+HEAD's commit; it is never mixed into the graph's answer. Replayed on 454 commits of three repositories, each rule mined
+from the commit's ancestors alone, it listed for each change 0.34 files that changed with it against 0.9 that did not,
+found a file the graph missed in 35% of the commits, and raised impact's recall from 0.56 to 0.62.
+
+### `connections`
+
+`connections` takes a file, a definition, a folder (`repo/path`) or a repository and lists, by kind, what it imports and
+what imports it (each with the definition the import takes, through re-exports too), the tests that reach it, its bases
+and subclasses, what a method overrides and where it is overridden, what it calls and uses and who calls and uses it
+(the tests apart, as for imports), and a repository's pins; a definition's calls are its own code's, and a folder or a
+repository adds up its files', leaving out the edges inside it; an id that names none of these exactly is refused with
+what it may be. It answers the groups asked for alone with `groups` (`--group`).
+
+### Search: `find` and `context`
+
+Search ranks by BM25 over names, comments and docstrings with one step along the import graph, a test counting for half
+unless asked for (`--tests`), and the files defining a name the question spells exactly first, where at most three do;
+measured on 170 commits of three repositories, a changed file was in the top 10 for 98% of the commit messages, and a
+name asked for was its defining file's first for 100% of bare names (`.github/skills/rag-benchmark`).
+
+`context` names, under each snippet, the tests that reach its file (four, the rest counted).
+
+### `callers`, `callees` and `impact` by definition
 
 Who calls a definition, and what a change to it affects, are read from codegraph's uses: inside a repository, what its
 graph's `callers` and `used_by` answer; across repositories, each use of a consumer's that its own graph found outside,
 as its build with its dependencies resolves it (kept beside the links: an answer of the consumer's own stands, and two
 repositories that answer stay ambiguous), and the overrides and the `__init__` a call may run in another repository.
+
 `callers` lists who calls a definition (or a file's, a folder's, a repository's), directly or on through their callers
 (`transitive`, or `max_depth` calls away at most), nearest first, the tests left out unless asked, each with the call
 that makes it a caller (`report.py::page, 2 call(s) away: report.py::summary <- line 9 (as summary)`, leading to a
 caller listed above it; the whole chain with `detailed` and in JSON), and apart, the code that reads it as a value
 without calling it (`pool.map(chunk, rows)`: a callback passed on, a `key=`, a registry), which may run it later where
-no graph follows. `callees` answers the other way: what a definition's code (or a file's, a folder's, a repository's)
-calls, directly or on down (`transitive`, `max_depth`), across repositories, a call of a class running its `__init__`,
-and a dispatching call said so, with each override it may run; the calls no graph resolves in the code it reads are
-counted in what it is at least of, never callees. `impact` given definitions adds, beside the answer by file, which
-stays as it was, the answer by definition: the definitions that may run or use a changed one (a class's methods, and the
-attributes a changed method sets, change with it), transitively and across repositories, each with its chain, and the
-tests that reach them (each that calls or uses one, or imports its file taking one or the module whole). A call no graph
-resolves is never a caller: counted in what the answer is at least of, and, where its name as written ends in a changed
-definition's and its file is one either answer lists, listed apart as a possible caller, to check; one elsewhere is
-counted, as an object passed in may run the definition there too. Replayed on 223 commits of codegraph, adk-spec and
-adk-review that change a function's or a method's body (the changed definitions those whose lines the diff touches),
-against the files and tests the commit or its next three changed: the answer by definition lists 3.2, 4.5 and 7.6 code
-files where the answer by file lists 8.1, 10.2 and 24.1, and 7.5, 21.7 and 7.6 tests where it lists 9.9, 30.3 and 11.6,
-at about its precision; it holds 0.09-0.16 fewer of the changed tests and 0.15-0.49 fewer of the changed code files
-(codegraph's the most: a file there that imports any module runs the package, which imports every module). 97% of the
-code files it leaves out hold no use of the code the change runs that a graph resolves, and no unresolved call named
-like it: they change with it as one piece of work; of the tests it leaves out in adk-review, 30 of 48 reach it through a
-call no graph resolves. It says what runs the change, and never replaces the answer by file.
+no graph follows.
+
+`callees` answers the other way: what a definition's code (or a file's, a folder's, a repository's) calls, directly or
+on down (`transitive`, `max_depth`), across repositories, a call of a class running its `__init__`, and a dispatching
+call said so, with each override it may run; the calls no graph resolves in the code it reads are counted in what it is
+at least of, never callees.
+
+`impact` given definitions adds, beside the answer by file, which stays as it was, the answer by definition: the
+definitions that may run or use a changed one (a class's methods, and the attributes a changed method sets, change with
+it), transitively and across repositories, each with its chain, and the tests that reach them (each that calls or uses
+one, or imports its file taking one or the module whole). A call no graph resolves is never a caller: counted in what
+the answer is at least of, and, where its name as written ends in a changed definition's and its file is one either
+answer lists, listed apart as a possible caller, to check; one elsewhere is counted, as an object passed in may run the
+definition there too. Replayed on 223 commits of codegraph, adk-spec and adk-review that change a function's or a
+method's body (the changed definitions those whose lines the diff touches), against the files and tests the commit or
+its next three changed: the answer by definition lists 3.2, 4.5 and 7.6 code files where the answer by file lists 8.1,
+10.2 and 24.1, and 7.5, 21.7 and 7.6 tests where it lists 9.9, 30.3 and 11.6, at about its precision; it holds 0.09-0.16
+fewer of the changed tests and 0.15-0.49 fewer of the changed code files (codegraph's the most: a file there that
+imports any module runs the package, which imports every module). 97% of the code files it leaves out hold no use of the
+code the change runs that a graph resolves, and no unresolved call named like it: they change with it as one piece of
+work; of the tests it leaves out in adk-review, 30 of 48 reach it through a call no graph resolves. It says what runs
+the change, and never replaces the answer by file.
+
+### `impact` from a diff
 
 `impact_of_diff` (`impact REPO --diff [REV]`, and the MCP tool of that name) reads the change from git's diff instead
 of being told it: by default the uncommitted work against HEAD, staged or not, untracked files as added; given a
@@ -352,6 +599,8 @@ commit's diff found, but module constants, which codegraph keeps as definitions;
 and 4 whole (two module docstrings, an import, a method the commit removed); git's part took 13-15 ms for a range, and
 the command 0.2 s with a warm cache.
 
+### Copies and similar code
+
 Copies are leads with scores, never links. `duplicates` takes a definition (a class with its methods), a file or a
 folder, and finds each of its functions, methods and classes another holds `exact` (the same code: docstrings, comments,
 formatting and decorators aside), `renamed` (the same code under other names and literals) or `near` (80% or more of its
@@ -366,6 +615,8 @@ false, renamed 6 of 9 outside the tests, near about half, similar's top 3 a quar
 file's text, never its text (the renamed hash reduces a literal to its type); near copies are found in memory at the
 first question that asks, one more parse of each file (6.6 s and 155 MB for 25,500 definitions in 20 repositories),
 never kept.
+
+### Command line
 
 From a terminal, or an agent's shell (`--json` for records):
 
@@ -383,13 +634,10 @@ python -m codegraph_rag duplicate-groups --within shared --offset 30
 python -m codegraph_rag similar shared/src/shared/models.py::Order
 ```
 
+### MCP server
+
 As an MCP server, with the optional extra `codegraph-ast[mcp]` (thirteen read-only tools, each taking what its command
 takes; the workspace is fixed when the server starts, and no tool names another folder):
-
-```json
-{
-  "mcpServers": {
-    "codegraph": {"command": "python", "args": ["-m", "codegraph_rag.mcp_server", "--root", "/path/to/work"]}
-  }
-}
-```
+`codegraph-mcp --root <workspace>`, the same as `python -m codegraph_rag.mcp_server --root <workspace>`, over stdio,
+set up as under [MCP setup for Claude Code](#mcp-setup-for-claude-code). Each call reads the workspace again, from the
+cache where nothing changed, so an answer is never older than the call.
