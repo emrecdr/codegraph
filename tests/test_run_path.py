@@ -425,6 +425,43 @@ def test_a_setup_py_beside_an_init_py_that_calls_setup_still_declares_its_projec
     assert _answers(g, "archive/v1/src/app.py") == [("local", "archive/v1/src/models.py", ())]
 
 
+TOOLS = ["src/app/__init__.py", "src/app/tools/__init__.py", "src/app/tools/setup.py", "src/app/tools/m.py"]
+
+
+@pytest.mark.parametrize(
+    ("text", "project"),
+    [
+        ("import django\n\n\ndef main():\n    django.setup()\n", False),
+        ("class A:\n    def run(self):\n        self.setup()\n", False),
+        ("def setup():\n    pass\n\n\nsetup()\n", False),
+        ("from app.config import setup\n\nsetup()\n", False),
+        ("import setuptools\n\nsetuptools.find_packages()\n", False),
+        ("from setuptools import setup\n\nsetup()\n", True),
+        ("from setuptools import setup as make\n\nmake()\n", True),
+        ("import setuptools\n\nsetuptools.setup()\n", True),
+        ("import setuptools as st\n\nst.setup()\n", True),
+        ("from distutils.core import setup\n\nsetup()\n", True),
+        ("import distutils.core\n\ndistutils.core.setup()\n", True),
+        ("from distutils import core\n\ncore.setup()\n", True),
+    ],
+)
+def test_a_setup_py_beside_an_init_py_is_a_project_only_where_it_calls_setuptools_or_distutils_setup(
+    text: str, project: bool
+) -> None:
+    """Review round 1 of 0.4.1: any call whose last name was `setup` made a project of a package's setup.py:
+    `django.setup()` made src/app/tools a project root, on the path of each file there, where CPython 3.14, src on the
+    path as the project's install puts it, imports no module of src/app/tools by a single name. Only setuptools' or
+    distutils' `setup`, by a name an import binds to it, makes one."""
+    config = {"pyproject.toml": PACKAGED, "src/app/tools/setup.py": text}
+    folders = {(): (("src",),)} | ({("src", "app", "tools"): (("src", "app", "tools"),)} if project else {})
+    assert dict(declared(config, TOOLS).projects) == folders
+    files = dict.fromkeys(TOOLS, "") | {"src/app/tools/setup.py": text, "src/app/tools/m.py": "import helper\n"}
+    g = build({**files, "src/app/tools/helper.py": ""}, commit="c", config=config)
+    assert _answers(g, "src/app/tools/m.py") == [
+        ("local", "src/app/tools/helper.py", ()) if project else ("external", "", ())
+    ]
+
+
 def test_a_conftests_folder_is_on_the_path_of_the_tests_below_it() -> None:
     """pytest's rootdir insertion puts each conftest.py's first folder upward with no `__init__.py` on the path before
     the tests below it run: CPython, pkg/ns/tests on the path, imports pkg/ns/tests/helpers.py, though pkg is a

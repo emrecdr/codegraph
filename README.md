@@ -286,11 +286,12 @@ runs are passed as text too, by path as git lists them:
 `setup.cfg`, `setup.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini` and `tox.ini`. pytest's `pythonpath`
 reaches the tests below the file that configures pytest and every file a session of them imports, directly or through
 other files, beside that file's other runs, never a script no test imports; a packaged project's install root (a
-`[build-system]`, or a `setup.py`, never one in a package's folder that calls no `setup`, a module of it: setuptools'
-`package-dir` and `packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's or
-setup.py's `package_dir`, else `src` where it holds Python, else the project's folder) reaches every file of that
-project, never another's, but in a uv workspace (a root `pyproject.toml`'s `[tool.uv.workspace]`, its `members` less
-its `exclude`), whose installed members' roots reach every member's files and the root's: uv installs a member that is
+`[build-system]`, or a `setup.py`, never one in a package's folder that calls no `setup` of setuptools' or distutils', a
+module of it: setuptools' `package-dir` and `packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's
+`module-root`, setup.cfg's or setup.py's `package_dir`, else `src` where it holds Python, else the project's folder)
+reaches every file of that project, never another's, but in a uv workspace (a root `pyproject.toml`'s
+`[tool.uv.workspace]`, its `members` less its `exclude`), whose installed members' roots reach every member's files and
+the root's: uv installs a member that is
 packaged, or that a workspace project requires, though it declares no build system. Left out, a `src` layout's tests
 read their package as outside.
 `installed=["dep/src"]` puts folders on every file's path, as an environment installs a dependency built in the same

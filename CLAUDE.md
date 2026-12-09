@@ -69,10 +69,11 @@ uv run ruff check . && uv run ruff format --check . \
    `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`). `roots` are what `build`'s
    `config` (configuration files' text by path) and `installed` (folders on every file's path) declare, read by
    config.py: pytest's `pythonpath` and a packaged project's install roots (a `setup.py` in a package's folder that
-   calls no `setup` is a module of it, no project's), a uv workspace's members and root each taking every installed
-   member's (`_workspaces`: a member packaged, or required by a workspace project, which uv then builds though it
-   declares no build system; amb #1190). Then `_Uses` resolves each use
-   through the same machinery (`_bindings`, `_follow`, packages, submodules) and `Graph.lookup` for a member.
+   calls no `setup` an import binds to setuptools' or distutils' is a module of it, no project's, review round 1 of
+   0.4.1), a uv workspace's members and root each taking every installed member's (`_workspaces`: a member packaged, or
+   required by a workspace project, which uv then builds though it declares no build system; amb #1190). Then `_Uses`
+   resolves each use through the same machinery (`_bindings`, `_follow`, packages, submodules) and `Graph.lookup` for a
+   member.
 
 model.py holds the result: frozen, sorted dataclasses inside `Graph`, whose lookups build their indexes once, lazily,
 with `cached_property`. A `Use` is a name a definition's code uses (a call, a read, a base, a decorator, an

@@ -9,10 +9,11 @@ pytest's configuration is the first of its files in pytest's own order that conf
 `tox.ini`'s `[pytest]`, `setup.cfg`'s `[tool:pytest]`, as pytest 9.2's `CONFIG_LOADERS_BY_NAME`), the nearest folder
 up from a test, its `pythonpath` relative to that folder. A project is the nearest folder up from a file holding a
 `pyproject.toml` or a `setup.py`, packaged only where its `pyproject.toml` has a `[build-system]` or it has a
-`setup.py`, as uv installs a project only then; a `setup.py` in a package's folder that calls no `setup` is a module
-of the package, no project's (0.4.1, `_module_of`). Its roots are those its backend names (setuptools' `package-dir`
-and `packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's `package_dir`
-and `packages.find`, a literal `package_dir` in setup.py), else `src` where it holds Python, else its own folder.
+`setup.py`, as uv installs a project only then; a `setup.py` in a package's folder that calls no `setup` of setuptools'
+or distutils' is a module of the package, no project's (0.4.1, `_module_of`). Its roots are those its backend names
+(setuptools' `package-dir` and `packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`,
+setup.cfg's `package_dir` and `packages.find`, a literal `package_dir` in setup.py), else `src` where it holds Python,
+else its own folder.
 Measured for 0.4.0 against CPython (the prototype's options.py): arjancodes-examples' and ruview's tests and scripts
 reached their own `src` this way, 146 imports read as outside or ambiguous before.
 
@@ -40,6 +41,7 @@ from typing import Any
 
 from .extract import _parsed
 from .model import listable
+from .uses import _chain
 
 _Parts = tuple[str, ...]
 _Reader = Callable[[str], list[str] | None]
@@ -82,21 +84,45 @@ def declared(config: Mapping[str, str], python: Iterable[str], installed: Iterab
 
 def _module_of(held: PurePosixPath, text: str, packages: set[_Parts]) -> bool:
     """Whether a `setup.py` is a module of its package, no project's: in a folder holding an `__init__.py`, and calling
-    no `setup` (0.4.1). netlens's src/netlens/geoip/setup.py, which downloads databases, put its folder on the path of
-    its package's files, where CPython, the project's install root on the path, imports none by a single name; ruview's
-    archive/v1/setup.py, beside an `__init__.py` too, calls setuptools' `setup(package_dir={"": "."})`, and read as no
-    project, 139 imports its install reaches read as outside (the corpus diff of 0.4.1). One that does not parse calls
-    none."""
+    no `setup` of setuptools' or distutils' (0.4.1, `_calls_setup`). netlens's src/netlens/geoip/setup.py, which
+    downloads databases, put its folder on the path of its package's files, where CPython, the project's install root
+    on the path, imports none by a single name; ruview's archive/v1/setup.py, beside an `__init__.py` too, calls
+    setuptools' `setup(package_dir={"": "."})`, and read as no project, 139 imports its install reaches read as outside
+    (the corpus diff of 0.4.1). One that does not parse calls none."""
     if held.name != "setup.py" or held.parent.parts not in packages:
         return False
     tree = _parsed(text)[0]
-    calls = (node.func for node in ast.walk(tree) if isinstance(node, ast.Call)) if tree is not None else ()
-    return not any(isinstance(one, ast.Name | ast.Attribute) and _named(one) == "setup" for one in calls)
+    return tree is None or not _calls_setup(tree)
 
 
-def _named(node: ast.Name | ast.Attribute) -> str:
-    """A callee's own name: `setup` for `setup(...)` and `setuptools.setup(...)` alike."""
-    return node.id if isinstance(node, ast.Name) else node.attr
+#: The modules whose `setup` installs a project: setuptools', and distutils' (setuptools provides it on Python 3.12 on).
+_SETUPS = frozenset({"setuptools", "distutils.core"})
+
+
+def _calls_setup(tree: ast.Module) -> bool:
+    """Whether a setup.py calls setuptools' or distutils' `setup` by a name an import binds to it: `setup()` after
+    `from setuptools import setup`, `setuptools.setup()` after `import setuptools`, `core.setup()` after `from distutils
+    import core`, each as it binds it (`as`). Any call whose last name was `setup` made a project before:
+    `django.setup()` in a package's setup.py put its folder on the path of each file there (review round 1 of 0.4.1)."""
+    functions, modules = set(), set()
+    nodes = list(ast.walk(tree))
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            functions |= {
+                one.asname or one.name for one in node.names if node.module in _SETUPS and one.name == "setup"
+            }
+            modules |= {one.asname or one.name for one in node.names if f"{node.module}.{one.name}" in _SETUPS}
+        elif isinstance(node, ast.Import):
+            modules |= {one.asname or one.name for one in node.names if one.name in _SETUPS}
+    called = (_chain(node.func) for node in nodes if isinstance(node, ast.Call))
+    return any(one is not None and _setup(one, functions, modules) for one in called)
+
+
+def _setup(callee: tuple[str, ...], functions: set[str], modules: set[str]) -> bool:
+    """Whether a callee's parts name `setup` through a name bound to it, or to a module holding it."""
+    if len(callee) == 1:
+        return callee[0] in functions
+    return callee[-1] == "setup" and ".".join(callee[:-1]) in modules
 
 
 def _folders(installed: Iterable[str]) -> list[str]:

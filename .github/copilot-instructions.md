@@ -56,7 +56,8 @@ path:
    module outside too where its leading parts are packages here) and, through re-exports, to a definition; resolves
    bases; derives `Covers`; resolves each use through the same machinery and `Graph.lookup` (`_Uses`). `roots` are
    what `config` (configuration files' text by path) and `installed` (folders on every file's path) declare, read by
-   config.py (a `setup.py` in a package's folder that calls no `setup` is a module of it, no project's; a uv
+   config.py (a `setup.py` in a package's folder that calls no `setup` an import binds to setuptools' or distutils' is
+   a module of it, no project's, review round 1 of 0.4.1; a uv
    workspace's members and root each take every installed member's roots, `_workspaces`: a member packaged, or
    required by a workspace project, which uv then builds though it declares no build system).
 
