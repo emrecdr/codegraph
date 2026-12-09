@@ -20,8 +20,10 @@ call reaches, and pytest of which fixture a request takes. Run the same files as
 4. Where the answer depends on the run's path (0.4.0), run the importing file the ways it runs: as a script
    (`python3.14 -E -s tools/run.py`), with `-m` from each folder above it, a test under pytest, and library code a test
    imports under pytest too, as the session's path is every file's it imports. A root a configuration declares goes on
-   `sys.path` as its tool puts it: pytest's `pythonpath` by pytest itself, a packaged project's install root by the
-   entry inserting it first, as an install does (`-E` ignores `PYTHONPATH`).
+   `sys.path` as its tool puts it: pytest's `pythonpath` by pytest itself, a packaged project's install root, and
+   each installed member's of a uv workspace, by the entry inserting it first, as an install does (`-E` ignores
+   `PYTHONPATH`); which members uv installs, `uv lock` says (`editable`, never `virtual`), with `--offline` in a
+   scratch copy.
 5. A namespace portion (a folder of no `__init__.py`) against a regular package or a module of the same name at
    another root (0.4.1): put the roots on `sys.path` from the entry, in each order in turn (`sys.path[:0] = roots`),
    import the dotted name, catching `ImportError`, and print the first part's `__file__` (None for a namespace

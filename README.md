@@ -264,7 +264,10 @@ other files, beside that file's other runs, never a script no test imports; a pa
 `[build-system]`, or a `setup.py`, never one in a package's folder that calls no `setup`, a module of it: setuptools'
 `package-dir` and `packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's or
 setup.py's `package_dir`, else `src` where it holds Python, else the project's folder) reaches every file of that
-project, never another's. Left out, a `src` layout's tests read their package as outside.
+project, never another's, but in a uv workspace (a root `pyproject.toml`'s `[tool.uv.workspace]`, its `members` less
+its `exclude`), whose installed members' roots reach every member's files and the root's: uv installs a member that is
+packaged, or that a workspace project requires, though it declares no build system. Left out, a `src` layout's tests
+read their package as outside.
 `installed=["dep/src"]` puts folders on every file's path, as an environment installs a dependency built in the same
 tree. A file's own `sys.path.insert` or `.append`, built from `__file__`, reaches the imports written after it, each
 step taken as CPython takes it (`os.path.dirname` and `.parent` drop the last part as written, a literal `..` among

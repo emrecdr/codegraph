@@ -14,15 +14,22 @@ of the package, no project's (0.4.1, `_module_of`). Its roots are those its back
 and `packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's `package_dir`
 and `packages.find`, a literal `package_dir` in setup.py), else `src` where it holds Python, else its own folder.
 Measured for 0.4.0 against CPython (the prototype's options.py): arjancodes-examples' and ruview's tests and scripts
-reached their own `src` this way, 146 imports read as outside or ambiguous before. A limit: the members of a uv
-workspace are installed together, but each reads only its own roots (three imports of arjancodes-examples'
-2025/workspaces read as outside); a file that does not parse declares nothing, so what it would have answered reads
-as outside, never as a guess."""
+reached their own `src` this way, 146 imports read as outside or ambiguous before.
+
+The members of a uv workspace are installed together, into one environment (`_workspaces`). A root `pyproject.toml`'s
+`[tool.uv.workspace]` names them (its `members` globs, less its `exclude` globs, each a folder holding a
+`pyproject.toml`), and the roots of each member uv installs, read as above, are on the path of every member's files and
+of the root's own. uv installs a member that is packaged, or that a workspace project requires, building it though it
+declares no build system; one neither packaged nor required is virtual, never installed (uv 0.13.13, its lock saying
+`editable` or `virtual`; adk-review's measurement, amb #1190: arjancodes-examples' 2025/workspaces read three imports
+of `core` and `summarizer`, members its root requires, as outside, as each member read its own roots alone). A limit:
+a file that does not parse declares nothing, so what it would have answered reads as outside, never as a guess."""
 
 from __future__ import annotations
 
 import ast
 import configparser
+import re
 import shlex
 import tomllib
 from collections import defaultdict
@@ -41,8 +48,8 @@ _Reader = Callable[[str], list[str] | None]
 @dataclass(frozen=True)
 class Roots:
     """What the configuration declares, each folder from the tree's top as its parts: by the folder of the file that
-    configures pytest, its `pythonpath`; by a project's folder, its install roots, none where it is not packaged; and
-    the folders on every file's path."""
+    configures pytest, its `pythonpath`; by a project's folder, its install roots, none where it is not packaged, and
+    each installed member's of a uv workspace it is a member or the root of; and the folders on every file's path."""
 
     pytest: Mapping[_Parts, tuple[_Parts, ...]] = field(default_factory=dict)
     projects: Mapping[_Parts, tuple[_Parts, ...]] = field(default_factory=dict)
@@ -70,7 +77,7 @@ def declared(config: Mapping[str, str], python: Iterable[str], installed: Iterab
             pytest[folder] = _within(folder, entries)
         if "pyproject.toml" in texts or "setup.py" in texts:
             projects[folder] = _within(folder, _installs(folder, texts, folders))
-    return Roots(pytest, projects, _within((), _folders(installed)))
+    return Roots(pytest, _workspaces(by_folder, projects, folders), _within((), _folders(installed)))
 
 
 def _module_of(held: PurePosixPath, text: str, packages: set[_Parts]) -> bool:
@@ -212,10 +219,11 @@ _PYTEST: tuple[tuple[str, _Reader], ...] = (
 NAMES = frozenset({name for name, _ in _PYTEST} | {"setup.py"})
 
 
-def _installs(folder: _Parts, texts: Mapping[str, str], folders: set[_Parts]) -> list[str]:
-    """A project's install roots, relative to its folder: none where it is not packaged."""
+def _installs(folder: _Parts, texts: Mapping[str, str], folders: set[_Parts], packaged: bool = False) -> list[str]:
+    """A project's install roots, relative to its folder: none where it is not packaged, unless it is installed all the
+    same (`packaged`), as uv installs a workspace member a workspace project requires."""
     pyproject = _toml(texts.get("pyproject.toml", ""))
-    if "build-system" not in pyproject and "setup.py" not in texts:
+    if not packaged and "build-system" not in pyproject and "setup.py" not in texts:
         return []
     named = _backend(pyproject) + _setup_cfg(texts.get("setup.cfg", "")) + _setup_py(texts.get("setup.py", ""))
     if named:
@@ -267,3 +275,76 @@ def _setup_py(text: str) -> list[str]:
                 if isinstance(key, ast.Constant) and key.value == "" and isinstance(value, ast.Constant):
                     found += [value.value] if isinstance(value.value, str) else []
     return found
+
+
+def _workspaces(
+    by_folder: Mapping[_Parts, Mapping[str, str]], projects: Mapping[_Parts, tuple[_Parts, ...]], folders: set[_Parts]
+) -> dict[_Parts, tuple[_Parts, ...]]:
+    """Each project's install roots, and for each member of a uv workspace and its root, every installed member's too,
+    the root's among them: one `uv sync` or another installs each, editable, into the workspace's one environment
+    (uv 0.13.13: the root's `uv sync` installs what the root requires, `--all-packages` every member it would build).
+    A member uv installs is packaged (`projects` holds its roots), or required by a workspace project, which uv builds
+    with setuptools though it declares no build system, its root `src` where it holds Python (the `.pth` it writes);
+    a project no member glob matches keeps its own environment."""
+    found = dict(projects)
+    for root, texts in sorted(by_folder.items()):
+        workspace = _at(_toml(texts.get("pyproject.toml", "")), "tool", "uv", "workspace")
+        if not workspace:
+            continue
+        members = [root, *_members(root, workspace, by_folder)]
+        required = {name for member in members for name in _requires(by_folder[member])}
+        shared: list[_Parts] = []
+        for member in members:
+            own = projects.get(member, ())
+            if not own and _name(by_folder[member]) in required:
+                own = _within(member, _installs(member, by_folder[member], folders, packaged=True))
+            shared += own
+        for member in members:
+            found[member] = tuple(dict.fromkeys((*found.get(member, ()), *shared)))
+    return found
+
+
+def _members(root: _Parts, workspace: dict[str, Any], by_folder: Mapping[_Parts, Mapping[str, str]]) -> list[_Parts]:
+    """The folders below `root` holding a `pyproject.toml` that its `members` globs match and its `exclude` globs do
+    not, each glob relative to the root, `*` a folder's name and `**` any folders, as uv reads them."""
+    included, excluded = _strings(workspace.get("members")), _strings(workspace.get("exclude"))
+    found = []
+    for folder, texts in sorted(by_folder.items()):
+        if len(folder) <= len(root) or folder[: len(root)] != root or "pyproject.toml" not in texts:
+            continue
+        held = PurePosixPath(*folder[len(root) :])
+        if _matched(held, included) and not _matched(held, excluded):
+            found.append(folder)
+    return found
+
+
+def _matched(held: PurePosixPath, globs: list[str]) -> bool:
+    return any(held.full_match(PurePosixPath(one).as_posix()) for one in globs if one.strip("./"))
+
+
+def _strings(value: object) -> list[str]:
+    return [one for one in value if isinstance(one, str)] if isinstance(value, list) else []
+
+
+#: A requirement's name, as PEP 508 writes it first.
+_REQUIREMENT = re.compile(r"\s*([A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?)")
+
+
+def _requires(texts: Mapping[str, str]) -> set[str]:
+    """The normalized names a project requires, from every list uv syncs from: its dependencies, its extras, its
+    dependency groups and uv's own `dev-dependencies` (uv 0.13.13 locks a member any of them names `editable`)."""
+    pyproject = _toml(texts.get("pyproject.toml", ""))
+    project = _table(pyproject, "project")
+    lists = [project.get("dependencies"), _at(pyproject, "tool", "uv").get("dev-dependencies")]
+    lists += [*_table(project, "optional-dependencies").values(), *_table(pyproject, "dependency-groups").values()]
+    return {_normal(held[1]) for one in lists for line in _strings(one) if (held := _REQUIREMENT.match(line))}
+
+
+def _name(texts: Mapping[str, str]) -> str:
+    named = _table(_toml(texts.get("pyproject.toml", "")), "project").get("name")
+    return _normal(named) if isinstance(named, str) else ""
+
+
+def _normal(name: str) -> str:
+    """A distribution's name as PEP 503 compares it: `Core_Lib` and `core-lib` are one."""
+    return re.sub(r"[-_.]+", "-", name).lower()

@@ -72,9 +72,10 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   importing file's own package aside; one outside the repository too, where its leading parts are packages here,
   `from pkg.fast._native import encode` with `_native` compiled or not listed (0.4.1, adk-review's proposal P1:
   `import shop.missing` read as depending on no file, though Python runs `shop/__init__.py`);
-- the run's path has limits, each measured for 0.4.0: the members of a uv workspace, installed together, each read
-  their own roots alone, as does a namespace package split across distributions with no `__init__.py` (3 imports of
-  arjancodes-examples' 2025/workspaces read as outside); an edit is followed only where built from `__file__`, so
+- the run's path has limits, each measured for 0.4.0: projects installed together that no uv workspace joins, a
+  namespace package split across distributions with no `__init__.py` among them, each read their own roots alone (a
+  uv workspace's members read every installed member's, config.py's `_workspaces`, 0.4.1: 3 imports of
+  arjancodes-examples' 2025/workspaces read as outside before); an edit is followed only where built from `__file__`, so
   one relative to the working directory or made by a helper is not (2 imports of adk-spec's research scripts, 7 of
   the standard library's test_namespace_pkgs.py read as outside), and is taken as made before every import written
   after it, in any function; with no configuration passed, a project's install root is none, so a `src` layout's

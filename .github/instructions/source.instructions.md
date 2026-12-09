@@ -15,7 +15,8 @@ applyTo: "src/codegraph/**/*.py"
   last `uses.PARTS` parts, so a chain of calls is not unwound again at each call; a `sys.path` edit's folder is
   unwound one step at a time, at most `syspath._STEPS`. Configuration comes as text (`build`'s `config`), read by
   config.py; a `setup.py` in a package's folder that calls no `setup` is a module of it, no project's
-  (`config._module_of`).
+  (`config._module_of`), and a uv workspace's members and root each take every installed member's roots
+  (`config._workspaces`), only as uv declares them, each checked with uv itself.
 - An absolute import resolves only from the folders a run of its file puts on its path (link.py's docstring). pytest's
   `pythonpath` is on the path of each file a test session imports too, found by reading the imports again until no file
   is added (`_Index.settle`), beside its other runs, never in `_every_run`; what is kept is dropped only where a

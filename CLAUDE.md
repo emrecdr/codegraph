@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (862 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (867 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -67,7 +67,9 @@ uv run ruff check . && uv run ruff format --check . \
    `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`). `roots` are what `build`'s
    `config` (configuration files' text by path) and `installed` (folders on every file's path) declare, read by
    config.py: pytest's `pythonpath` and a packaged project's install roots (a `setup.py` in a package's folder that
-   calls no `setup` is a module of it, no project's). Then `_Uses` resolves each use
+   calls no `setup` is a module of it, no project's), a uv workspace's members and root each taking every installed
+   member's (`_workspaces`: a member packaged, or required by a workspace project, which uv then builds though it
+   declares no build system; amb #1190). Then `_Uses` resolves each use
    through the same machinery (`_bindings`, `_follow`, packages, submodules) and `Graph.lookup` for a member.
 
 model.py holds the result: frozen, sorted dataclasses inside `Graph`, whose lookups build their indexes once, lazily,

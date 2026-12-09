@@ -318,6 +318,76 @@ def test_a_projects_roots_reach_its_own_files_alone() -> None:
     assert _answers(g, "p2/tests/test_b.py") == [("external", "", ())]
 
 
+WORKSPACE = {
+    "pyproject.toml": (
+        '[project]\nname = "uv_workspace"\ndependencies = ["core"]\n\n'
+        "[tool.uv.sources]\ncore = { workspace = true }\n\n"
+        '[tool.uv.workspace]\nmembers = ["packages/*"]\nexclude = ["packages/old"]\n'
+    ),
+    "packages/core/pyproject.toml": '[project]\nname = "core"\n',
+    "packages/api/pyproject.toml": '[project]\nname = "api_example"\n',
+    "packages/lib2/pyproject.toml": '[project]\nname = "lib2"\n' + PACKAGED,
+    "packages/virt/pyproject.toml": '[project]\nname = "virt"\n',
+    "packages/old/pyproject.toml": '[project]\nname = "old"\n' + PACKAGED,
+    "other/pyproject.toml": '[project]\nname = "other"\n',
+}
+SHARED = "from core.news import X\nimport lib2.m\nimport virt.m\nimport old.m\n"
+MEMBERS = {
+    "packages/core/src/core/news.py": "X = 1\n",
+    "packages/lib2/src/lib2/__init__.py": "",
+    "packages/lib2/src/lib2/m.py": "",
+    "packages/virt/src/virt/m.py": "",
+    "packages/old/src/old/m.py": "",
+    "packages/api/main.py": SHARED,
+    "run.py": SHARED,
+    "other/app.py": SHARED,
+}
+
+
+def test_the_members_of_a_uv_workspace_read_each_installed_members_roots() -> None:
+    """adk-review measured it (amb #1190): arjancodes-examples' 2025/workspaces/packages/api/main.py:3 `from core.news
+    import fetch_headlines` read as outside, as each member read its own roots alone, though uv installs the members
+    together (uv.lock:113 `editable = "packages/core"`). uv 0.13.13 on this tree: it builds core, which declares no
+    build system, as the root depends on it (a dependency on a member must name it `{ workspace = true }`, or uv
+    refuses), and lib2, which declares one, with `--all-packages`; virt, neither depended on nor packaged, is virtual
+    and never installed, and old is excluded. CPython 3.14, each installed root first on the path as uv's `.pth`
+    puts it: `python packages/api/main.py` and `python run.py` import core.news and lib2.m, and raise
+    ModuleNotFoundError for virt.m and old.m. A project no member's glob matches has an environment of its own."""
+    g = build(MEMBERS, commit="c", config=WORKSPACE)
+    shared = [
+        ("local", "packages/core/src/core/news.py", ()),
+        ("local", "packages/lib2/src/lib2/m.py", ()),
+        ("external", "", ()),
+        ("external", "", ()),
+    ]
+    assert _answers(g, "packages/api/main.py") == shared
+    assert _answers(g, "run.py") == shared
+    assert _answers(g, "other/app.py") == [("external", "", ())] * 4
+    projects = declared(WORKSPACE, MEMBERS).projects
+    installed = (("packages", "core", "src"), ("packages", "lib2", "src"))
+    assert projects[("packages", "virt")] == projects[()] == installed
+    assert projects[("packages", "old")] == (("packages", "old", "src"),)
+    assert projects[("other",)] == ()
+
+
+@pytest.mark.parametrize(
+    "dependency",
+    [
+        '[project]\nname = "api_example"\noptional-dependencies = { db = ["virt>=0.1"] }\n',
+        '[project]\nname = "api_example"\n\n[dependency-groups]\ndev = ["Virt"]\n',
+        '[project]\nname = "api_example"\n\n[tool.uv]\ndev-dependencies = ["virt ; python_version > \'3\'"]\n',
+    ],
+    ids=["an extra", "a dependency group", "uv's dev-dependencies"],
+)
+def test_a_member_a_workspace_project_depends_on_by_any_list_is_installed(dependency: str) -> None:
+    """uv 0.13.13 locks a member any workspace project requires `editable`, by its normalized name, whichever list
+    asks for it: an extra, a dependency group or uv's own dev-dependencies, each synced by some `uv sync`."""
+    sources = "\n[tool.uv.sources]\nvirt = { workspace = true }\n"
+    config = WORKSPACE | {"packages/api/pyproject.toml": dependency + sources}
+    g = build(MEMBERS, commit="c", config=config)
+    assert _answers(g, "packages/api/main.py")[2] == ("local", "packages/virt/src/virt/m.py", ())
+
+
 def test_a_setup_py_inside_a_package_is_a_module_of_it_and_no_project() -> None:
     """netlens's src/netlens/geoip/setup.py is a module of its package, and was read as a project whose install root,
     its own folder, was on the path of each file there: CPython 3.14, src on the path as the project's install puts

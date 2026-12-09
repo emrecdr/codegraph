@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 862 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 867 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -54,7 +54,9 @@ path:
    module outside too where its leading parts are packages here) and, through re-exports, to a definition; resolves
    bases; derives `Covers`; resolves each use through the same machinery and `Graph.lookup` (`_Uses`). `roots` are
    what `config` (configuration files' text by path) and `installed` (folders on every file's path) declare, read by
-   config.py (a `setup.py` in a package's folder that calls no `setup` is a module of it, no project's).
+   config.py (a `setup.py` in a package's folder that calls no `setup` is a module of it, no project's; a uv
+   workspace's members and root each take every installed member's roots, `_workspaces`: a member packaged, or
+   required by a workspace project, which uv then builds though it declares no build system).
 
 An absolute import resolves only from the folders a run of its file puts on its path (0.4.0): its own folder and those
 above it, the roots its configuration declares or an environment installs, its own `sys.path` edits before it, for a
