@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 833 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 834 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -172,7 +172,8 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark
   never reaches, with no loss, as the owner allowed on 2026-12-08); embeddings only with 5 points of recall@10 on
   questions with the code words taken out. A document's words never enter the index (tried for 0.4.0: 0.047 of MRR
-  lost).
+  lost). `context` gives each line once: a definition whose lines shown overlap one given from its file is skipped,
+  never counted as left out (an outside report on 0.4.1: a method and then its class gave lines 2-3 twice).
 - Copies are leads with scores, never links (`clones.py`: `duplicates`, `duplicate_groups`, `similar`). Its cache,
   `rag.<repo>.clones.json`, holds per function, method and class two 8-byte hashes of its tree (`exact`; `renamed`,
   names numbered and literals reduced to their type), its statements of logic and the names its body loads that its file

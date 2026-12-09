@@ -731,3 +731,20 @@ def test_an_f_string_names_a_module_only_from_its_start_and_before_a_dot() -> No
     assert _naming('x = f"pkg.push.{x}"\n', named) == 1
     assert _naming('x = f"pkg.push.sub.{x}"\n', named) == 1
     assert _naming('x = f"pkg.push"\n', named) == 1
+
+
+def test_a_method_and_its_class_both_found_give_each_line_once(tmp_path: Path) -> None:
+    """An outside report on 0.4.1: `Invoice.compute_tax_total` (lines 2-3), then `Invoice` (lines 1-3), lines 2-3
+    given twice and the budget spent on them twice. A definition whose shown lines overlap none given is still given:
+    a method below the lines a long class shows."""
+    body = "".join(f"    field_{number} = {number}\n" for number in range(70))
+    files = {
+        "inv.py": "class Invoice:\n    def compute_tax_total(self):\n        return 1\n",
+        "ledger.py": f"class Ledger:\n{body}    def reconcile_totals(self):\n        return 2\n",
+    }
+    repo(tmp_path, "demo", files)
+    workspace = Workspace.open(tmp_path)
+    entries, left = context(workspace, "invoice compute tax total", limit=1)
+    assert [one.lines for one in entries] == ["demo/inv.py:2-3"] and left == 0
+    entries, left = context(workspace, "ledger reconcile totals", limit=1)
+    assert sorted(one.lines for one in entries) == ["demo/ledger.py:1-73", "demo/ledger.py:72-73"] and left == 0

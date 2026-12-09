@@ -570,22 +570,29 @@ def context(
     workspace: Workspace, text: str, *, limit: int = 8, budget: int = 12_000, tests: bool = False
 ) -> tuple[list[Entry], int]:
     """The definitions a question names, as code with its lines and neighbours, best first, until `budget`
-    characters of code are given; and how many were left out for it. `ValueError` for a limit or a budget below 1."""
+    characters of code are given; and how many were left out for it. A definition whose lines shown overlap those of
+    one given from its file is skipped, never counted as left out: an outside report on 0.4.1 found a method (lines
+    2-3) and then its class (lines 1-3) both given, lines 2-3 twice, the budget spent on them twice. A method below
+    the lines its class shows (`SNIPPET_LINES`) is still given. `ValueError` for a limit or a budget below 1."""
     at_least_one(limit=limit, budget=budget)
     hits = find(workspace, text, limit=limit, tests=tests)
     entries: list[Entry] = []
+    shown: dict[str, list[range]] = defaultdict(list)
     left = 0
     spent = 0
     for hit in hits:
         for definition in hit.definitions[:2] or (hit.file,):
-            entry = _entry(workspace, definition, hits)
-            if entry is None:
+            if (made := _entry(workspace, definition, hits)) is None:
+                continue
+            entry, lines = made
+            if any(lines.start < one.stop and one.start < lines.stop for one in shown[hit.file]):
                 continue
             if spent + len(entry.code) > budget and entries:
                 left += 1
                 continue
             spent += len(entry.code)
             entries.append(entry)
+            shown[hit.file].append(lines)
     return entries, left
 
 
@@ -994,7 +1001,8 @@ def _unknown(
     return tuple(found)
 
 
-def _entry(workspace: Workspace, identifier: str, hits: Sequence[search.Hit]) -> Entry | None:
+def _entry(workspace: Workspace, identifier: str, hits: Sequence[search.Hit]) -> tuple[Entry, range] | None:
+    """A definition's entry, and the lines its code shows, by number."""
     repo, file = repo_of(identifier), _file(workspace, identifier)
     path, qualname = file.partition("/")[2], "" if file == identifier else name_of(identifier)
     text = workspace.texts.get(repo, {}).get(path)
@@ -1009,7 +1017,8 @@ def _entry(workspace: Workspace, identifier: str, hits: Sequence[search.Hit]) ->
     code = "\n".join(shown) + (f"\n# ... {more} more line(s)" if more > 0 else "")
     ranked = {hit.file: hit.rank for hit in hits}
     near = sorted(workspace.near.get(file, ()), key=lambda one: (ranked.get(one, len(ranked) + 1), one))
-    return Entry(identifier, f"{file}:{first}-{last}", code, tuple(near[:4]), _tests_of(workspace, graph, repo, path))
+    tests = _tests_of(workspace, graph, repo, path)
+    return Entry(identifier, f"{file}:{first}-{last}", code, tuple(near[:4]), tests), range(first, first + len(shown))
 
 
 def _tests_of(workspace: Workspace, graph: Graph, repo: str, path: str) -> tuple[str, ...]:

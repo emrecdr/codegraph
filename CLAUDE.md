@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (833 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (834 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -241,7 +241,9 @@ case checked with pytest's `--fixtures-per-test`.
   at, with no loss beyond its interval on the others (a defect fix the benchmark never reaches, with no loss: the
   owner's word of 2026-12-08); embeddings, only with 5 points of recall@10 on questions with the code words taken out
   (the owner's gate). Its index holds the words of names, comments and docstrings, no other text; snippets are read at
-  the query. A document's words never enter it (tried for 0.4.0: 0.047 of MRR lost).
+  the query, each line once: a definition whose lines shown overlap one given from its file is skipped, never counted
+  as left out (`query.context`; an outside report on 0.4.1: a method and then its class gave lines 2-3 twice). A
+  document's words never enter it (tried for 0.4.0: 0.047 of MRR lost).
 - **Copies are leads with scores, never links** (`clones.py`: `duplicates`, `duplicate_groups`, `similar`). Its cache,
   `rag.<repo>.clones.json`, holds per function, method and class two 8-byte hashes of its tree (`exact`; `renamed`,
   names numbered and literals reduced to their type), its statements of logic and the names its body loads that its file

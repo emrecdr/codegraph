@@ -60,6 +60,9 @@ applyTo: "src/codegraph_rag/**/*.py"
   where its MRR interval is above zero on the kind of question it aims at, with no loss beyond its interval on the
   others. Embeddings need 5 points of recall@10 on questions with the code words taken out (the owner's gates of
   2026-12-08).
+- `context` gives each line once: a definition whose lines shown overlap those of one given from its file is skipped,
+  never counted as left out for the budget (an outside report on 0.4.1: a method, then its class, gave lines 2-3
+  twice); a method below the lines its class shows is still given.
 - The MCP server asks a workspace on several threads at once: it opens through `workspace.Opener`, one open at a time,
   never `Workspace.open` alone, and a lazy index of `Workspace`, `Clones` or `UseIndex` is a `Once` (`once.py`), never
   a `cached_property`

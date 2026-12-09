@@ -549,7 +549,8 @@ unless asked for (`--tests`), and the files defining a name the question spells 
 measured on 170 commits of three repositories, a changed file was in the top 10 for 98% of the commit messages, and a
 name asked for was its defining file's first for 100% of bare names (`.github/skills/rag-benchmark`).
 
-`context` names, under each snippet, the tests that reach its file (four, the rest counted).
+`context` names, under each snippet, the tests that reach its file (four, the rest counted), and gives each line once:
+a definition whose lines overlap a snippet given from its file, a class after its method, is skipped.
 
 ### `callers`, `callees` and `impact` by definition
 
