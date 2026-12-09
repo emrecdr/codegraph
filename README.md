@@ -269,7 +269,8 @@ them), and a conftest.py's the tests below it; one relative to the working direc
 ### Keeping a graph: `store`
 
 The graph may be kept where every tool looks for it, `.codegraph/graph.json` under the project, a folder that
-ignores itself (`store` is the library's only I/O; `build` reads nothing):
+ignores itself (`store` is the library's only I/O; `build` reads nothing); the project's folder is a string or any
+path-like:
 
 ```python
 from codegraph import store
@@ -292,7 +293,9 @@ Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists
 Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a
 separator. Line endings (LF, CRLF as git checks files out on Windows, a lone CR) and a byte-order mark are read as
 Python reads them. A file of another language, one that does not parse, or one whose path git would not list is listed
-unparsed, with why; one whose path git would not list is never an import's target either.
+unparsed, with why (for one that does not parse, its line and that its syntax may be newer than the running Python's:
+`syntax error at line 2, or syntax newer than Python 3.14`); one whose path git would not list is never an import's
+target either.
 
 ## Resolution rules
 
@@ -443,11 +446,13 @@ child folder that is one, a second working tree of one skipped), with an optiona
 repositories first (found elsewhere, or a child folder under another name), each with the files it withholds and what it
 exports, and leaves folders out; every folder left out is said. A repository it names inside another is read by it
 alone: the outer repository's imports into it are not followed, and a finding says so. It reads the repositories, never
-writes them, and keeps its caches in `<workspace>/.codegraph/rag.*.json`: each repository's graph and words, and each
-file's facts and words by a hash of its text, so a re-open parses only the files whose text changed, and a document
-edited alone, which has a label of its own, builds nothing else again. The files to parse are parsed on a pool of
-Python 3.14's interpreters where they are 20 or more and hold more than a million characters, an interpreter a million
-up to the CPUs.
+writes them: no git call it makes takes an optional lock, fetches (`protocol.allow=never`) or runs a program a
+repository's configuration names. It keeps its caches in `<workspace>/.codegraph/rag.*.json`: each repository's graph
+and words, and each file's facts and words by a hash of its text, so a re-open parses only the files whose text
+changed, and a document edited alone, which has a label of its own, builds nothing else again; a repository's graph or
+words past what a reader takes (256 MB) is built again at every open, and a finding says so. The files to parse
+are parsed on a pool of Python 3.14's interpreters where they are 20 or more and hold more than a million characters,
+an interpreter a million up to the CPUs.
 
 ### Python API
 
@@ -618,7 +623,7 @@ never kept.
 
 ### Command line
 
-From a terminal, or an agent's shell (`--json` for records):
+From a terminal, or an agent's shell (`--json` for records), as `codegraph-rag` or, the same, `python -m codegraph_rag`:
 
 ```bash
 python -m codegraph_rag -C ~/work repos
@@ -640,4 +645,5 @@ As an MCP server, with the optional extra `codegraph-ast[mcp]` (thirteen read-on
 takes; the workspace is fixed when the server starts, and no tool names another folder):
 `codegraph-mcp --root <workspace>`, the same as `python -m codegraph_rag.mcp_server --root <workspace>`, over stdio,
 set up as under [MCP setup for Claude Code](#mcp-setup-for-claude-code). Each call reads the workspace again, from the
-cache where nothing changed, so an answer is never older than the call.
+cache where nothing changed, so an answer is never older than the call; calls that come at once, as Claude Code sends
+read-only tools in parallel, share one open. Every tool answers in text alone.

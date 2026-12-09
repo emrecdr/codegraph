@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, about half a minute
+uv run pytest -q                                       # whole suite, 35-45 s (814 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -82,9 +82,9 @@ is one use by each test module's own code in its scope, or by a test class, stan
 is it connected to, what does a change affect, `used_by` with `tests` walking through a conftest.py fixture to the
 tests that request it; `uses_of` gives the records `used_by` reads, each saying how. words.py splits identifiers on
 case and underscores for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools
-look (`save`, `load`, `path_of`; agreed with adk-review, amb #721-#725): a folder that ignores itself, written whole or
-not at all, never through a link, read only from a regular file, up to a cap and only as this version wrote it, every
-failure a `StoreError`.
+look (`save`, `load`, `path_of`, each taking the folder as a string or any path-like; agreed with adk-review, amb
+#721-#725): a folder that ignores itself, written whole or not at all, never through a link, read only from a regular
+file, up to a cap and only as this version wrote it, every failure a `StoreError`.
 
 ### Import resolution
 
@@ -115,7 +115,9 @@ case checked with pytest's `--fixtures-per-test`.
   so an import of it still resolves to it.
 - **No source text in the graph** beyond identifiers, paths and 1-based line numbers. That includes `File.why`: it
   is in the library's own words, because the parser's message can quote a character of the file, or, for a file the
-  caller withholds, the caller's words, never the file's text. A base that is no name is written by its callee,
+  caller withholds, the caller's words, never the file's text; a syntax error's says its line and that the syntax may
+  be newer than the running Python's (`extract._NEWER`: Python 3.15's `lazy import` read as a bare syntax error), with
+  no parentheses, as codegraph_rag puts a why in its own. A base that is no name is written by its callee,
   `namedtuple()`, or as `<expression>` (`extract.EXPRESSION`), never with its arguments, and is never resolved. A
   use's name is its dotted name, and a callee that is none is written so too, `make().run`, `job.items[].run`; a
   string is read (`import_module("a.b")`, `getattr(x, "m")`) only where it is a dotted name.
@@ -162,10 +164,12 @@ case checked with pytest's `--fixtures-per-test`.
   ran a clean filter `.git/info/attributes` chose), no submodule asked (its `git status` ran its own filter), no missing
   blob fetched (`protocol.allow=never`: a partial clone's fetch ran its `core.sshCommand`), and no program
   `diff.external`, a diff driver or textconv names, each probed (`tests/rag/test_diff.py`); it writes only
-  `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A second working tree of a repository is skipped.
-  `discover.py` and `cache.py` hold all its I/O (`cache.source_hash` reads the package's own modules); `records.py`
-  starts its pool's interpreters. Markdown files are read too, by the same rules, for `docs.py` alone, under a label of
-  their own (`Source.docs_label`): a document edited alone is linked again, and nothing else is built again.
+  `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules; a cache an open reads that is past what a reader
+  takes (`LOAD_MAX_BYTES`) is built again at every open, so a `cache` finding says so (`cache.past_cap`). A second
+  working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O (`cache.source_hash` reads the
+  package's own modules); `records.py` starts its pool's interpreters. Markdown files are read too, by the same rules,
+  for `docs.py` alone, under a label of their own (`Source.docs_label`): a document edited alone is linked again, and
+  nothing else is built again.
 - **Each repository's own graph is built as it is, never under its name**: a golden case answers otherwise under a
   `<repo>/` prefix (the standard library's, which looks at the tree's top; two did in 0.3.2); every file of codegraph's
   configuration names (`config.NAMES`) git lists, at any depth, goes to `build` as `config`, and into the repository's
@@ -210,7 +214,9 @@ case checked with pytest's `--fixtures-per-test`.
   the call and nothing is built twice; a question on an open workspace takes no lock. A lazy index of `Workspace` or
   `Clones` is a `Once`, made by one thread under a lock of its own, never a `cached_property`, which since Python 3.12
   lets each thread make its own (the audit of 0.4.0: six first calls at once took 10.6-10.9 s and 1.3 GB on nine
-  repositories, each opening the workspace; 3.6-3.8 s and 0.57 GB since, as one after another).
+  repositories, each opening the workspace; 3.6-3.8 s and 0.57 GB since, as one after another). Every tool answers in
+  text alone (`mcp_server._TextServer`, structured output off: each answer was sent twice). A folder is taken as a
+  string or any path-like (`Workspace.open`, `Opener`).
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **A file is parsed once, and only where its text changed** (`records.py`, 0.4.0): one parse gives a record, its
@@ -241,10 +247,11 @@ case checked with pytest's `--fixtures-per-test`.
 
 - `SCHEMA` (model.py): bump it when the JSON shape changes; `from_json` refuses any other schema.
 - `VERSION` (model.py): bump it when extraction or linking gives different facts under the same schema, since callers
-  key caches by it and a stored graph is refused by it. It is the distribution's version too, so a release of
-  `codegraph_rag` alone bumps it: a caller's saved graph rebuilds once (0.27 s for adk-spec, measured).
-  `pyproject.toml`'s `version` holds the same string (test_serial.py checks the two agree), and `uv.lock` records it:
-  change both, then run `uv lock`, or CI's `uv sync --locked` fails.
+  key caches by it and a stored graph is refused by it. It is the distribution's version too (`codegraph-ast`, its name
+  since 0.4.1: PyPI's `codegraph` is another author's), so a release of `codegraph_rag` alone bumps it: a caller's saved
+  graph rebuilds once (0.27 s for adk-spec, measured). `pyproject.toml`'s `version` holds the same string
+  (test_serial.py checks the two agree), and `uv.lock` records it: change both, then run `uv lock`, or CI's
+  `uv sync --locked` fails.
 - `from_json` reads a record only with exactly its fields, each of its annotated type, and turns a JSON list back
   into a tuple by the annotation (`_record`, `_typed`): a new field's type must be one `_typed` knows. A field that
   names a file goes in `_NAMING`, so a graph naming anything but its own files at paths git lists is refused. It

@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 814 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -71,8 +71,8 @@ code uses (`user` its qualified name, empty for the module's own code), with wha
 says: `symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override may run instead. A `fixture`
 use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule checked with its
 `--fixtures-per-test` (link.py's `_Fixtures`); an autouse fixture is one use by each test module's own code in its
-scope, or by a test class, standing for every test in it. store.py keeps a graph at `<root>/.codegraph/graph.json`:
-the library's only I/O.
+scope, or by a test class, standing for every test in it. store.py keeps a graph at `<root>/.codegraph/graph.json`
+(`save`, `load`, `path_of`, each taking the folder as a string or any path-like): the library's only I/O.
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see
@@ -86,8 +86,9 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   configuration's too (`config`). Paths are as git lists them: relative, `/`-separated; any other path is listed
   unparsed and is no import's target.
 - No source text in the graph beyond identifiers, paths and 1-based line numbers: `File.why` is the library's or the
-  caller's words, a base that is no name is written `callee()` or `<expression>`, a callee that is none so too
-  (`make().run`, `job.items[].run`), and a string read only where it is a dotted name.
+  caller's words (a syntax error's its line and that the syntax may be newer than the running Python's,
+  `extract._NEWER`, with no parentheses), a base that is no name is written `callee()` or `<expression>`, a callee
+  that is none so too (`make().run`, `job.items[].run`), and a string read only where it is a dotted name.
 - Deterministic: the same code gives byte-identical `to_json()`, whatever the files' order or the hash seed.
 - Never guess: ambiguous imports list `candidates`, which `importers` and `tests_for` count only with
   `candidates=True`, a "may" answer; a name bound two ways (a star after a definition among them), or
@@ -111,10 +112,11 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   `log.showSignature` runs its own `gpg.program`, no revision read as an option, no link followed; a diff read by git's
   plumbing, `diff-index` and `diff-tree`, never `git diff`, which rewrote the index, with every filter driver turned
   off, no submodule asked, no missing blob fetched (`protocol.allow=never`) and no program a diff driver names, each
-  probed in `tests/rag/test_diff.py`); it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules.
-  All its I/O is in `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a second working tree of
-  a repository is skipped. Markdown files are read too, by the same rules, for `docs.py` alone, under a label of their
-  own: a document edited alone is linked again, and nothing else is built again.
+  probed in `tests/rag/test_diff.py`); it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules,
+  and a cache an open reads past what a reader takes (`LOAD_MAX_BYTES`), built again at every open, is a `cache` finding
+  (`cache.past_cap`). All its I/O is in `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a
+  second working tree of a repository is skipped. Markdown files are read too, by the same rules, for `docs.py` alone,
+  under a label of their own: a document edited alone is linked again, and nothing else is built again.
 - A file is parsed once, and only where its text changed (`records.py`): one record of facts and words per file, kept
   in `rag.<repo>.files.json` by path and text hash under `VERSION`, Python's version and the hash of `records.MAKERS`'
   source (a module the record's code imports goes there), checked field by field at each read; a repository is
@@ -153,7 +155,9 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   parallel): one open at a time (`workspace.Opener`), a call that comes meanwhile sharing the next one, given the
   newest workspace as `previous`, so an answer is never older than the call and nothing is built twice; a lazy index
   of `Workspace` or `Clones` is a `Once`, never a `cached_property`, which lets each thread make its own (the audit of
-  0.4.0: six first calls at once, 10.6-10.9 s and 1.3 GB on nine repositories, now 3.6-3.8 s and 0.57 GB).
+  0.4.0: six first calls at once, 10.6-10.9 s and 1.3 GB on nine repositories, now 3.6-3.8 s and 0.57 GB). Every tool
+  answers in text alone (`mcp_server._TextServer`, structured output off); a folder is taken as a string or any
+  path-like (`Workspace.open`, `Opener`).
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark
@@ -171,7 +175,7 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
 ## Versioning
 
 `SCHEMA` (model.py) changes with the JSON's shape. `VERSION` (model.py) changes whenever extraction or linking gives
-different facts, and with each release of `codegraph_rag` (it is the distribution's version too);
+different facts, and with each release of `codegraph_rag` (it is the distribution's version too, `codegraph-ast`'s);
 `pyproject.toml`'s `version` holds the same string (a test checks the two agree); run `uv lock` after changing it,
 or CI's `uv sync --locked` fails. `Graph.from_json` refuses a graph whose records do not hold
 together as `link` makes them (`_as_written`): a new rule a record follows goes there too.
