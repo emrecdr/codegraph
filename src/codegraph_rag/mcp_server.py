@@ -18,11 +18,11 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.types import Icon, ToolAnnotations
 from pydantic import Field
 
 from . import clones, query, render
@@ -79,9 +79,28 @@ MATCHES = (
 )
 
 
+class _TextServer(MCPServer):
+    """The SDK's server, every tool registered with structured output off: a tool that returns `str` would otherwise
+    publish `outputSchema {result: string}` and send its text twice, as `structuredContent` too (the audit of 0.4.0:
+    every answer doubled, and nothing a machine could read in the copy). The SDK's own switch, `structured_output`,
+    turned off here once, so a tool added later answers in text alone too."""
+
+    def tool[F: Callable[..., Any]](
+        self,
+        name: str | None = None,
+        title: str | None = None,
+        description: str | None = None,
+        annotations: ToolAnnotations | None = None,
+        icons: list[Icon] | None = None,
+        meta: dict[str, Any] | None = None,
+        structured_output: bool | None = False,
+    ) -> Callable[[F], F]:
+        return super().tool(name, title, description, annotations, icons, meta, structured_output)
+
+
 def build_server(root: Path) -> MCPServer:
     """The server for the workspace at `root`, with its thirteen tools."""
-    server = MCPServer(name="codegraph", instructions=INSTRUCTIONS)
+    server = _TextServer(name="codegraph", instructions=INSTRUCTIONS)
     opener = Opener(root)
 
     def opened() -> Workspace:
