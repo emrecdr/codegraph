@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -10,9 +11,12 @@ from pathlib import Path
 import pytest
 from rag_helpers import commit, git, partial_clone, repo, tripwire, write
 
-from codegraph_rag import Workspace, discover
+from codegraph_rag import Workspace, discover, query, render
 from codegraph_rag.discover import MANIFEST, WITHHELD, contains, drift, members, read
 from codegraph_rag.model import Finding
+
+#: A control character an answer's text may not hold: any but the newline that ends its own lines.
+RAW = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 
 
 def test_every_repository_is_found_and_a_second_working_tree_of_one_is_skipped(tmp_path: Path) -> None:
@@ -480,3 +484,36 @@ def test_git_s_other_descriptors_are_closed_but_where_posix_spawn_starts_it_and_
     assert not discover._closes_fds()
     monkeypatch.setattr(os, "POSIX_SPAWN_CLOSEFROM", 0, raising=False)
     assert discover._closes_fds()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows holds no control character in a file's name")
+def test_a_file_whose_name_holds_a_control_character_is_never_read_and_is_said_escaped(tmp_path: Path) -> None:
+    """An outside report on 0.4.1: git lists `a\\nfake_finding.py`, which was read, and every answer naming it printed
+    it raw, a line of its own forged (`fake_finding.py (syntax error ...)`); an escape character reached a terminal."""
+    files = {
+        "a\nfake_finding.py": "def broken(:\n",
+        "b\x1b[31mred.py": "def broken(:\n",
+        "docs/c\x85.md": "See `ok.py`.\n",
+        "notes\x07.txt": "not read whatever its name\n",
+        "ok.py": "x = 1\n",
+    }
+    repo(tmp_path, "evil", files)
+    workspace = Workspace.open(tmp_path, use_cache=False)
+    assert sorted(workspace.files) == ["evil/ok.py"] and workspace.docs == {"evil": ()}
+    detail = "3 file(s) whose name holds a control character, never read, e.g. a\\nfake_finding.py"
+    said = Finding("unparsed", "evil", 0, detail)
+    assert [one for one in workspace.findings if one.where == "evil"] == [said]
+    connections = query.connections(workspace, "evil/ok.py")
+    assert said in connections.unknown  # an answer is at least of them: one may import ok.py, or be a test
+    for text in (render.findings(workspace), render.repos(workspace), render.connections(connections)):
+        assert not RAW.search(text) and "\nfake_finding" not in text, text
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows holds no control character in a folder's name")
+def test_a_folder_whose_name_holds_a_control_character_is_left_out_and_said_escaped(tmp_path: Path) -> None:
+    """An outside report on 0.4.1: a repository's folder name begins every id an answer prints."""
+    repo(tmp_path, "bad\x1b[2Jname", {"a.py": ""})
+    repo(tmp_path, "good", {"a.py": ""})
+    found, skipped = members(tmp_path)
+    assert [one.name for one in found] == ["good"]
+    assert skipped == [Finding("skipped", "bad\\x1b[2Jname", 0, "its name holds a control character, never read")]

@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 825 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 833 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -116,7 +116,12 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   and a cache an open reads past what a reader takes (`LOAD_MAX_BYTES`), built again at every open, is a `cache` finding
   (`cache.past_cap`). All its I/O is in `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a
   second working tree of a repository is skipped. Markdown files are read too, by the same rules, for `docs.py` alone,
-  under a label of their own: a document edited alone is linked again, and nothing else is built again.
+  under a label of their own: a document edited alone is linked again, and nothing else is built again. A name
+  holding a control character (`model.CONTROL`), a file's or a child folder's, is never read, and is said escaped:
+  a folder in a `skipped` finding, a repository's files in one `unparsed` finding, which every answer about it is at
+  least of; a pin's rev, folder or group, a distribution's name and a path git's diff names are printed escaped
+  (`model.escaped`): printed raw, a file named `a\nfake_finding.py` forged a line of an answer (an outside report on
+  0.4.1).
 - A file is parsed once, and only where its text changed (`records.py`): one record of facts and words per file, kept
   in `rag.<repo>.files.json` by path and text hash under `VERSION`, Python's version and the hash of `records.MAKERS`'
   source (a module the record's code imports goes there), checked field by field at each read; a repository is

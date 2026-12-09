@@ -5,6 +5,7 @@ the repositories side by side, which is how cross-repository links are found (`l
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal
 
@@ -18,11 +19,22 @@ LinkKind = Literal["imports", "inherits", "covers"]
 #: `undeclared`, a repository imported but not declared, which is never linked (which one the environment installs is
 #: not known); `unresolved`, an import of a dependency's package that reached no file; `duplicate`, two repositories
 #: with one distribution name, neither matched; `worktree`, a second working tree of a repository, skipped, or a folder
-#: read under the name the workspace manifest gives it; `skipped`, a folder left out: git would not read it, or the
-#: manifest gives its name to another;
-#: `unparsed`, files an answer could not read; `ambiguous`, a step that may go to one of several files; `cache`, a
-#: repository's cache past what a reader takes, so built again at every open (`cache.past_cap`).
+#: read under the name the workspace manifest gives it; `skipped`, a folder left out: git would not read it, the
+#: manifest gives its name to another, or its name holds a control character (`CONTROL`);
+#: `unparsed`, files an answer could not read, a repository's files whose names hold one among them (never read, one
+#: finding a repository, which every answer about it is at least of); `ambiguous`, a step that may go to one of several
+#: files; `cache`, a repository's cache past what a reader takes, so built again at every open (`cache.past_cap`).
 FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree", "skipped", "unparsed", "ambiguous", "cache"]
+#: A control character, C0, DEL or C1: in a name or a string a repository gives, printed in an answer, it forged a
+#: line a model reads or sent a terminal escape sequence (an outside report on 0.4.1: git listed `a\nfake_finding.py`,
+#: and an answer's second line read `fake_finding.py (syntax error ...)`). No identifier holds one, so no import does.
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+
+def escaped(text: str) -> str:
+    """`text` with each control character written as Python escapes it in a string, `\\n`, `\\x1b`: how an answer
+    names what a repository gives that holds one."""
+    return CONTROL.sub(lambda found: repr(found[0])[1:-1], text)
 
 
 @dataclass(frozen=True, slots=True, order=True)

@@ -35,12 +35,14 @@ from codegraph.config import NAMES
 from codegraph.extract import PYTHON
 
 from .docs import is_markdown
-from .model import Finding
+from .model import CONTROL, Finding, escaped
 
 #: The workspace's optional manifest, at its top.
 MANIFEST = "codegraph-workspace.toml"
 #: Why a file is listed and not read, in the package's own words.
 WITHHELD = "withheld by the workspace manifest"
+#: Why a child folder is not read: its name begins every id an answer prints (`model.CONTROL`).
+CONTROLLED = "its name holds a control character, never read"
 #: Each definite answer of `contains`, by repository, change and pin.
 _HOLDS: dict[tuple[Path, str, str], bool] = {}
 #: git by its full path, found once (where it is not there, by its name, which fails as it did): CPython starts a
@@ -132,7 +134,8 @@ class Source:
     """A repository as read: its Python files' text by path, those listed but not read with why, its pyproject.toml
     and uv.lock (`None` where there is none), the commit label they were read at, its Markdown files' text by
     path (`docs`), which `docs.py` links to the code and nothing else reads, with a label of their own (`docs_label`,
-    a hash of them), and the text of the files that say how its code runs, by path (`config`, `_configuration`)."""
+    a hash of them), the text of the files that say how its code runs, by path (`config`, `_configuration`), and what
+    the read left out unlisted (`findings`: the files whose names hold a control character, `_printable`)."""
 
     member: Member
     commit: str
@@ -144,6 +147,7 @@ class Source:
     docs: dict[str, str] = field(default_factory=dict)
     docs_label: str = ""
     config: dict[str, str] = field(default_factory=dict)
+    findings: tuple[Finding, ...] = ()
 
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
@@ -152,7 +156,8 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     configures it, by the entry's name (an outside review of 0.3.0, F2: read as a copy instead, the repository lost
     its `withhold`); a name the manifest claims is never another folder's, even where git cannot read the entry's
     (the review of 0.3.1, round 1: that folder was read without the entry's `withhold`); a second working tree of a
-    repository already read is skipped. Every folder left out is said."""
+    repository already read is skipped; a folder whose name holds a control character too, said escaped, as it would
+    begin every id an answer prints (an outside report on 0.4.1). Every folder left out is said."""
     if not root.is_dir():
         raise ValueError(f"{root} is no folder")
     config = workspace_config(root)
@@ -160,6 +165,8 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     excluded = set(strings(table(config.get("workspace")).get("exclude")))
     # A link among them is never followed (round 3): it could lead to any repository on the disk.
     children = [child for child in root.iterdir() if _plain_folder(child) and (child / ".git").exists()]
+    skipped += [Finding("skipped", escaped(one.name), 0, CONTROLLED) for one in children if CONTROL.search(one.name)]
+    children = [child for child in children if not CONTROL.search(child.name)]
     skipped += [
         Finding("skipped", one.name, 0, "excluded by the workspace manifest")
         for one in children
@@ -288,10 +295,11 @@ def read(member: Member) -> Source:
     is linked again and nothing else is built again (the simplify pass over 0.4.0: in the one label, a README edited
     rebuilt the repository's graph, words, fingerprints and links). The files that say how its code runs are in the
     code's label, so a graph is built again when one changes (review round 1 of 0.4.0, F3). `why` says why it could not
-    be read, where git refused it."""
+    be read, where git refused it. A file whose name holds a control character is never read (`_printable`)."""
     listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", errors="surrogateescape")
     if listed is None:
         return Source(member, "", why="git could not list its files")
+    listed, said = _printable(member, listed)
     files: dict[str, str] = {}
     unread: dict[str, str] = {}
     for path, why in _listed_files(member, listed, lambda path: path.endswith(PYTHON)):
@@ -310,8 +318,41 @@ def read(member: Member) -> Source:
     config = _configuration(member, listed, files)
     label = f"{head}+{_digest(files, unread, pyproject, uv_lock, settings, _digest(config, {}))}"
     return Source(
-        member, label, files, unread, pyproject, uv_lock, docs=docs, docs_label=_digest(docs, {}), config=config
+        member,
+        label,
+        files,
+        unread,
+        pyproject,
+        uv_lock,
+        docs=docs,
+        docs_label=_digest(docs, {}),
+        config=config,
+        findings=said,
     )
+
+
+def _printable(member: Member, listed: str) -> tuple[str, tuple[Finding, ...]]:
+    """git's listing less every name holding a control character (`model.CONTROL`), and one `unparsed` finding saying
+    how many files `read` would have read are left out so, the first named escaped, which every answer about the
+    repository is at least of (`query._unparsed`): such a file may import its code, or be a test pytest collects.
+    Never read, never listed unread: printed in an answer, such a name forged a line of it (an outside report on
+    0.4.1: `a\\nfake_finding.py`, not parsed, made an answer's line read `fake_finding.py (syntax error ...)`) or sent
+    a terminal escape sequence. No import of one is lost: no identifier holds one."""
+    names = listed.split("\0")
+    if not any(map(CONTROL.search, names)):
+        return listed, ()
+    controlled = "\0".join(name for name in names if CONTROL.search(name))
+    left = [path for path, _why in _listed_files(member, controlled, _read_here)]
+    kept = "\0".join(name for name in names if not CONTROL.search(name))
+    if not left:
+        return kept, ()
+    detail = f"{len(left)} file(s) whose name holds a control character, never read, e.g. {escaped(left[0])}"
+    return kept, (Finding("unparsed", member.name, 0, detail),)
+
+
+def _read_here(path: str) -> bool:
+    """Whether `read` reads a file of this name: Python, Markdown, or a file that says how its code runs."""
+    return path.endswith(PYTHON) or is_markdown(path) or path.rpartition("/")[2] in NAMES
 
 
 def _documents(member: Member, listed: str) -> dict[str, str]:

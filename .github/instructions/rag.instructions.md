@@ -23,6 +23,11 @@ applyTo: "src/codegraph_rag/**/*.py"
   become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost). A cache an open reads that
   is past what a reader takes (`codegraph.store.LOAD_MAX_BYTES`) is refused and built again at every open: a `cache`
   finding says so (`cache.past_cap`).
+  A name holding a control character (`model.CONTROL`), a file's or a child folder's, is never read, and is said
+  escaped: a folder in a `skipped` finding, a repository's files in one `unparsed` finding (`discover._printable`),
+  which every answer about it is at least of (`query._unparsed`); what an answer prints from a repository's
+  configuration (a pin's rev, folder and group, a distribution's name) and a path git's diff names are escaped
+  (`model.escaped`): printed raw, a newline forged a line of an answer (an outside report on 0.4.1).
 - A file's record (`records.py`) is its facts and words from one parse, kept by path and text hash under `VERSION`,
   Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in `MAKERS`.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: a golden case of

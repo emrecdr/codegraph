@@ -131,3 +131,34 @@ def test_a_requirement_by_a_name_no_repository_has_now_is_kept_where_git_pins_it
     )
     assert pinned("top", found, {"older-lib": "mid"}) == ()  # one the lock alone holds: only beside one declared
     assert requirements('[project]\nname = "top"\ndependencies = ["requests"]\n', lock, {"top"}) == ()
+
+
+def test_a_control_character_in_a_pin_or_a_distribution_s_name_is_kept_escaped() -> None:
+    """An outside report on 0.4.1: a TOML string may hold any character, and a pin's rev or folder, its group and a
+    distribution's name reach the answers' text (`repos`, `dependents`, `connections`, `impact`): kept raw, a newline
+    forged a line, an escape character reached a terminal."""
+    config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n'
+    config += '[project.optional-dependencies]\n"x\\u001b[2J" = ["shared-lib"]\n'
+    config += '[tool.uv.sources]\nshared-lib = { git = "https://host/shared", rev = "main\\n- forged" }\n'
+    assert pins("service", config, None, DISTS) == (
+        Pin("service", "shared", "git", "main\\n- forged", ""),
+        Pin("service", "shared", "git", "main\\n- forged", "extra:x\\x1b[2J"),
+    )
+    lock = '[[package]]\nname = "shared-lib"\nversion = "1"\nsource = { editable = "../sha\\u0085red" }\n'
+    assert pins("service", '[project]\nname = "service"\ndependencies = ["shared-lib"]\n', lock, DISTS) == (
+        Pin("service", "shared", "editable", "../sha\\x85red", ""),
+    )
+    assert dist_name('[project]\nname = "Evil\\u001b[31m"\n') == "evil\\x1b[31m"
+
+
+def test_a_control_character_in_what_the_lock_alone_holds_is_kept_escaped() -> None:
+    """The rebase onto the pin found by its commit: a requirement the lock alone holds, pinned by git, is kept whatever
+    its name, and `workspace._former` prints its name and revs in a `duplicate` finding; read raw from uv.lock, a
+    newline in either forged a line of it. Its name is escaped as `dist_name` escapes one, so the two still compare."""
+    config = '[project]\nname = "top"\ndependencies = ["shared-lib"]\n'
+    lock = '[[package]]\nname = "Old\\u001b[2Jlib"\nversion = "1"\nsource = { git = "https://x/old#main\\n- forged" }\n'
+    assert requirements(config, lock, {"shared-lib"}) == (
+        Requirement("old\\x1b[2jlib", LOCKED, "git", "main\\n- forged"),
+        Requirement("shared-lib", "", "index", ""),
+    )
+    assert dist_name('[project]\nname = "Old\\u001b[2Jlib"\n') == "old\\x1b[2jlib"

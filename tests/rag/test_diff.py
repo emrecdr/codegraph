@@ -7,13 +7,14 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
 import pytest
 from rag_helpers import SHARED, commit, git, partial_clone, repo, service, text_of, tripwire, write
 
-from codegraph_rag import ChangedFile, Workspace, discover, impact_of_diff
+from codegraph_rag import ChangedFile, Workspace, discover, impact_of_diff, render
 from codegraph_rag.cli import DONE, USAGE, main
 from codegraph_rag.discover import diff
 
@@ -153,6 +154,20 @@ def test_a_file_of_another_language_is_said_and_one_saying_how_code_runs_too(tmp
     write(root, {"pytest.ini": "[pytest]\npythonpath = src\n"})
     said = changed(tmp_path)["lib/pytest.ini"].left
     assert said == "says how the code runs: how it changes what imports resolve to is not followed"
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows holds no control character in a file's name")
+def test_a_changed_file_whose_name_holds_a_control_character_is_said_escaped(tmp_path: Path) -> None:
+    """An outside report on 0.4.1: git's diff names a file the workspace never reads (`discover`), and the answer
+    printed its name, or the name a renamed file had, raw: a newline forged a line, an escape character reached a
+    terminal."""
+    root = lib(tmp_path)
+    commit(root, {"pkg/a\nforged.py": "x = 1\n", "pkg/b\x1b[2J.py": "def spare():\n    return 3\n"})
+    write(root, {"pkg/a\nforged.py": "x = 2\n"})
+    git(root, "mv", "pkg/b\x1b[2J.py", "pkg/clear.py")
+    text = render.diff(impact_of_diff(Workspace.open(tmp_path), "lib"))
+    assert "lib/pkg/a\\nforged.py (not in the graph" in text and "renamed from pkg/b\\x1b[2J.py:" in text
+    assert not re.search(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]", text) and "\nforged" not in text
 
 
 def test_a_range_of_commits_is_read_from_git_s_objects_and_its_end_tells_each_pin(tmp_path: Path) -> None:

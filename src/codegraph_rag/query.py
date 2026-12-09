@@ -512,12 +512,14 @@ def _ambiguous_uses(found: Iterable[Affected]) -> list[Finding]:
 
 
 def _unparsed(workspace: Workspace, repos: Iterable[str]) -> list[Finding]:
-    """The files not parsed in each of `repos`, one finding a repository: what an answer is "at least" of."""
+    """The files not parsed in each of `repos`, one finding a repository, and those never read for a control character
+    in their names, as `discover` said them (`discover._printable`): what an answer is "at least" of."""
     found = []
     for repo in sorted(repos):
         if unparsed := workspace.graphs[repo].unparsed():
             detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
             found.append(Finding("unparsed", repo, 0, detail))
+        found += [one for one in workspace.findings if one.kind == "unparsed" and one.where == repo]
     return found
 
 

@@ -21,7 +21,7 @@ from typing import Any, NamedTuple
 from urllib.parse import unquote
 
 from .discover import table
-from .model import Pin, PinKind
+from .model import Pin, PinKind, escaped
 from .packages import parsed
 
 #: The group of a pin no requirement declares, only the lock holds: a repository taken through another, installed at
@@ -39,9 +39,10 @@ def normalized(name: str) -> str:
 
 
 def dist_name(pyproject: str | None) -> str:
-    """The repository's own distribution name, normalized; `""` where it declares none."""
+    """The repository's own distribution name, normalized; `""` where it declares none. A control character in it is
+    escaped (`model.escaped`), as answers print it: no requirement names it either way."""
     name = table(parsed(pyproject).get("project")).get("name", "")
-    return normalized(name) if isinstance(name, str) else ""
+    return normalized(escaped(name)) if isinstance(name, str) else ""
 
 
 class Requirement(NamedTuple):
@@ -59,7 +60,12 @@ def requirements(pyproject: str | None, uv_lock: str | None, known: Collection[s
     direct URL, else as a version from an index; and each the lock alone holds, one taken through another, that `known`
     (the distribution names the workspace's other repositories have now) names or that is pinned by git, which may
     name one by a name it had. The lock is read only where a declared requirement is `known` or may be pinned by git:
-    none other can be another repository's (reading every lock took 0.22 s of an open, the review of 0.3.0)."""
+    none other can be another repository's (reading every lock took 0.22 s of an open, the review of 0.3.0). A control
+    character in a rev, a folder or a group, and in a name the lock gives (`_locked`), is escaped (`model.escaped`):
+    answers print them, in `pinned`'s pins and `workspace._former`'s findings, and a TOML string may hold any (an
+    outside report on 0.4.1). git refuses a C0 one or DEL in a ref's name (and `discover` a rev holding whitespace;
+    `discover.pyprojects` takes a whole commit id alone); a limit: a branch whose name holds a C1 one, which git takes,
+    is asked of git escaped, so its pin reads as unknown, never as holding a change or not (checked with git 2.56)."""
     config = parsed(pyproject)
     uv = table(table(config.get("tool")).get("uv"))
     sources = {normalized(key): value for key, value in table(uv.get("sources")).items()}
@@ -74,7 +80,7 @@ def requirements(pyproject: str | None, uv_lock: str | None, known: Collection[s
         for name, (kind, rev) in locked.items()
         if name not in named and (name in known or kind == "git")
     )
-    return tuple(sorted(found))
+    return tuple(sorted({one._replace(rev=escaped(one.rev), group=escaped(one.group)) for one in found}))
 
 
 def pinned(consumer: str, found: Iterable[Requirement], dists: Mapping[str, str]) -> tuple[Pin, ...]:
@@ -120,7 +126,7 @@ def _locked(uv_lock: str | None) -> dict[str, tuple[PinKind, str]]:
             continue
         source = package.get("source", {})
         if isinstance(package.get("name"), str) and isinstance(source, dict) and (pin := _lock_source(package, source)):
-            found[normalized(package["name"])] = pin
+            found[normalized(escaped(package["name"]))] = pin  # as `dist_name` reads a name, so the two compare
     return found
 
 

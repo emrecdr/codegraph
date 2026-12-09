@@ -15,7 +15,7 @@ from codegraph.extract import PYTHON
 
 from .calls import Affected, PossibleCall, UseStep, how
 from .clones import EXACT_FLOOR, Duplicates, Groups, Lead
-from .model import Finding, file_of, name_of, repo_of
+from .model import Finding, escaped, file_of, name_of, repo_of
 from .query import (
     _SOONEST,
     CHANGED,
@@ -522,11 +522,15 @@ def _maybe(ambiguous: bool) -> str:
 def diff(found: DiffImpact, page: Page = PAGE) -> str:
     """A diff's answer (`query.impact_of_diff`): what it compared; the files it does not follow first, as the answer is
     at least of them, then those followed whole, each with why, and the definitions that narrow the rest, each list
-    paged on its own (`Page`); then `impact`'s own answer, paged alike."""
+    paged on its own (`Page`); then `impact`'s own answer, paged alike. Each path git's diff names, and the name a
+    renamed file had, is written escaped (`escaped`): git lists a name `discover` never reads, one holding a control
+    character (an outside report on 0.4.1), which JSON escapes itself."""
     against = f"{found.base[:12]}..{found.head[:12]}" if found.head else f"the working tree against {found.base[:12]}"
     lines = [f"The diff of {found.repo}: {against}, {len(found.files)} file(s) changed."]
-    lines += _listed("Not followed", [f"  {one.file} ({one.left})" for one in found.files if one.left], page)
-    lines += _listed("Followed whole", [f"  {one.file} ({one.whole})" for one in found.files if one.whole], page)
+    left = [f"  {escaped(one.file)} ({one.left})" for one in found.files if one.left]
+    lines += _listed("Not followed", left, page)
+    whole = [f"  {escaped(one.file)} ({escaped(one.whole)})" for one in found.files if one.whole]
+    lines += _listed("Followed whole", whole, page)
     given = [f"  {name}" for one in found.files if not (one.left or one.whole) for name in one.definitions]
     lines += _listed("By definition", given, page)
     if found.impact is None:
