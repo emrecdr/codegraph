@@ -404,3 +404,168 @@ def test_an_indirect_parametrize_still_requests_its_fixture() -> None:
     for name in ("test_x", "test_list", "test_tuple", "test_unknown", "test_splat", "TestD.test_n", "test_named"):
         assert requested(g, f"test_ind.py::{name}") == [("db", "local", "test_ind.py::db")], name
     assert requested(g, "test_ind.py::test_direct") == []
+
+
+def test_a_fixture_named_by_no_identifier_takes_no_request_of_its_function_s_name() -> None:
+    """Review round 2 of 0.4.0 (G1): round 1's F2 fix read a `name=` that is no identifier as none, so the fixture took
+    the requests of its function's name, which pytest never sends it, in its module or where one imports it. pytest 9.2
+    (`--fixtures-per-test`): `db -- tests/conftest.py:2` for test_x and test_y; for test_z, `fixture 'runs' not found`,
+    and `db-real -- tests/test_c.py:2`, an autouse one, which still runs, by its function's name (F2)."""
+    files = {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef db():\n    return 1\n",
+        "tests/test_a.py": (
+            "import pytest\n@pytest.fixture(name='db-real')\ndef db():\n    return 2\ndef test_x(db):\n    pass\n"
+        ),
+        "tests/test_b.py": "from test_a import db\ndef test_y(db):\n    pass\n",
+        "tests/test_c.py": (
+            "import pytest\n@pytest.fixture(name='db-real', autouse=True)\ndef runs():\n    return 3\n"
+            "def test_z(runs):\n    pass\n"
+        ),
+    }
+    g = graph(files)
+    assert requested(g, "tests/test_a.py::test_x") == [("db", "local", "tests/conftest.py::db")]
+    assert requested(g, "tests/test_b.py::test_y") == [("db", "local", "tests/conftest.py::db")]
+    assert requested(g, "tests/test_c.py::test_z") == [("runs", "unresolved", "")]
+    assert requested(g, "tests/test_c.py") == [("runs", "local", "tests/test_c.py::runs")]
+    assert "db-real" not in g.to_json()
+
+
+def test_pytest_asyncio_s_fixture_is_a_fixture() -> None:
+    """Review round 2 of 0.4.0 (G2): only `pytest.fixture` made a fixture, so an async one `pytest_asyncio.fixture`
+    marks was passed over, and a farther `pytest.fixture` of its name answered. pytest-asyncio 1.5.0 on pytest 9.2
+    (`--fixtures-per-test`): `client -- test_a.py:3` for test_x, `client -- test_b.py:6` and `other -- test_b.py:3`
+    for test_y; its `fixture` wraps pytest's, `name=` and `autouse=` among its arguments."""
+    files = {
+        "conftest.py": "import pytest\n@pytest.fixture\ndef client():\n    return 'conftest'\n",
+        "test_a.py": (
+            "import pytest\nimport pytest_asyncio\n@pytest_asyncio.fixture\nasync def client():\n    return 'module'\n"
+            "@pytest.mark.asyncio\nasync def test_x(client):\n    pass\n"
+        ),
+        "test_b.py": (
+            "import pytest\nfrom pytest_asyncio import fixture\n@fixture(name='other')\nasync def make_other():\n"
+            "    return 'b'\n@fixture()\nasync def client():\n    return 'b'\n@pytest.mark.asyncio\n"
+            "async def test_y(client, other):\n    pass\n"
+        ),
+    }
+    g = graph(files)
+    assert requested(g, "test_a.py::test_x") == [("client", "local", "test_a.py::client")]
+    assert requested(g, "test_b.py::test_y") == [
+        ("client", "local", "test_b.py::client"),
+        ("other", "local", "test_b.py::make_other"),
+    ]
+
+
+#: Review round 2 of 0.4.0 (G3): a `usefixtures` mark on a base class, which pytest 9.2 gives each test class below it
+#: through the MRO, wherever the base is defined (`--fixtures-per-test` on this layout).
+INHERITED = {
+    "tests/conftest.py": (
+        "import pytest\n@pytest.fixture\ndef db():\n    return 1\n@pytest.fixture\ndef cache():\n    return 2\n"
+    ),
+    "tests/helpers.py": "import pytest\n@pytest.mark.usefixtures('cache')\nclass Remote:\n    pass\n",
+    "tests/test_a.py": (
+        "import pytest\n"
+        "from helpers import Remote\n"
+        "@pytest.mark.usefixtures('db')\n"
+        "class Base:\n"
+        "    pass\n"
+        "class Middle(Base):\n"
+        "    pytestmark = [pytest.mark.usefixtures('cache')]\n"
+        "class TestA(Base):\n"
+        "    def test_x(self):\n"
+        "        pass\n"
+        "class TestOwn(Base):\n"
+        "    @pytest.fixture\n"
+        "    def db(self):\n"
+        "        return 'own'\n"
+        "    def test_own(self):\n"
+        "        pass\n"
+        "class TestDeep(Middle):\n"
+        "    def test_deep(self):\n"
+        "        pass\n"
+        "class TestRemote(Remote):\n"
+        "    def test_remote(self):\n"
+        "        pass\n"
+        "@pytest.mark.usefixtures('db')\n"
+        "class TestBase:\n"
+        "    def test_base(self):\n"
+        "        pass\n"
+        "@pytest.mark.usefixtures('db')\n"
+        "class TestChild(TestBase):\n"
+        "    def test_child(self):\n"
+        "        pass\n"
+    ),
+}
+
+
+def test_a_base_class_s_usefixtures_mark_is_each_test_class_s_below_it() -> None:
+    """Review round 2 of 0.4.0 (G3): a class's mark was kept only where the class is a test class, so a base's was lost.
+    pytest 9.2 (`--fixtures-per-test`): `db -- tests/conftest.py:2` for test_x, `db -- tests/test_a.py:12`, the
+    class's own, for test_own, `cache` and `db` for test_deep, `cache` for test_remote, whose base another module
+    defines, and `db` for test_base and test_child. Each is the test class's request, looked up from it, once a name:
+    TestChild's own mark and TestBase's name one fixture."""
+    g = graph(INHERITED)
+    conftest_db = ("db", "local", "tests/conftest.py::db")
+    assert requested(g, "tests/test_a.py::TestA") == [conftest_db]
+    assert requested(g, "tests/test_a.py::TestOwn") == [("db", "local", "tests/test_a.py::TestOwn.db")]
+    assert requested(g, "tests/test_a.py::TestDeep") == [("cache", "local", "tests/conftest.py::cache"), conftest_db]
+    assert requested(g, "tests/test_a.py::TestRemote") == [("cache", "local", "tests/conftest.py::cache")]
+    assert requested(g, "tests/test_a.py::TestBase") == [conftest_db]
+    assert requested(g, "tests/test_a.py::TestChild") == [conftest_db]
+    assert requested(g, "tests/test_a.py::Base") == requested(g, "tests/helpers.py::Remote") == []
+
+
+def test_a_pytestmark_s_parametrize_names_request_nothing() -> None:
+    """Review round 2 of 0.4.0 (G4): a module's or a class's `pytestmark` was read for its `usefixtures` marks alone, so
+    a name its `parametrize` gives read as a request. pytest 9.2 (`--fixtures-per-test`): `y` and `z` for test_before,
+    which the module's mark parametrizes though it comes first, `z` alone for TestC's test, `y` and `z` for TestD's,
+    and `w`, which `indirect` passes to its fixture, `y` and `z` for TestW's."""
+    conftest = "".join(f"@pytest.fixture\ndef {name}(request):\n    return 1\n" for name in "xyzw")
+    files = {
+        "tests/conftest.py": f"import pytest\n{conftest}",
+        "tests/test_a.py": (
+            "import pytest\n"
+            "def test_before(x, y):\n"
+            "    pass\n"
+            "pytestmark = [pytest.mark.parametrize('x', [5, 6]), pytest.mark.usefixtures('z')]\n"
+            "class TestC:\n"
+            "    pytestmark = [pytest.mark.parametrize('y', [7])]\n"
+            "    def test_c(self, x, y):\n"
+            "        pass\n"
+            "class TestD:\n"
+            "    def test_d(self, x, y):\n"
+            "        pass\n"
+            "class TestW:\n"
+            "    pytestmark = pytest.mark.parametrize('w', [1], indirect=True)\n"
+            "    def test_w(self, x, y, w):\n"
+            "        pass\n"
+        ),
+    }
+    g = graph(files)
+    y, w = ("y", "local", "tests/conftest.py::y"), ("w", "local", "tests/conftest.py::w")
+    assert requested(g, "tests/test_a.py::test_before") == [y]
+    assert requested(g, "tests/test_a.py::TestC.test_c") == []
+    assert requested(g, "tests/test_a.py::TestD.test_d") == [y]
+    assert requested(g, "tests/test_a.py::TestW.test_w") == [w, y]
+    assert requested(g, "tests/test_a.py") == [("z", "local", "tests/conftest.py::z")]
+
+
+def test_a_fixture_s_name_a_module_binds_two_ways_is_unknown() -> None:
+    """Review round 2 of 0.4.0 (G5): a module's own fixture stood over an import of its name, though Python, and so
+    pytest, keeps the last binding: `db -- tests/helpers.py:2` for test_x and test_c, `db -- tests/test_b.py:3` for
+    test_b (pytest 9.2, `--fixtures-per-test`). Which binds last is not followed, as for any name a module binds two
+    ways (`_Index._bound_again`): the request reads unresolved, never the module's or a conftest.py's. A star run
+    before the definition is rebound by it, as link reads every name: test_d takes the module's."""
+    helpers = "import pytest\n@pytest.fixture\ndef db():\n    return 1\n"
+    own = "@pytest.fixture\ndef db():\n    return 2\n"
+    files = {
+        "tests/conftest.py": helpers,
+        "tests/helpers.py": helpers,
+        "tests/test_a.py": f"import pytest\n{own}from helpers import db\ndef test_x(db):\n    pass\n",
+        "tests/test_b.py": f"import pytest\nfrom helpers import db\n{own}def test_b(db):\n    pass\n",
+        "tests/test_c.py": f"import pytest\n{own}from helpers import *\ndef test_c(db):\n    pass\n",
+        "tests/test_d.py": f"import pytest\nfrom helpers import *\n{own}def test_d(db):\n    pass\n",
+    }
+    g = graph(files)
+    for name in ("test_a.py::test_x", "test_b.py::test_b", "test_c.py::test_c"):
+        assert requested(g, f"tests/{name}") == [("db", "unresolved", "")], name
+    assert requested(g, "tests/test_d.py::test_d") == [("db", "local", "tests/test_d.py::db")]

@@ -153,30 +153,35 @@ that is no name (3-5%). A build takes about twice as long as with no uses, and i
 
 A test that requests a pytest fixture runs it, so the request is a use too, of kind `fixture`, resolved as pytest 9.2
 resolves it (each rule checked with its `--fixtures-per-test`): a fixture is a function its module's imports make
-`pytest.fixture` mark, with or without a call, known by its `name=` or the name its module binds it by; a parameter of a
-test (a `test*` function, at the top or in `Test*` classes, of a file the caller's rule marks a test) or of a fixture
-requests the fixture of its name, and so does a `pytest.mark.usefixtures` string on a test, a test class or a test
-module's `pytestmark`, a test class's looked up from the class itself. The nearest answers: the test's class and its
-bases, each class around it with its bases, its module (what it defines or imports), then conftest.py in its folder and
-in each folder above, up to the folder of the file that configures pytest (its default `confcutdir`), else the top; a
-fixture requesting its own name takes the next one up. Not requests, as pytest reads them: a parameter with a default, a
-positional-only one, a method's first, the arguments `mock.patch` and Hypothesis's `@given` fill, and a name a
-`parametrize` mark gives as a value (one bound to a name at the module's top among them), never one it passes to the
+`pytest.fixture` or `pytest_asyncio.fixture` mark, with or without a call, known by its `name=` or the name its module
+binds it by; a parameter of a test (a `test*` function, at the top or in `Test*` classes, of a file the caller's rule
+marks a test) or of a fixture requests the fixture of its name, and so does a `pytest.mark.usefixtures` string on a
+test, a test class, a class a test class inherits from (wherever it is defined, as pytest gives a class's marks to each
+class below it) or a test module's `pytestmark`, a test class's looked up from the class itself. The nearest answers:
+the test's class and its bases, each class around it with its bases, its module (what it defines or imports), then
+conftest.py in its folder and in each folder above, up to the folder of the file that configures pytest (its default
+`confcutdir`), else the top; a fixture requesting its own name takes the next one up. A name the module binds two ways,
+a definition and an import of it, or a definition and a star import run after it, is unknown, as for any name: Python,
+and so pytest, keeps the last binding, which is not followed, so the request is `unresolved`. Not requests, as pytest
+reads them: a parameter with a default, a positional-only one, a method's first, the arguments `mock.patch` and
+Hypothesis's `@given` fill, and a name a `parametrize` mark gives as a value (one bound to a name at the module's top,
+and one a module's or a class's `pytestmark` gives to every function in it, among them), never one it passes to the
 fixture of its name (`indirect=True`, or in its `indirect` list; an `indirect` written any other way keeps every
 request). pytest's own fixtures (`tmp_path`, `monkeypatch`, `request` and the rest) reach nothing; a name no fixture
 here answers is `unresolved`, a plugin's or one `pytest_plugins` names, which are not followed. An autouse fixture is
 one use by each test module's own code in its scope, at line 1, or by a test class: a use by a test module's or class's
-own code stands for every test in it. So `callers` of a fixture are the tests and fixtures that request it, and
+own code stands for every test in it. A fixture's `name=` that is a string but no identifier is a name no request can
+give, so the fixture answers none, and only its autouse runs count, by its function's name, so that no text of the
+string enters the graph. So `callers` of a fixture are the tests and fixtures that request it, and
 `used_by(..., tests=True, transitive=True)` walks through a conftest.py fixture to them, as it walks every test file's
 code with `tests`. Limits: a fixture's own requests are read from where it is defined, where pytest reads them from each
-test using it (none of seven repositories differs); a fixture's `name=` that is no identifier is read as none, the
-fixture known by its function's name, so no text of the string enters the graph; the file that configures pytest is
-taken as the nearest one up from the test, so a run pytest configures from a folder above it reads more conftest.py
-files; and a parameter of a `test*` method of a `unittest.TestCase` class is read as a request, which pytest never
-passes (140 unresolved in the standard library, whose helpers fill such parameters; none in the seven). Measured on 40
-commits each of seven repositories (33 of task-service), the test files changed with a commit or its next three that
-impact reaches by definition rose from 84% to 90% in adk-spec, 80% to 86% in adk-review and 43% to 74% in task-service,
-and stayed in four.
+test using it (none of seven repositories differs); a fixture's `name=` that is no literal is read as none, the fixture
+known by its function's name; the file that configures pytest is taken as the nearest one up from the test, so a run
+pytest configures from a folder above it reads more conftest.py files; and a parameter of a `test*` method of a
+`unittest.TestCase` class is read as a request, which pytest never passes (140 unresolved in the standard library,
+whose helpers fill such parameters; none in the seven). Measured on 40 commits each of seven repositories (33 of
+task-service), the test files changed with a commit or its next three that impact reaches by definition rose from 84%
+to 90% in adk-spec, 80% to 86% in adk-review and 43% to 74% in task-service, and stayed in four.
 
 Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
 Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a

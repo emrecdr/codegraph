@@ -1583,6 +1583,101 @@
         ],
         "tests/test_ind.py::name": []
       }
+    },
+    {
+      "name": "a fixture whose name= is no identifier answers no request of its function's name",
+      "from": "review round 2 of 0.4.0 (G1), a regression of round 1's F2 fix, which read such a `name=` as none; a `name=` that is no identifier codegraph, adk-spec, adk-review, netlens, adk_audit, task-service, arjancodes-examples and ruview hold none of; pytest 9.2's --fixtures-per-test on this layout: db @ tests/conftest.py:2 for test_x",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef db():\n    return 1\n",
+        "tests/test_a.py": "import pytest\n@pytest.fixture(name='db-real')\ndef db():\n    return 2\ndef test_x(db):\n    pass\n"
+      },
+      "callees": {
+        "tests/test_a.py::test_x": [
+          "tests/conftest.py::db"
+        ]
+      },
+      "callers": {
+        "tests/test_a.py::db": []
+      }
+    },
+    {
+      "name": "an async fixture pytest_asyncio.fixture marks answers before a conftest fixture of its name",
+      "from": "review round 2 of 0.4.0 (G2); adk tests/test_lesson_31_artifacts.py:28, `@pytest_asyncio.fixture` on `async def ctx()`, which `TestGenerateReport.test_archives_and_returns_a_receipt_not_the_payload` requests (line 35), read unresolved before; pytest-asyncio 1.5.0 on pytest 9.2, --fixtures-per-test on this layout: ctx @ tests/test_lesson_31_artifacts.py:4 for that test, ctx @ tests/test_from.py:3 for test_from",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef ctx():\n    return 'conftest'\n",
+        "tests/test_from.py": "import pytest\nfrom pytest_asyncio import fixture\n@fixture(name='ctx')\nasync def made_here():\n    return 'from'\n@pytest.mark.asyncio\nasync def test_from(ctx):\n    assert ctx == 'from'\n",
+        "tests/test_lesson_31_artifacts.py": "import pytest\nimport pytest_asyncio\npytestmark = pytest.mark.asyncio\n@pytest_asyncio.fixture\nasync def ctx():\n    return 'module'\nclass TestGenerateReport:\n    async def test_archives_and_returns_a_receipt_not_the_payload(self, ctx):\n        assert ctx == 'module'\n"
+      },
+      "callees": {
+        "tests/test_lesson_31_artifacts.py::TestGenerateReport.test_archives_and_returns_a_receipt_not_the_payload": [
+          "tests/test_lesson_31_artifacts.py::ctx"
+        ],
+        "tests/test_from.py::test_from": [
+          "tests/test_from.py::made_here"
+        ]
+      },
+      "callers": {
+        "tests/conftest.py::ctx": []
+      }
+    },
+    {
+      "name": "a usefixtures mark on a base class is each test class's below it, looked up from that class",
+      "from": "review round 2 of 0.4.0 (G3), a mark on a base class codegraph, adk-spec, adk-review, netlens, adk_audit, task-service, arjancodes-examples and ruview hold none of; pytest 9.2's --fixtures-per-test on this layout: db @ tests/conftest.py:2 for test_x, db @ tests/test_a.py:9, TestOwn's, for test_own",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef db():\n    return 1\n",
+        "tests/test_a.py": "import pytest\n@pytest.mark.usefixtures(\"db\")\nclass Base:\n    pass\nclass TestA(Base):\n    def test_x(self):\n        pass\nclass TestOwn(Base):\n    @pytest.fixture\n    def db(self):\n        return 2\n    def test_own(self):\n        pass\n"
+      },
+      "callees": {
+        "tests/test_a.py::TestA": [
+          "tests/conftest.py::db"
+        ],
+        "tests/test_a.py::TestOwn": [
+          "tests/test_a.py::TestOwn.db"
+        ],
+        "tests/test_a.py::Base": []
+      },
+      "callers": {
+        "tests/conftest.py::db": [
+          "tests/test_a.py::TestA"
+        ]
+      }
+    },
+    {
+      "name": "a name a module's or a class's pytestmark parametrizes requests no fixture",
+      "from": "review round 2 of 0.4.0 (G4), a parametrizing `pytestmark` codegraph, adk-spec, adk-review, netlens, adk_audit, task-service, arjancodes-examples and ruview hold none of; pytest 9.2's --fixtures-per-test on this layout: y @ tests/conftest.py:5 for test_x, which the module's mark after it parametrizes, and no fixture for TestC.test_c",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef x():\n    return 1\n@pytest.fixture\ndef y():\n    return 2\n",
+        "tests/test_a.py": "import pytest\ndef test_x(x, y):\n    pass\npytestmark = pytest.mark.parametrize(\"x\", [5, 6])\nclass TestC:\n    pytestmark = [pytest.mark.parametrize(\"y\", [7])]\n    def test_c(self, x, y):\n        pass\n"
+      },
+      "callees": {
+        "tests/test_a.py::test_x": [
+          "tests/conftest.py::y"
+        ],
+        "tests/test_a.py::TestC.test_c": []
+      },
+      "callers": {
+        "tests/conftest.py::x": [],
+        "tests/conftest.py::y": [
+          "tests/test_a.py::test_x"
+        ]
+      }
+    },
+    {
+      "name": "a fixture's name a test module binds by a definition and an import is unknown, and its request reaches no fixture",
+      "from": "review round 2 of 0.4.0 (G5), a shape codegraph, adk-spec, adk-review, netlens, adk_audit, task-service, arjancodes-examples and ruview hold none of; pytest 9.2's --fixtures-per-test on this layout: db @ tests/helpers.py:2, the import's, as Python keeps the last binding, which is not followed, as for any name a module binds two ways (the case of an optional import and its fallback): the request is unresolved, never the module's or the conftest's",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef db():\n    return 1\n",
+        "tests/helpers.py": "import pytest\n@pytest.fixture\ndef db():\n    return 1\n",
+        "tests/test_a.py": "import pytest\n@pytest.fixture\ndef db():\n    return 2\nfrom helpers import db\ndef test_x(db):\n    pass\n"
+      },
+      "callees": {
+        "tests/test_a.py::test_x": []
+      },
+      "callers": {
+        "tests/conftest.py::db": [],
+        "tests/helpers.py::db": [],
+        "tests/test_a.py::db": []
+      }
     }
   ]
 }
