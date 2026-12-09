@@ -151,7 +151,11 @@ def _crossing_uses(consumer: str, own: Graph, both: Graph) -> tuple[Use, ...]:
     of an object's member it could not resolve is no use there), each as the build with its dependencies resolves it,
     where that reaches another repository: a definition, a file, or files of two or more, which stay `ambiguous`. A use
     its own graph answers here, `local` or `ambiguous`, stands, as an import's does (a copy of a dependency's package
-    in the consumer: the build with both may find two answers where Python takes the consumer's own)."""
+    in the consumer: the build with both may find two answers where Python takes the consumer's own). A call or a
+    decorator its own graph found outside, and that the build with its dependencies resolves nowhere, is kept too: it
+    went into another repository and past what it reaches there (`ORDER.total()` on a dependency's module object, a
+    read of `ORDER` beside it), so it is a call no graph resolves, which `callers` counts and lists as a possible call,
+    never one outside the workspace (an outside report on 0.4.1)."""
     prefix = f"{consumer}/"
     alone: dict[tuple[str, str, int, str, str], set[str]] = defaultdict(set)
     for one in own.uses:
@@ -160,15 +164,20 @@ def _crossing_uses(consumer: str, own: Graph, both: Graph) -> tuple[Use, ...]:
     for one in both.uses:
         if not one.path.startswith(prefix):
             continue
-        if not alone.get((one.path.removeprefix(prefix), one.user, one.line, one.name, one.kind), set()) <= _OUTSIDE:
+        own_status = alone.get((one.path.removeprefix(prefix), one.user, one.line, one.name, one.kind), set())
+        if not own_status <= _OUTSIDE:
             continue  # the repository's own answer stands
-        if any(repo_of(other) != consumer for other in (one.target, one.symbol, *one.candidates) if other):
+        crosses = any(repo_of(other) != consumer for other in (one.target, one.symbol, *one.candidates) if other)
+        unresolved_there = one.status == "unresolved" and one.kind in _CALLED and own_status == {"external"}
+        if crosses or unresolved_there:
             found.append(one)
     return tuple(sorted(found))
 
 
 #: What a consumer's own graph says of a use it cannot answer: outside the repository, or nowhere.
 _OUTSIDE = frozenset({"external", "unresolved"})
+#: The kinds of use a call no graph resolves is kept for (`calls.UseIndex.unresolved`): a fixture never crosses.
+_CALLED = frozenset({"call", "decorator"})
 
 
 def _crossing_import(consumer: str, one: Import) -> Link | None:

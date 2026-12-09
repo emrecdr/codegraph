@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (850 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (851 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -208,18 +208,20 @@ case checked with pytest's `--fixtures-per-test`.
   or resolved nowhere, and that its build with its dependencies resolves into another repository, is kept as codegraph's
   `Use` under workspace ids (`Workspace.uses`), in `rag.<consumer>.links.json` beside the links, read back field by
   field (a record of another shape, or a cache without uses, is linked again); a use its own graph answers stands, and
-  two repositories that answer stay `ambiguous`. Inside a repository, who may run or use a definition is what its
+  two repositories that answer stay `ambiguous`. A call its own graph found outside that the build resolves nowhere (it
+  went past what it reaches in another repository, `ORDER.total()` on its module object) replaces the consumer's as that
+  unresolved call, a possible call of the method there. Inside a repository, who may run or use a definition is what its
   graph's `uses_of` gives, each record saying how, never a reading of this package's (a kind the core adds flows in as
   it is); only what crosses is read here: a dispatching use's overrides and a class call's `__init__`, by `lookup` and
   `overrides` over the links' bases too. A call no graph resolves (an attribute's or a module object's method,
-  `self.writer.run()`, among them) is never an edge nor a caller: it is counted in what an answer is at least of,
-  and, where its name as written ends in the asked definition's, listed apart as a `PossibleCall`, in the files the
-  answer by file or by definition lists, the rest counted. A use that reads the asked definition as a value (a
-  callback passed on, a `key=`) is listed apart from its callers (`Callers.values`), never a caller. `callees` reads the
-  same uses down (`calls.down`), a class call's `__init__` and a dispatching call's overrides among them, each `through`
-  what it reaches, its code's unresolved calls counted. `impact` given definitions adds, beside the answer by file (kept
-  as it was), the definitions that may run or use them, transitively and across repositories, with each chain, and the
-  tests that reach them: narrower than the answer by file, and never in its place, as replayed on history
+  `self.writer.run()`, among them) is never an edge nor a caller: it is counted in what an answer is at least of, and,
+  where its name as written ends in the asked definition's, listed apart as a `PossibleCall`, in the files the answer by
+  file or by definition lists, the rest counted. A use that reads the asked definition as a value (a callback passed on,
+  a `key=`) is listed apart from its callers (`Callers.values`), never a caller. `callees` reads the same uses down
+  (`calls.down`), a class call's `__init__` and a dispatching call's overrides among them, each `through` what it
+  reaches, its code's unresolved calls counted. `impact` given definitions adds, beside the answer by file (kept as it
+  was), the definitions that may run or use them, transitively and across repositories, with each chain, and the tests
+  that reach them: narrower than the answer by file, and never in its place, as replayed on history
   (`query._by_definition`).
 - **Every answer says what it is at least of, first** (`render.py`), after its counts. Each list of an answer in text
   is cut on its own (`render.Page`: `limit` lines from `offset`, `LINES` unless asked), the rest counted with how to

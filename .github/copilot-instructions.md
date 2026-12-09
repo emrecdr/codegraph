@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 850 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 851 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -155,14 +155,15 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
 - Calls and uses across repositories (`calls.py`): a consumer's use its own graph found outside or resolved nowhere,
   that its build with its dependencies resolves into another repository, is kept as codegraph's `Use` under workspace
   ids, in `rag.<consumer>.links.json` beside the links, read back field by field; its own graph's answer stands, and two
-  repositories that answer stay ambiguous. Inside a repository, who may run or use a definition is what `uses_of` gives,
-  each record saying how, never a reading of this package's; only what crosses is read here (overrides and a class
-  call's `__init__` across repositories). A call no graph resolves (`self.writer.run()` among them) is never an edge
-  nor a caller: counted in what an answer is at least of, and, named like the asked definition, listed apart as a
-  `PossibleCall`; a use that reads it as a value is listed apart from its callers (`Callers.values`), never a caller.
-  `callees` reads the same uses down (`calls.down`), a class call's `__init__` and a dispatching call's overrides among
-  them. `impact` given definitions adds the answer by definition beside the answer by file, which stays as it was:
-  narrower, and never in its place, as replayed on history (`query._by_definition`).
+  repositories that answer stay ambiguous; a call its own graph found outside that the build resolves nowhere (past what
+  it reaches there) replaces the consumer's as that unresolved call. Inside a repository, who may run or use a
+  definition is what `uses_of` gives, each record saying how, never a reading of this package's; only what crosses is
+  read here (overrides and a class call's `__init__` across repositories). A call no graph resolves (`self.writer.run()`
+  among them) is never an edge nor a caller: counted in what an answer is at least of, and, named like the asked
+  definition, listed apart as a `PossibleCall`; a use that reads it as a value is listed apart from its callers
+  (`Callers.values`), never a caller. `callees` reads the same uses down (`calls.down`), a class call's `__init__` and a
+  dispatching call's overrides among them. `impact` given definitions adds the answer by definition beside the answer by
+  file, which stays as it was: narrower, and never in its place, as replayed on history (`query._by_definition`).
 - Every answer says what it is at least of, first, after its counts (`render.py`). Each list of an answer in text is
   cut on its own (`render.Page`: `limit` lines from `offset`), the rest counted with how to ask for it, so no list
   pushes another out before `bounded`'s last cut; a chain is one step a line, nearest first, whole where `detailed`;

@@ -403,3 +403,25 @@ def test_a_call_through_an_attribute_or_a_module_s_object_is_a_possible_call_nev
         "1 call(s) in its code resolve to no definition, e.g. r/pkg/orch.py:9 self.writer.run_async: it may call more"
     )
     assert Finding("unresolved", BY_ATTRIBUTE, 0, said) in down.unknown
+
+
+def test_a_call_on_another_repository_s_object_is_a_possible_call_of_the_method_there(tmp_path: Path) -> None:
+    """An outside report on 0.4.1, across repositories: `ORDER.total()` on shared's module object was, after the core's
+    fix, a read of `ORDER` and the consumer's own `external` call, as its own graph found `ORDER` outside; so it was no
+    possible call of `Order.total`, which `callers` lists only from calls no graph resolves. The build with shared
+    resolves it as one (past the variable), and that record replaces the consumer's, as a crossing use does."""
+    shared = {**SHARED, "src/shared/models.py": SHARED["src/shared/models.py"] + "\n\nORDER = Order()\n"}
+    repo(tmp_path, "shared", shared)
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    files["service/report.py"] = "from shared.models import ORDER\n\n\ndef summary():\n    return ORDER.total()\n"
+    repo(tmp_path, "service", files)
+    workspace = Workspace.open(tmp_path)
+    summary = f"{REPORT}::summary"
+    assert {(one.kind, one.status, one.symbol) for one in workspace.uses if one.path == REPORT} == {
+        ("read", "local", f"{MODELS}::ORDER"),
+        ("call", "unresolved", ""),
+    }
+    found = callers(workspace, TOTAL)
+    assert found.possible == (PossibleCall(summary, 5, "ORDER.total", TOTAL),)
+    assert found.callers == () and Workspace.open(tmp_path).uses == workspace.uses  # and from the links' cache
