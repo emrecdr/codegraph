@@ -10,6 +10,12 @@ license-files = ["LICENSE"]
 requires-python = ">=3.14,<3.15"
 dependencies = []
 
+# `uvx --python 3.14 --from "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph@<tag>" codegraph-mcp --root .`
+# runs the server with no environment to manage (the audit of 0.4.0). The server's script needs the `mcp` extra.
+[project.scripts]
+codegraph-rag = "codegraph_rag.cli:main"
+codegraph-mcp = "codegraph_rag.mcp_server:main"
+
 [build-system]
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"

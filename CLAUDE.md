@@ -21,7 +21,7 @@ where more kinds slot in); who calls a definition, directly or on through its ca
 directly or on down (`callees`); where the code a question names is, as snippets to hand a model, each with the tests
 that reach its file; and which code is copied or alike, as leads with scores. It has a Python API,
 `python -m codegraph_rag`, and an MCP server, the optional extra `codegraph-ast[mcp]` (the owner's choices of
-2026-12-08). codegraph never imports it.
+2026-12-08), each command also a console script, `codegraph-rag` and `codegraph-mcp`. codegraph never imports it.
 
 ## Commands
 
