@@ -27,18 +27,24 @@ applyTo: "src/codegraph_rag/**/*.py"
   says its commit holds it. A document's code span or link to a Python file counts only where it names exactly one
   definition or file, with Graphify's guards for prose words. An answer says what it is "at least" of. What history
   says (`RepoImpact.changed_with`) is listed apart, never among the graph's files or tests.
-- Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `uses_of` gives, each record saying
-  how; never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged). Only what crosses
+- Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `uses_of` gives, each record saying how;
+  never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged). Only what crosses
   repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own graph found the use
-  outside or nowhere), overrides and a class call's `__init__` across repositories. A call no graph resolves is
-  counted in an answer's "at least" and, named like the asked definition, listed apart as a `PossibleCall`; never an
-  edge, never a caller. `impact`'s answer by file stays exactly as it was; the answer by definition comes beside it.
+  outside or nowhere), overrides and a class call's `__init__` across repositories. A call no graph resolves is counted
+  in an answer's "at least" and, named like the asked definition, listed apart as a `PossibleCall`; never an edge, never
+  a caller nor a callee. A use that reads the asked definition as a value is listed apart from its callers
+  (`Callers.values`), never a caller; `callees` reads the uses down (`calls.down`), a dispatching call marked.
+  `impact`'s answer by file stays exactly as it was; the answer by definition comes beside it.
 - Ranking is measured: run `.github/skills/rag-benchmark` before and after a change to `search.py`, and keep it only
   where its MRR interval is above zero on the kind of question it aims at, with no loss beyond its interval on the
   others. Embeddings need 5 points of recall@10 on questions with the code words taken out (the owner's gates of
   2026-12-08).
-- An answer stays under `render.LIMIT` characters and says what it left out. An MCP tool never takes a folder: the
-  workspace is the one the server was started for.
+- An answer stays under `render.LIMIT` characters and says what it left out: what it is at least of first, after its
+  counts, and each list cut on its own (`render.Page`, `limit` and `offset`), the rest counted with how to ask for it,
+  so no list pushes another out; a chain one step a line, nearest first, whole where `detailed`; in `impact`, every
+  repository's tests to run before any long list. A new option goes in the command line and the MCP tool alike, with the
+  same bounds (`cli._between`; a `Field` with `ge`/`le`), refused with exit 2 on the command line. An MCP tool never
+  takes a folder: the workspace is the one the server was started for.
 - Deterministic: every record tuple sorted, BM25 summed in the words' sorted order, ties broken by id.
 - Copies (`clones.py`) are leads with scores, never links; its cache holds hashes, sizes and the names a body uses,
   per file by the hash of its text, as the records are, never source text (the renamed hash reduces a literal to its

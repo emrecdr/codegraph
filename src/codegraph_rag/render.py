@@ -1,12 +1,14 @@
 """Answers as text a person or a model reads, or as JSON: one rendering for the command line and the MCP server.
 Every answer stays under `LIMIT` characters, and says what it left out: Claude Code keeps 25,000 tokens of an MCP
-tool's output and 30,000 characters of a command's (the owner's choice of 2026-12-08, from the research behind it)."""
+tool's output and 30,000 characters of a command's (the owner's choice of 2026-12-08, from the research behind it).
+What an answer is at least of comes first, and each list is cut on its own (`Page`), the rest counted with how to ask
+for it, so a long list never pushes out what comes after it (the audit of 0.4.0); JSON holds every record whole."""
 
 from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import asdict
+from dataclasses import asdict, dataclass
 from typing import Any
 
 from codegraph.extract import PYTHON
@@ -15,7 +17,12 @@ from .calls import Affected, PossibleCall, UseStep, how
 from .clones import EXACT_FLOOR, Duplicates, Groups, Lead
 from .model import Finding, file_of, name_of, repo_of
 from .query import (
+    NOW,
+    ON_BUMP,
+    ON_RELEASE,
+    UNKNOWN,
     WRITTEN,
+    Callees,
     Callers,
     CoChange,
     Connections,
@@ -23,6 +30,7 @@ from .query import (
     Edge,
     Entry,
     Impact,
+    Reached,
     RepoImpact,
     Step,
     _first,
@@ -33,6 +41,36 @@ from .workspace import Workspace
 
 #: The most characters an answer holds.
 LIMIT = 24_000
+#: The most lines each list of an answer shows unless asked otherwise (`Page`): measured on codegraph, adk-spec and
+#: adk-review, the impact of a change to `words_of`, 25 tests to run in one repository and 42 in the other, and the
+#: callers of `link`, 462 with the tests, each fit under `LIMIT` with every list's first 30.
+LINES = 30
+
+
+@dataclass(frozen=True, slots=True)
+class Page:
+    """Which lines of each list an answer shows, and how: from `offset`, `limit` at most, each list on its own, the
+    rest counted with how to ask for it, so no list pushes another out of an answer `bounded` cuts at its end (the
+    audit of 0.4.0: `duplicate_groups` cut 189,239 characters on twelve repositories, its not-parsed findings among
+    them, and `impact` given definitions cut a repository's tests to run); and `detailed`, each chain whole, where a
+    line gives the step that reaches what it lists, which leads to one listed above it (the 462 transitive callers of
+    codegraph's `link` took 208,072 characters whole, 56,553 one step each)."""
+
+    limit: int = LINES
+    offset: int = 0
+    detailed: bool = False
+
+
+#: Each list's first `LINES`, a step a line: what an answer shows unless asked otherwise.
+PAGE = Page()
+#: The order `impact` gives its repositories: the one the change is made in, then the soonest it reaches, `unknown`
+#: before a pin's as it may be now (`query._soonest`), then by name. By name alone, a consumer on a pin came before the
+#: repository the change is made in (the audit of 0.4.0).
+_REACHES = ("changed", NOW, UNKNOWN, ON_BUMP, ON_RELEASE)
+#: The label of the tests to run, said for every repository before any long list: the answer by file's.
+TESTS_TO_RUN = "Tests to run (by file: each test that reaches a changed file, by its imports or by its name)"
+#: The label of the uses that read a definition asked of as a value: no call, so never callers.
+VALUES = "read as a value, not called (passed on, kept or compared: it may run later, where no graph follows)"
 #: The room an answer's text has: `LIMIT` less room for the line that says what was left out.
 _ROOM = LIMIT - 200
 #: The room a definition cut to fit an answer keeps for the line that says how much of it was cut, and its fence.
@@ -58,12 +96,29 @@ def as_json(value: Any) -> str:
 
 def bounded(text: str) -> str:
     """The text, cut at a line before `LIMIT` characters, with what was cut said. One limit for every answer, so no
-    caller can ask for one too small to say it in (an outside review of 0.3.0, F7)."""
+    caller can ask for one too small to say it in (an outside review of 0.3.0, F7); each list is cut first, on its own
+    (`Page`), so this cut is the last resort."""
     if len(text) <= LIMIT:
         return text
     cut = text.rfind("\n", 0, _ROOM)
     kept = text[: cut if cut > 0 else _ROOM]
-    return f"{kept}\n... {len(text) - len(kept):,} more characters left out: ask a narrower question"
+    left = f"{len(text) - len(kept):,} more characters left out"
+    return f"{kept}\n... {left}: ask a narrower question, or page it (limit, offset)"
+
+
+def _paged(lines: Sequence[str], page: Page, indent: str) -> list[str]:
+    """A list's lines from `page.offset`, `page.limit` at most, how many it leaves out before them and after said."""
+    shown = list(lines[page.offset : page.offset + page.limit])
+    before = min(page.offset, len(lines))
+    after = len(lines) - before - len(shown)
+    head = [f"{indent}... {before} before these (offset {page.offset})"] if before else []
+    more = f"+{after} more: ask with offset {page.offset + page.limit}, a larger limit, or a narrower question"
+    return head + shown + ([f"{indent}{more}"] if after else [])
+
+
+def _listed(label: str, lines: Sequence[str], page: Page) -> list[str]:
+    """A labelled list of an answer, paged, where it holds anything."""
+    return ["", f"{label}:", *_paged(lines, page, "  ")] if lines else []
 
 
 def repos(workspace: Workspace) -> str:
@@ -79,7 +134,12 @@ def repos(workspace: Workspace) -> str:
 
 
 def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[Finding]) -> str:
+    """Who depends on a repository; the imports of it with no dependency declared, what the answer is at least of,
+    first, as in every answer."""
     lines = [f"{len(found)} repositories depend on {repo}:"]
+    if undeclared:
+        lines += ["", "At least: imported with no dependency declared (never linked)"]
+        lines += [*(f"- {said(one)}" for one in undeclared), "", "Declared:"]
     for one in found:
         line = f"- {one.repo}, by {one.kind}{f' at {one.rev[:12]}' if one.rev else ''}{_group(one.group)}"
         if one.behind is not None:
@@ -88,43 +148,60 @@ def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[Findi
             line += f", the pin {one.ahead} past HEAD (not in this checkout)" if one.ahead else ""
             line += f"; library files that differ: {changed}"
         lines.append(line)
-    if undeclared:
-        lines += ["", "Imported with no dependency declared (never linked):", *(f"- {said(one)}" for one in undeclared)]
     return "\n".join(lines)
 
 
-def impact(found: Impact) -> str:
-    """Every repository's summary and what the answer is at least of first, the files and tests after: `bounded` cuts
-    at the end, where a later repository and the "at least" were (an outside audit of 0.3.2: 300 files reached in
-    one repository cut both). The tests that name a changed module in a string come last, under their own label, as
-    they are read from text, not from the graph, and the documents that name the changed code after them, under
-    theirs: what to check, never what the change reaches; and after them, under a heading of their own, the files that
-    usually change with the change, as they are read from history."""
+def impact(found: Impact, page: Page = PAGE) -> str:
+    """Every repository's summary and what the answer is at least of first, then every repository's tests to run,
+    then each repository's lists, each list cut on its own (`Page`): `bounded` cuts at the end, where a later
+    repository and the "at least" were (an outside audit of 0.3.2: 300 files reached in one repository cut both), and
+    where the answer by definition, before the answer by file, pushed out a repository's tests to run (the audit of
+    0.4.0: a change to codegraph's `words_of` showed none of codegraph's 25). The repository the change is made in
+    comes first, then the soonest the change reaches (`_REACHES`). The tests that name a changed module in a string come
+    after a repository's answer by file, under their own label, as they are read from text, not from the graph, and the
+    documents that name the changed code after them, under theirs: what to check, never what the change reaches; and
+    after them, under a heading of their own, the files that usually change with the change, as they are read from
+    history."""
+    repos = sorted(found.repos, key=_soonest)
     lines = [f"A change to {', '.join(found.changed)}:"]
     lines += [f"Changed definitions: {', '.join(found.symbols)}"] if found.symbols else []
-    lines += ["", *(f"{repo.repo}: {repo.reach} ({repo.why}); {_counted(repo, found)}" for repo in found.repos)]
-    lines += _at_least(found.unknown, "follow")
-    for repo in found.repos:
-        if body := [*_by_definition(repo), *_by_file(repo, bool(found.symbols))]:
+    lines += ["", *(f"{repo.repo}: {repo.reach} ({repo.why}); {_counted(repo, found)}" for repo in repos)]
+    lines += _at_least(found.unknown, "follow", page)
+    if any(repo.tests for repo in repos):
+        lines += ["", f"{TESTS_TO_RUN}:"]
+        for repo in (one for one in repos if one.tests):
+            lines += [f"  {repo.repo}:", *_paged([f"    {test}" for test in repo.tests], page, "    ")]
+    for repo in repos:
+        if body := [*_by_definition(repo, page), *_by_file(repo, page)]:
             lines += ["", f"{repo.repo}:", *body]
     return "\n".join(lines)
 
 
-def _by_file(repo: RepoImpact, symbols: bool) -> list[str]:
-    """A repository's answer by file, under its own heading where changed definitions give an answer by definition
-    beside it; and apart, what is read from text and from history."""
-    pad = "    " if symbols else "  "
-    lines = [f"{pad}{one.file}, {one.hops} import(s) away: {_chain(one.via)}" for one in repo.files]
-    lines += [f"{pad}test {test}" for test in repo.tests]
-    lines = _section("by file, as imports reach it", lines) if symbols else lines
-    lines += _section("named in a string, not imported (check them)", [f"    {one}" for one in repo.mentioned])
-    lines += _section(DOCS, [f"    {one}" for one in repo.docs])
-    return lines + _section("usually changes with (history, not the graph)", list(map(_together, repo.changed_with)))
+def _soonest(repo: RepoImpact) -> tuple[int, str]:
+    """Where a repository comes in `impact`'s answer (`_REACHES`)."""
+    return (_REACHES.index(repo.reach) if repo.reach in _REACHES else len(_REACHES), repo.repo)
 
 
-def _section(label: str, lines: list[str]) -> list[str]:
-    """A labelled part of a repository's answer, where it holds anything."""
-    return [f"  {label}:", *lines] if lines else []
+def _by_file(repo: RepoImpact, page: Page) -> list[str]:
+    """A repository's answer by file, nearest first, its tests to run said before every repository's lists; and apart,
+    what is read from text and from history."""
+    files = sorted(repo.files, key=lambda one: (one.hops, one.file))
+    lines = _section("by file, as imports reach it", [f"    {_reached(one, page)}" for one in files], page)
+    lines += _section("named in a string, not imported (check them)", [f"    {one}" for one in repo.mentioned], page)
+    lines += _section(DOCS, [f"    {one}" for one in repo.docs], page)
+    history = list(map(_together, repo.changed_with))
+    return lines + _section("usually changes with (history, not the graph)", history, page)
+
+
+def _reached(one: Reached, page: Page) -> str:
+    """A file a change reaches: its chain of imports whole where detailed, else the import that reaches it, which
+    leads to a file listed above it."""
+    return f"{one.file}, {one.hops} import(s) away: {_chain(one.via if page.detailed else one.via[-1:])}"
+
+
+def _section(label: str, lines: list[str], page: Page) -> list[str]:
+    """A labelled part of a repository's answer, paged, where it holds anything."""
+    return [f"  {label}:", *_paged(lines, page, "    ")] if lines else []
 
 
 def _counted(repo: RepoImpact, found: Impact) -> str:
@@ -140,32 +217,68 @@ def _counted(repo: RepoImpact, found: Impact) -> str:
     return f"{counted}; by definition: {by}, {len(repo.possible)} possible caller(s)"
 
 
-def _by_definition(repo: RepoImpact) -> list[str]:
-    """A repository's answer by definition, before its answer by file: narrower, so a long answer cut at its end keeps
-    it. Its headings say it is the call graph's, never the tests to run, as replayed on history
+def _by_definition(repo: RepoImpact, page: Page) -> list[str]:
+    """A repository's answer by definition, nearest first, before its answer by file: narrower, so a long answer cut
+    at its end keeps it. Its headings say it is the call graph's, never the tests to run, as replayed on history
     (`query._by_definition`)."""
-    used = [f"    {one.definition}, {one.hops} use(s) away: {_uses_chain(one)}" for one in repo.definitions]
-    lines = _section("by definition, what may run or use a changed one (calls; the files to check are by file)", used)
-    lines += _section(CALLING_TESTS, [f"    {one}" for one in repo.definition_tests])
-    return lines + _section(POSSIBLE, [_possible(one, "    ") for one in repo.possible])
+    nearest = sorted(repo.definitions, key=lambda one: (one.hops, one.definition))
+    used = [f"    {one.definition}, {one.hops} use(s) away: {_uses(one, page)}" for one in nearest]
+    label = "by definition, what may run or use a changed one (calls; the files to check are by file)"
+    lines = _section(label, used, page)
+    lines += _section(CALLING_TESTS, [f"    {one}" for one in repo.definition_tests], page)
+    return lines + _section(POSSIBLE, [_possible(one, "    ") for one in repo.possible], page)
 
 
-def callers(found: Callers) -> str:
-    """Who calls the subject: the counts and what the answer is at least of first, each caller with its chain after,
-    the possible callers last, under their own label: `bounded` cuts at the end, as `impact`'s answer."""
-    scope = "and who calls them" if found.transitive else "directly"
-    scope += ", tests in" if found.tests else ", tests left out"
+def callers(found: Callers, page: Page = PAGE) -> str:
+    """Who calls the subject: the counts and what the answer is at least of first; each caller after, nearest first,
+    a line each with the call that makes it one (its chain whole where detailed); the uses that read it as a value,
+    which call nothing, and the possible callers last, each under its own label; each list cut on its own (`Page`)."""
+    scope = _scope(found.transitive, found.max_depth, "and who calls them", found.tests)
     lines = [
         f"Who calls {found.subject}, a {found.kind} ({scope}): {len(found.callers)} caller(s), "
-        f"{len(found.possible)} possible"
+        f"{len(found.possible)} possible, {len(found.values)} read as a value"
     ]
-    lines += _at_least(found.unknown, "follow")
-    if found.callers:
-        lines += ["", "callers:"]
-        lines += [f"  {one.definition}, {one.hops} call(s) away: {_uses_chain(one)}" for one in found.callers]
-    if found.possible:
-        lines += ["", f"{POSSIBLE}:", *(_possible(one, "  ") for one in found.possible)]
-    return "\n".join(lines)
+    lines += _at_least(found.unknown, "follow", page)
+    called = [f"  {one.definition}, {one.hops} call(s) away: {_uses(one, page)}" for one in found.callers]
+    lines += _listed("callers, nearest first", called, page)
+    lines += _listed(VALUES, [f"  {one.user}: {_last(one)}" for one in found.values], page)
+    return "\n".join(lines + _listed(POSSIBLE, [_possible(one, "  ") for one in found.possible], page))
+
+
+def callees(found: Callees, page: Page = PAGE) -> str:
+    """What the subject calls: the count and what the answer is at least of first (the calls no graph resolves in the
+    code read, counted, never callees); each callee after, nearest first, a line each with the call that reaches it,
+    from a definition listed above it, or each call on the way where detailed; a dispatching call said so."""
+    scope = _scope(found.transitive, found.max_depth, "and what they call", found.tests)
+    lines = [f"What {found.subject}, a {found.kind}, calls ({scope}): {len(found.callees)} callee(s)"]
+    lines += _at_least(found.unknown, "follow", page)
+    called = [f"  {one.definition}, {one.hops} call(s) away: {_calls(one, page)}" for one in found.callees]
+    return "\n".join(lines + _listed("callees, nearest first", called, page))
+
+
+def _scope(transitive: bool, depth: int | None, on: str, tests: bool) -> str:
+    """How far an answer of calls walked, and whether through the tests."""
+    scope = (f"{on}, up to {depth} call(s) away" if depth else on) if transitive else "directly"
+    return scope + (", tests in" if tests else ", tests left out")
+
+
+def _uses(one: Affected, page: Page) -> str:
+    """A caller's or a user's chain whole where detailed, else its last step, which leads to one listed above it."""
+    return _uses_chain(one) if page.detailed or not one.via else _last(one.via[-1])
+
+
+def _last(step: UseStep) -> str:
+    """A step on a line that names its user already: what it uses, and where in it, `b.py::f <- line 3 (as f)`. The
+    user's path and name said again took half of each line (the 462 callers of `link` took 123,000 characters so,
+    against the audit's 56,553 for a line each: the audit of 0.4.0)."""
+    used = how(step.kind, step.name, step.used, step.through, step.dispatch)
+    return f"{step.used} <- line {step.line} ({used}){_maybe(step.ambiguous)}"
+
+
+def _calls(one: Affected, page: Page) -> str:
+    """A callee's calls from the subject down, each where it is written: every one where detailed, else the last,
+    whose user is listed above it: `a.py:3 f (as g) -> b.py:9 g (as h)`."""
+    return " -> ".join(map(_call, one.via if page.detailed else one.via[-1:]))
 
 
 def _uses_chain(one: Affected) -> str:
@@ -175,9 +288,13 @@ def _uses_chain(one: Affected) -> str:
 
 
 def _use_step(step: UseStep) -> str:
-    where = _place(step.user, step.line, "")
+    return f" <- {_call(step)}"
+
+
+def _call(step: UseStep) -> str:
+    """A use where it is written, and how: `b.py:3 g (as f)`."""
     used = how(step.kind, step.name, step.used, step.through, step.dispatch)
-    return f" <- {where} ({used}){_maybe(step.ambiguous)}"
+    return f"{_place(step.user, step.line, '')} ({used}){_maybe(step.ambiguous)}"
 
 
 def _possible(one: PossibleCall, indent: str) -> str:
@@ -188,18 +305,18 @@ def _together(one: CoChange) -> str:
     return f"    {one.file}: in {one.together} of the {one.commits} commits that changed {one.changed}"
 
 
-def connections(found: Connections) -> str:
-    """Each group's count and what the answer is at least of first, every edge after, each group's apart: `bounded`
-    cuts at the end, as `impact`'s answer. An edge reads as evidence, `path:line`: the subject's own file is `line N`
-    (said once, in the heading), a definition is its file's line and its name."""
+def connections(found: Connections, page: Page = PAGE) -> str:
+    """Each group's count and what the answer is at least of first, every edge after, each group's apart and cut on
+    its own (`Page`): `bounded` cuts at the end, as `impact`'s answer. An edge reads as evidence, `path:line`: the
+    subject's own file is `line N` (said once, in the heading), a definition is its file's line and its name."""
     single = found.subject if found.kind == "file" else file_of(found.subject) if found.kind == "definition" else ""
     lines = [f"Connections of {found.subject}, a {found.kind}:"]
     lines += [f"  {group.name}: {len(group.edges)}{_across(group.edges)}" for group in found.groups]
-    lines += _at_least(found.unknown, "follow")
+    lines += _at_least(found.unknown, "follow", page)
     for group in (one for one in found.groups if one.edges):
         whose = _ITS_FILE if (group.name, found.kind) == ("imports", "definition") else ""
-        lines += ["", f"{group.name}{whose}:"]
-        lines += [f"  {_edge(*one, group.outward, found.subject, single)}" for one in _by_import(group.edges)]
+        edges = [f"  {_edge(*one, group.outward, found.subject, single)}" for one in _by_import(group.edges)]
+        lines += _listed(f"{group.name}{whose}", edges, page)
     return "\n".join(lines)
 
 
@@ -260,23 +377,26 @@ def context(entries: Sequence[Entry], left: int) -> str:
     return "\n\n".join(parts) + tail
 
 
-def duplicates(found: Duplicates) -> str:
-    """The roll-up first, each other file or folder by how many of the asked place's definitions it copies, then each
-    copy, then what the answer could not read: `bounded` cuts at the end."""
+def duplicates(found: Duplicates, page: Page = PAGE) -> str:
+    """What the answer could not read first, then the roll-up, each other file or folder by how many of the asked
+    place's definitions it copies, then each copy, each list cut on its own (`Page`): said last, `bounded` cut the
+    files not parsed (the audit of 0.4.0)."""
     if not found.compared:
-        return f"{found.asked}: no function or class of {EXACT_FLOOR} or more statements of logic to compare."
+        said = f"{found.asked}: no function or class of {EXACT_FLOOR} or more statements of logic to compare."
+        return "\n".join([said, *_at_least(found.unknown, "read", page)])
     lines = [
         f"{found.asked}: {found.compared} definition(s) of {EXACT_FLOOR} or more statements of logic compared; "
         "each copy is a lead to read, never a link."
     ]
-    lines += [f"{one.matched} of {one.of} definitions are in {one.place}" for one in found.shares]
-    if found.clones:
-        lines += ["", "Copies (exact: the same code; renamed: under other names and literals; near: the share of its "]
-        lines[-1] += "shape in common), a class's methods folded into it:"
-        lines += [f"- {one.definition} ~ {one.other}: {_how(one.how, one.score)}" for one in found.clones]
-    else:
-        lines += ["", "No copy found."]
-    return "\n".join(lines + _at_least(found.unknown, "read"))
+    lines += _at_least(found.unknown, "read", page)
+    shares = [f"{one.matched} of {one.of} definitions are in {one.place}" for one in found.shares]
+    lines += ["", *_paged(shares, page, "")] if shares else []
+    if not found.clones:
+        return "\n".join([*lines, "", "No copy found."])
+    lines += ["", "Copies (exact: the same code; renamed: under other names and literals; near: the share of its "]
+    lines[-1] += "shape in common), a class's methods folded into it:"
+    copies = [f"- {one.definition} ~ {one.other}: {_how(one.how, one.score)}" for one in found.clones]
+    return "\n".join(lines + _paged(copies, page, ""))
 
 
 def similar(asked: str, leads: Sequence[Lead]) -> str:
@@ -293,21 +413,29 @@ def similar(asked: str, leads: Sequence[Lead]) -> str:
     return "\n".join(lines)
 
 
-def groups(found: Groups) -> str:
+def groups(found: Groups, page: Page = PAGE) -> str:
+    """The count and what the answer could not read first, then each group, cut on its own (`Page`): said last,
+    `bounded` cut the files not parsed with 164,257 characters of groups on four repositories (the audit of 0.4.0)."""
+    where = f" with a member in {found.within}" if found.within else ""
     if not found.groups:
-        return "\n".join(["No group of copies found.", *_at_least(found.unknown, "read")])
+        return "\n".join([f"No group of copies found{where}.", *_at_least(found.unknown, "read", page)])
     lines = [
-        f"{len(found.groups)} group(s) of copies, the largest code first (exact: the same code; renamed: under other "
-        "names and literals), a class's methods folded into it:"
+        f"{len(found.groups)} group(s) of copies{where}, the largest code first (exact: the same code; renamed: under "
+        "other names and literals), a class's methods folded into it:"
     ]
-    lines += [f"- {one.how}, {one.statements} statement(s): {', '.join(one.members)}" for one in found.groups]
-    return "\n".join(lines + _at_least(found.unknown, "read"))
+    lines += _at_least(found.unknown, "read", page)
+    members = [f"- {one.how}, {one.statements} statement(s): {', '.join(one.members)}" for one in found.groups]
+    return "\n".join([*lines, *([""] if found.unknown else []), *_paged(members, page, "")])
 
 
-def findings(found: Sequence[Finding]) -> str:
-    if not found:
+def findings(workspace: Workspace) -> str:
+    """What could not be followed; on a workspace of no repository, that none was read, never that every import was
+    followed (the audit of 0.4.0)."""
+    if not workspace.repos:
+        return f"No findings: no repository was read, as there are no git repositories below {workspace.root}."
+    if not workspace.findings:
         return "No findings: every import of a workspace repository was followed."
-    return "\n".join(f"- {one.kind}: {said(one)}" for one in found)
+    return "\n".join(f"- {one.kind}: {said(one)}" for one in workspace.findings)
 
 
 def said(finding: Finding) -> str:
@@ -319,11 +447,16 @@ def _how(how: str, score: float) -> str:
     return f"near, {score:.2f}" if how == "near" else how
 
 
-def _at_least(unknown: Sequence[Finding], verb: str) -> list[str]:
-    """What an answer is "at least" of, under its heading, where there is any: what it could not `verb`."""
-    return (
-        ["", f"At least: what this answer could not {verb}", *(f"- {said(one)}" for one in unknown)] if unknown else []
-    )
+def _at_least(unknown: Sequence[Finding], verb: str, page: Page) -> list[str]:
+    """What an answer is "at least" of, under its heading, where there is any: what it could not `verb`; first in
+    every answer, after its counts, and cut on its own (`Page`), so its own length never pushes out the answer."""
+    if not unknown:
+        return []
+    return [
+        "",
+        f"At least: what this answer could not {verb}",
+        *_paged([f"- {said(one)}" for one in unknown], page, ""),
+    ]
 
 
 def _chain(via: Sequence[Step]) -> str:

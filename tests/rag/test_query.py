@@ -358,9 +358,11 @@ def test_a_words_cache_holding_other_than_counts_is_built_again(tmp_path: Path) 
         assert Workspace.open(tmp_path).words["shared"].files == first.words["shared"].files
 
 
-def test_a_negative_limit_finds_nothing(tmp_path: Path) -> None:
-    """An outside review of 0.3.0 (F7): `limit=-1` sliced from the end and returned all but one."""
-    assert find(opened(tmp_path), "order", limit=-1) == []
+def test_a_negative_limit_is_refused(tmp_path: Path) -> None:
+    """An outside review of 0.3.0 (F7): `limit=-1` sliced from the end and returned all but one; then it found nothing,
+    which read "Nothing found" (the audit of 0.4.0)."""
+    with pytest.raises(ValueError, match="1 or more"):
+        find(opened(tmp_path), "order", limit=-1)
 
 
 def test_a_misspelt_id_is_named_as_written(tmp_path: Path) -> None:
@@ -429,7 +431,8 @@ def test_a_long_impact_keeps_every_repository_s_summary_and_what_it_is_at_least_
         (RepoImpact("a", "now", "a folder", many, ()), RepoImpact("z", "on the next pin bump", "behind", (), ())),
         (Finding("undeclared", "secret/run.py", 1, "imports lib with no dependency declared", "lib"),),
     )
-    whole = render.impact(found)
+    assert "+270 more: ask with offset 30" in render.impact(found)  # each list cut on its own (the audit of 0.4.0)
+    whole = render.impact(found, render.Page(limit=1_000, detailed=True))
     text = render.bounded(whole)
     assert len(whole) > render.LIMIT
     assert "z: on the next pin bump" in text and "At least" in text and "secret/run.py" in text
@@ -517,7 +520,8 @@ def test_tests_named_in_a_string_are_rendered_apart_after_the_tests_and_counted(
     assert "lib: changed (the change is made here); 0 file(s), 1 test(s), 1 more named in a string" in text
     assert "other: now (a folder); 0 file(s), 0 test(s), 2 more named in a string" in text
     assert text.endswith(
-        "\nlib:\n  test lib/tests/test_push.py\n  named in a string, not imported (check them):\n    lib/t/a.py:5\n"
+        f"\n\n{render.TESTS_TO_RUN}:\n  lib:\n    lib/tests/test_push.py\n"
+        "\nlib:\n  named in a string, not imported (check them):\n    lib/t/a.py:5\n"
         "\nother:\n  named in a string, not imported (check them):\n    other/tests/b.py:2\n    other/tests/c.py:9"
     )
 

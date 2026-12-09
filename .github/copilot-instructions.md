@@ -16,9 +16,9 @@ codegraph's graphs: who depends on a repository and at which pin, what a change 
 and by definition given changed definitions; apart, the tests and documents naming the changed code and the files that
 usually change with it), how one file reaches another, every connection of a file, a definition, a folder or a
 repository, typed and both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds
-slot in), who calls a definition (`callers`), where the code a question names is, each snippet with the tests that reach
-its file, and which code is copied or alike. It has a Python API, `python -m codegraph_rag` and an MCP server, the
-optional extra `codegraph-ast[mcp]`. codegraph never imports it.
+slot in), who calls a definition (`callers`) and what it calls (`callees`), where the code a question names is, each
+snippet with the tests that reach its file, and which code is copied or alike. It has a Python API,
+`python -m codegraph_rag` and an MCP server, the optional extra `codegraph-ast[mcp]`. codegraph never imports it.
 
 ## Commands
 
@@ -129,9 +129,17 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   repositories that answer stay ambiguous. Inside a repository, who may run or use a definition is what `uses_of` gives,
   each record saying how, never a reading of this package's; only what crosses is read here (overrides and a class
   call's `__init__` across repositories). A call no graph resolves is never an edge nor a caller: counted in what an
-  answer is at least of, and, named like the asked definition, listed apart as a `PossibleCall`. `impact` given
+  answer is at least of, and, named like the asked definition, listed apart as a `PossibleCall`; a use that reads it as
+  a value is listed apart from its callers (`Callers.values`), never a caller. `callees` reads the same uses down
+  (`calls.down`), a class call's `__init__` and a dispatching call's overrides among them. `impact` given
   definitions adds the answer by definition beside the answer by file, which stays as it was: narrower, and never in its
   place, as replayed on history (`query._by_definition`).
+- Every answer says what it is at least of, first, after its counts (`render.py`). Each list of an answer in text is
+  cut on its own (`render.Page`: `limit` lines from `offset`), the rest counted with how to ask for it, so no list
+  pushes another out before `bounded`'s last cut; a chain is one step a line, nearest first, whole where `detailed`;
+  `impact` gives the changed repository first, then the soonest reached, and every repository's tests to run before any
+  long list; JSON holds every record. The command line refuses what the MCP schema refuses, exit 2 (`cli._between`),
+  and the API a limit, a budget or a depth below 1 (`query.at_least_one`).
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark

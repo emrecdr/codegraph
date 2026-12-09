@@ -9,7 +9,7 @@ from __future__ import annotations
 import argparse
 import io
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from . import clones, discover, query, render
@@ -33,6 +33,24 @@ COPIES_IN_TESTS = "count the tests' code too: without it, code in tests is left 
 #: What `callers`' `--transitive` and `--tests` do, the command's and the MCP tool's.
 TRANSITIVE = "who calls the callers too, and on, each with its chain of calls"
 CALLERS_IN_TESTS = "list the tests that call it too: without it, a test's call is left out, as `connections` leaves it"
+#: What `callees`' `--transitive` and `--tests` do, the command's and the MCP tool's.
+CALLEES_TRANSITIVE = "what the callees call too, and on, each with its chain of calls"
+CALLEES_IN_TESTS = "read the tests' code too: without it, a callee in a test a runner collects is left out"
+#: What the options that narrow an answer do, the command's and the MCP tools' (the audit of 0.4.0: an answer cut at
+#: its limit said "ask a narrower question", and no question took a limit, an offset, a depth or a scope).
+LIMIT = "how many lines each list of the answer shows, the rest counted (page with offset)"
+OFFSET = "how many lines of each list to skip, to page past those an answer left out"
+DETAILED = "each chain whole, every step, where a line otherwise gives the one step that reaches what it lists"
+MAX_DEPTH = "how many calls away at most: walks on to that depth, transitive or not"
+GROUPS = "the groups to answer, by name (repeat); every group where none is named"
+WITHIN = "a repository, folder (repo/folder) or file: only the groups with a member there"
+
+#: The bounds the command line shares with the MCP schema, so the two refuse alike: `find --limit 0` answered "Nothing
+#: found" with exit 0 where the MCP tool refuses it (the audit of 0.4.0). The first four are `mcp_server`'s own
+#: (`find_code`, `code_context`, `similar_code`), which test_answers holds equal.
+FIND_MOST, CONTEXT_MOST, SIMILAR_MOST = 50, 20, 50
+BUDGET_LEAST, BUDGET_MOST = 1_000, 20_000
+LINES_MOST, OFFSET_MOST, DEPTH_MOST = 500, 1_000_000, 100
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -42,6 +60,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         workspace = Workspace.open(workspace_root(args.workspace), use_cache=not args.no_cache)
+        if not workspace.repos:  # "0 repositories" alone left the cause unsaid (the audit of 0.4.0)
+            print(f"codegraph_rag: no git repositories below {workspace.root}; pass -C <folder>", file=sys.stderr)
         value, text, code = answer(workspace, args)
     except ValueError as exc:  # a manifest that does not parse, a repository not in the workspace
         print(f"codegraph_rag: {exc}", file=sys.stderr)
@@ -80,13 +100,12 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
             )
         case "impact":
             found = query.impact(workspace, {args.repo: args.paths}, symbols=args.symbol, commit=args.commit)
-            return found, render.impact(found), DONE
+            return found, render.impact(found, _page(args)), DONE
         case "connections":
-            joined = query.connections(workspace, args.id)
-            return joined, render.connections(joined), DONE
-        case "callers":
-            found = query.callers(workspace, args.id, transitive=args.transitive, tests=args.tests)
-            return found, render.callers(found), DONE
+            joined = query.connections(workspace, args.id, groups=args.group)
+            return joined, render.connections(joined, _page(args)), DONE
+        case "callers" | "callees":
+            return _call_answer(workspace, args)
         case "path":
             steps = query.path(workspace, args.source, args.target)
             return steps, render.path(args.source, args.target, steps), DONE if steps is not None else NONE
@@ -100,7 +119,23 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
         case "duplicates" | "similar" | "duplicate-groups":
             return _clone_answer(workspace, args)
         case _:
-            return workspace.findings, render.findings(workspace.findings), DONE
+            return workspace.findings, render.findings(workspace), DONE
+
+
+def _page(args: argparse.Namespace) -> render.Page:
+    """The lines each list of the answer shows, as the command's options ask."""
+    return render.Page(args.limit, args.offset, getattr(args, "detailed", False))
+
+
+def _call_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
+    """Who calls a definition, or what it calls, apart from `answer` (its branches pass the limit with both)."""
+    if args.command == "callers":
+        found = query.callers(
+            workspace, args.id, transitive=args.transitive, tests=args.tests, max_depth=args.max_depth
+        )
+        return found, render.callers(found, _page(args)), DONE
+    reached = query.callees(workspace, args.id, transitive=args.transitive, tests=args.tests, max_depth=args.max_depth)
+    return reached, render.callees(reached, _page(args)), DONE
 
 
 def _clone_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
@@ -109,20 +144,21 @@ def _clone_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[objec
     match args.command:
         case "duplicates":
             found = clones.duplicates(workspace, args.target, tests=args.tests)
-            return found, render.duplicates(found), DONE
+            return found, render.duplicates(found, _page(args)), DONE
         case "similar":
             leads = clones.similar(workspace, args.definition, limit=args.limit, tests=args.tests)
             return leads, render.similar(args.definition, leads), DONE
         case _:
-            groups = clones.duplicate_groups(workspace, tests=args.tests)
-            return groups, render.groups(groups), DONE
+            groups = clones.duplicate_groups(workspace, tests=args.tests, within=args.within)
+            return groups, render.groups(groups, _page(args)), DONE
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m codegraph_rag",
         description="Questions about several repositories' Python code: who depends on what, what a change reaches, "
-        "how one file reaches another, every connection of a file or a definition, who calls a definition, where "
+        "how one file reaches another, every connection of a file or a definition, who calls a definition and what it "
+        "calls, where "
         "a question's answer is in the code, and the copies of code and code like a definition.",
     )
     parser.add_argument("-C", "--workspace", type=Path, help="the folder that holds the repositories")
@@ -145,6 +181,7 @@ def _parser() -> argparse.ArgumentParser:
         help="a changed definition, path::Name (repeat): adds the answer by definition, what may run or use it",
     )
     impact.add_argument("--commit", default="", help="the change's commit, to tell whether each pin holds it")
+    _paging(impact, detailed=True)
     path = commands.add_parser("path", help="the chain of imports from one file (or definition) to another")
     path.add_argument("source", help="repo/path, or repo/path::Name")
     path.add_argument("target", help="repo/path, or repo/path::Name")
@@ -153,22 +190,47 @@ def _parser() -> argparse.ArgumentParser:
         help="every connection of a file, definition, folder or repository, typed, both ways: its calls among them",
     )
     joined.add_argument("id", help="repo/path, repo/path::Name, a folder as repo/path, or a repository's name")
-    called = commands.add_parser("callers", help="who calls a definition (or a file's, a folder's), with each chain")
-    called.add_argument("id", help="repo/path::Name, repo/path, a folder as repo/path, or a repository's name")
-    called.add_argument("--transitive", action="store_true", help=TRANSITIVE)
-    called.add_argument("--tests", action="store_true", help=CALLERS_IN_TESTS)
+    names = [name for name, _outward, _edges in query.GROUPS]
+    joined.add_argument(
+        "--group", action="append", choices=names, metavar="GROUP", help=f"{GROUPS}: {', '.join(names)}"
+    )
+    _paging(joined, detailed=False)
+    _call_commands(commands)
     find = commands.add_parser("find", help="the files and definitions a question names, best first")
     find.add_argument("text", nargs="+")
-    find.add_argument("--limit", type=int, default=10)
+    find.add_argument("--limit", type=_between(1, FIND_MOST), default=10, help="how many files")
     find.add_argument("--tests", action="store_true", help=TESTS)
     context = commands.add_parser("context", help="the code a question names, as snippets for a model")
     context.add_argument("text", nargs="+")
-    context.add_argument("--limit", type=int, default=8, help="how many files to take definitions from")
-    context.add_argument("--budget", type=int, default=12_000, help="the most characters of code")
+    context.add_argument(
+        "--limit", type=_between(1, CONTEXT_MOST), default=8, help="how many files to take definitions from"
+    )
+    context.add_argument(
+        "--budget", type=_between(BUDGET_LEAST, BUDGET_MOST), default=12_000, help="the most characters of code"
+    )
     context.add_argument("--tests", action="store_true", help=TESTS)
     commands.add_parser("findings", help="what could not be followed: undeclared imports, skipped copies")
     _clone_commands(commands)
     return parser
+
+
+def _call_commands(commands: argparse._SubParsersAction) -> None:
+    """Who calls a definition, and what it calls (`calls.py`)."""
+    for name, about, transitive, tests in (
+        ("callers", "who calls a definition (or a file's, a folder's), with each chain", TRANSITIVE, CALLERS_IN_TESTS),
+        (
+            "callees",
+            "what a definition (or a file, a folder) calls, with each chain",
+            CALLEES_TRANSITIVE,
+            CALLEES_IN_TESTS,
+        ),
+    ):
+        called = commands.add_parser(name, help=about)
+        called.add_argument("id", help="repo/path::Name, repo/path, a folder as repo/path, or a repository's name")
+        called.add_argument("--transitive", action="store_true", help=transitive)
+        called.add_argument("--max-depth", type=_between(1, DEPTH_MOST), help=MAX_DEPTH)
+        called.add_argument("--tests", action="store_true", help=tests)
+        _paging(called, detailed=True)
 
 
 def _clone_commands(commands: argparse._SubParsersAction) -> None:
@@ -176,9 +238,35 @@ def _clone_commands(commands: argparse._SubParsersAction) -> None:
     duplicates = commands.add_parser("duplicates", help="the copies of a definition's, a file's or a folder's code")
     duplicates.add_argument("target", help="repo/path::Name, repo/path, or a folder: repo/folder or repo")
     duplicates.add_argument("--tests", action="store_true", help=COPIES_IN_TESTS)
+    _paging(duplicates, detailed=False)
     similar = commands.add_parser("similar", help="the definitions like one, by their words and imports, as leads")
     similar.add_argument("definition", help="repo/path::Name")
-    similar.add_argument("--limit", type=int, default=10)
+    similar.add_argument("--limit", type=_between(1, SIMILAR_MOST), default=10, help="how many leads")
     similar.add_argument("--tests", action="store_true", help=COPIES_IN_TESTS)
     groups = commands.add_parser("duplicate-groups", help="every group of exact and of renamed copies")
     groups.add_argument("--tests", action="store_true", help=COPIES_IN_TESTS)
+    groups.add_argument("--within", default="", help=WITHIN)
+    _paging(groups, detailed=False)
+
+
+def _paging(command: argparse.ArgumentParser, *, detailed: bool) -> None:
+    """The options that page each list of an answer (`render.Page`), and, for an answer of chains, `--detailed`."""
+    command.add_argument("--limit", type=_between(1, LINES_MOST), default=render.LINES, help=LIMIT)
+    command.add_argument("--offset", type=_between(0, OFFSET_MOST), default=0, help=OFFSET)
+    if detailed:
+        command.add_argument("--detailed", action="store_true", help=DETAILED)
+
+
+def _between(least: int, most: int) -> Callable[[str], int]:
+    """An option's whole number from `least` to `most`; else refused, exit 2, as the MCP schema refuses it."""
+
+    def number(text: str) -> int:
+        try:
+            value = int(text)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"must be a whole number from {least} to {most}, not {text!r}") from None
+        if not least <= value <= most:
+            raise argparse.ArgumentTypeError(f"must be from {least} to {most}, not {value}")
+        return value
+
+    return number

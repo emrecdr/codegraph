@@ -16,10 +16,10 @@ every one that depends on it, and whether now or only on the next pin bump, by f
 definition, with, apart, the tests and the documents that name the changed code and the files its history says usually
 change with it; how one file reaches another; every connection of a file, a definition, a folder or a repository, typed
 and both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds slot in); who
-calls a definition, directly or on through its callers (`callers`); where the code a question names is, as snippets to
-hand a model, each with the tests that reach its file; and which code is copied or alike, as leads with scores. It has a
-Python API, `python -m codegraph_rag`, and an MCP server, the optional extra `codegraph-ast[mcp]` (the owner's choices of
-2026-12-08). codegraph never imports it.
+calls a definition, directly or on through its callers (`callers`), and what it calls, directly or on down (`callees`);
+where the code a question names is, as snippets to hand a model, each with the tests that reach its file; and which code
+is copied or alike, as leads with scores. It has a Python API, `python -m codegraph_rag`, and an MCP server, the
+optional extra `codegraph-ast[mcp]` (the owner's choices of 2026-12-08). codegraph never imports it.
 
 ## Commands
 
@@ -177,10 +177,21 @@ case checked with pytest's `--fixtures-per-test`.
   it is); only what crosses is read here: a dispatching use's overrides and a class call's `__init__`, by `lookup` and
   `overrides` over the links' bases too. A call no graph resolves is never an edge nor a caller: it is counted in what
   an answer is at least of, and, where its name as written ends in the asked definition's, listed apart as a
-  `PossibleCall`, in the files the answer by file or by definition lists, the rest counted. `impact` given definitions
+  `PossibleCall`, in the files the answer by file or by definition lists, the rest counted. A use that reads the asked
+  definition as a value (a callback passed on, a `key=`) is listed apart from its callers (`Callers.values`), never a
+  caller. `callees` reads the same uses down (`calls.down`), a class call's `__init__` and a dispatching call's
+  overrides among them, each `through` what it reaches, its code's unresolved calls counted. `impact` given definitions
   adds, beside the answer by file (kept as it was), the definitions that may run or use them, transitively and across
   repositories, with each chain, and the tests that reach them: narrower than the answer by file, and never in its
   place, as replayed on history (`query._by_definition`).
+- **Every answer says what it is at least of, first** (`render.py`), after its counts. Each list of an answer in text
+  is cut on its own (`render.Page`: `limit` lines from `offset`, `LINES` unless asked), the rest counted with how to
+  ask for it, so no list pushes another out before `bounded`'s last cut at `LIMIT`; a chain is one step a line, nearest
+  first, the whole chain where `detailed`; `impact` gives the changed repository first, then the soonest reached, and
+  every repository's tests to run before any long list; JSON holds every record whole (the audit of 0.4.0: cut at its
+  end, `duplicate_groups` lost its not-parsed files and `impact` a repository's tests to run). The command line refuses
+  what the MCP schema refuses, exit 2 (`cli._between`, its bounds shared), and the API a limit, a budget or a depth
+  below 1 (`query.at_least_one`).
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **A file is parsed once, and only where its text changed** (`records.py`, 0.4.0): one parse gives a record, its

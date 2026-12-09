@@ -171,13 +171,15 @@ def test_a_group_added_to_the_list_is_answered_and_rendered(tmp_path: Path, monk
 
 
 def test_a_long_answer_keeps_every_group_s_count_and_what_it_is_at_least_of() -> None:
-    """As `impact`'s: an answer is cut at its end, so the counts and the "at least" come first."""
+    """As `impact`'s: an answer is cut at its end, so the counts and the "at least" come first; and each list is cut
+    on its own first (the audit of 0.4.0), so only one asked whole passes the limit."""
     many = tuple(Edge("r/core.py", f"r/package/module_{n:04}.py", 3, "r/core.py::T") for n in range(3_000))
     unparsed = Finding("unparsed", "r", 0, "1 file(s) not parsed, e.g. r/bad.py (syntax)")
     found = Connections(
         "r/core.py", "file", (Group("imported by", False, many), Group("tests", False, ())), (unparsed,)
     )
-    whole = render.connections(found)
+    assert "+2970 more: ask with offset 30" in render.connections(found)
+    whole = render.connections(found, render.Page(limit=3_000))
     text = render.bounded(whole)
     assert len(whole) > render.LIMIT >= len(text)
     assert "imported by: 3000" in text and "tests: 0" in text and "r/bad.py" in text
@@ -204,10 +206,14 @@ def test_context_s_tests_stay_in_the_snippet_s_repository(tmp_path: Path) -> Non
 
 
 def test_impact_s_chain_says_the_definition_each_import_takes(tmp_path: Path) -> None:
-    """`Step.takes` was kept and never printed: which definition an importer takes was an `import_path` call each."""
-    text = render.impact(impact(opened(tmp_path), {"shared": ["src/shared/models.py"]}))
+    """`Step.takes` was kept and never printed: which definition an importer takes was an `import_path` call each. A
+    line gives the import that reaches its file, the chain whole where detailed (the audit of 0.4.0)."""
+    found = impact(opened(tmp_path), {"shared": ["src/shared/models.py"]})
+    text = render.impact(found, render.Page(detailed=True))
     chain = f"{MODELS} <- {ORDERS}:1 (takes Order) <- service/service/api.py:1 (takes Big)"
     assert f"service/service/api.py, 2 import(s) away: {chain}" in text
+    last = f"{ORDERS} <- service/service/api.py:1 (takes Big)"
+    assert f"service/service/api.py, 2 import(s) away: {last}\n" in render.impact(found) + "\n"
 
 
 def test_an_import_taking_several_names_is_one_line_naming_each(tmp_path: Path) -> None:

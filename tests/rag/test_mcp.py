@@ -1,4 +1,4 @@
-"""The MCP server, where its optional extra is installed: eleven read-only tools over the workspace it was started
+"""The MCP server, where its optional extra is installed: twelve read-only tools over the workspace it was started
 for, each answering in text, and a repository not in the workspace a tool error, never a crash."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ def text_of(result: object) -> str:
     return "\n".join(getattr(block, "text", "") for block in getattr(result, "content", ()))
 
 
-def test_eleven_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
+def test_twelve_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
     server = build_server(editable(tmp_path))
 
     async def asked() -> tuple[list[str], str, str, str]:
@@ -31,6 +31,7 @@ def test_eleven_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> Non
 
     names, found, reached, joined = asyncio.run(asked())
     assert names == [
+        "callees",
         "callers",
         "code_context",
         "connections",
@@ -143,7 +144,15 @@ def test_who_calls_a_definition_is_one_tool_and_each_answer_says_what_it_is_at_l
         return tools, text_of(found), text_of(changed)
 
     tools, found, changed = asyncio.run(asked())
-    assert set(tools["callers"].input_schema["properties"]) == {"id", "transitive", "tests"}
+    assert set(tools["callers"].input_schema["properties"]) == {
+        "id",
+        "transitive",
+        "tests",
+        "max_depth",
+        "limit",
+        "offset",
+        "detailed",
+    }
     assert found.startswith(f"Who calls {total}, a definition (and who calls them, tests in): 1 caller(s)")
     assert "by definition: 1 definition(s)" in changed
     for name in ("callers", "connections", "impact"):

@@ -283,8 +283,8 @@ def test_documents_are_rendered_apart_after_the_tests_and_counted() -> None:
     text = render.impact(Impact(("lib/pkg/push.py",), (lib,), ()))
     assert "lib: changed (the change is made here); 0 file(s), 1 test(s), 1 document(s) naming it" in text
     assert text.endswith(
-        "\nlib:\n  test lib/tests/test_a.py\n  documents that name a changed definition or file (check them):\n"
-        "    lib/README.md:3"
+        f"\n\n{render.TESTS_TO_RUN}:\n  lib:\n    lib/tests/test_a.py\n\n"
+        "lib:\n  documents that name a changed definition or file (check them):\n    lib/README.md:3"
     )
 
 

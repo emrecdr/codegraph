@@ -40,7 +40,10 @@ from .calls import (
     PossibleCall,
     Ref,
     UseIndex,
+    UseStep,
+    as_step,
     called_names,
+    down,
     elsewhere,
     first_call,
     how,
@@ -227,19 +230,33 @@ def impact(
     return Impact(changed, tuple(repos), unknown, tuple(sorted(named)))
 
 
-def callers(workspace: Workspace, identifier: str, *, transitive: bool = False, tests: bool = False) -> Callers:
+def callers(
+    workspace: Workspace,
+    identifier: str,
+    *,
+    transitive: bool = False,
+    tests: bool = False,
+    max_depth: int | None = None,
+) -> Callers:
     """Who calls the definition `identifier` names, or a file's, a folder's or a repository's definitions, from outside
     it: the calls, decorators and pytest fixture requests that may run it (codegraph's `callers`, across repositories:
     a dispatching call to what it overrides, a call of a class whose `__init__` it is), each caller once with its
-    chain; with `transitive`, who calls those, and on; the tests left out unless `tests` (a helper or a fixture in a
-    test folder is a caller, as it is an importer). Apart, `possible`: the calls no graph resolves named like it, in
-    the files that reach it by imports (`_reached`) or hold a caller, which may call it; those elsewhere counted in
-    `unknown`. `ValueError` for an id that names nothing exactly, naming what it may be, as `connections` refuses."""
+    chain, nearest first, then by id; with `transitive`, who calls those, and on; with `max_depth`, on that many calls
+    away at most, `transitive` or not; the tests left out unless `tests` (a helper or a fixture in a test folder is a
+    caller, as it is an importer). Apart, `values`: each use that reads it as a value from outside it (`_values`);
+    and `possible`: the calls no graph resolves named like it, in the files that reach it by imports (`_reached`) or
+    hold a caller, which may call it, those elsewhere counted in `unknown`. Nearest first: sorted by id, the 462
+    transitive callers of codegraph's `link` cut at the answer's limit kept 38, 7-10 calls away, and dropped both that
+    call it directly (the audit of 0.4.0). `ValueError` for an id that names nothing exactly, naming what it may be, as
+    `connections` refuses, and for a `max_depth` below 1."""
+    if max_depth is not None:
+        at_least_one(max_depth=max_depth)
     subject = _subject(workspace, identifier)
     index = workspace.calls
     leave = frozenset() if tests else workspace.collected
     starts = _ends(index, subject)
-    found = walk(index, starts, kinds=CALLS, leave=leave, transitive=transitive, inside=subject.holds)
+    deep = transitive or max_depth is not None
+    found = walk(index, starts, kinds=CALLS, leave=leave, transitive=deep, inside=subject.holds, max_depth=max_depth)
     narrowed = {subject.definition} if subject.definition else set()  # a file's, a folder's: every import counts
     files = {*subject.files, *_reached(workspace, sorted(subject.files), narrowed)}
     files |= {_file(workspace, one) for one in found}
@@ -250,14 +267,19 @@ def callers(workspace: Workspace, identifier: str, *, transitive: bool = False, 
     unknown = _unparsed(workspace, repos | consumers | {repo_of(one) for one in found})
     unknown += _ambiguous_uses(found.values())
     unknown += elsewhere(far, "files that do not reach it by imports", "an object passed in may call it there too")
-    return Callers(subject.id, subject.kind, transitive, tests, tuple(sorted(found.values())), listed, tuple(unknown))
+    values = _values(index, starts, leave, subject)
+    return Callers(
+        subject.id, subject.kind, deep, tests, _nearest(found.values()), listed, tuple(unknown), values, max_depth
+    )
 
 
 @dataclass(frozen=True, slots=True)
 class Callers:
     """Who calls `subject` (a `kind` as `connections` reads it): each caller with its chain of calls, from the subject
-    outward, directly or, where `transitive`, on through its callers, the tests among them where `tests`; `possible`,
-    the calls no graph resolves that are named like it, which may call it, apart; and what the answer is at least of."""
+    outward, nearest first, directly or, where `transitive`, on through its callers (`max_depth` calls away at most,
+    where given), the tests among them where `tests`; `possible`, the calls no graph resolves that are named like it,
+    which may call it, apart; what the answer is at least of; and, apart again, `values`: each use that reads it as a
+    value, a step of the subject's, which calls nothing there but may run it later."""
 
     subject: str
     kind: str
@@ -266,6 +288,107 @@ class Callers:
     callers: tuple[Affected, ...]
     possible: tuple[PossibleCall, ...]
     unknown: tuple[Finding, ...]
+    values: tuple[UseStep, ...] = ()
+    max_depth: int | None = None
+
+
+def callees(
+    workspace: Workspace,
+    identifier: str,
+    *,
+    transitive: bool = False,
+    tests: bool = False,
+    max_depth: int | None = None,
+) -> Callees:
+    """What the definition `identifier` names calls, or a file's, a folder's or a repository's code, outside it: each
+    call, decorator and pytest fixture request that may run a definition (codegraph's `callees`, resolved, across
+    repositories through the links' uses: a call of a class runs its `__init__` and `__new__`, a dispatching call may
+    run each override, each said `through` what it reaches, as `callers` reads the same uses the other way), each
+    callee once with its chain from the subject down, nearest first, then by id; with `transitive`, what those call,
+    and on; with `max_depth`, that many calls down at most, `transitive` or not; the code of the tests a runner
+    collects left out unless `tests`. A definition's own code, as `connections` reads it: a class's methods are their
+    own, asked of each or of the file. What it is at least of: the calls no graph resolves in the code walked, counted,
+    never callees; the files not parsed; each call that may reach another file. "What does it call" had no answer past
+    one step, `connections`' (the audit of 0.4.0). `ValueError` as `callers` refuses."""
+    if max_depth is not None:
+        at_least_one(max_depth=max_depth)
+    subject = _subject(workspace, identifier)
+    index = workspace.calls
+    leave = frozenset() if tests else workspace.collected
+    depth = max_depth if max_depth is not None or transitive else 1
+    found = down(index, _users(index, subject), leave=leave, inside=subject.holds, max_depth=depth)
+    walked = {one for one, held in found.items() if one in index.kinds and (depth is None or held.hops < depth)}
+    repos = {repo_of(one) for one in subject.files} | {repo_of(one) for one in found}
+    unknown = _unparsed(workspace, repos) + _ambiguous_uses(found.values()) + _unresolved_down(index, subject, walked)
+    deep = transitive or max_depth is not None
+    return Callees(subject.id, subject.kind, deep, tests, _nearest(found.values()), tuple(unknown), max_depth)
+
+
+@dataclass(frozen=True, slots=True)
+class Callees:
+    """What `subject` (a `kind` as `connections` reads it) calls: each callee with its chain of calls from the subject
+    down, nearest first, directly or, where `transitive`, on through what they call (`max_depth` calls down at most,
+    where given), the tests' code among them where `tests`; and what the answer is at least of."""
+
+    subject: str
+    kind: str
+    transitive: bool
+    tests: bool
+    callees: tuple[Affected, ...]
+    unknown: tuple[Finding, ...]
+    max_depth: int | None = None
+
+
+def at_least_one(**given: int) -> None:
+    """Refuses a limit, a budget or a depth below 1, by its name: with none, an answer of nothing read "Nothing found"
+    or "match no other definition's", which was false (the audit of 0.4.0: `find --limit 0` answered so, exit 0)."""
+    for name, value in given.items():
+        if value < 1:
+            raise ValueError(f"give a {name} of 1 or more, not {value}: with none, an answer would say none is there")
+
+
+def _nearest(found: Iterable[Affected]) -> tuple[Affected, ...]:
+    """Callers or callees nearest first, then by id: a list cut at its end keeps the nearest, and each line's step
+    leads to one listed above it."""
+    return tuple(sorted(found, key=lambda one: (one.hops, one.definition, one.via)))
+
+
+def _values(index: UseIndex, ends: Iterable[str], leave: Collection[str], subject: Subject) -> tuple[UseStep, ...]:
+    """Each use that reads one of `ends` as a value, from outside the subject and the files of `leave`: a function
+    passed on (`pool.map(f, rows)`, a callback, a `key=`), kept in a registry or compared. It calls nothing there, so it
+    is no caller, but it may run it later, where no graph follows; it is the graph's own evidence, resolved, unlike a
+    possible caller. Measured on twelve repositories, 1,031 of 26,762 functions (3.9%) had no caller and such a read,
+    and their `callers` read "0 caller(s), 0 possible" (the audit of 0.4.0: `records._chunk`, passed to `pool.map`)."""
+    return tuple(
+        sorted(
+            {
+                as_step(ref, end)
+                for end in ends
+                for ref in index.into.get(end, ())
+                if ref.kind == "read" and ref.file not in leave and not subject.holds(ref.user)
+            }
+        )
+    )
+
+
+def _users(index: UseIndex, subject: Subject) -> list[str]:
+    """Whose code `callees` reads: a definition's own; else each user in the subject's files, a definition or a
+    file's module code."""
+    if subject.definition:
+        return [subject.definition]
+    return sorted({ref.user for file in subject.files for ref in index.out.get(file, ())})
+
+
+def _unresolved_down(index: UseIndex, subject: Subject, walked: Collection[str]) -> list[Finding]:
+    """The calls no graph resolves in the code `callees` read, counted, never callees: the subject's own, which may
+    call more than its answer lists, and its callees' that it walked through, which may too."""
+    mine = _in_its_code(index, subject)
+    theirs = [ref for ref in index.unresolved if ref.user in walked]
+    found = _unresolved_mine(subject, mine)
+    if theirs:
+        said = f"{len(theirs)} call(s) in its callees' code resolve to no definition, e.g. {first_call(theirs)}"
+        found.append(Finding("unresolved", subject.id, 0, f"{said}: they may call more"))
+    return found
 
 
 def _ends(index: UseIndex, subject: Subject) -> list[str]:
@@ -417,7 +540,8 @@ def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | N
 
 def find(workspace: Workspace, text: str, limit: int = 10, *, tests: bool = False) -> list[search.Hit]:
     """The files a question names, best first, with their best definitions: those that define a name it spells as
-    code first; a test counting for half, unless `tests` ranks tests as code."""
+    code first; a test counting for half, unless `tests` ranks tests as code. `ValueError` for a limit below 1."""
+    at_least_one(limit=limit)
     words = search.question(text)
     demoted = frozenset() if tests else workspace.tests
     return search.search(
@@ -435,7 +559,8 @@ def context(
     workspace: Workspace, text: str, *, limit: int = 8, budget: int = 12_000, tests: bool = False
 ) -> tuple[list[Entry], int]:
     """The definitions a question names, as code with its lines and neighbours, best first, until `budget`
-    characters of code are given; and how many were left out for it."""
+    characters of code are given; and how many were left out for it. `ValueError` for a limit or a budget below 1."""
+    at_least_one(limit=limit, budget=budget)
     hits = find(workspace, text, limit=limit, tests=tests)
     entries: list[Entry] = []
     left = 0
@@ -964,19 +1089,31 @@ class Subject:
         return identifier in self.files or file_of(identifier) in self.files
 
 
-def connections(workspace: Workspace, identifier: str) -> Connections:
+def connections(workspace: Workspace, identifier: str, *, groups: Collection[str] | None = None) -> Connections:
     """Every connection of a file (`repo/path`), a definition (`repo/path::Name`), a folder (`repo/path`, the files
     under it) or a repository (its name) the workspace holds, typed, both ways and across repositories, by `GROUPS`;
-    a folder or a repository adds up its files', leaving out the edges inside it. One answer where the plan of 0.4.0
-    measured one `impact` call and 5-25 `import_path` calls for each of the 30 definitions most imported in each of
-    three repositories, and none for bases, subclasses or what a file imports. `ValueError` for an id that is none of
-    these, naming what it may be and never taking one, as `path` refuses."""
+    a folder or a repository adds up its files', leaving out the edges inside it; given `groups`, those alone (a
+    repository's imports alone ran to thousands of lines, and `connections` took an id alone: the audit of 0.4.0).
+    One answer where the plan of 0.4.0 measured one `impact` call and 5-25 `import_path` calls for each of the 30
+    definitions most imported in each of three repositories, and none for bases, subclasses or what a file imports.
+    `ValueError` for an id that is none of these, naming what it may be and never taking one, as `path` refuses, and
+    for a group that is none of `GROUPS`, naming them."""
+    asked = _asked_groups(groups)
     subject = _subject(workspace, identifier)
-    groups = []
-    for name, outward, found in GROUPS:
-        if (edges := found(workspace, subject)) is not None:
-            groups.append(Group(name, outward, _ordered(edges, outward)))
-    return Connections(subject.id, subject.kind, tuple(groups), _unknown_of(workspace, subject, groups))
+    found = []
+    for name, outward, edges_of in GROUPS:
+        if name in asked and (edges := edges_of(workspace, subject)) is not None:
+            found.append(Group(name, outward, _ordered(edges, outward)))
+    return Connections(subject.id, subject.kind, tuple(found), _unknown_of(workspace, subject, found))
+
+
+def _asked_groups(groups: Collection[str] | None) -> frozenset[str]:
+    """The groups asked for, every one where none is named; `ValueError` for a name that is no group, naming them."""
+    names = [name for name, _outward, _edges in GROUPS]
+    for name in groups or ():
+        if name not in names:
+            raise ValueError(f"no group {name!r}: the groups are {', '.join(names)}")
+    return frozenset(groups or names)
 
 
 def _subject(workspace: Workspace, given: str) -> Subject:
@@ -1311,18 +1448,27 @@ def _unresolved_of(workspace: Workspace, subject: Subject) -> list[Finding]:
     Measured at HEAD on codegraph, adk-spec and adk-review, 33-42% of the call sites that can reach repository code
     resolve to none (codegraph's README)."""
     index = workspace.calls
-    mine = [
-        ref
-        for ref in index.unresolved
-        if ref.file in subject.files and (not subject.definition or ref.user == subject.definition)
-    ]
-    found = []
-    if mine:
-        detail = f"{len(mine)} call(s) in its code resolve to no definition, e.g. {first_call(mine)}: it may call more"
-        found.append(Finding("unresolved", subject.id, 0, detail))
+    found = _unresolved_mine(subject, _in_its_code(index, subject))
     names = names_of(index, _defined(index, subject))
     maybe = {ref for name in names for ref in index.by_name.get(name, ()) if not subject.holds(ref.user)}
     if maybe:
         said = f"{len(maybe)} call(s) named {called_names(maybe)} resolve to no definition, e.g. {first_call(maybe)}"
         found.append(Finding("unresolved", subject.id, 0, f"{said}: any may call it"))
     return found
+
+
+def _in_its_code(index: UseIndex, subject: Subject) -> list[Ref]:
+    """The calls no graph resolves in the subject's own code: a definition's, or every code of its files."""
+    return [
+        ref
+        for ref in index.unresolved
+        if ref.file in subject.files and (not subject.definition or ref.user == subject.definition)
+    ]
+
+
+def _unresolved_mine(subject: Subject, mine: Sequence[Ref]) -> list[Finding]:
+    """The finding that counts the calls no graph resolves in the subject's own code, where there are any."""
+    if not mine:
+        return []
+    detail = f"{len(mine)} call(s) in its code resolve to no definition, e.g. {first_call(mine)}: it may call more"
+    return [Finding("unresolved", subject.id, 0, detail)]

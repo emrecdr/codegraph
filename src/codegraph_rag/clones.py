@@ -142,10 +142,12 @@ class CloneGroup:
 
 @dataclass(frozen=True, slots=True)
 class Groups:
-    """Every group of copies, the largest code first, and the files not parsed."""
+    """Every group of copies, the largest code first, and the files not parsed; `within`, the place every group has
+    a member in, where the question named one."""
 
     groups: tuple[CloneGroup, ...]
     unknown: tuple[Finding, ...]
+    within: str = ""
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -178,9 +180,13 @@ def duplicates(workspace: Workspace, target: str, *, tests: bool = False) -> Dup
     return Duplicates(asked, len(compared), kept, _shares(found, asked, place, len(compared)), held.unknown)
 
 
-def duplicate_groups(workspace: Workspace, *, tests: bool = False) -> Groups:
+def duplicate_groups(workspace: Workspace, *, tests: bool = False, within: str = "") -> Groups:
     """Every group of exact copies, and of renamed ones that are no exact group, the definitions in tests only where
-    `tests`; a group whose every member is inside a class of a group of its kind is folded into it."""
+    `tests`; a group whose every member is inside a class of a group of its kind is folded into it. Given `within` (a
+    repository, a folder or a file), the groups with a member there alone, each whole, as its copies elsewhere are the
+    lead: on four repositories, 836 groups and 237 KB of JSON, with nothing to narrow them (the audit of 0.4.0).
+    `ValueError` for a place the workspace does not hold, naming its repositories."""
+    place = _place(workspace, within) if within else ""
     held = workspace.clones
     found: list[CloneGroup] = []
     for how, floor in _FLOORS:
@@ -198,14 +204,36 @@ def duplicate_groups(workspace: Workspace, *, tests: bool = False) -> Groups:
             if not all(outer_of(key) & grouped for key in keys)
         ]
     found.sort(key=lambda one: (-one.statements, _ORDER[one.how], one.members))
-    return Groups(tuple(found), held.unknown)
+    if place:
+        found = [one for one in found if any(_under(member, place) for member in one.members)]
+    return Groups(tuple(found), held.unknown, place)
+
+
+def _place(workspace: Workspace, given: str) -> str:
+    """A repository, a folder or a file the workspace holds, as `duplicate_groups` narrows to it; `ValueError` naming
+    the repositories otherwise."""
+    place = given.rstrip("/")
+    if place in workspace.files or any(one.startswith(f"{place}/") for one in workspace.files):
+        return place
+    raise ValueError(
+        f"no repository, folder or file {given!r} in the workspace: give repo, repo/folder or repo/path; the "
+        f"repositories are {', '.join(sorted(workspace.repos))}"
+    )
+
+
+def _under(member: str, place: str) -> bool:
+    """Whether a definition is in the file or under the folder `place` names."""
+    file = file_of(member)
+    return file == place or file.startswith(f"{place}/")
 
 
 def similar(workspace: Workspace, definition: str, *, limit: int = 10, tests: bool = False) -> tuple[Lead, ...]:
     """The definitions like `definition`, best first: its name's and its docstring's words against every other's
     (BM25 over the words codegraph_rag indexes), fused (reciprocal rank) with the share of the imports both use,
     weighed by how rare each is, where it uses `IMPORTS` or more; none in its own file, and none in a test unless
-    `tests`. Leads to read, never links."""
+    `tests`. Leads to read, never links. `ValueError` for a limit below 1, which found none and said none is like it
+    (the audit of 0.4.0)."""
+    query.at_least_one(limit=limit)
     held = workspace.clones
     key = _definition(workspace, definition)
     allowed = {one for one in held.prints if file_of(one) != file_of(key) and (tests or not held.test(one))}
@@ -213,7 +241,7 @@ def similar(workspace: Workspace, definition: str, *, limit: int = 10, tests: bo
     by_words = {one: score for one, score in workspace.definition_index.scores(asked).items() if one in allowed}
     by_imports = held.overlap(key, allowed) if len(held.uses[key]) >= IMPORTS else {}
     rankings = [search.ranked(scores)[:RANKED] for scores in (by_words, by_imports) if scores]
-    fused = sorted(search.fused(*rankings).items(), key=lambda one: (-one[1], one[0]))[: max(limit, 0)]
+    fused = sorted(search.fused(*rankings).items(), key=lambda one: (-one[1], one[0]))[:limit]
     return tuple(
         Lead(rank, one, score, by_words.get(one, 0.0), by_imports.get(one, 0.0))
         for rank, (one, score) in enumerate(fused, 1)

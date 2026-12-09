@@ -208,7 +208,8 @@ def test_files_that_usually_change_with_it_are_rendered_apart_last_and_counted()
         text
     )
     assert text.endswith(
-        "\nlib:\n  test lib/tests/test_a.py\n  usually changes with (history, not the graph):\n"
+        f"\n\n{render.TESTS_TO_RUN}:\n  lib:\n    lib/tests/test_a.py\n\n"
+        "lib:\n  usually changes with (history, not the graph):\n"
         "    lib/pkg/b.py: in 3 of the 5 commits that changed lib/pkg/a.py\n"
         "    lib/pkg/f.py: in 2 of the 2 commits that changed lib/pkg/a.py"
     )

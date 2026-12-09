@@ -10,7 +10,8 @@ What a use may run is codegraph's own reading (`Graph.callers`, `Graph.used_by`)
 a class runs its `__init__` and `__new__`, wherever `lookup`'s walk up its bases finds them, another repository's too;
 a dispatching use (`self.m()`, a declared type's member) may run each override of what it reaches, in a subclass of
 another repository too. Never guessed: a use two files answer reaches each, `ambiguous`; a call no graph resolves is
-kept apart (`unresolved`), by its name as written, as "at least", never as a caller."""
+kept apart (`unresolved`), by its name as written, as "at least", never as a caller nor as a callee. `walk` follows
+the uses up, to who calls; `down` follows the calls down, to what is called (`callees`), each step a `UseStep`."""
 
 from __future__ import annotations
 
@@ -95,7 +96,8 @@ class UseStep:
 @dataclass(frozen=True, slots=True, order=True)
 class Affected:
     """A definition, or a file's module code by the file's id, that may run or use a changed one, after `hops` uses, by
-    the chain `via` (from the changed definition outward)."""
+    the chain `via` (from the changed definition outward); in `callees`' answer, one the subject's code may run, the
+    chain from the subject down."""
 
     definition: str
     hops: int
@@ -257,6 +259,23 @@ class UseIndex:
         return below
 
     @cached_property
+    def calls_of(self) -> dict[str, list[Ref]]:
+        """What each user's code calls, by the user's id (a definition, or a file's for its module code), for
+        `callees`: each call, decorator and fixture request (`CALLS`) to what it reaches directly, and to what it may
+        run besides (`_runs`: a class's `__init__` and `__new__`, each override where it dispatches), `through` what it
+        reaches, as `callers` reads the same uses the other way."""
+        found: dict[str, list[Ref]] = defaultdict(list)
+        for refs in self.out.values():
+            for ref in refs:
+                if ref.kind not in CALLS:
+                    continue
+                found[ref.user].append(ref)
+                if ref.end in self.kinds:
+                    for end in self._runs(ref.end, ref.kind == "call", ref.dispatch):
+                        found[ref.user].append(ref._replace(end=end, through=ref.end, ambiguous=False))
+        return found
+
+    @cached_property
     def by_name(self) -> dict[str, list[Ref]]:
         """The calls no graph resolves, by the last part of their name as written: `thing.total` by `total`."""
         found: dict[str, list[Ref]] = defaultdict(list)
@@ -273,12 +292,14 @@ def walk(
     leave: Collection[str] = frozenset(),
     transitive: bool = True,
     inside: Callable[[str], bool] = lambda _one: False,
+    max_depth: int | None = None,
 ) -> dict[str, Affected]:
     """Breadth first from `starts`, through the uses that may run or use each (`kinds` alone where given): each user
     reached once, by its shortest chain. A user in a file of `leave` (the tests, where they are left out) is neither
     listed nor walked through; a test file not left out is walked through, as a helper or a fixture there takes the
     code for the tests that call it (as `query._reached` walks a test file); a user `inside` the subject is never
-    listed nor walked through. With `transitive` off, the direct users alone."""
+    listed nor walked through. With `transitive` off, the direct users alone; with `max_depth`, those at most that
+    many uses away (breadth first, so each is at its shortest chain's length)."""
     found: dict[str, Affected] = {}
     seen = set(starts)
     todo: deque[tuple[str, tuple[UseStep, ...]]] = deque((one, ()) for one in sorted(seen))
@@ -290,14 +311,45 @@ def walk(
             if ref.file in leave:
                 continue
             seen.add(ref.user)
-            chain = (
-                *via,
-                UseStep(ref.user, ref.line, here, ref.name, ref.kind, ref.through, ref.dispatch, ref.ambiguous),
-            )
+            chain = (*via, as_step(ref, here))
             found[ref.user] = Affected(ref.user, len(chain), chain)
-            if transitive:
+            if transitive and (max_depth is None or len(chain) < max_depth):
                 todo.append((ref.user, chain))
     return found
+
+
+def down(
+    index: UseIndex,
+    starts: Iterable[str],
+    *,
+    leave: Collection[str] = frozenset(),
+    inside: Callable[[str], bool] = lambda _one: False,
+    max_depth: int | None = None,
+) -> dict[str, Affected]:
+    """`walk` the other way, for `callees`: breadth first from `starts` down through what each one's code calls
+    (`UseIndex.calls_of`), each callee reached once, by its shortest chain, from the subject down. A callee in a file
+    of `leave` (the tests a runner collects, where they are left out) or `inside` the subject is neither listed nor
+    walked through, as `walk` leaves a caller; a file a call reaches is listed, never walked through, as a call runs no
+    module's code. With `max_depth`, those at most that many calls away."""
+    found: dict[str, Affected] = {}
+    seen = set(starts)
+    todo: deque[tuple[str, tuple[UseStep, ...]]] = deque((one, ()) for one in sorted(seen))
+    while todo:
+        here, via = todo.popleft()
+        for ref in sorted(index.calls_of.get(here, ())):
+            if ref.end in seen or inside(ref.end) or file_of(ref.end) in leave:
+                continue
+            seen.add(ref.end)
+            chain = (*via, as_step(ref, ref.end))
+            found[ref.end] = Affected(ref.end, len(chain), chain)
+            if ref.end in index.kinds and (max_depth is None or len(chain) < max_depth):
+                todo.append((ref.end, chain))
+    return found
+
+
+def as_step(ref: Ref, used: str) -> UseStep:
+    """A use on the way: `ref`'s user uses `used`."""
+    return UseStep(ref.user, ref.line, used, ref.name, ref.kind, ref.through, ref.dispatch, ref.ambiguous)
 
 
 def names_of(index: UseIndex, definitions: Iterable[str]) -> dict[str, list[str]]:

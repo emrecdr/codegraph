@@ -186,14 +186,16 @@ def test_who_calls_a_definition_directly_or_on_through_its_callers_tests_in_or_o
     # A call no graph resolves, named like it, in a file that reaches it by imports: a lead, never a caller.
     assert direct.possible == (PossibleCall(LOOSE, 13, "thing.total", TOTAL),)
     every = callers(workspace, TOTAL, transitive=True)
-    assert [(one.definition, one.hops) for one in every.callers] == [(PAGE, 2), (SUMMARY, 1)]
-    assert every.callers[0].via[1] == UseStep(PAGE, 9, SUMMARY, "summary", "call")
+    assert [(one.definition, one.hops) for one in every.callers] == [(SUMMARY, 1), (PAGE, 2)]  # nearest first
+    assert every.callers[1].via[1] == UseStep(PAGE, 9, SUMMARY, "summary", "call")
     tested = callers(workspace, TOTAL, transitive=True, tests=True)
     test_page = "service/tests/test_report.py::test_page"
-    assert [(one.definition, one.hops) for one in tested.callers] == [(PAGE, 2), (SUMMARY, 1), (test_page, 3)]
+    assert [(one.definition, one.hops) for one in tested.callers] == [(SUMMARY, 1), (PAGE, 2), (test_page, 3)]
     text = render.callers(tested)
     assert text.startswith(f"Who calls {TOTAL}, a definition (and who calls them, tests in): 3 caller(s), 1 possible")
-    assert f"  {test_page}, 3 call(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH})" in text
+    assert f"  {SUMMARY}, 1 call(s) away: {TOTAL} <- line 5 (as order.total, {DISPATCH})" in text
+    whole = render.callers(tested, render.Page(detailed=True))
+    assert f"  {test_page}, 3 call(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH})" in whole
     assert f"  {REPORT}:13 loose: thing.total, may be {TOTAL}" in text
 
 
@@ -212,7 +214,9 @@ def test_a_call_of_a_subclass_runs_its_base_s_init_in_another_repository(tmp_pat
     assert found.callers == (
         Affected(make, 1, (UseStep(make, 5, f"{ORDER}.__init__", "Big", "call", f"{ORDERS}::Big"),)),
     )
-    assert "<- service/service/make.py:5 make (as Big, calling the class Big)" in render.callers(found)
+    assert f"  {make}, 1 call(s) away: {ORDER}.__init__ <- line 5 (as Big, calling the class Big)" in render.callers(
+        found
+    )
 
 
 def test_a_change_to_a_definition_reaches_what_may_run_or_use_it_beside_the_files(tmp_path: Path) -> None:
@@ -225,7 +229,7 @@ def test_a_change_to_a_definition_reaches_what_may_run_or_use_it_beside_the_file
     by_repo = {one.repo: one for one in found.repos}
     shared, service_ = by_repo["shared"], by_repo["service"]
     assert shared.definitions == ()
-    assert [(one.definition, one.hops) for one in service_.definitions] == [(PAGE, 2), (SUMMARY, 1)]
+    assert [(one.definition, one.hops) for one in service_.definitions] == [(PAGE, 2), (SUMMARY, 1)]  # by id
     assert {one.file for one in service_.files} == {"service/service/api.py", ORDERS, REPORT}  # by file, as before
     # A test that calls one, or imports its file taking one of them, or the module whole; never one taking only Big.
     assert service_.definition_tests == ("service/tests/test_report.py", "service/tests/test_shared.py")
@@ -235,9 +239,10 @@ def test_a_change_to_a_definition_reaches_what_may_run_or_use_it_beside_the_file
     text = render.impact(found)
     assert "service: now (service takes shared by editable at ../shared); 3 file(s), 4 test(s); by definition: " in text
     assert "2 definition(s), 2 test(s), 1 possible caller(s)" in text
+    assert f"    {PAGE}, 2 use(s) away: {SUMMARY} <- line 9 (as summary)" in text  # its last step
     assert (
         f"    {PAGE}, 2 use(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH}) <- {REPORT}:9 page"
-        in text
+        in render.impact(found, render.Page(detailed=True))
     )
 
 

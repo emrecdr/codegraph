@@ -1,0 +1,289 @@
+"""The answers' shape, from the validated audit of 0.4.0 (its items A1-A6): what an answer is at least of first in every
+answer, each list cut on its own and paged (`limit`, `offset`), and in `impact` the changed repository and the tests to
+run first; narrowing (`max_depth`, `groups`, `within`); transitive callers nearest first, one line each, the whole chain
+when detailed; `callees`, downward and across repositories; a definition read as a value, said apart from its callers;
+and the command line refusing what the MCP schema refuses."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+from rag_helpers import repo, write
+from test_calls import LOOSE, ORDER, ORDERS, PAGE, REPORT, SUMMARY, TOTAL, billing
+from test_clones import workspace as copies
+
+from codegraph_rag import (
+    Callers,
+    Clone,
+    CloneGroup,
+    Duplicates,
+    Groups,
+    Impact,
+    PossibleCall,
+    Reached,
+    RepoImpact,
+    Step,
+    UseStep,
+    Workspace,
+    callees,
+    callers,
+    connections,
+    context,
+    duplicate_groups,
+    find,
+    impact,
+    render,
+    similar,
+)
+from codegraph_rag.calls import DISPATCH, Affected
+from codegraph_rag.cli import (
+    BUDGET_LEAST,
+    BUDGET_MOST,
+    CONTEXT_MOST,
+    DONE,
+    FIND_MOST,
+    SIMILAR_MOST,
+    USAGE,
+    main,
+)
+from codegraph_rag.model import Finding
+
+TEST_PAGE = "service/tests/test_report.py::test_page"
+UNPARSED = (Finding("unparsed", "big", 0, "1 file(s) not parsed, e.g. m.py (syntax error at line 16)"),)
+
+
+def test_copies_say_what_they_are_at_least_of_before_the_copies() -> None:
+    """The audit, A1: on twelve repositories `duplicate_groups` cut 189 K characters, its not-parsed findings among
+    them, as `duplicates` and `duplicate_groups` said them last."""
+    many = tuple(CloneGroup("exact", 5, (f"big/m{n:04}.py::f", f"big/n{n:04}.py::f")) for n in range(965))
+    text = render.bounded(render.groups(Groups(many, UNPARSED)))
+    assert text.index("At least") < text.index("- exact")
+    assert "m.py (syntax error at line 16)" in text
+    clones = tuple(Clone(f"big/m.py::f{n}", f"big/n.py::f{n}", "exact", 1.0) for n in range(900))
+    text = render.bounded(render.duplicates(Duplicates("big/m.py", 900, clones, (), UNPARSED)))
+    assert text.index("At least") < text.index("- big/m.py::f0 ")
+
+
+def test_each_list_is_cut_on_its_own_and_says_how_to_ask_for_the_rest() -> None:
+    """The audit, A1: a long list pushed the lists after it out of an answer cut at its end; each list is cut on its
+    own, the rest counted with how to page it."""
+    many = tuple(
+        Affected(f"r/m.py::f{n:03}", 1, (UseStep(f"r/m.py::f{n:03}", n + 1, "r/a.py::g", "g", "call"),))
+        for n in range(100)
+    )
+    maybe = tuple(PossibleCall(f"r/p.py::h{n:02}", n + 1, "x.g", "r/a.py::g") for n in range(50))
+    found = Callers("r/a.py::g", "definition", False, False, many, maybe, UNPARSED)
+    text = render.callers(found, render.Page(limit=10))
+    assert text.count("+90 more: ask with offset 10") == 1 and text.count("+40 more: ask with offset 10") == 1
+    assert "r/p.py:1 h00: x.g, may be r/a.py::g" in text and "r/m.py::f010" not in text
+    paged = render.callers(found, render.Page(limit=10, offset=95))
+    assert "... 95 before these (offset 95)" in paged and "r/m.py::f095" in paged and "r/m.py::f094" not in paged
+
+
+def test_impact_shows_the_changed_repository_first_then_the_soonest_and_every_test_to_run_before_a_long_list() -> None:
+    """The audit, A1: by name, a consumer on a pin came before the repository the change is made in, and a long list
+    of one repository pushed out another's tests to run, which the answer by file holds."""
+    long = tuple(
+        Reached(f"a/package/module_{n:03}.py", 2, (Step(f"a/package/module_{n:03}.py", 3, "z/core.py"),))
+        for n in range(600)
+    )
+    a = RepoImpact("a", "on the next pin bump", "a git pin", long, ("a/tests/test_a.py",))
+    m = RepoImpact("m", "now", "a folder", (), ("m/tests/test_m.py",))
+    z = RepoImpact("z", "changed", "the change is made here", (), ("z/tests/test_z.py",))
+    text = render.bounded(render.impact(Impact(("z/core.py",), (a, m, z), UNPARSED), render.Page(limit=1000)))
+    assert text.index("\nz: changed") < text.index("\nm: now") < text.index("\na: on the next pin bump")
+    assert text.index("At least") < text.index("a/tests/test_a.py") < text.index("module_000")
+    assert all(test in text for test in ("a/tests/test_a.py", "m/tests/test_m.py", "z/tests/test_z.py"))
+    assert text.endswith("ask a narrower question, or page it (limit, offset)")
+
+
+def test_the_tests_to_run_of_a_real_change_come_before_its_lists(tmp_path: Path) -> None:
+    found = impact(billing(tmp_path), {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order"])
+    text = render.impact(found)
+    assert text.index("Tests to run (by file") < text.index("\n  by definition, what may run")
+    assert "\n  service:\n    service/tests/test_models.py\n" in text
+
+
+def test_callers_walk_on_as_far_as_asked(tmp_path: Path) -> None:
+    """The audit, A2: no answer took a depth."""
+    workspace = billing(tmp_path)
+    found = callers(workspace, TOTAL, tests=True, max_depth=2)
+    assert [(one.definition, one.hops) for one in found.callers] == [(SUMMARY, 1), (PAGE, 2)]
+    assert found.transitive and found.max_depth == 2
+    assert "(and who calls them, up to 2 call(s) away, tests in)" in render.callers(found)
+    with pytest.raises(ValueError, match="max_depth of 1 or more"):
+        callers(workspace, TOTAL, max_depth=0)
+
+
+def test_transitive_callers_come_nearest_first_one_line_each_the_whole_chain_when_detailed(tmp_path: Path) -> None:
+    """The audit, A3: sorted by id, a cut of `link`'s 462 callers kept 38, 7-10 calls away, and dropped both callers
+    one call away; each line repeated its whole chain (208,072 characters)."""
+    found = callers(billing(tmp_path), TOTAL, transitive=True, tests=True)
+    assert [(one.definition, one.hops) for one in found.callers] == [(SUMMARY, 1), (PAGE, 2), (TEST_PAGE, 3)]
+    text = render.callers(found)
+    assert f"\n  {TEST_PAGE}, 3 call(s) away: {PAGE} <- line 5 (as page)\n" in text
+    whole = render.callers(found, render.Page(detailed=True))
+    chain = f"{TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH}) <- {REPORT}:9 page (as summary)"
+    assert f"\n  {TEST_PAGE}, 3 call(s) away: {chain} <- service/tests/test_report.py:5 test_page (as page)" in whole
+
+
+def test_connections_answer_the_groups_asked_for_alone(tmp_path: Path) -> None:
+    """The audit, A2: `connections` took an id alone."""
+    workspace = billing(tmp_path)
+    found = connections(workspace, ORDER, groups=["called by", "subclasses"])
+    assert [group.name for group in found.groups] == ["subclasses", "called by"]
+    with pytest.raises(ValueError, match=r"no group 'callers'.*called by"):
+        connections(workspace, ORDER, groups=["callers"])
+
+
+def test_groups_of_copies_narrow_to_those_with_a_member_in_a_place(tmp_path: Path) -> None:
+    """The audit, A2: `duplicate_groups` took `tests` alone; 836 groups on four repositories."""
+    workspace = copies(tmp_path)
+    every = {one.members for one in duplicate_groups(workspace).groups}
+    tool = {one.members for one in duplicate_groups(workspace, within="tool").groups}
+    assert tool and tool < every and all(any(m.startswith("tool/") for m in members) for members in tool)
+    assert {one.members for one in duplicate_groups(workspace, within="app/pkg/calc.py").groups} == {
+        ("app/pkg/calc.py::bump", "app/pkg/more.py::bump_again"),
+        ("app/pkg/calc.py::sum_up", "app/pkg/calc.py::total"),
+    }
+    with pytest.raises(ValueError, match=r"no repository, folder or file 'nosuch'.*app, tool"):
+        duplicate_groups(workspace, within="nosuch")
+
+
+def test_what_a_definition_calls_directly_or_on_down_across_repositories(tmp_path: Path) -> None:
+    """The audit, A4: no command or tool answered "what does it call" past one step."""
+    workspace = billing(tmp_path)
+    direct = callees(workspace, PAGE)
+    assert [(one.definition, one.hops) for one in direct.callees] == [(SUMMARY, 1), (ORDER, 1)]
+    deep = callees(workspace, PAGE, transitive=True)
+    assert [(one.definition, one.hops) for one in deep.callees] == [(SUMMARY, 1), (ORDER, 1), (TOTAL, 2)]
+    assert deep.callees[2].via == (
+        UseStep(PAGE, 9, SUMMARY, "summary", "call"),
+        UseStep(SUMMARY, 5, TOTAL, "order.total", "call", dispatch=True),
+    )
+    text = render.callees(deep)
+    assert text.startswith(f"What {PAGE}, a definition, calls (and what they call, tests left out): 3 callee(s)")
+    assert f"\n  {TOTAL}, 2 call(s) away: {REPORT}:5 summary (as order.total, {DISPATCH})" in text
+    assert callees(workspace, PAGE, max_depth=1).callees == direct.callees
+    said = f"1 call(s) in its code resolve to no definition, e.g. {REPORT}:13 thing.total: it may call more"
+    assert Finding("unresolved", LOOSE, 0, said) in callees(workspace, LOOSE).unknown
+
+
+def test_a_dispatching_call_s_callees_are_what_it_reaches_and_each_override(tmp_path: Path) -> None:
+    """As `callers` reads it the other way: a call that dispatches may run each override, in another repository too."""
+    billing(tmp_path)
+    big = "from shared import Order\n\n\nclass Big(Order):\n    def total(self):\n        return 1\n"
+    write(tmp_path / "service", {"service/orders.py": big})
+    found = callees(Workspace.open(tmp_path), SUMMARY)
+    assert [(one.definition, one.via[-1].through) for one in found.callees] == [
+        (f"{ORDERS}::Big.total", TOTAL),
+        (TOTAL, ""),
+    ]
+    assert "as order.total, reaching Order.total, which it overrides" in render.callees(found)
+
+
+def test_a_definition_read_as_a_value_is_said_apart_from_its_callers(tmp_path: Path) -> None:
+    """The audit, A5: `records._chunk`, passed to `pool.map`, read "0 caller(s), 0 possible": 3.9% of the functions of
+    twelve repositories are so."""
+    code = "def chunk(x):\n    return x\n\n\ndef pooled(pool):\n    return pool.map(chunk, [1])\n"
+    repo(tmp_path, "r", {"pool.py": code})
+    found = callers(Workspace.open(tmp_path), "r/pool.py::chunk")
+    assert found.callers == ()
+    assert found.values == (UseStep("r/pool.py::pooled", 6, "r/pool.py::chunk", "chunk", "read"),)
+    text = render.callers(found)
+    assert text.startswith(
+        "Who calls r/pool.py::chunk, a definition (directly, tests left out): 0 caller(s), 0 possible, "
+        "1 read as a value"
+    )
+    assert "\n  r/pool.py::pooled: r/pool.py::chunk <- line 6 (reads chunk)" in text
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["find", "x", "--limit", "0"],
+        ["find", "x", "--limit", "-3"],
+        ["find", "x", "--limit", "51"],
+        ["context", "x", "--budget", "-5"],
+        ["similar", "r/a.py::f", "--limit", "0"],
+        ["callers", "r/a.py::f", "--max-depth", "0"],
+        ["callees", "r/a.py::f", "--offset", "-1"],
+        ["impact", "r", "a.py", "--limit", "0"],
+        ["duplicate-groups", "--limit", "x"],
+    ],
+)
+def test_the_command_line_refuses_what_the_mcp_schema_refuses(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], args: list[str]
+) -> None:
+    """The audit, A6: `find --limit 0` and `-3` answered "Nothing found" with exit 0; `context --budget -5` an entry."""
+    with pytest.raises(SystemExit) as exc:
+        main(["-C", str(tmp_path), *args])
+    assert exc.value.code == USAGE and "must be" in capsys.readouterr().err
+
+
+def test_the_api_refuses_a_limit_or_a_budget_below_one(tmp_path: Path) -> None:
+    """The audit, A6: with a limit of 0, "Nothing found" and "match no other definition's" were false."""
+    workspace = billing(tmp_path)
+    with pytest.raises(ValueError, match="1 or more"):
+        find(workspace, "order", limit=0)
+    with pytest.raises(ValueError, match="1 or more"):
+        context(workspace, "order", budget=0)
+    with pytest.raises(ValueError, match="1 or more"):
+        similar(workspace, ORDER, limit=0)
+
+
+def test_an_empty_workspace_says_so_and_how_to_name_one(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The audit, A6: on an empty folder `findings` said "every import ... was followed"."""
+    assert main(["-C", str(tmp_path), "findings"]) == DONE
+    said = capsys.readouterr()
+    assert "every import" not in said.out and "no repository was read" in said.out
+    assert f"no git repositories below {tmp_path.resolve()}; pass -C" in said.err
+
+
+def test_the_command_line_asks_each_new_question(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    billing(tmp_path)
+
+    def run(*args: str) -> str:
+        assert main(["-C", str(tmp_path), *args]) == DONE
+        return capsys.readouterr().out
+
+    assert run("callees", PAGE, "--transitive").startswith(f"What {PAGE}, a definition, calls (and what they call")
+    assert "+2 more: ask with offset 1" in run("callers", TOTAL, "--transitive", "--tests", "--limit", "1")
+    joined = run("connections", ORDER, "--group", "called by")
+    assert "called by:" in joined and "imports" not in joined
+    assert f"{TOTAL} <- {REPORT}:5 summary" in run("callers", TOTAL, "--max-depth", "2", "--detailed")
+    held = json.loads(run("--json", "callees", PAGE, "--max-depth", "2"))
+    assert [one["definition"] for one in held["callees"]] == [SUMMARY, ORDER, TOTAL]
+
+
+def test_the_mcp_tools_take_the_narrowing_and_callees_is_a_tool(tmp_path: Path) -> None:
+    pytest.importorskip("mcp")
+    from codegraph_rag.mcp_server import build_server
+
+    billing(tmp_path)
+    server = build_server(tmp_path)
+
+    async def asked() -> tuple[dict, str]:
+        tools = {tool.name: tool for tool in await server.list_tools()}
+        found = await server.call_tool("callees", {"id": PAGE, "transitive": True})
+        return tools, "\n".join(getattr(one, "text", "") for one in getattr(found, "content", ()))
+
+    tools, found = asyncio.run(asked())
+    props = {name: tool.input_schema["properties"] for name, tool in tools.items()}
+    assert {"max_depth", "limit", "offset", "detailed"} <= set(props["callers"]) <= set(props["callees"])
+    assert {"limit", "offset", "detailed"} <= set(props["impact"])
+    assert {"groups", "limit", "offset"} <= set(props["connections"])
+    assert {"within", "limit", "offset"} <= set(props["duplicate_groups"])
+    assert {"limit", "offset"} <= set(props["duplicates"])
+    assert props["callers"]["limit"]["minimum"] == 1 and props["callers"]["offset"]["minimum"] == 0
+    assert '"minimum": 1' in json.dumps(props["callers"]["max_depth"])
+    most = {name: props[name]["limit"]["maximum"] for name in ("find_code", "code_context", "similar_code")}
+    assert most == {"find_code": FIND_MOST, "code_context": CONTEXT_MOST, "similar_code": SIMILAR_MOST}
+    budget = props["code_context"]["budget"]
+    assert (budget["minimum"], budget["maximum"]) == (BUDGET_LEAST, BUDGET_MOST)
+    for name in ("callees", "duplicates", "duplicate_groups"):
+        assert "at least" in (tools[name].description or "").lower(), name
+    assert found.startswith(f"What {PAGE}, a definition, calls (and what they call, tests left out): 3 callee(s)")

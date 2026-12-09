@@ -7,8 +7,9 @@ version the three repositories share, as an optional extra; never a server writt
 The workspace is the one the server was started for, and no tool names another: an agent misled by text it read could
 otherwise point the server at any folder of the person's (adk-spec's MCP server, after its outside audit). Each call
 reads the workspace again, from the cache where nothing changed (1.5 s for 20 repositories, measured), so an answer is
-never older than the call. Eleven tools, each a few words for the agent to choose by (Anthropic's "Writing effective
-tools for agents"); every answer is text, under 24,000 characters, saying what it left out."""
+never older than the call. Twelve tools, each a few words for the agent to choose by (Anthropic's "Writing effective
+tools for agents"); every answer is text, under 24,000 characters, saying what it left out, each list of it cut on its
+own and paged with `limit` and `offset` (the audit of 0.4.0: "ask a narrower question" could not be followed)."""
 
 from __future__ import annotations
 
@@ -23,10 +24,28 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from . import clones, query, render
-from .cli import CALLERS_IN_TESTS, COPIES_IN_TESTS, TESTS, TRANSITIVE, workspace_root
+from .cli import (
+    CALLEES_IN_TESTS,
+    CALLEES_TRANSITIVE,
+    CALLERS_IN_TESTS,
+    COPIES_IN_TESTS,
+    DEPTH_MOST,
+    DETAILED,
+    LIMIT,
+    LINES_MOST,
+    MAX_DEPTH,
+    OFFSET,
+    OFFSET_MOST,
+    TESTS,
+    TRANSITIVE,
+    WITHIN,
+    workspace_root,
+)
 from .workspace import Workspace
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
+#: The groups `connections` answers, by name (`query.GROUPS`), for its `groups` parameter.
+NAMES = [name for name, _outward, _edges in query.GROUPS]
 INSTRUCTIONS = """\
 Code search and change impact across the Python repositories of one workspace, from a deterministic code graph:
 find_code and code_context find the code a question names (BM25 over names, comments and docstrings, one step along
@@ -36,12 +55,15 @@ next pin bump, and, apart, the documents that name the changed code and the file
 with it; dependents and import_path answer who depends on a repository and how one file reaches another;
 connections lists every connection of a file, definition, folder or repository, typed, both ways and across
 repositories (imports with the definition each takes, importers, tests, bases, subclasses, overrides, calls, callers,
-uses); callers says who calls a definition, directly or on through its callers, each with its chain; impact given
-changed definitions says, beside the files, the definitions that may run or use them; workspace lists the
+uses); callers says who calls a definition, directly or on through its callers, each with its chain, and apart who
+reads it as a value; callees says what it calls, directly or on down; impact given changed definitions says, beside
+the files, the definitions that may run or use them; workspace lists the
 repositories, their dependencies and what could not be followed; duplicates, duplicate_groups and similar_code give
 copies of code and code like a definition, as leads with scores, never as links. Every answer says what it is at least
 of: a call that resolves to no definition is counted there, and named like the definition asked of, listed as a
-possible caller, never as a caller. Ids are repo/path and repo/path::Name."""
+possible caller, never as a caller. Each list of an answer shows its first lines and counts the rest: ask again with
+offset (and limit) for more, or narrow the question (max_depth, groups, within). Ids are repo/path and
+repo/path::Name."""
 
 
 #: How the two search tools match, for the agent choosing its words (Anthropic's guidance on writing tools for agents:
@@ -70,7 +92,7 @@ def build_server(root: Path) -> MCPServer:
     )
     def workspace() -> str:
         workspace = opened()
-        return render.bounded(f"{render.repos(workspace)}\n\nFindings:\n{render.findings(workspace.findings)}")
+        return render.bounded(f"{render.repos(workspace)}\n\nFindings:\n{render.findings(workspace)}")
 
     @server.tool(
         description="Who depends on a repository, by which pin, and how far behind each pin is.", annotations=READS
@@ -80,7 +102,8 @@ def build_server(root: Path) -> MCPServer:
         return render.bounded(render.dependents(repo, found, undeclared))
 
     @server.tool(
-        description="What a change to files reaches, here and in every dependent repository, with tests, and the "
+        description="What a change to files reaches, here and in every dependent repository, with the tests to run "
+        "first, and the "
         "documents that name the changed code; and, apart, the files its history says usually change with it."
         " Given changed definitions, also the definitions that may run or use them, with each chain and their"
         " tests, and the calls no graph resolves named like them, as possible callers: what runs the change, "
@@ -97,10 +120,13 @@ def build_server(root: Path) -> MCPServer:
             Field(description="Changed definitions, as path::Name: adds the answer by definition; none for all"),
         ] = None,
         commit: Annotated[str, Field(description="The change's commit, where it is committed")] = "",
+        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
+        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
+        detailed: Annotated[bool, Field(description=DETAILED)] = False,
     ) -> str:
         changes = {repo: paths}
         found = _asked(query.impact, opened(), changes, symbols=symbols or (), commit=commit)
-        return render.bounded(render.impact(found))
+        return render.bounded(render.impact(found, render.Page(limit, offset, detailed)))
 
     @server.tool(description="The chain of imports from one file or definition to another.", annotations=READS)
     def import_path(
@@ -118,23 +144,32 @@ def build_server(root: Path) -> MCPServer:
     )
     def connections(
         id: Annotated[str, Field(description="repo/path, repo/path::Name, a folder as repo/path, or a repository")],
+        groups: Annotated[list[str] | None, Field(description=f"The groups to answer, of: {', '.join(NAMES)}")] = None,
+        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
+        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
     ) -> str:
-        return render.bounded(render.connections(_asked(query.connections, opened(), id)))
+        found = _asked(query.connections, opened(), id, groups=groups)
+        return render.bounded(render.connections(found, render.Page(limit, offset)))
 
     @server.tool(
         description="Who calls a definition (or a file's, a folder's, a repository's definitions), across "
-        "repositories, each caller with its chain of calls: directly, or on through the callers' callers. At least: "
-        "the calls no graph resolves that are named like it are listed apart as possible callers, never as callers, "
-        "those in files that do not reach it by imports counted.",
+        "repositories, nearest first, each caller with the call that makes it one: directly, or on through the "
+        "callers' callers; apart, the code that reads it as a value (a callback passed on), which calls nothing there. "
+        "At least: the calls no graph resolves that are named like it are listed apart as possible callers, never as "
+        "callers, those in files that do not reach it by imports counted.",
         annotations=READS,
     )
     def callers(
         id: Annotated[str, Field(description="repo/path::Name, repo/path, a folder as repo/path, or a repository")],
         transitive: Annotated[bool, Field(description=TRANSITIVE)] = False,
         tests: Annotated[bool, Field(description=CALLERS_IN_TESTS)] = False,
+        max_depth: Annotated[int | None, Field(description=MAX_DEPTH, ge=1, le=DEPTH_MOST)] = None,
+        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
+        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
+        detailed: Annotated[bool, Field(description=DETAILED)] = False,
     ) -> str:
-        found = _asked(query.callers, opened(), id, transitive=transitive, tests=tests)
-        return render.bounded(render.callers(found))
+        found = _asked(query.callers, opened(), id, transitive=transitive, tests=tests, max_depth=max_depth)
+        return render.bounded(render.callers(found, render.Page(limit, offset, detailed)))
 
     @server.tool(description=f"The files and definitions a question names, best first. {MATCHES}", annotations=READS)
     def find_code(
@@ -157,8 +192,33 @@ def build_server(root: Path) -> MCPServer:
         entries, left = query.context(opened(), question, limit=limit, budget=budget, tests=tests)
         return render.bounded(render.context(entries, left))
 
+    _callees_tool(server, opened)
     _clone_tools(server, opened)
     return server
+
+
+def _callees_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
+    """What a definition calls (`query.callees`): the audit of 0.4.0 found no tool for it past `connections`' one
+    step."""
+
+    @server.tool(
+        description="What a definition's code calls (or a file's, a folder's, a repository's), across repositories, "
+        "nearest first, each callee with the call that reaches it: directly, or on down through what they call. A "
+        "call of a class runs its __init__; a dispatching call is said so, and each override it may run is a callee. "
+        "At least: the calls no graph resolves in the code read are counted, never callees.",
+        annotations=READS,
+    )
+    def callees(
+        id: Annotated[str, Field(description="repo/path::Name, repo/path, a folder as repo/path, or a repository")],
+        transitive: Annotated[bool, Field(description=CALLEES_TRANSITIVE)] = False,
+        tests: Annotated[bool, Field(description=CALLEES_IN_TESTS)] = False,
+        max_depth: Annotated[int | None, Field(description=MAX_DEPTH, ge=1, le=DEPTH_MOST)] = None,
+        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
+        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
+        detailed: Annotated[bool, Field(description=DETAILED)] = False,
+    ) -> str:
+        found = _asked(query.callees, opened(), id, transitive=transitive, tests=tests, max_depth=max_depth)
+        return render.bounded(render.callees(found, render.Page(limit, offset, detailed)))
 
 
 def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:
@@ -166,21 +226,33 @@ def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:
 
     @server.tool(
         description="The copies of a definition's, a file's or a folder's code across the workspace: exact, renamed "
-        "or near, each with its score, a file or folder rolled up per other file or folder.",
+        "or near, each with its score, a file or folder rolled up per other file or folder. At least: the files not "
+        "parsed, whose code is compared with none.",
         annotations=READS,
     )
     def duplicates(
         target: Annotated[str, Field(description="repo/path::Name, repo/path, or a folder: repo/folder or repo")],
         tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False,
+        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
+        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
     ) -> str:
-        return render.bounded(render.duplicates(_asked(clones.duplicates, opened(), target, tests=tests)))
+        found = _asked(clones.duplicates, opened(), target, tests=tests)
+        return render.bounded(render.duplicates(found, render.Page(limit, offset)))
 
     @server.tool(
-        description="Every group of exact and of renamed copies in the workspace, the largest code first.",
+        description="Every group of exact and of renamed copies in the workspace, the largest code first; within a "
+        "repository, folder or file, those with a member there. At least: the files not parsed, whose code is "
+        "compared with none.",
         annotations=READS,
     )
-    def duplicate_groups(tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False) -> str:
-        return render.bounded(render.groups(clones.duplicate_groups(opened(), tests=tests)))
+    def duplicate_groups(
+        tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False,
+        within: Annotated[str, Field(description=WITHIN)] = "",
+        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
+        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
+    ) -> str:
+        found = _asked(clones.duplicate_groups, opened(), tests=tests, within=within)
+        return render.bounded(render.groups(found, render.Page(limit, offset)))
 
     @server.tool(
         description="The definitions like one, ranked by the words of names and docstrings fused with the imports "

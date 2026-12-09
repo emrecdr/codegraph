@@ -77,7 +77,9 @@ def test_the_workspace_is_the_folder_holding_the_repository_one_is_in(
 def test_an_answer_too_long_is_cut_at_a_line_and_says_so() -> None:
     text = "\n".join("x" * 99 for _ in range(1000))
     cut = bounded(text)
-    assert len(cut) <= LIMIT and cut.endswith("more characters left out: ask a narrower question")
+    assert len(cut) <= LIMIT and cut.endswith(
+        "more characters left out: ask a narrower question, or page it (limit, offset)"
+    )
     assert bounded("short") == "short"
 
 
