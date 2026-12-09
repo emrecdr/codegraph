@@ -60,17 +60,18 @@ A caller that keeps each file's facts (`codegraph.extract.extract(path, text)`, 
 are parsed; every file is linked again. One that parses a file for its own reasons too gets the same facts from its
 tree, `facts_of(path, text, tree)` (the text with a byte-order mark taken off, as `extract` parses it).
 
-An absolute import resolves only from the folders a run of its file puts on its path, so the files that say how the
-code runs are passed as text too, by path as git lists them: `build(sources, commit=sha, config={"pyproject.toml":
-text, "tests/pytest.ini": text})`, any of `pyproject.toml`, `setup.cfg`, `setup.py`, `pytest.toml`, `.pytest.toml`,
-`pytest.ini`, `.pytest.ini` and `tox.ini`. pytest's `pythonpath` reaches the tests below the file that configures
-pytest; a packaged project's install root (a `[build-system]`, or a `setup.py`: setuptools' `package-dir` and
-`packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's or setup.py's
-`package_dir`, else `src` where it holds Python, else the project's folder) reaches every file of that project, never
-another's. Left out, a `src` layout's tests read their package as outside.
+An absolute import resolves only from the folders a run of its file puts on its path, so the files that say how the code
+runs are passed as text too, by path as git lists them:
+`build(sources, commit=sha, config={"pyproject.toml": text, "tests/pytest.ini": text})`, any of `pyproject.toml`,
+`setup.cfg`, `setup.py`, `pytest.toml`, `.pytest.toml`, `pytest.ini`, `.pytest.ini` and `tox.ini`. pytest's `pythonpath`
+reaches the tests below the file that configures pytest; a packaged project's install root (a `[build-system]`, or a
+`setup.py`: setuptools' `package-dir` and `packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's
+`module-root`, setup.cfg's or setup.py's `package_dir`, else `src` where it holds Python, else the project's folder)
+reaches every file of that project, never another's. Left out, a `src` layout's tests read their package as outside.
 `installed=["dep/src"]` puts folders on every file's path, as an environment installs a dependency built in the same
-tree. A file's own `sys.path.insert` or `.append`, built from `__file__`, reaches the imports written after it, and a
-conftest.py's the tests below it; one relative to the working directory is not followed.
+tree. A file's own `sys.path.insert` or `.append`, built from `__file__`, reaches the imports written after it, each
+step taken as CPython takes it (`os.path.dirname` and `.parent` drop the last part as written, a literal `..` among
+them), and a conftest.py's the tests below it; one relative to the working directory is not followed.
 
 The graph may be kept where every tool looks for it, `.codegraph/graph.json` under the project, a folder that
 ignores itself (`store` is the library's only I/O; `build` reads nothing):
@@ -152,25 +153,30 @@ that is no name (3-5%). A build takes about twice as long as with no uses, and i
 
 A test that requests a pytest fixture runs it, so the request is a use too, of kind `fixture`, resolved as pytest 9.2
 resolves it (each rule checked with its `--fixtures-per-test`): a fixture is a function its module's imports make
-`pytest.fixture` mark, with or without a call, known by its `name=` or the name its module binds it by; a parameter
-of a test (a `test*` function, at the top or in `Test*` classes, of a file the caller's rule marks a test) or of a
-fixture requests the fixture of its name, and so does a `pytest.mark.usefixtures` string on a test, a test class or a
-test module's `pytestmark`. The nearest answers: the test's class and its bases, its module (what it defines or
-imports), then conftest.py in its folder and in each folder above; a fixture requesting its own name takes the next
-one up. Not requests, as pytest reads them: a parameter with a default, a positional-only one, a method's first, the
-arguments `mock.patch` and Hypothesis's `@given` fill, and a name a `parametrize` mark gives (one bound to a name at
-the module's top among them). pytest's own fixtures (`tmp_path`, `monkeypatch`, `request` and the rest) reach
-nothing; a name no fixture here answers is `unresolved`, a plugin's or one `pytest_plugins` names, which are not
-followed. An autouse fixture is one use by each test module's own code in its scope, at line 1, or by a test class:
-a use by a test module's or class's own code stands for every test in it. So `callers` of a fixture are the tests and
-fixtures that request it, and `used_by(..., tests=True, transitive=True)` walks through a conftest.py fixture to them,
-as it walks every test file's code with `tests`. Limits: a fixture's own requests are read from where it is defined,
-where pytest reads them from each test using it (none of seven repositories differs); and a parameter of a `test*`
-method of a `unittest.TestCase` class is read as a request, which pytest never passes (140 unresolved in the
-standard library, whose helpers fill such parameters; none in the seven). Measured on 40 commits each of seven
-repositories (33 of task-service), the test files changed with a commit or its next three that impact reaches by
-definition rose from 84% to 90% in adk-spec, 80% to 86% in adk-review and 43% to 74% in task-service, and stayed in
-four.
+`pytest.fixture` mark, with or without a call, known by its `name=` or the name its module binds it by; a parameter of a
+test (a `test*` function, at the top or in `Test*` classes, of a file the caller's rule marks a test) or of a fixture
+requests the fixture of its name, and so does a `pytest.mark.usefixtures` string on a test, a test class or a test
+module's `pytestmark`, a test class's looked up from the class itself. The nearest answers: the test's class and its
+bases, each class around it with its bases, its module (what it defines or imports), then conftest.py in its folder and
+in each folder above, up to the folder of the file that configures pytest (its default `confcutdir`), else the top; a
+fixture requesting its own name takes the next one up. Not requests, as pytest reads them: a parameter with a default, a
+positional-only one, a method's first, the arguments `mock.patch` and Hypothesis's `@given` fill, and a name a
+`parametrize` mark gives as a value (one bound to a name at the module's top among them), never one it passes to the
+fixture of its name (`indirect=True`, or in its `indirect` list; an `indirect` written any other way keeps every
+request). pytest's own fixtures (`tmp_path`, `monkeypatch`, `request` and the rest) reach nothing; a name no fixture
+here answers is `unresolved`, a plugin's or one `pytest_plugins` names, which are not followed. An autouse fixture is
+one use by each test module's own code in its scope, at line 1, or by a test class: a use by a test module's or class's
+own code stands for every test in it. So `callers` of a fixture are the tests and fixtures that request it, and
+`used_by(..., tests=True, transitive=True)` walks through a conftest.py fixture to them, as it walks every test file's
+code with `tests`. Limits: a fixture's own requests are read from where it is defined, where pytest reads them from each
+test using it (none of seven repositories differs); a fixture's `name=` that is no identifier is read as none, the
+fixture known by its function's name, so no text of the string enters the graph; the file that configures pytest is
+taken as the nearest one up from the test, so a run pytest configures from a folder above it reads more conftest.py
+files; and a parameter of a `test*` method of a `unittest.TestCase` class is read as a request, which pytest never
+passes (140 unresolved in the standard library, whose helpers fill such parameters; none in the seven). Measured on 40
+commits each of seven repositories (33 of task-service), the test files changed with a commit or its next three that
+impact reaches by definition rose from 84% to 90% in adk-spec, 80% to 86% in adk-review and 43% to 74% in task-service,
+and stayed in four.
 
 Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
 Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a
