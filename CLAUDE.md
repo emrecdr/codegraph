@@ -152,19 +152,19 @@ case checked with pytest's `--fixtures-per-test`.
 
 ## codegraph_rag
 
-- **Reads the workspace's repositories, never writes them.** Files as git lists them, git run with no optional lock and
-  `core.fsmonitor` off, never as `git status` (which writes the index and runs hooks), `git log` never checking a
+- **Reads the workspace's repositories, never writes them.** Files as git lists them, git run with no optional lock,
+  `core.fsmonitor` off and no transport (`protocol.allow=never`: a partial clone's lazy fetch ran the repository's own
+  `core.sshCommand`), never as `git status` (which writes the index and runs hooks), `git log` never checking a
   signature (a repository's `log.showSignature` runs its own `gpg.program`), a revision never read as an option, a link
   never followed; a diff (`discover.diff`) read by git's plumbing (`diff-index`, `diff-tree`), never `git diff`, which
-  rewrote the index for a file whose stat alone changed, with every filter driver turned off (comparing the working
-  tree ran a clean filter `.git/info/attributes` chose), no submodule asked (its `git status` ran its own filter), no
-  missing blob fetched (`protocol.allow=never`: a partial clone's fetch ran its `core.sshCommand`), and no program
+  rewrote the index for a file whose stat alone changed, with every filter driver turned off (comparing the working tree
+  ran a clean filter `.git/info/attributes` chose), no submodule asked (its `git status` ran its own filter), no missing
+  blob fetched (`protocol.allow=never`: a partial clone's fetch ran its `core.sshCommand`), and no program
   `diff.external`, a diff driver or textconv names, each probed (`tests/rag/test_diff.py`); it writes only
-  `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A
-  second working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O (`cache.source_hash`
-  reads the package's own modules); `records.py` starts its pool's interpreters. Markdown files are read too, by the
-  same rules, for `docs.py` alone, under a label of their own (`Source.docs_label`): a document edited alone is linked
-  again, and nothing else is built again.
+  `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A second working tree of a repository is skipped.
+  `discover.py` and `cache.py` hold all its I/O (`cache.source_hash` reads the package's own modules); `records.py`
+  starts its pool's interpreters. Markdown files are read too, by the same rules, for `docs.py` alone, under a label of
+  their own (`Source.docs_label`): a document edited alone is linked again, and nothing else is built again.
 - **Each repository's own graph is built as it is, never under its name**: a golden case answers otherwise under a
   `<repo>/` prefix (the standard library's, which looks at the tree's top; two did in 0.3.2); every file of codegraph's
   configuration names (`config.NAMES`) git lists, at any depth, goes to `build` as `config`, and into the repository's

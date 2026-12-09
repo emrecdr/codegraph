@@ -166,6 +166,32 @@ def test_git_says_whether_a_pin_holds_a_change_and_how_far_a_pin_is_behind(tmp_p
     assert drift(root, later, ("src/r/b.py",)) == (1, 0, ())
 
 
+@pytest.mark.skipif(os.name == "nt", reason="a program runs by its shebang on POSIX alone")
+def test_drift_in_a_partial_clone_fetches_nothing_and_runs_no_ssh_command_of_its_own(tmp_path: Path) -> None:
+    """Probed for 0.4.1 (the diff-impact work): `git diff --name-only pin HEAD` detects renames, and in a partial clone
+    that fetched the missing blobs, running the repository's own `core.sshCommand`. Every git call now refuses every
+    transport (`protocol.allow=never`), so where a blob is missing git cannot say, and drift says so."""
+    source = repo(tmp_path / "source", "lib", {"src/lib/a.py": "".join(f"x{i} = {i}\n" for i in range(40))})
+    pinned = git(source, "rev-parse", "HEAD")
+    (source / "src/lib/a.py").rename(source / "src/lib/b.py")
+    commit(source, {"src/lib/b.py": (source / "src/lib/b.py").read_text() + "y = 1\n"})
+    git(source, "config", "uploadpack.allowFilter", "true")
+    root = tmp_path / "ws" / "lib"
+    subprocess.run(
+        ["git", "clone", "-q", "--no-checkout", "--filter=blob:none", source.as_uri(), str(root)],
+        capture_output=True,
+        check=True,
+    )
+    marker = tmp_path / "ran"
+    program = tmp_path / "ssh"
+    program.write_text(f"#!/bin/sh\ntouch {marker}\nexit 1\n")
+    program.chmod(0o755)
+    git(root, "config", "core.sshCommand", str(program))
+    git(root, "config", "remote.origin.url", "ssh://example.invalid/lib")
+    drift(root, pinned, ("src/lib/b.py",))
+    assert not marker.exists()
+
+
 def test_a_rev_that_looks_like_an_option_never_reaches_git_as_one(tmp_path: Path) -> None:
     """The code review of 0.3.0: a pin's rev, from a repository's own pyproject, became `git diff --output=...`."""
     root = repo(tmp_path, "r", {"a.py": ""})

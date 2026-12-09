@@ -63,8 +63,10 @@ def _closes_fds() -> bool:
 
 
 _CLOSE_FDS = _closes_fds()
-#: Never a repository's own choice of program (its `core.fsmonitor`), and no lock or index written.
-_GIT = (_PROGRAM, "--no-optional-locks", "-c", "core.fsmonitor=false")
+#: Never a repository's own choice of program (its `core.fsmonitor`), and no lock or index written; and no transport,
+#: so no blob a partial clone lacks is ever fetched: the fetch ran the repository's own `core.sshCommand`, probed for
+#: 0.4.1 in a diff's patch and in `drift`'s rename detection. Where a blob is missing, git cannot say, and says so.
+_GIT = (_PROGRAM, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never")
 #: A revision git may be given: never one that reads as an option (`--output=...` wrote any file, the code review of
 #: 0.3.0), nor one holding a space or a NUL.
 _REVISION = re.compile(r"[^-\s\0][^\s\0]*")
@@ -103,9 +105,6 @@ _DIFF = (
     "--src-prefix=a/",  # the names a file's hunks are keyed by (`_name`)
     "--dst-prefix=b/",
 )
-#: No blob a partial clone lacks is fetched: the fetch a patch needed ran the repository's own `core.sshCommand`
-#: (probed); every transport refused, the read fails and says so.
-_OFFLINE = ("-c", "protocol.allow=never")
 #: A hunk's header in a -U0 patch: where its removed lines start in the old text, where its added lines start in the
 #: new one (each count after a comma, left out where it is one).
 _HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
@@ -453,9 +452,9 @@ def diff(root: Path, revisions: str = "HEAD") -> Diff:
     or a diff git cannot read (a blob a partial clone lacks, never fetched)."""
     base, head = _revisions(root, revisions)
     if head:
-        done = _run(root, *_OFFLINE, "diff-tree", "-r", *_DIFF, "--end-of-options", base, head)
+        done = _run(root, "diff-tree", "-r", *_DIFF, "--end-of-options", base, head)
     else:
-        done = _run(root, *_OFFLINE, *_unfiltered(root), "diff-index", *_DIFF, "--end-of-options", base)
+        done = _run(root, *_unfiltered(root), "diff-index", *_DIFF, "--end-of-options", base)
     if done is None or done.returncode != 0:
         said = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] if done is not None else []
         raise ValueError(f"git could not read the diff of {root}{f': {said[0]}' if said else ''}")
@@ -465,8 +464,8 @@ def diff(root: Path, revisions: str = "HEAD") -> Diff:
 
 def blob(root: Path, name: str) -> str | None:
     """A blob's text as git keeps it, None where git has it not: `cat-file` runs no filter or textconv unless asked,
-    and a blob a partial clone lacks is never fetched (`_OFFLINE`). Only a whole object id reaches git."""
-    return git(root, *_OFFLINE, "cat-file", "blob", name) if _COMMIT.fullmatch(name) else None
+    and a blob a partial clone lacks is never fetched (`_GIT`). Only a whole object id reaches git."""
+    return git(root, "cat-file", "blob", name) if _COMMIT.fullmatch(name) else None
 
 
 def _revisions(root: Path, given: str) -> tuple[str, str]:

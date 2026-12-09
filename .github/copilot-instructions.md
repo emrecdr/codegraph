@@ -104,15 +104,15 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
 ## codegraph_rag: its own invariants
 
 - It reads the workspace's repositories and never writes them (files as git lists them, git with no optional lock,
-  `core.fsmonitor` off and never as `git status`, `git log` never checking a signature, as a repository's
+  `core.fsmonitor` off, no transport (`protocol.allow=never`: a partial clone's lazy fetch ran the repository's own
+  `core.sshCommand`) and never as `git status`, `git log` never checking a signature, as a repository's
   `log.showSignature` runs its own `gpg.program`, no revision read as an option, no link followed; a diff read by git's
   plumbing, `diff-index` and `diff-tree`, never `git diff`, which rewrote the index, with every filter driver turned
   off, no submodule asked, no missing blob fetched (`protocol.allow=never`) and no program a diff driver names, each
-  probed in `tests/rag/test_diff.py`); it writes only
-  `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. All its I/O is in `discover.py` and `cache.py`
-  (`records.py` starts its pool's interpreters); a second working tree of a repository is skipped. Markdown files are
-  read too, by the same rules, for `docs.py` alone, under a label of their own: a document edited alone is linked
-  again, and nothing else is built again.
+  probed in `tests/rag/test_diff.py`); it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules.
+  All its I/O is in `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a second working tree of
+  a repository is skipped. Markdown files are read too, by the same rules, for `docs.py` alone, under a label of their
+  own: a document edited alone is linked again, and nothing else is built again.
 - A file is parsed once, and only where its text changed (`records.py`): one record of facts and words per file, kept
   in `rag.<repo>.files.json` by path and text hash under `VERSION`, Python's version and the hash of `records.MAKERS`'
   source (a module the record's code imports goes there), checked field by field at each read; a repository is
