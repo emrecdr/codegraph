@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from codegraph_rag.manifest import dist_name, normalized, pins
+from codegraph_rag.manifest import LOCKED, Requirement, dist_name, normalized, pinned, pins, requirements
 from codegraph_rag.model import Pin
 
 DISTS = {"shared-lib": "shared", "service": "service"}
@@ -106,3 +106,28 @@ def test_a_lock_rev_keeps_its_plus() -> None:
     config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n'
     lock = '[[package]]\nname = "shared-lib"\nversion = "1"\nsource = { git = "https://x/s?rev=v1.0+build" }\n'
     assert pins("service", config, lock, DISTS) == (Pin("service", "shared", "git", "v1.0+build", ""),)
+
+
+def test_a_requirement_by_a_name_no_repository_has_now_is_kept_where_git_pins_it() -> None:
+    """A git pin may name a repository by a name it had (an outside report on 0.4.1: codegraph became `codegraph-ast`),
+    which the workspace asks git of (`workspace._former`): such a requirement is kept, declared or held by the lock
+    alone, the lock's commit first; one from an index, held by the lock alone, can name none."""
+    other = "0" * 40
+    config = f'[project]\nname = "top"\ndependencies = ["old-lib @ git+https://x/old@{SHA}", "requests>=2"]\n'
+    lock = (
+        f'[[package]]\nname = "old-lib"\nversion = "1"\nsource = {{ git = "https://x/old?rev=main#{other}" }}\n'
+        f'[[package]]\nname = "older-lib"\nversion = "1"\nsource = {{ git = "https://x/older#{SHA}" }}\n'
+        '[[package]]\nname = "idna"\nversion = "3"\nsource = { registry = "https://pypi.org/simple" }\n'
+    )
+    found = requirements(config, lock, {"top", "shared-lib"})
+    assert found == (
+        Requirement("old-lib", "", "git", other),
+        Requirement("older-lib", LOCKED, "git", SHA),
+        Requirement("requests", "", "index", ""),
+    )
+    assert pinned("top", found, {"old-lib": "shared", "older-lib": "mid", "top": "top"}) == (
+        Pin("top", "mid", "git", SHA, LOCKED),
+        Pin("top", "shared", "git", other, ""),
+    )
+    assert pinned("top", found, {"older-lib": "mid"}) == ()  # one the lock alone holds: only beside one declared
+    assert requirements('[project]\nname = "top"\ndependencies = ["requests"]\n', lock, {"top"}) == ()

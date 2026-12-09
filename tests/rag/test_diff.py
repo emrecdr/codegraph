@@ -346,3 +346,28 @@ def test_the_mcp_tool_reads_a_diff_and_says_what_it_is_at_least_of(tmp_path: Pat
     assert set(tool.input_schema["properties"]) == {"repo", "base", "limit", "offset", "detailed"}
     assert "at least" in (tool.description or "").lower()
     assert "\nBy definition:\n  lib/pkg/core.py::first\n" in text
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a program runs by its shebang on POSIX alone")
+def test_a_pyproject_at_a_commit_runs_nothing_a_repository_configures_and_fetches_nothing(tmp_path: Path) -> None:
+    """A git pin by a name no repository has now reads a pyproject.toml at its commit (`discover.pyprojects`, the
+    outside report on 0.4.1), with `blobs`' guards: `cat-file` runs no filter or textconv unless asked, and no transport
+    is allowed, so a blob a partial clone lacks is never fetched (its fetch ran the repository's own `core.sshCommand`,
+    0.4.1): git cannot say what that commit declared, and no pin is found by it. Its batch ends whole at the missing
+    blob, so each is read alone, and the one here is read."""
+    files = {**SHARED, ".gitattributes": "pyproject.toml filter=evil diff=evil\n"}
+    source = repo(tmp_path / "source", "lib", files)
+    first = git(source, "rev-parse", "HEAD")
+    later = commit(source, {"pyproject.toml": SHARED["pyproject.toml"].replace("Shared_Lib", "shared-core")})
+    root = partial_clone(source, tmp_path / "ws" / "lib")
+    git(root, "cat-file", "blob", f"{first}:pyproject.toml")  # fetched: `first`'s is here, `later`'s is not
+    program, marker = tripwire(tmp_path, "program", then="cat")
+    for key in ("filter.evil.clean", "filter.evil.smudge", "filter.evil.process", "diff.evil.textconv"):
+        git(root, "config", key, str(program))
+    ssh, _ = tripwire(tmp_path, "ssh", then="exit 1")
+    git(root, "config", "core.sshCommand", str(ssh))
+    git(root, "config", "remote.origin.url", "ssh://example.invalid/lib")
+    assert discover.pyprojects(root, [first, later]) == {first: SHARED["pyproject.toml"]}
+    assert not marker.exists()
+    asked = ["git", "-C", str(root), "-c", "protocol.allow=never", "cat-file", "-e", f"{later}:pyproject.toml"]
+    assert subprocess.run(asked, capture_output=True, check=False).returncode != 0  # still missing: never fetched

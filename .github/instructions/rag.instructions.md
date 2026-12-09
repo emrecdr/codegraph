@@ -30,7 +30,11 @@ applyTo: "src/codegraph_rag/**/*.py"
   what crosses repositories.
 - Never guess: two repositories that answer an import stay `ambiguous`; an undeclared import is a `Finding`, never a
   `Link`; a test crosses by import (`via == "imports"`), never by its name; a git pin holds a change only where git
-  says its commit holds it. A document's code span or link to a Python file counts only where it names exactly one
+  says its commit holds it. A requirement names a repository by its distribution's name now (`manifest.py`) or, pinned
+  by git, by one it had: the repository that holds the commit and whose pyproject.toml declared that name there, as
+  git says (`workspace._former`, `discover.pyprojects`: 0.4.1's rename to `codegraph-ast` dropped adk-spec's pin);
+  never by a folder's name or a remote's URL, which a local clone or an ssh remote does not share; two that did are
+  neither, a `duplicate` finding. A document's code span or link to a Python file counts only where it names exactly one
   definition or file, with Graphify's guards for prose words. An answer says what it is "at least" of. What history
   says (`RepoImpact.changed_with`) is listed apart, never among the graph's files or tests.
 - Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `uses_of` gives, each record saying how;

@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 818 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 825 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -128,12 +128,15 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   and held in its label, so an edit to one builds it again; what crosses repositories comes from one more build of a
   consumer with its dependencies' library files, their package roots `installed` on its path.
 - Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a test
-  crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it; an id that names
-  nothing exactly is refused with what it may be, never taken; a document's code span, or link to a Python file,
-  links to its own repository's code only where it names exactly one definition or file, with Graphify's guards for
-  prose words (`docs.py`). What is read from text or from history is listed apart, never among the graph's files or
-  tests: the tests naming a changed module in a string (`RepoImpact.mentioned`), the documents naming the changed
-  code (`docs`) and the files that usually change with it (`changed_with`).
+  crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it; a requirement
+  names a repository by its distribution's name now or, pinned by git, by one it had: the repository that holds the
+  commit and whose pyproject.toml declared that name there, as git says (`workspace._former`; 0.4.1's rename to
+  `codegraph-ast` dropped adk-spec's pin), never by a folder's name or a remote's URL, and none where two did, said; an
+  id that names nothing exactly is refused with what it may be, never taken; a document's code span, or link to a
+  Python file, links to its own repository's code only where it names exactly one definition or file, with Graphify's
+  guards for prose words (`docs.py`). What is read from text or from history is listed apart, never among the graph's
+  files or tests: the tests naming a changed module in a string (`RepoImpact.mentioned`), the documents naming the
+  changed code (`docs`) and the files that usually change with it (`changed_with`).
 - Calls and uses across repositories (`calls.py`): a consumer's use its own graph found outside or resolved nowhere,
   that its build with its dependencies resolves into another repository, is kept as codegraph's `Use` under workspace
   ids, in `rag.<consumer>.links.json` beside the links, read back field by field; its own graph's answer stands, and two

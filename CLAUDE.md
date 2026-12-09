@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (818 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (825 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -178,9 +178,12 @@ case checked with pytest's `--fixtures-per-test`.
   what crosses is kept.
 - **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a
   repository with no dependency declared is a finding, never a link; a test crosses by import, never by its name; a
-  change reaches a git pin only once the pin's commit holds it; an id that names nothing exactly is refused with what
-  it may be, never taken; a document's code span, or link to a Python file, links to its own repository's code only
-  where it names exactly one definition or file, with Graphify's guards for prose words (`docs.py`). What is read
+  change reaches a git pin only once the pin's commit holds it; a requirement names a repository by its distribution's
+  name now or, pinned by git, by one it had: the repository that holds the commit and whose pyproject.toml declared
+  that name there, as git says (`workspace._former`; 0.4.1's rename to `codegraph-ast` dropped adk-spec's pin), never
+  by a folder's name or a remote's URL, and none where two did, said; an id that names nothing exactly is refused with
+  what it may be, never taken; a document's code span, or link to a Python file, links to its own repository's code
+  only where it names exactly one definition or file, with Graphify's guards for prose words (`docs.py`). What is read
   from text or from history is listed apart, never among the graph's files or tests: the tests naming a changed
   module in a string (`RepoImpact.mentioned`), the documents naming the changed code (`docs`) and the files that
   usually change with it (`changed_with`).

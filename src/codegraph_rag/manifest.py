@@ -2,6 +2,12 @@
 pyproject.toml (`[project].dependencies`, its extras, `[dependency-groups]`, `[tool.uv.sources]`) and uv.lock, the
 lock first, as it is what an install takes. Pure: text in, pins out.
 
+A requirement names a repository by its distribution's name now, or by one it had: one no repository's name names now,
+pinned by git, is on the repository that holds that commit and whose pyproject.toml declared that name there, as git
+says (`workspace._former`, by `discover.pyprojects`); never by a folder's name or a remote's URL, which a local clone or
+an ssh remote does not share. An outside report on 0.4.1: codegraph's distribution became `codegraph-ast`, and
+adk-spec's pin, by the old name in its pyproject.toml and uv.lock, named no repository.
+
 A pin says how a change reaches the consumer: a folder (`path`, `editable`, a uv `workspace` member) takes the
 dependency as it is on disk, so a change reaches it at once; a git commit takes it at that commit, so a change
 reaches it only once the commit holds it (`query`, by `discover.contains`); a version from an index, on a release."""
@@ -10,8 +16,8 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Iterator, Mapping
-from typing import Any
+from collections.abc import Collection, Iterable, Iterator, Mapping
+from typing import Any, NamedTuple
 from urllib.parse import unquote
 
 from .discover import table
@@ -38,27 +44,54 @@ def dist_name(pyproject: str | None) -> str:
     return normalized(name) if isinstance(name, str) else ""
 
 
-def pins(consumer: str, pyproject: str | None, uv_lock: str | None, dists: Mapping[str, str]) -> tuple[Pin, ...]:
-    """The consumer's pins on the repositories `dists` names (normalized distribution name: repository), one a
-    declaring group, each by the lock where it holds the dependency, else by `[tool.uv.sources]`, else by a direct
-    URL, else as a version from an index; and a pin in the `lock` group for each repository the lock alone holds,
-    one taken through another. Its own distribution, which `dists` names for it, is no dependency."""
+class Requirement(NamedTuple):
+    """A requirement as the manifest pins it: its normalized name, its group (`LOCKED` for one the lock alone holds),
+    and how and at what it is pinned."""
+
+    name: str
+    group: str
+    kind: PinKind
+    rev: str
+
+
+def requirements(pyproject: str | None, uv_lock: str | None, known: Collection[str]) -> tuple[Requirement, ...]:
+    """The consumer's requirements, each pinned by the lock where it holds it, else by `[tool.uv.sources]`, else by a
+    direct URL, else as a version from an index; and each the lock alone holds, one taken through another, that `known`
+    (the distribution names the workspace's other repositories have now) names or that is pinned by git, which may
+    name one by a name it had. The lock is read only where a declared requirement is `known` or may be pinned by git:
+    none other can be another repository's (reading every lock took 0.22 s of an open, the review of 0.3.0)."""
     config = parsed(pyproject)
-    declared = [(name, group, url) for name, group, url in _declared(config) if dists.get(name, consumer) != consumer]
-    if not declared:
-        return ()  # the lock is read only where a repository is declared (0.22 s of an open, the review of 0.3.0)
     uv = table(table(config.get("tool")).get("uv"))
     sources = {normalized(key): value for key, value in table(uv.get("sources")).items()}
+    declared = [(name, group, _sourced(sources.get(name)) or _from_url(url)) for name, group, url in _declared(config)]
+    if not any(name in known or kind == "git" for name, _group, (kind, _rev) in declared):
+        return ()
     locked = _locked(uv_lock)
-    found = set()
-    for name, group, url in declared:
-        kind, rev = locked.get(name) or _sourced(sources.get(name)) or _from_url(url)
-        found.add(Pin(consumer, dists[name], kind, rev, group))
-    named = {name for name, _group, _url in declared}
-    for name, (kind, rev) in locked.items():  # what it installs through another repository: its lock says at what
-        if name not in named and dists.get(name, consumer) != consumer:
-            found.add(Pin(consumer, dists[name], kind, rev, LOCKED))
+    found = {Requirement(name, group, *(locked.get(name) or pin)) for name, group, pin in declared}
+    named = {name for name, _group, _pin in declared}
+    found.update(
+        Requirement(name, LOCKED, kind, rev)
+        for name, (kind, rev) in locked.items()
+        if name not in named and (name in known or kind == "git")
+    )
     return tuple(sorted(found))
+
+
+def pinned(consumer: str, found: Iterable[Requirement], dists: Mapping[str, str]) -> tuple[Pin, ...]:
+    """The consumer's pins on the repositories `dists` names (normalized distribution name: repository; a name one
+    had too, `workspace._former`): one a requirement, in its group, and one a repository the lock alone holds, in the
+    `lock` group, only where the consumer declares one. Its own distribution, which `dists` names for it, is no
+    dependency."""
+    on = [one for one in found if dists.get(one.name, consumer) != consumer]
+    if all(one.group == LOCKED for one in on):
+        return ()
+    return tuple(sorted({Pin(consumer, dists[one.name], one.kind, one.rev, one.group) for one in on}))
+
+
+def pins(consumer: str, pyproject: str | None, uv_lock: str | None, dists: Mapping[str, str]) -> tuple[Pin, ...]:
+    """The consumer's pins on the repositories `dists` names, by their names now (`requirements`, `pinned`)."""
+    others = {name for name, repo in dists.items() if repo != consumer}
+    return pinned(consumer, requirements(pyproject, uv_lock, others), dists)
 
 
 def _declared(config: Mapping[str, Any]) -> Iterator[tuple[str, str, str]]:

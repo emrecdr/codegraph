@@ -2,7 +2,8 @@
 read, never written: its Python and Markdown files as git lists them (tracked, and untracked but not ignored), and the
 files that say how its code runs, at any depth (codegraph's `config.NAMES`); its pyproject.toml and uv.lock; once
 an impact asks, which Python files its last commits changed (`history`); and, once a diff is asked, git's diff of
-its work or of a range, with the blobs it names (`diff`, `blobs`). git runs with no optional lock, `core.fsmonitor`
+its work or of a range, with the blobs it names (`diff`, `blobs`); and, for a git pin by a name no repository has now,
+its pyproject.toml at the pinned commit (`pyprojects`). git runs with no optional lock, `core.fsmonitor`
 off and no transport (`_GIT`: a partial clone's fetch of a missing blob ran its own `core.sshCommand`, 0.4.1), and
 never as `git status`, which rewrites the index and runs the repository's own hooks and filters (the code review of
 0.3.0); `diff` runs git's plumbing alone, never `git diff`, which rewrote the index, every filter driver turned off
@@ -470,34 +471,72 @@ def blob(root: Path, name: str) -> str | None:
     return git(root, "cat-file", "blob", name) if _COMMIT.fullmatch(name) else None
 
 
+def pyprojects(root: Path, commits: Iterable[str]) -> dict[str, str]:
+    """The repository's pyproject.toml as it was at each of these commits it holds, by commit: the name a git pin may
+    give it, one it had (`workspace._former`). Read from git's objects as `blobs` reads them, by one `cat-file --batch`
+    that runs no filter or textconv and fetches nothing a partial clone lacks (`_GIT`), each alone where it ends whole
+    (`--batch-check`, which reads no blob, ends whole there too: probed). One call whatever the commits: a git
+    requirement of another project's repository is asked of every repository, and a call a commit took 74 ms for one
+    commit and 374 ms for five on 20 repositories, one a repository 75-77 ms (measured for 0.4.1).
+    `<commit>^{commit}:./pyproject.toml`: a commit's tree alone, and in it the file of the repository's own folder
+    (`./` is read from `-C`: a package of a monorepo reads its own). Only a whole commit id reaches git, as a rev comes
+    from a repository's own manifest. A commit git has not, or with no such file, is left out: git cannot say what was
+    declared there."""
+    wanted = sorted({one for one in commits if _COMMIT.fullmatch(one)})
+    names = [f"{commit}^{{commit}}:./pyproject.toml" for commit in wanted]
+    texts = _batch(root, names)
+    if texts is None:
+        texts = [git(root, "cat-file", "blob", name) for name in names]
+    return {commit: text for commit, text in zip(wanted, texts, strict=True) if text is not None}
+
+
+def pyprojects_of(asked: list[tuple[Path, set[str]]]) -> list[dict[str, str]]:
+    """`pyprojects` of each repository, by its folder and the commits asked of it, several at once, as `read_all`
+    reads them: a git requirement of another project's repository is asked of every repository, a call each (77-79 ms
+    on 20 repositories one after another, 14-15 ms at once; measured for 0.4.1)."""
+    if not asked:
+        return []
+    with ThreadPoolExecutor(READERS) as pool:
+        return list(pool.map(pyprojects, *zip(*asked, strict=True)))
+
+
 def blobs(root: Path, names: Iterable[str]) -> dict[str, str]:
     """Each blob's text, by its id, as `blob` reads it, one id that names none left out; read by one `cat-file --batch`
-    on a pipe of its own, where `blob` started git for each (3.6 ms a blob: `impact_of_diff` of codegraph's
-    3b19aae..HEAD took 0.71-0.75 s, then 0.42 s, the simplify pass over 0.4.1). Where the batch fails, as it does whole
-    at a blob a partial clone lacks (exit 128, probed with git 2.56), each is read alone, so a missing blob is its own
-    file's alone."""
+    (`_batch`), where `blob` started git for each (3.6 ms a blob: `impact_of_diff` of codegraph's 3b19aae..HEAD took
+    0.71-0.75 s, then 0.42 s, the simplify pass over 0.4.1). Where the batch fails, each is read alone, so a missing
+    blob is its own file's alone."""
     wanted = sorted({name for name in names if _COMMIT.fullmatch(name)})
-    if not wanted:
-        return {}
-    done = _run(root, "cat-file", "--batch", input="".join(f"{name}\n" for name in wanted).encode())
-    if done is None or done.returncode != 0:
-        return {name: text for name in wanted if (text := blob(root, name)) is not None}
-    return _batched(done.stdout)
+    texts = _batch(root, wanted)
+    if texts is None:
+        texts = [blob(root, name) for name in wanted]
+    return {name: text for name, text in zip(wanted, texts, strict=True) if text is not None}
 
 
-def _batched(out: bytes) -> dict[str, str]:
-    """`cat-file --batch`'s answer: each object as `<id> <type> <size>`, a line, then its bytes and a newline, decoded
-    as `git` decodes; `<id> missing` for one git has not, and an object of another type, left out."""
-    found: dict[str, str] = {}
+def _batch(root: Path, names: list[str]) -> list[str | None] | None:
+    """Each named object's text, in the order asked, by one `cat-file --batch` on a pipe of its own, None for one git
+    has not or that is no blob; None for all where git ends whole, as it does at a blob a partial clone lacks (exit 128,
+    probed with git 2.56), or gives other than one answer a name."""
+    if not names:
+        return []
+    done = _run(root, "cat-file", "--batch", input="".join(f"{name}\n" for name in names).encode())
+    found = _batched(done.stdout) if done is not None and done.returncode == 0 else []
+    return found if len(found) == len(names) else None
+
+
+def _batched(out: bytes) -> list[str | None]:
+    """`cat-file --batch`'s answers, in order: an object as `<id> <type> <size>`, a line, then its bytes and a newline,
+    decoded as `git` decodes, None where it is no blob; `<name> missing` for one git has not, None."""
+    found: list[str | None] = []
     at = 0
     while at < len(out):
         end = out.index(b"\n", at)
         head, at = out[at:end].split(b" "), end + 1
         if len(head) == 3:
-            name, kind, size = head[0].decode(), head[1], int(head[2])
-            if kind == b"blob":
-                found[name] = out[at : at + size].decode("utf-8", "replace")
+            size = int(head[2])
+            found.append(out[at : at + size].decode("utf-8", "replace") if head[1] == b"blob" else None)
             at += size + 1
+        else:
+            found.append(None)
     return found
 
 

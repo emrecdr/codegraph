@@ -18,7 +18,7 @@ from codegraph import Graph, Use, build
 from . import cache, discover, link, records, search
 from .calls import UseIndex
 from .docs import Citation, citations
-from .manifest import dist_name, pins
+from .manifest import Requirement, dist_name, pinned, requirements
 from .model import Finding, Link, Pin, Repo, file_of, name_of
 from .once import Once, _lock_of
 from .packages import exported
@@ -83,7 +83,13 @@ class Workspace:
         words = {name: held for name, (_, held) in built.items()}
         repos, duplicates = _repos(sources)
         dists = {repo.dist: repo.name for repo in repos.values() if repo.dist and repo.dist not in duplicates}
-        held = tuple(p for source in sources for p in pins(source.member.name, source.pyproject, source.uv_lock, dists))
+        known = {repo.dist for repo in repos.values() if repo.dist}
+        required = {
+            one.member.name: requirements(one.pyproject, one.uv_lock, known - {repos[one.member.name].dist})
+            for one in sources
+        }
+        former, renamed = _former(sources, required, known)
+        held = tuple(p for name, one in required.items() for p in pinned(name, one, dists | former.get(name, {})))
         texts = {source.member.name: source.files for source in sources}
         unread = {source.member.name: source.unread for source in sources}
         links, uses, found = _links(root, repos, graphs, texts, unread, held, use_cache)
@@ -92,7 +98,7 @@ class Workspace:
             for dist, names in sorted(duplicates.items())
         )
         cited = {one.member.name: _cited(root, one, graphs[one.member.name], use_cache, previous) for one in sources}
-        findings = tuple(sorted({*skipped, *named, *found, *_capped(root, graphs, use_cache)}))
+        findings = tuple(sorted({*skipped, *named, *renamed, *found, *_capped(root, graphs, use_cache)}))
         labels = {source.member.name: source.docs_label for source in sources}
         return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses, labels)
 
@@ -471,6 +477,50 @@ def _repos(sources: list[discover.Source]) -> tuple[dict[str, Repo], dict[str, l
         if dist:
             owners[dist].append(member.name)
     return repos, {dist: names for dist, names in owners.items() if len(names) > 1}
+
+
+def _former(
+    sources: list[discover.Source], required: dict[str, tuple[Requirement, ...]], known: set[str]
+) -> tuple[dict[str, dict[str, str]], list[Finding]]:
+    """Each consumer's requirements on a repository by a name it had, as `pinned` takes them (name: repository): a
+    requirement no repository's name names now (`known`), pinned by git, is on the repository that holds the commit and
+    whose pyproject.toml declared that name there, as git says (`discover.pyprojects`), never by a folder's name or a
+    remote's URL (a local clone, an ssh remote). Two that did are neither, and that is said, as two repositories of one
+    name now are. An outside report on 0.4.1: codegraph's distribution became `codegraph-ast`, and adk-spec's pin by
+    the old name named no repository."""
+    wanted = {
+        consumer: {(one.name, one.rev) for one in held if one.kind == "git" and one.name not in known}
+        for consumer, held in required.items()
+    }
+    declared = _declared_at(sources, wanted)
+    former: dict[str, dict[str, str]] = defaultdict(dict)
+    said: list[Finding] = []
+    for consumer, pairs in sorted(wanted.items()):
+        owners: dict[str, set[str]] = defaultdict(set)
+        for name, rev in pairs:
+            owners[name].update(repo for repo, had in declared.items() if repo != consumer and had.get(rev) == name)
+        for name, repos in sorted(owners.items()):
+            if len(repos) == 1:
+                former[consumer][name] = min(repos)
+            elif repos:
+                revs = ", ".join(sorted(rev for one, rev in pairs if one == name))
+                detail = f"{', '.join(sorted(repos))} each declared it at a commit {consumer} pins ({revs})"
+                said.append(Finding("duplicate", name, 0, f"{detail}; none is matched"))
+    return former, said
+
+
+def _declared_at(sources: list[discover.Source], wanted: dict[str, set[tuple[str, str]]]) -> dict[str, dict[str, str]]:
+    """The distribution name each repository declared at each rev another consumer pins by a name no repository has
+    now, where it holds that commit: git is asked only of those, by one call a repository, the repositories at once
+    (`discover.pyprojects_of`), as a requirement of another project's repository is asked of every one, and none
+    answers."""
+    asked = {
+        source.member.name: (source.member.root, revs)
+        for source in sources
+        if (revs := {rev for consumer, pairs in wanted.items() if consumer != source.member.name for _, rev in pairs})
+    }
+    texts = discover.pyprojects_of(list(asked.values()))
+    return {name: {rev: dist_name(text) for rev, text in got.items()} for name, got in zip(asked, texts, strict=True)}
 
 
 def _links(
