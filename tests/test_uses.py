@@ -570,6 +570,43 @@ def test_a_call_through_an_attribute_or_a_module_s_object_reads_it_and_calls_wha
     assert g.used_by("agent.py::AGENT") == ("orch.py::by_singleton",)
 
 
+def test_an_object_whose_type_goes_past_a_class_is_of_no_known_class() -> None:
+    """The fix of calls past a definition found it: `asked = Draft.model_validate(d)` was read as an object `Draft`'s
+    constructor made, so `asked.files` reached `Draft.files` and `asked.save()` the outside base's: a call past the
+    class read as a call of it. Never guess: what an outside factory or a classmethod returns, or a type named past a
+    class (`Draft.Missing`), has no class here, so its members reach nothing a graph resolves, and only a call of one
+    is kept. A class's own constructor, and a factory defined here, read as before."""
+    g = graph(
+        {
+            "m.py": (
+                "from pydantic import BaseModel\n"
+                "class Draft(BaseModel):\n"
+                "    files: list = []\n"
+                "    @classmethod\n"
+                "    def make(cls):\n"
+                "        return cls()\n"
+                "def load(d):\n"
+                "    asked = Draft.model_validate(d)\n"
+                "    asked.files\n"
+                "    asked.save()\n"
+                "    Draft.model_validate(d).files\n"
+                "    made = Draft.make()\n"
+                "    made.files\n"
+                "    ok = Draft()\n"
+                "    ok.files\n"
+                "    typed: Draft.Missing = d\n"
+                "    typed.files\n"
+            )
+        }
+    )
+    objects = [one for one in sites(g, "m.py::load") if one[1].split(".")[0] in ("asked", "made", "ok", "typed")]
+    assert objects == [
+        (10, "asked.save", "call", "unresolved", ""),
+        (15, "ok.files", "read", "local", "m.py::Draft.files"),
+    ]
+    assert not [one for one in sites(g, "m.py::load") if one[1] == "Draft.model_validate().files"]
+
+
 def test_a_decorator_past_a_variable_or_a_function_reads_it_and_calls_what_no_graph_resolves() -> None:
     """The outside report on 0.4.1: `@app.get("/")` was a use of the variable `app` as a decorator, and `@cli.group()`
     a call of the function `cli`: each reads what it reaches, and what decorates is unresolved."""

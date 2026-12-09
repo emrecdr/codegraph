@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 838 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 848 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -99,9 +99,10 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   ways is asked of the imports that run alone (`_runs`); where it leads is followed through all of them. A use is
   never resolved by a name matched across files: what scopes, imports and `lookup` do not reach stays `unresolved`
   (a call kept by its name as written); an object's member only where its class is declared, constructed, `self`,
-  `cls` or `super()`; a name bound once to `import_module` of a literal is the module it names, read on as an import's
-  binding (amb #1176). A call past a function, a variable, a method or a class whose rest no class here defines reads
-  it and calls what no graph resolves, the signal taken where the walk stops with parts left, never by names compared.
+  `cls` or `super()`, never a call or a type past a class (`Model.model_validate()`'s result); a name bound once to
+  `import_module` of a literal is the module it names, read on as an import's binding (amb #1176). A call past a
+  function, a variable, a method or a class whose rest no class here defines reads it and calls what no graph resolves,
+  the signal taken where the walk stops with parts left, never by names compared.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks
   (extract.py, uses.py), a declared type and a callee unwound with loops, and a `sys.path` edit's folder one step at

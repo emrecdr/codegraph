@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (838 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (848 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -141,12 +141,13 @@ case checked with pytest's `--fixtures-per-test`.
   A use is never resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not
   reach stays `unresolved` (a call of it kept, by its name as written), and a member of an object only where the
   object's class is declared (a parameter's or a variable's annotation, `Optional` and `X | None` among them), made
-  by the class's constructor, `self`/`cls`, or `super()`. A name bound once, by assignment, to `import_module` of a
-  literal, a function's local or at the module's top, is the module the string names, read on as an import's binding
-  (amb #1176; `__import__`, a relative name, a name bound twice or beside a star, as before). A call past a function, a
-  variable, a method or a class whose rest no class here defines reads it and calls what no graph resolves, never it: a
-  value's type is not followed. The signal is where the walk stops with parts left, never names compared after:
-  `self.compress.compress` goes past an attribute named as its method.
+  by the class's constructor, `self`/`cls`, or `super()`; never through a call or a type that goes past a class
+  (`Model.model_validate()`'s result, `x: Model.Missing`), which is of no class here. A name bound once, by assignment,
+  to `import_module` of a literal, a function's local or at the module's top, is the module the string names, read on as
+  an import's binding (amb #1176; `__import__`, a relative name, a name bound twice or beside a star, as before). A call
+  past a function, a variable, a method or a class whose rest no class here defines reads it and calls what no graph
+  resolves, never it: a value's type is not followed. The signal is where the walk stops with parts left, never names
+  compared after: `self.compress.compress` goes past an attribute named as its method.
 - **Ranking belongs to the caller**: PageRank, word weights and hubs were removed by the owner's decision (8c26f0e).
   `matching` is a plain count of shared words.
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename

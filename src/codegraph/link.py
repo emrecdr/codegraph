@@ -1220,12 +1220,14 @@ class _Uses:
 
     def _object(self, place: _Place | _Reach, members: tuple[str, ...], dispatch: bool) -> list[_Reach]:
         """A member of an object of the class `place` names: `lookup`'s on that class, then read on; outside the
-        repository where the class is, unresolved where it is no class here or defines no such member. A type's name
-        that goes past a definition, `x: Model.Missing`, is read as that definition, as it always was: the type is
-        no name the use writes, so `_stop`'s rule for a call's name is not its."""
-        classes = [_as_read(one) for one in self._walk(place)]
+        repository where the class is, unresolved where it is no class here or defines no such member. A type whose
+        name goes on past a definition is no class here, whatever that definition is: what `Model.model_validate()`
+        or a classmethod returns has no type the code declares, and `x: Model.Missing` names none `lookup` finds. Read
+        as `Model`'s object, `asked.files` reached `Model.files` (the fix of calls past a definition found it: 57 uses
+        in 8 repositories; pydantic's factories most)."""
+        classes = self._walk(place)
         if len(classes) != 1 or classes[0][0] != "local":
-            return [one if one[0] in ("external", "ambiguous") else _NOWHERE for one in classes[:1]]
+            return [one if one[0] in ("external", "ambiguous") and not _past(one) else _NOWHERE for one in classes[:1]]
         cls = classes[0][2]
         if self.kinds.get(cls) != "class":
             return [_NOWHERE]
