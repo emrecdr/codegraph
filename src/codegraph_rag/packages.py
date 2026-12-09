@@ -45,6 +45,7 @@ def exported(pyproject: str | None, paths: Iterable[str], given: Sequence[str] =
     """What the repository with these files exports. `given` (the workspace manifest's `packages`) names the roots
     itself, as paths in the repository: a package's folder (`src/shared`) or a module's file (`tool.py`)."""
     python = sorted(path for path in paths if path.endswith(PYTHON))
+    held = frozenset(python)  # looked up once a file under a root: in the list, 5,000 under one took 0.09 s (0.4.1)
     config = parsed(pyproject)
     roots = list(given) or _configured(config) or _laid_out(python, config)
     found: dict[str, set[str]] = {}
@@ -52,7 +53,7 @@ def exported(pyproject: str | None, paths: Iterable[str], given: Sequence[str] =
     for root in sorted({one.strip("/") for one in roots}):
         name = stem_of(root) if root.endswith(PYTHON) else PurePosixPath(root).name
         under = [root] if root.endswith(PYTHON) else [path for path in python if path.startswith(f"{root}/")]
-        files = {path for path in under if path in python and not looks_like_test(path)}
+        files = {path for path in under if path in held and not looks_like_test(path)}
         if name.isidentifier() and files:
             found.setdefault(name, set()).update(files)
     return Exported(tuple(sorted(found)), tuple(sorted(set().union(*found.values()))))
