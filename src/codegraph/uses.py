@@ -18,6 +18,14 @@ attribute read where its type is unknown, and a function's call of a function or
 of what cannot be known (an untyped parameter's member, a local bound otherwise, a callee that is no name) is kept,
 unresolved, by its name as written, so that a definition's calls are "at least" what the graph lists.
 
+A string is read only where it is a dotted name, and only in these places: a module `import_module("a.b")` imports, a
+member `getattr(x, "m")` reads, and a patch's target (`_patch_target`): `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`,
+`monkeypatch.setattr("a.b.c", v)` and `monkeypatch.delattr("a.b.c")`, a read of what the string names (root `patch`),
+and `patch.object(x, "m")`'s, a read of `x.m`, each by the name as written and kept with its callee (`patcher`) for
+`link` to say whether the callee is a patch, by the imports or the request that bind it. A patch reads its target and
+replaces it, never calls it; a test that patches a target a change renamed fails as it runs, which a comparison of two
+graphs finds only where the graph holds the patch (adk-review, amb #1180; a read, no new kind, amb #1187).
+
 Measured at 0.4.0's HEAD (December 2026), built with no configuration, of 6,850, 14,214 and 27,227 calls and
 decorators in codegraph, adk-spec and adk-review, 28%, 19% and 26% are Python's own or a function's own nested ones,
 and no use; of the call sites kept, 17-33% are outside the repository, and of the rest 66%, 67% and 58% resolve to a
@@ -35,7 +43,7 @@ from __future__ import annotations
 import ast
 import builtins
 from collections.abc import Callable, Iterable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from .model import UseKind
@@ -45,10 +53,13 @@ from .model import UseKind
 #: import at line `at`; `own`, `chain` is a qualified name of the file's own definitions (a class body's name, a
 #: method's class); `super`, the bases of the class `chain` names; `string`, a module's absolute dotted name;
 #: `dynamic`, a name bound once to `importlib.import_module` of a literal (`_module_of`), `chain` the module's dotted
-#: name, its first `at` parts, then the parts read past it. The rest are unresolved here, by cause: an untyped
-#: `parameter`'s member or call, a `local` bound otherwise (a function's result, a loop, two ways), an `expression`
-#: that is no name (a call's result, a subscript, a lambda).
-Root = Literal["module", "builtin", "import", "own", "super", "string", "dynamic", "parameter", "local", "expression"]
+#: name, its first `at` parts, then the parts read past it; `patch`, a patch's target a dotted string names
+#: (`mock.patch("a.b.c")`), `chain` its parts. The rest are unresolved here, by cause: an untyped `parameter`'s member
+#: or call, a `local` bound otherwise (a function's result, a loop, two ways), an `expression` that is no name (a call's
+#: result, a subscript, a lambda).
+Root = Literal[
+    "module", "builtin", "import", "own", "super", "string", "dynamic", "patch", "parameter", "local", "expression"
+]
 #: A callee or a dotted name is read from its first parts this many, as `link` reads a module's and indexes a path by
 #: its last (`link.PARTS_READ`): measured by adk-review, 100 files 1,000 folders deep took 20 s and 432 MB to index
 #: with every tail of every path a key.
@@ -79,6 +90,13 @@ _GETTERS = frozenset({"getattr", "hasattr"})
 _IMPORTERS = frozenset({"import_module", "__import__"})
 #: A method whose first parameter is its class, so calling that makes the class's object.
 _MAKERS = frozenset({"__new__", "__init_subclass__", "__class_getitem__"})
+#: The pytest fixtures whose methods patch what a dotted string names: pytest's own `monkeypatch`, and pytest-mock's
+#: `mocker`. A patch by one is read only from a parameter of the definition's own, which `link` asks is a request no
+#: fixture here answers (`_Uses._patches`); any other patch's callee is bound by imports (amb #1180, #1187).
+PATCHING = frozenset({"monkeypatch", "mocker"})
+#: The fixtures' methods that take their target from a dotted string, by how many arguments they are given then: pytest
+#: 9.2 reads `setattr(target, value)` and `delattr(target)` so, a name and a value after an object otherwise.
+_BY_FIXTURE: dict[tuple[str, ...], int] = {("monkeypatch", "setattr"): 2, ("monkeypatch", "delattr"): 1}
 #: Each node type's fields that may hold a node with a name in it, read once a type.
 _FIELDS: dict[type, tuple[str, ...]] = {}
 #: What a literal makes, whose methods are Python's own: `", ".join`, `[].append`, `f"{x}".strip`.
@@ -90,7 +108,9 @@ _LITERALS += (ast.SetComp, ast.DictComp)
 class RawUse:
     """A name a definition's code uses, as `link` resolves it: `chain`, a dotted name read from where `root` binds its
     first part, then `members`, looked up on an object of the class `chain` names (`dispatch` where a subclass's
-    object may be it, so an override may run instead)."""
+    object may be it, so an override may run instead). `patcher`, a patch's callee as written (`mock.patch`,
+    `patch.object`, `monkeypatch.setattr`, `mocker.patch`), where the use is the target it reads: a use only where
+    `link` finds the callee a patch."""
 
     user: str
     line: int
@@ -101,6 +121,7 @@ class RawUse:
     members: tuple[str, ...] = ()
     dispatch: bool = False
     at: int = 0
+    patcher: tuple[str, ...] = ()
 
 
 #: A use's user, line, name as written and kind: what each of a load's records starts with.
@@ -152,14 +173,17 @@ class _Walk:
         self.typed: list[bool] = []
         #: Each name loaded, seven entries a load (`_named`'s arguments), flat: a tuple a load outlived the walk, and
         #: each such object is one the collector counts (with the resolver's own, 340 collections to develop's 120 for
-        #: a module of 40,000 classes, 280 without them; measured for 0.4.0). The rare others, `super()` and
-        #: `Cls().m`, a tuple each.
+        #: a module of 40,000 classes, 280 without them; measured for 0.4.0). The rare others, `super()`, `Cls().m`
+        #: and a patch's target, a tuple each.
         self.named: list = []
         self.loads: list[tuple] = []
         #: Each dotted name loaded, one tuple a name however often it is loaded: a module names the same few many times.
         self.chains: dict[tuple[str, ...], tuple[str, ...]] = {}
         self.uses: list[RawUse] = []
         self.functions: list[_Scope] = []
+        #: The body of each of the module's own definitions with a parameter named as a fixture that patches
+        #: (`PATCHING`), by its qualified name: a patch by that fixture is read only there.
+        self.bodies: dict[_Scope, str] = {}
         self.handlers: dict[type, Callable[..., None]] = {
             ast.FunctionDef: self._function,
             ast.AsyncFunctionDef: self._function,
@@ -207,7 +231,7 @@ class _Walk:
         self.loose -= self.defined
         held = self.named
         found = [one for at in range(0, len(held), 7) if (one := self._named(*held[at : at + 7])) is not None]
-        resolve = (self._super, self._made)
+        resolve = (self._super, self._made, self._patch)
         found += [one for tag, *rest in self.loads if (one := resolve[tag](*rest)) is not None]
         return list(dict.fromkeys([*found, *self.uses]))
 
@@ -267,7 +291,10 @@ class _Walk:
         body = _Scope("function", outer)
         self.functions.append(body)
         receiver = self._receiver(node, scope, body)
-        for one in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]:
+        named = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
+        if qualname != user and any(one.arg in PATCHING for one in named):  # the module's own, as `_qualname` names
+            self.bodies[body] = qualname
+        for one in named:
             self._bind(body, one.arg, ("receiver",) if one is receiver else _declared_how(one, outer), node.lineno)
         for one in (arguments.vararg, arguments.kwarg):
             if one is not None:
@@ -425,6 +452,8 @@ class _Walk:
             self._push(rest, scope, user, False)
         elif _last(func) in _IMPORTERS and arguments and (named := _dotted_text(arguments[0])):
             self.uses.append(RawUse(user, node.lineno, named, "import", "string", tuple(named.split("."))[:PARTS]))
+        if (patched := _patch_target(node)) is not None:
+            self.loads.append((2, scope, *patched, node.lineno, user))
         self._push([*arguments, *(one.value for one in node.keywords)], scope, user, typed)
 
     def _subscript(self, node: ast.Subscript, scope: _Scope, user: str, typed: bool) -> None:
@@ -476,6 +505,8 @@ class _Walk:
         if chain[0] != decorated:
             self._load(scope, chain, node.lineno, "decorator", user, ".".join(chain), call=True)
         if isinstance(node, ast.Call):
+            if (patched := _patch_target(node)) is not None:  # `@mock.patch("a.b.c")`: the decorated definition's
+                self.loads.append((2, scope, *patched, node.lineno, user))
             self._push([*node.args, *(one.value for one in node.keywords)], scope, user, False)
 
     def _base(self, node: ast.expr, scope: _Scope, user: str) -> None:
@@ -591,6 +622,32 @@ class _Walk:
         return self._object(
             (user, line, name, kind), callee[:PARTS], scope, line, False, members[:PARTS], kind == "call"
         )
+
+    def _patch(
+        self, scope: _Scope, patcher: tuple[str, ...], chain: tuple[str, ...], string: bool, line: int, user: str
+    ) -> RawUse | None:
+        """A patch's target (`_patch_target`), read where its callee may be a patch's: a dotted string's, by its parts
+        (`patch`); an object's member, as any member read is, `getattr(x, "m")`'s. Which callee is a patch is `link`'s
+        to say, of the imports or the request that binds it (`_Uses._patches`)."""
+        if not self._patching(scope, patcher[0], line, user):
+            return None
+        name = ".".join(chain)
+        if string:
+            return RawUse(user, line, name, "read", "patch", chain[:PARTS], patcher=patcher)
+        found = self._named(scope, chain[:PARTS], line, "read", user, name, False)
+        return None if found is None else replace(found, patcher=patcher)
+
+    def _patching(self, scope: _Scope, head: str, line: int, user: str) -> bool:
+        """Whether a patch's callee is bound as one may be: `monkeypatch` or `mocker` as a parameter of the user's own,
+        once, as pytest passes a fixture; any other name by imports alone, the module's once, a function's each, as
+        `link` asks of the imports which module they name."""
+        where, binder = self._where(scope, head, line)
+        if head in PATCHING:
+            ways = binder.names[head] if where == "local" else []
+            return self.bodies.get(binder) == user and len(ways) == 1 and ways[0][0] in ("param", "typed")
+        if where == "module":
+            return head in self.top and head not in self.again and head not in self.loose
+        return where == "local" and all(how[0] == "import" for how in binder.names[head])
 
     def _where(self, scope: _Scope, name: str, line: int) -> tuple[str, _Scope]:
         """Which scope binds `name` as read at `scope`: a class body only for its own code, from the line it binds the
@@ -755,12 +812,46 @@ def _getattr(node: ast.expr) -> tuple[tuple[str, ...], list[ast.expr]] | None:
     left to read (a default). The graph holds no source text, so a string that is no name is never one."""
     if not (isinstance(node, ast.Call) and _last(node.func) in _GETTERS and len(node.args) >= 2):
         return None
-    held, name = _chain(node.args[0]), node.args[1]
-    if held is None or not (
-        isinstance(name, ast.Constant) and isinstance(name.value, str) and name.value.isidentifier()
-    ):
+    held, name = _chain(node.args[0]), _identifier(node.args[1])
+    if held is None or not name:
         return None
-    return (*held, name.value), [*node.args[2:], *(one.value for one in node.keywords)]
+    return (*held, name), [*node.args[2:], *(one.value for one in node.keywords)]
+
+
+def _patch_target(node: ast.Call) -> tuple[tuple[str, ...], tuple[str, ...], bool] | None:
+    """A call that may be a patch, by its callee's parts as written: the callee, its target's dotted parts, and whether
+    a string gives them whole: `patch("a.b.c")` and `mocker.patch("a.b.c")`, as `unittest.mock` takes the string
+    (`pkgutil.resolve_name`), and `monkeypatch.setattr("a.b.c", value)` or `monkeypatch.delattr("a.b.c")`, as pytest 9.2
+    takes it with no name given; or an object and its member's name, `patch.object(Cls, "m")`. A string must be a
+    dotted name of two parts or more, as both refuse a single name (`TypeError`), and no text of another enters the
+    graph. None for any other call, as for one whose target is no literal (amb #1180, #1187). Its last name is asked
+    first: this is asked of every call."""
+    if _last(node.func) not in _PATCH_LAST or (callee := _chain(node.func)) is None:
+        return None
+    args, fixture = node.args, callee[0] in PATCHING
+    if callee[-2:] == ("patch", "object") and (not fixture or callee == ("mocker", "patch", "object")):
+        held = _chain(args[0]) if len(args) >= 2 else None
+        member = _identifier(args[1]) if held is not None else ""
+        return (callee, (*held, member), False) if held is not None and member else None
+    if callee[-1] == "patch" and (not fixture or callee == ("mocker", "patch")):
+        given = bool(args)
+    else:  # pytest takes a string where no name or value follows it
+        named = any(one.arg in ("name", "value") for one in node.keywords)
+        given = _BY_FIXTURE.get(callee) == len(args) and not named
+    parts = tuple(_dotted_text(args[0]).split(".")) if given else ()
+    return (callee, parts, True) if len(parts) >= 2 else None
+
+
+#: The last names of the callees `_patch_target` reads.
+_PATCH_LAST = frozenset({"patch", "object", "setattr", "delattr"})
+
+
+def _identifier(node: ast.expr) -> str:
+    """A string literal that is a name, as `getattr(x, "m")` and `patch.object(x, "m")` take one; empty for any other.
+    The graph holds no source text, so a string that is no name is never one."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value.isidentifier():
+        return node.value
+    return ""
 
 
 def _dotted_text(node: ast.expr) -> str:

@@ -2484,6 +2484,122 @@
         "imports": [],
         "possibly": []
       }
+    },
+    {
+      "name": "a dotted string mock.patch takes is a read of the definition it replaces, never a call of it",
+      "from": "adk-review, amb #1180 (the shape, a read, amb #1187), codegraph 0.4.1, against CPython 3.14: `mock.patch(\"shop.checkout.fetch_rate\")` replaces `shop.pricing.fetch_rate`, the function checkout.py imports and `total` calls (`temp_original` is `shop.pricing.fetch_rate`), and the test passes; the test reads it and never calls it, so `total` alone is its caller. Real patch: netlens tests/test_classify_stage.py:46, `patch(\"netlens.stages.classify.classify_device\", ...)`, which src/netlens/stages/classify.py imports from netlens.classify.engine (line 12) and calls (line 39)",
+      "files": {
+        "shop/__init__.py": "",
+        "shop/pricing.py": "def fetch_rate():\n    return 1.0\n",
+        "shop/checkout.py": "from shop.pricing import fetch_rate\n\n\ndef total(n):\n    return n * fetch_rate()\n",
+        "tests/test_checkout.py": "from unittest import mock\n\nfrom shop.checkout import total\n\n\n@mock.patch(\"shop.checkout.fetch_rate\", return_value=2.0)\ndef test_total(rate):\n    assert total(3) == 6.0\n"
+      },
+      "reads": {
+        "tests/test_checkout.py::test_total": {
+          "shop.checkout.fetch_rate": [
+            [
+              "local",
+              "shop/pricing.py::fetch_rate"
+            ]
+          ]
+        }
+      },
+      "callers": {
+        "shop/pricing.py::fetch_rate": [
+          "shop/checkout.py::total"
+        ]
+      }
+    },
+    {
+      "name": "monkeypatch.setattr of a dotted string reads the module variable it names",
+      "from": "adk-review, amb #1180, #1187, codegraph 0.4.1, against CPython 3.14 and pytest 9.2: `monkeypatch` is pytest's own (`--fixtures-per-test`: _pytest/monkeypatch.py), `setattr(\"shop.config._YAML_PATH\", value)` takes its target from the string and replaces the module's `_YAML_PATH`, and the test passes. Real patch: netlens tests/test_bluetooth_control_primitives.py:126, `monkeypatch.setattr(\"netlens.bluetooth.control_primitives._YAML_PATH\", bad_yaml)`, the variable src/netlens/bluetooth/control_primitives.py defines at line 55",
+      "files": {
+        "shop/__init__.py": "",
+        "shop/config.py": "from pathlib import Path\n\n_YAML_PATH = Path(\"shop.yaml\")\n\n\ndef load():\n    return _YAML_PATH.name\n",
+        "tests/test_config.py": "from shop.config import load\n\n\ndef test_load(monkeypatch, tmp_path):\n    monkeypatch.setattr(\"shop.config._YAML_PATH\", tmp_path / \"bad.yaml\")\n    assert load() == \"bad.yaml\"\n"
+      },
+      "reads": {
+        "tests/test_config.py::test_load": {
+          "shop.config._YAML_PATH": [
+            [
+              "local",
+              "shop/config.py::_YAML_PATH"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "patch.object reads the member it names on a class, or on a module a test function imports",
+      "from": "adk-review, amb #1180, #1187, codegraph 0.4.1, against CPython 3.14: `patch.object(Cart, \"save\")` replaces `shop.cart.Cart.save`, which `checkout` calls through `self`, and `patch.object(audit, \"render\")`, `audit` imported in the test, replaces `shop.audit.render`; both tests pass; neither test is a caller. Real patch: netlens tests/test_cli_audit.py:39, `patch.object(audit, \"run_audit_with_dashboard\", scan_mock)` after `from netlens.cli import audit` in the test (line 31); no `patch.object` of a class's method is in netlens or ruview",
+      "files": {
+        "shop/__init__.py": "",
+        "shop/cart.py": "class Cart:\n    def save(self):\n        return \"db\"\n\n    def checkout(self):\n        return self.save()\n",
+        "shop/audit.py": "def render():\n    return \"real\"\n\n\ndef run():\n    return render()\n",
+        "tests/test_cart.py": "from unittest.mock import patch\n\nfrom shop.cart import Cart\n\n\ndef test_checkout():\n    with patch.object(Cart, \"save\", return_value=\"mocked\"):\n        assert Cart().checkout() == \"mocked\"\n\n\ndef test_audit():\n    from shop import audit\n\n    with patch.object(audit, \"render\", return_value=\"mocked\"):\n        assert audit.run() == \"mocked\"\n"
+      },
+      "reads": {
+        "tests/test_cart.py::test_audit": {
+          "audit.render": [
+            [
+              "local",
+              "shop/audit.py::render"
+            ]
+          ]
+        },
+        "tests/test_cart.py::test_checkout": {
+          "Cart.save": [
+            [
+              "local",
+              "shop/cart.py::Cart.save"
+            ]
+          ]
+        }
+      },
+      "callers": {
+        "shop/audit.py::render": [
+          "shop/audit.py::run"
+        ],
+        "shop/cart.py::Cart.save": [
+          "shop/cart.py::Cart.checkout"
+        ]
+      }
+    },
+    {
+      "name": "a patch whose target was renamed or moved is kept as an unresolved read, as entering the patch raises",
+      "from": "adk-review, amb #1180, #1187, codegraph 0.4.1, against CPython 3.14: entering each patch raises AttributeError: `<module 'shop.pricing'> does not have the attribute 'fetch_rate'`, `<class 'shop.cart.Cart'> does not have the attribute 'save'`, and `module 'shop' has no attribute 'old_pricing'`; each read is kept, unresolved, never dropped, so a comparison of the graphs before and after the change finds it broken. Real patch: netlens tests/test_fingerprint_banner.py:31 at 4eb9241^, `patch(\"netlens.security._http_client.httpx.AsyncClient\", ...)`, whose module 4eb9241 moved to netlens/net/http.py, changing the patch with it",
+      "files": {
+        "shop/__init__.py": "",
+        "shop/pricing.py": "def fetch_rate_v2():\n    return 1.0\n",
+        "shop/cart.py": "class Cart:\n    def persist(self):\n        return \"db\"\n",
+        "tests/test_stale.py": "from unittest import mock\n\n\n@mock.patch(\"shop.pricing.fetch_rate\")\ndef test_rate(rate):\n    pass\n\n\n@mock.patch(\"shop.cart.Cart.save\")\ndef test_save(save):\n    pass\n\n\n@mock.patch(\"shop.old_pricing.fetch_rate\")\ndef test_moved(rate):\n    pass\n"
+      },
+      "reads": {
+        "tests/test_stale.py::test_moved": {
+          "shop.old_pricing.fetch_rate": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        },
+        "tests/test_stale.py::test_rate": {
+          "shop.pricing.fetch_rate": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        },
+        "tests/test_stale.py::test_save": {
+          "shop.cart.Cart.save": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }

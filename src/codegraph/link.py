@@ -1,7 +1,8 @@
 """The files joined: each import resolved to the file it names and, through re-exports, to a definition; each base
 to its class; each test file to what it names; each use a definition's code makes to what it reaches (`_Uses`): a
-call whose name goes on past the definition it reaches reads that definition, and calls what no graph resolves; and
-each pytest fixture a test or a fixture requests to the fixture pytest takes (`_Fixtures`).
+call whose name goes on past the definition it reaches reads that definition, and calls what no graph resolves; a
+patch's target a dotted string names, a read of it, unresolved where renamed; and each pytest fixture a test or a
+fixture requests to the fixture pytest takes (`_Fixtures`).
 
 Resolution follows the rules adk-review measured (its `core/blast.py`, ported with its tests as shared golden cases):
 
@@ -113,12 +114,13 @@ from .model import (
     Status,
     Symbol,
     Use,
+    _spelled,
     listable,
     module_parts,
     stem_of,
     tested_name,
 )
-from .uses import NO_IDENTIFIER, RawRequest, RawUse
+from .uses import BUILTIN, NO_IDENTIFIER, PATCHING, RawRequest, RawUse
 from .uses import PARTS as PARTS_READ
 
 #: How many modules a name is looked for in, through re-exports, before an import stops at the file it names.
@@ -126,6 +128,9 @@ PASSED_ON = 4
 _STDLIB = frozenset(sys.stdlib_module_names)
 #: An import's line where none is given: every `sys.path` edit of its file is taken as made before it.
 _EVERY = sys.maxsize
+#: The callees that patch a target, by the full dotted name the file's imports give them: `unittest.mock`'s, and the
+#: `mock` package's, its backport, where it is outside the repository (amb #1180, #1187).
+_PATCHERS = frozenset({"unittest.mock.patch", "unittest.mock.patch.object", "mock.patch", "mock.patch.object"})
 
 _Parts = tuple[str, ...]
 _Bound = tuple[str, str | None]  # a file, and the name taken from it; None for the module itself
@@ -148,7 +153,8 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
     inherits = tuple(sorted(index.inherit(one.file.path, base) for one in facts for base in one.bases))
     symbols = tuple(sorted(symbol for one in facts for symbol in one.symbols))
     graph = Graph(commit, files, symbols, imports, inherits, _covers(files, imports))
-    rows = _Uses(index, graph).rows(facts) | _Fixtures(index, graph, facts).rows(facts)
+    fixtures = _Fixtures(index, graph, facts)
+    rows = _Uses(index, graph, fixtures).rows(facts) | fixtures.rows(facts)
     return replace(graph, uses=tuple(Use(*row) for row in sorted(rows)))
 
 
@@ -1127,12 +1133,23 @@ class _Uses:
     if a base is (`_outside`), else unresolved. A name bound once to `import_module` of a literal is the module the
     string names, read on as an import's binding (`_loaded`, amb #1176). A class's base reaches what `Inherit` resolves
     it to, so the two never disagree. Each answer is kept by file and what it asks, as one function's name is used at
-    every call of it."""
+    every call of it.
 
-    def __init__(self, index: _Index, graph: Graph) -> None:
+    A patch's target (uses.py's `patcher`, amb #1180, #1187) is a read only where its callee is a patch
+    (`_patches`): `unittest.mock`'s `patch` or `patch.object`, or the `mock` package's from outside, by every import
+    that binds it, or pytest's `monkeypatch` or pytest-mock's `mocker` where no fixture here answers the test's
+    request. A dotted string is read as `mock.patch` reads it (`_patched`): its longest module an absolute import from
+    the file, then its names and members. Where a module binds the next part no way, or a class here does not define
+    it, the read is kept, unresolved (outside where a base is): entering the patch raises AttributeError (CPython
+    3.14), and a comparison of the graphs before and after a change matches a use by its path, user, name and kind,
+    so a dropped one could not be found broken. Past a function or a variable, it reads that, as any read does."""
+
+    def __init__(self, index: _Index, graph: Graph, fixtures: _Fixtures) -> None:
         self.index = index
         self.graph = graph
+        self.fixtures = fixtures
         self.kinds = graph._kinds
+        self.patchers: dict[tuple[str, tuple[str, ...]], bool] = {}  # whether a callee is a patch, by file (`_patches`)
         # Each class's base by a string of its class, line and name: a string is no object the collector counts, as a
         # tuple key an `Inherit` is (measured for 0.4.0, as for `binders` below).
         self.bases = {f"{one.symbol}\0{one.line}\0{one.base}": one.target for one in graph.inherits}
@@ -1151,11 +1168,16 @@ class _Uses:
 
     def of(self, path: str, raw: RawUse) -> list[tuple]:
         """The fields of each `Use` a use's name makes, as `Use` takes them; where it stopped at a definition with
-        parts of its name left, each of `_past_rows`."""
+        parts of its name left, each of `_past_rows`, or for a patch's target, of `_target`. A patch's target is a
+        use only where its callee is a patch (`_patches`), and one that a module binds no way, or a class here does not
+        define, is kept, unresolved (`_walk`'s `strict`): a target renamed is what a comparison of two graphs looks
+        for (amb #1180)."""
+        if raw.patcher and not self._patches(path, raw):
+            return []
         base = self.bases.get(f"{path}::{raw.user}\0{raw.line}\0{raw.name}") if raw.kind == "base" else None
         if base:
             return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", base, (), False)]  # `Inherit`'s
-        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at)
+        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, bool(raw.patcher))
         if (reached := self.done.get(key)) is None:
             reached = self.done[key] = tuple(self._reach(path, raw))
         if raw.kind == "base":
@@ -1165,7 +1187,8 @@ class _Uses:
         head = (path, raw.user, raw.line, raw.name, raw.kind)
         rows = [(*head, *one) for one in reached if not _past(one)]
         if len(rows) < len(reached):
-            rows += _past_rows(head, [one for one in reached if _past(one)])
+            past = [one for one in reached if _past(one)]
+            rows += [(*head, *self._target(one)) for one in past] if raw.patcher else _past_rows(head, past)
         return rows
 
     def _reach(self, path: str, raw: RawUse) -> list[_Reach]:
@@ -1182,14 +1205,17 @@ class _Uses:
                 return self._super(path, raw.chain, raw.members)
             case "string":
                 return [self._module_named(path, raw.chain)]
+            case "patch":
+                place = self._patched(path, raw.chain)
             case _:
                 return [_NOWHERE]
         if place is None:
             return []
+        strict = bool(raw.patcher)
         if raw.members:
-            return self._object(place, raw.members, raw.dispatch)
+            return self._object(place, raw.members, raw.dispatch, strict=strict)
         # `cls()` in a class method: the class, or a subclass's, made
-        return [(*one[:4], raw.dispatch and bool(one[2])) for one in self._walk(place)]
+        return [(*one[:4], raw.dispatch and bool(one[2])) for one in self._walk(place, strict=strict)]
 
     def _top(self, path: str, chain: tuple[str, ...], *, builtin: bool) -> _Place | _Reach | None:
         """A name of the module's top: `import a.b` binds `a.b` as well as `a`, read first; else what `_follow` finds,
@@ -1274,8 +1300,9 @@ class _Uses:
                 return ("definition", held, chain[cut:])
         return _NOWHERE
 
-    def _walk(self, place: _Place | _Reach) -> list[_Reach]:
-        """A place's parts read on: a module's, then a definition's, to the deepest reached."""
+    def _walk(self, place: _Place | _Reach, *, strict: bool = False) -> list[_Reach]:
+        """A place's parts read on: a module's, then a definition's, to the deepest reached; `strict` for a patch's
+        target (`_in_module`)."""
         for _ in range(PARTS_READ + 1):  # each step reads a part, and a chain holds `PARTS_READ`
             if len(place) == 5:
                 return [place]
@@ -1284,11 +1311,15 @@ class _Uses:
                 return self._members(here, rest)
             if not rest or not self.index.facts[here].file.parsed:
                 return [("local", here, "", (), False)]
-            place = self._in_module(here, rest)
+            place = self._in_module(here, rest, strict=strict)
         return [_NOWHERE]
 
-    def _in_module(self, path: str, rest: tuple[str, ...]) -> _Place | _Reach:
-        """A module's name, as an importer of it reads it (`_follow`), else its package's submodule of that name."""
+    def _in_module(self, path: str, rest: tuple[str, ...], *, strict: bool = False) -> _Place | _Reach:
+        """A module's name, as an importer of it reads it (`_follow`), else its package's submodule of that name; else
+        the module's file, where it binds the name two ways, or not at all. With `strict`, a patch's target, a name the
+        module binds no way, that its own `__getattr__` (PEP 562) could not answer and that is no builtin's, which
+        `mock.patch` creates on a module, reaches nothing: patching it raises AttributeError as the patch starts
+        (CPython 3.14), what a comparison of two graphs looks for (amb #1180)."""
         found = self.index._follow(path, rest[0], 1)
         if found is not None and found != _UNKNOWN:
             return _placed(found, rest[1:])
@@ -1296,6 +1327,8 @@ class _Uses:
         package = found is None and parts is not None and stem_of(path) == "__init__"
         if package and parts is not None and (sub := self.index.exact.get((*parts, rest[0]), "")) and sub != path:
             return ("module", sub, rest[1:])
+        if strict and found is None and rest[0] not in BUILTIN and f"{path}::__getattr__" not in self.kinds:
+            return _NOWHERE  # `mock.patch` creates a builtin's name on a module, `"pkg.mod.open"`
         return ("local", path, "", (), False)
 
     def _members(self, here: str, rest: tuple[str, ...], dispatch: bool = False) -> list[_Reach]:
@@ -1324,14 +1357,17 @@ class _Uses:
         status = self._outside(symbol)[0] if self.kinds.get(symbol) == "class" else "unresolved"
         return (status, "", symbol, (), dispatch)
 
-    def _object(self, place: _Place | _Reach, members: tuple[str, ...], dispatch: bool) -> list[_Reach]:
+    def _object(
+        self, place: _Place | _Reach, members: tuple[str, ...], dispatch: bool, *, strict: bool = False
+    ) -> list[_Reach]:
         """A member of an object of the class `place` names: `lookup`'s on that class, then read on; outside the
         repository where the class is, unresolved where it is no class here or defines no such member. A type whose
         name goes on past a definition is no class here, whatever that definition is: what `Model.model_validate()`
         or a classmethod returns has no type the code declares (a golden case), and `x: Model.Missing` names none
         `lookup` finds. Read as `Model`'s object, `asked.files` reached `Model.files` (the fix of calls past a
         definition found it: 159 sites in the standard library, site-packages and 6 repositories; pydantic's factories
-        most)."""
+        most). With `strict`, a patch's target, a member the class here does not define is a stop at the class with
+        the member left (`_stop`), so that `of` keeps it apart from a member of an object of no class known, no use."""
         classes = self._walk(place)
         if len(classes) != 1 or classes[0][0] != "local":
             return [one if one[0] in ("external", "ambiguous") and not _past(one) else _NOWHERE for one in classes[:1]]
@@ -1339,7 +1375,7 @@ class _Uses:
         if self.kinds.get(cls) != "class":
             return [_NOWHERE]
         if not (found := self.graph.lookup(cls, members[0])):
-            return [self._outside(cls)]
+            return [self._stop(cls, False, past=True) if strict else self._outside(cls)]
         return [held for one in found for held in self._members(one, members[1:], dispatch)]
 
     def _super(self, path: str, chain: tuple[str, ...], members: tuple[str, ...]) -> list[_Reach]:
@@ -1364,6 +1400,50 @@ class _Uses:
         if status == "ambiguous":
             return ("ambiguous", "", "", tuple(sorted(self.index.found(path, parts))), False)
         return (status, "", "", (), False)
+
+    def _patched(self, path: str, parts: tuple[str, ...]) -> _Place | _Reach:
+        """A patch's target a dotted string names, as `mock.patch` finds it (`pkgutil.resolve_name`): its longest module
+        before its last part, read as an absolute import of it from the file, then the names and members past it
+        (`_walk`); outside the repository, or ambiguous, as that import is. pytest's `monkeypatch` takes each part as
+        an attribute first and imports a submodule only where none is, which `_in_module` reads so too."""
+        for cut in range(len(parts) - 1, 0, -1):
+            status, target = self.index.one(path, 0, parts[:cut])
+            if status == "local":
+                return ("module", target, parts[cut:])
+            if status == "ambiguous":
+                return ("ambiguous", "", "", tuple(sorted(self.index.found(path, parts[:cut]))), False)
+        return _OUTSIDE
+
+    def _target(self, one: _Reach) -> _Reach:
+        """A patch's target where its walk stopped at a definition with parts left (`_stop`): past a class that defines
+        no such member here, nothing, outside the repository where a base is (`_outside`), as patching it raises
+        AttributeError (CPython 3.14); past a function or a variable, whose value's type is not followed, a read of it,
+        as any read past one is (`_as_read`)."""
+        return (one[0], "", "", (), False) if self.kinds.get(one[2]) == "class" else _as_read(one)
+
+    def _patches(self, path: str, raw: RawUse) -> bool:
+        """Whether a patch's callee is a patch (amb #1180, #1187): `monkeypatch` or `mocker` where pytest passes its
+        own or a plugin's (`_Fixtures.passed`); any other callee where every import that runs and binds its first name
+        in the file names `unittest.mock`'s `patch` or `patch.object`, or the `mock` package's from outside the
+        repository, and no star import may bind it otherwise (`_star_holds`). A name two imports bind differently, a
+        helper here named `patch` or a local `mock.py`, is never one. Kept by file and callee."""
+        if raw.patcher[0] in PATCHING:
+            return self.fixtures.passed(path, raw.user, raw.patcher[0])
+        key = (path, raw.patcher)
+        if (held := self.patchers.get(key)) is None:
+            held = self.patchers[key] = self._patcher(path, raw.patcher)
+        return held
+
+    def _patcher(self, path: str, patcher: tuple[str, ...]) -> bool:
+        head = patcher[0]
+        imports = [one for one in _imports_of(self.graph, path) if one.bound == head and one.name != "*"]
+        imports = [one for one in imports if not one.type_checking]
+        named = {".".join((_spelled(one), *patcher[1:])) for one in imports}
+        if len(named) != 1 or (name := named.pop()) not in _PATCHERS:
+            return False
+        if not name.startswith("unittest.") and any(one.status != "external" for one in imports):
+            return False  # a `mock` here is no package's
+        return not any(self.index._star_holds(path, one, head) for one in self.index._stars_of(path))
 
 
 def _imports_of(graph: Graph, path: str) -> tuple[Import, ...]:
@@ -1548,6 +1628,14 @@ class _Fixtures:
             if path in self.index.tests and one.file.parsed:
                 found |= self._autouse(path, one) | self._inherited(path, one)
         return found
+
+    def passed(self, path: str, user: str, name: str) -> bool:
+        """Whether pytest passes `user` the fixture `name` from no code here, its own or a plugin's: a test's or a
+        fixture's parameter it reads as a request (`_requests`) that no fixture here answers (`_resolve`), not even
+        unknown. A patch by `monkeypatch` or `mocker` is read so (`_Uses._patches`, amb #1180, #1187)."""
+        held = (one for one in self.index.facts[path].requests if one.user == user and one.name == name)
+        request = next((one for one in held if not one.mark), None)
+        return request is not None and self._requests(path, request) and self._resolve(path, user, name) is None
 
     def _request(self, path: str, raw: RawRequest) -> set[tuple]:
         """A request resolved: a `usefixtures` mark of a module (its `pytestmark`) or a class for each test below it,

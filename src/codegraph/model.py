@@ -511,13 +511,8 @@ class Graph:
         N as B` makes `B.x` `m.N.x`, `import a.b as c` makes `c.x` `a.b.x`, `import a.b` binds `a` as itself. As written
         where no import that runs at the top binds it, or two bind it differently."""
         head, _dot, rest = written.partition(".")
-        spelled = set()
-        for one in self._binders.get((path, head), ()):
-            if one.name:
-                prefix = f"{one.module}.{one.name}"
-            else:
-                prefix = one.module if one.bound != one.module.split(".")[0] else one.bound
-            spelled.add(f"{prefix}.{rest}" if rest else prefix)
+        prefixes = map(_spelled, self._binders.get((path, head), ()))
+        spelled = {f"{prefix}.{rest}" if rest else prefix for prefix in prefixes}
         return spelled.pop() if len(spelled) == 1 else written
 
     @cached_property
@@ -745,6 +740,14 @@ def _named(graph: Graph) -> Iterator[str]:
                 value = getattr(one, field)
                 for held in value if isinstance(value, tuple) else (value,):
                     yield (_file_of(held) or held) if (name, field) in _IDS else held
+
+
+def _spelled(one: Import) -> str:
+    """The full dotted name of what an import binds, as written: `from m import n as b` binds `m.n`, `import a.b as c`
+    `a.b`, and `import a.b` binds `a` as itself."""
+    if one.name:
+        return f"{one.module}.{one.name}"
+    return one.module if one.bound != one.module.split(".")[0] else one.bound
 
 
 def _private(name: str) -> bool:

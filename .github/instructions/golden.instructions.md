@@ -13,14 +13,16 @@ difference between the two is a finding for both, never a test to loosen on one 
   a package run on the way among them, an ambiguous import's candidates never), `symbols` (per file, the definition
   ids its imports reach, in import order, `""` where unknown), `members` (per class id, each member's definitions as
   `Graph.lookup` gives them), `callers` (per definition id, the ids of the definitions whose calls may run it, as
-  `sorted({one.user_id for one in graph.callers(id, tests=True)})`) and `callees` (per definition id, the ids its
-  calls reach directly, as `sorted({one.symbol for one in graph.callees(id) if one.symbol})`), and for the graph diff
-  (amb #1179-#1181) `head` (the files after a change, a text by path, null for a file deleted, any other as `files`
-  holds it), `moved` where a file moved (base path to head path, as git's rename detection gives it, passed as
-  `diff`'s `moved`, amb #1182) and `broken` (what `diff(base, head, moved)` gives, holding only the lists the case checks: `uses`
-  `[path, user, name, kind, lost]` and `imports` `[path, module, name, bound, lost]`, each by the head's record,
-  `ambiguous` the same after `"use"` or `"import"`, and `possibly` `[path, user, name, line]`; the base checked to run
-  and the head to raise, or to run where nothing breaks). A call case's `from`
+  `sorted({one.user_id for one in graph.callers(id, tests=True)})`) and `callees` (per definition id, the ids its calls
+  reach directly, as `sorted({one.symbol for one in graph.callees(id) if one.symbol})`), `reads` (per user id, per name
+  as written, `[status, reached]` of each of its uses of that name, sorted, `reached` the symbol, else the target, else
+  `""`: a patch's target, checked by patching it under CPython, amb #1180), and for the graph diff (amb #1179-#1181)
+  `head` (the files after a change, a text by path, null for a file deleted, any other as `files` holds it), `moved`
+  where a file moved (base path to head path, as git's rename detection gives it, passed as `diff`'s `moved`, amb #1182)
+  and `broken` (what `diff(base, head, moved)` gives, holding only the lists the case checks: `uses` `[path, user, name,
+  kind, lost]` and `imports` `[path, module, name, bound, lost]`, each by the head's record, `ambiguous` the same after
+  `"use"` or `"import"`, and `possibly` `[path, user, name, line]`; the base checked to run and the head to raise, or to
+  run where nothing breaks). A call case's `from`
   names a real call it stands for: repository, file and line. adk-review's runner reads the keys it knows, so a new
   key breaks none of it. A fixture request is a call too: a fixture case is checked with pytest's own
   `--fixtures-per-test` (`-v` shows a fixture whose name starts with `_`).

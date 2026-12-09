@@ -82,7 +82,14 @@ definition reached) or `target` (a file), `candidates` where ambiguous, `dispatc
 (`overrides`). A call or a decorator whose name goes on past the definition it reaches (`f.cache_clear()`,
 `self.writer.run()`, `@app.get("/")`) is two records: a `read` of that definition, and the call as written,
 `unresolved`, or `external` past a class with a base outside (`link._Uses._stop`); never a call of the definition
-(an outside report on 0.4.1). A `fixture` use is a pytest fixture a test or a fixture requests, resolved as pytest
+(an outside report on 0.4.1). A patch's target is a `read` of what it names, by the name as written:
+`mock.patch("a.b.c")`'s and `mocker.patch("a.b.c")`'s string, `monkeypatch.setattr("a.b.c", v)`'s and
+`monkeypatch.delattr("a.b.c")`'s, read as `mock.patch` reads it (its longest module an absolute import from the file,
+then names and members), and `patch.object(x, "m")`'s member; only where `unittest.mock` or the `mock` package
+binds the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`
+(`link._Uses._patches`); a target a module binds no way, or a class here does not define, kept, `unresolved`, as
+patching it raises AttributeError and a comparison of two graphs looks for it (adk-review, amb #1180, #1187; the
+owner's approval of 2026-12-09). A `fixture` use is a pytest fixture a test or a fixture requests, resolved as pytest
 9.2 does, each rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`, from uses.py's `pytest_facts`); an
 autouse fixture is one use by each test module's own code in its scope, or by a test class, standing for every test
 in it.
@@ -133,7 +140,9 @@ the ids its calls reach directly, as `callees` gives them): adk-review's ask, ke
 case checked with pytest's `--fixtures-per-test`. A case may also give `head` (the files after a change, null for one
 deleted), `moved` (base path to head path, as git's rename detection gives it) and `broken` (the lists `diff(base,
 head)` gives, only those it checks: `uses`, `imports`, `ambiguous`, `possibly`), each checked against CPython 3.14 or
-pytest: the base runs, the head raises, or runs where nothing breaks.
+pytest: the base runs, the head raises, or runs where nothing breaks. A case may give `reads` too (per user id, per name
+as written, each `[status, reached]` of its uses of that name, `reached` the definition's id, else the file, else
+empty): a patch's target, checked by patching it under CPython.
 
 ## Invariants
 
@@ -150,7 +159,8 @@ pytest: the base runs, the head raises, or runs where nothing breaks.
   no parentheses, as codegraph_rag puts a why in its own. A base that is no name is written by its callee,
   `namedtuple()`, or as `<expression>` (`extract.EXPRESSION`), never with its arguments, and is never resolved. A
   use's name is its dotted name, and a callee that is none is written so too, `make().run`, `job.items[].run`; a
-  string is read (`import_module("a.b")`, `getattr(x, "m")`) only where it is a dotted name.
+  string is read (`import_module("a.b")`, `getattr(x, "m")`, a patch's target: `mock.patch("a.b.c")`,
+  `monkeypatch.setattr("a.b.c", v)`, `patch.object(x, "m")`) only where it is a dotted name.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
   the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
 - **Never guess**: an import that two files answer is `ambiguous`, each in `candidates` (`importers` and `tests_for`
@@ -173,7 +183,9 @@ pytest: the base runs, the head raises, or runs where nothing breaks.
   an import's binding (amb #1176; `__import__`, a relative name, a name bound twice or beside a star, as before). A call
   past a function, a variable, a method or a class whose rest no class here defines reads it and calls what no graph
   resolves, never it: a value's type is not followed. The signal is where the walk stops with parts left, never names
-  compared after: `self.compress.compress` goes past an attribute named as its method.
+  compared after: `self.compress.compress` goes past an attribute named as its method. A patch is one only where its
+  callee is: `patch` bound by a helper here, by a local `mock.py`, by two imports that differ or beside a star that may
+  bind it, and `monkeypatch` or `mocker` a fixture here answers, patch nothing.
 - **Ranking belongs to the caller**: PageRank, word weights and hubs were removed by the owner's decision (8c26f0e).
   `matching` is a plain count of shared words.
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename

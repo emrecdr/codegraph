@@ -27,7 +27,11 @@ description: Add or change a case in tests/golden/resolution.json, the resolutio
      head raising, or running where nothing breaks;
    - `callees`: per definition id, `sorted({one.symbol for one in graph.callees(id) if one.symbol})`. A fixture's
      request is a call: its `callers` are the tests and fixtures requesting it, a test module's path where an autouse
-     fixture runs for its tests.
+     fixture runs for its tests;
+   - `reads`: per user id, per name as written, `[status, reached]` of each of its uses of that name, sorted, as
+     `sorted({(one.status, one.symbol or one.target) for one in graph.uses if (one.user_id, one.name) == (user,
+     name)})` gives them: a patch's target (`mock.patch("a.b.c")`), checked by patching it under CPython 3.14 and
+     printing what `temp_original` is, or the AttributeError entering the patch raises.
 4. Give it a `name` that says the rule as a sentence, and a `from` naming the test or the message it came from, the
    answer CPython (or pytest) gave, and one real import, call or request the case stands for (repository, file and
    line), checked by reading it, which adk-review runs its own resolver on.

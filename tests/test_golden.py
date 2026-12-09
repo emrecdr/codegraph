@@ -30,6 +30,10 @@ def test_a_golden_case_resolves_as_both_tools_agree(case: dict) -> None:
         assert sorted({one.user_id for one in g.callers(symbol, tests=True)}) == callers, symbol
     for user, callees in case.get("callees", {}).items():
         assert sorted({one.symbol for one in g.callees(user) if one.symbol}) == callees, user
+    for user, names in case.get("reads", {}).items():
+        for name, found in names.items():
+            held = {(one.status, one.symbol or one.target) for one in g.uses if (one.user_id, one.name) == (user, name)}
+            assert [list(one) for one in sorted(held)] == found, (user, name)
     if "head" in case:
         _breaks_as_told(case, g)
 

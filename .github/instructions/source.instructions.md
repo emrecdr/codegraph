@@ -34,14 +34,20 @@ applyTo: "src/codegraph/**/*.py"
   whose type is a call or a name past a class, `Model.model_validate()`, is of no class here. A name bound once, by
   assignment, to `import_module` of a literal is the module it names (`uses.Root`'s `dynamic`, amb #1176), never one
   bound twice, beside a star, by `__import__` (the top package) or to a relative name. A fixture request resolves as
-  pytest 9.2 resolves it (`link._Fixtures`), checked with its `--fixtures-per-test`.
+  pytest 9.2 resolves it (`link._Fixtures`), checked with its `--fixtures-per-test`. A patch's target
+  (`uses._patch_target`: `mock.patch("a.b.c")`, `mocker.patch`, `monkeypatch.setattr("a.b.c", v)` and `delattr`,
+  `patch.object(x, "m")`) is a `read`, kept with its callee (`RawUse.patcher`) for `link._Uses._patches` to say
+  whether that is a patch, by every import that binds it or pytest's request (amb #1180, #1187); a string is read as
+  `mock.patch` reads it (`_Uses._patched`), and a target renamed stays an `unresolved` read, never dropped
+  (`_walk`'s and `_object`'s `strict`).
 - codegraph_rag imports some private helpers from here, one rule for both packages (`extract._parsed` and `_blocks`,
   `link._packages_of`, `model._private`, `store._write` among them): a rename moves its imports too.
 - No source text in the graph: identifiers, paths and 1-based lines only. A message (`File.why`) is in the library's
   own words, never the parser's, which may quote the file: a syntax error says its line and that the syntax may be
   newer than the running Python's (`extract._NEWER`), with no parentheses, as codegraph_rag puts a why in its own. A
   base that is no name is written `callee()` or `extract.EXPRESSION`, never with its arguments, and a callee that is
-  none so too (`make().run`); a string is read only where it is a dotted name.
+  none so too (`make().run`); a string is read only where it is a dotted name, and only as a module
+  `import_module` imports, a member `getattr` reads, or a patch's target.
 - Never guess. Where Python's answer depends on what runs first, or two answers stand, the answer is unknown (`""`,
   `link._UNKNOWN`, `ambiguous` with `candidates`), never one picked. `diff` (delta.py) calls a record broken only where
   Python raises, each rule a golden case run in CPython at both sides; what may not raise is `ambiguous` or a lead.

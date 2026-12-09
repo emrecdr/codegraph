@@ -79,19 +79,24 @@ queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `
 reaches as an import's `status` says: `symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override
 may run instead. A call or a decorator whose name goes on past the definition it reaches (`f.cache_clear()`,
 `self.writer.run()`) is a `read` of it and the call as written, `unresolved` (`external` past a class with a base
-outside), never a call of it. A `fixture` use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2
-does, each rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`); an autouse fixture is one use by each
-test module's own code in its scope, or by a test class, standing for every test in it. store.py keeps a graph at
+outside), never a call of it. A patch's target is a `read` of what it names, by the name as written:
+`mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", v)` and `monkeypatch.delattr("a.b.c")` by
+their string, read as `mock.patch` reads it, and `patch.object(x, "m")` by its member; only where `unittest.mock` or the
+`mock` package binds the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`
+(`link._Uses._patches`); a target a module binds no way, or a class here does not define, kept `unresolved`, as patching
+it raises AttributeError and a comparison of two graphs looks for it (adk-review, amb #1180, #1187; the owner's approval
+of 2026-12-09). A `fixture` use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule
+checked with its `--fixtures-per-test` (link.py's `_Fixtures`); an autouse fixture is one use by each test module's own
+code in its scope, or by a test class, standing for every test in it. store.py keeps a graph at
 `<root>/.codegraph/graph.json` (`save`, `load`, `path_of`, each taking the folder as a string or any path-like): the
-library's only I/O.
-delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181) compares two graphs of one repository, before and
-after a change, pure and outside the stored graph (`SCHEMA` holds): `removed` and `added` by id; uses and imports
-matched by what they are, lines ignored, a moved file at its head path where the caller's `moved` says so (git's rename
-detection, amb #1182), a base read the head lacks paired with the head's call written the same (a call past a definition
-is a read and a call), broken where the base reached what the head holds no more and the head reaches nothing in its
-place (`unresolved`, `external` but for a class's member, which a base outside may define, or only the module it was
-looked up in, which binds its name no way); `ambiguous` apart; `possibly_broken`, the head's `possible_callers` of each
-removed definition. A head record reaching a definition still there is never broken.
+library's only I/O. delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181) compares two graphs of one
+repository, before and after a change, pure and outside the stored graph (`SCHEMA` holds): `removed` and `added` by id;
+uses and imports matched by what they are, lines ignored, a moved file at its head path where the caller's `moved` says
+so (git's rename detection, amb #1182), a base read the head lacks paired with the head's call written the same (a call
+past a definition is a read and a call), broken where the base reached what the head holds no more and the head reaches
+nothing in its place (`unresolved`, `external` but for a class's member, which a base outside may define, or only the
+module it was looked up in, which binds its name no way); `ambiguous` apart; `possibly_broken`, the head's
+`possible_callers` of each removed definition. A head record reaching a definition still there is never broken.
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see
@@ -99,7 +104,8 @@ import, a call or a fixture request resolves to gets a golden case, not only a u
 per definition id, each such case's `from` naming a real call; a fixture's request is a call, checked with pytest's
 `--fixtures-per-test`. A case of the graph diff gives `head` (the files after a change, null for one deleted), `moved`
 where a file moved, and `broken` (what `diff` gives, the lists it checks), checked against CPython or pytest at both
-sides.
+sides. A case may give `reads` too, per user id and name as written, each `[status, reached]`: a patch's target, checked
+by patching it under CPython.
 
 ## Invariants: never break these
 
@@ -109,7 +115,8 @@ sides.
 - No source text in the graph beyond identifiers, paths and 1-based line numbers: `File.why` is the library's or the
   caller's words (a syntax error's its line and that the syntax may be newer than the running Python's,
   `extract._NEWER`, with no parentheses), a base that is no name is written `callee()` or `<expression>`, a callee
-  that is none so too (`make().run`, `job.items[].run`), and a string read only where it is a dotted name.
+  that is none so too (`make().run`, `job.items[].run`), and a string read only where it is a dotted name
+  (`import_module("a.b")`, `getattr(x, "m")`, a patch's target: `mock.patch("a.b.c")`, `patch.object(x, "m")`).
 - Deterministic: the same code gives byte-identical `to_json()`, whatever the files' order or the hash seed.
 - Never guess: ambiguous imports list `candidates`, which `importers` and `tests_for` count only with
   `candidates=True`, a "may" answer; a name bound two ways (a star after a definition among them), or
@@ -121,7 +128,9 @@ sides.
   `cls` or `super()`, never a call or a type past a class (`Model.model_validate()`'s result); a name bound once to
   `import_module` of a literal is the module it names, read on as an import's binding (amb #1176). A call past a
   function, a variable, a method or a class whose rest no class here defines reads it and calls what no graph resolves,
-  the signal taken where the walk stops with parts left, never by names compared.
+  the signal taken where the walk stops with parts left, never by names compared. A patch is one only where its callee
+  is: `patch` bound by a helper here, a local `mock.py`, two imports that differ or beside a star that may bind it, and
+  `monkeypatch` or `mocker` a fixture here answers, patch nothing.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks
   (extract.py, uses.py), a declared type and a callee unwound with loops, and a `sys.path` edit's folder one step at

@@ -239,7 +239,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   reaches) or `target` (a file reached as a module), `candidates` where `ambiguous`; `dispatch` where it is a member of
   an object a subclass may make, so each of `overrides(symbol)` may run instead. A call or a decorator whose name goes
   on past the definition it reaches (`f.cache_clear()`, `self.writer.run()`) is two records: a `read` of it, and the
-  call, `unresolved` (`external` past a class with a base outside).
+  call, `unresolved` (`external` past a class with a base outside). A patch's target is a `read` by the name as
+  written (`mock.patch("app.db.save")`, `patch.object(Repo, "save")`), `unresolved` where renamed.
 
 `graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
 reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in
@@ -434,7 +435,12 @@ class is declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a varia
 (`r = Repo()`, `Repo().save()`), never by a call past it (`Repo.load()`, a classmethod's or an outside factory's result,
 is of no class here); a module `importlib.import_module("a.b")` or `__import__` names, and a name bound once to
 `import_module("a.b")`, a function's local or the module's own, as that module (CPython's answer); a member
-`getattr(x, "m")` names. Past a function or a variable a name stops there, its value's type not followed, so a use
+`getattr(x, "m")` names; a patch's target, a `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`,
+`monkeypatch.setattr("a.b.c", value)` or `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest
+module, then its names and members), or of the member `patch.object(x, "m")` names, where `unittest.mock` or the `mock`
+package binds the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`: a
+patch reads its target and replaces it, never calls it, and one a module binds no way, or a class here does not define,
+is kept, `unresolved`, as entering the patch raises AttributeError (CPython 3.14). Past a function or a variable a name stops there, its value's type not followed, so a use
 reaches the deepest definition it can. A member no class here defines is outside the repository where a base is, as
 Python finds it there; unresolved otherwise. A call or a decorator whose name goes on past the definition it reaches
 (`f.cache_clear()`, `logger.info()`, `self.writer.run()`, `Model.model_validate()`, `@app.get("/")`) reads that
