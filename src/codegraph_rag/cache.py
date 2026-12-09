@@ -1,8 +1,9 @@
 """The workspace's caches, beside a graph `codegraph.store` may keep there, in `<workspace>/.codegraph/`: each
-repository's graph and words, keyed by the commit label it was read at; each repository's files' records and their
-fingerprints of copies, by path, each with a hash of the text it was made from, under a key of the code that makes it
-(`code_key`); each repository's documents' links, keyed by its two labels; each consumer's links, keyed by the labels
-of the consumer and of every repository it depends on; and each repository's history, keyed by HEAD's commit. Read and
+repository's graph and words, keyed by the commit label it was read at and the code that makes them (`made_by`); each
+repository's files' records and their fingerprints of copies, by path, each with a hash of the text it was made from,
+under a key of the code that makes it (`code_key`); each repository's documents' links, keyed by its two labels; each
+consumer's links, keyed by the labels of the consumer and of every repository it depends on, and the code that makes
+them; and each repository's history, keyed by HEAD's commit. Read and
 written by `codegraph.store`'s own steps (whole or not at all, never through a link, a folder that ignores itself, a
 graph of another commit refused from its first bytes), so the two packages keep one set of rules. A cache is a cache:
 one that cannot be read or written is built again (the owner's choice of 2026-12-08: JSON caches loaded in memory),
@@ -10,10 +11,13 @@ and one past what a reader takes, built again at every open, is a finding (`past
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import importlib
 import json
 import sys
 from collections.abc import Iterable
+from dataclasses import replace
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -23,6 +27,28 @@ from codegraph.store import GRAPH_DIR, LOAD_MAX_BYTES, StoreError, _load_at, _re
 
 #: Every cache file's name starts so, beside `graph.json`.
 PREFIX = "rag."
+_GRAPH = (
+    "codegraph.build",
+    "codegraph.config",
+    "codegraph.extract",
+    "codegraph.link",
+    "codegraph.model",
+    "codegraph.syspath",
+    "codegraph.uses",
+    "codegraph.words",
+)
+#: The modules whose source makes each cache an open reads beside the records (`code_key`), by its kind: the graph,
+#: linked by codegraph's core from the files' facts; the words, from the records and the graph; a consumer's links, by
+#: this package's `link.py` and `packages.py` from builds of the core. Kept under the repositories' labels and `VERSION`
+#: alone, a graph and links develop's code made were read back by the next commit's, both 0.4.1, and answered as the
+#: older code did (the fix of calls past a definition found it, with a probe).
+MADE_BY = {
+    "graph": _GRAPH,
+    "words": (*_GRAPH, "codegraph_rag.model", "codegraph_rag.records", "codegraph_rag.search"),
+    "links": (*_GRAPH, "codegraph_rag.link", "codegraph_rag.model", "codegraph_rag.packages"),
+}
+#: The caches `load` and `save` keep under `made_by` too, by the end of their name; the graph's is in its label.
+_STAMPED = {".words.json": "words", ".links.json": "links"}
 
 
 def folder_of(workspace: Path) -> Path:
@@ -30,25 +56,51 @@ def folder_of(workspace: Path) -> Path:
 
 
 def load_graph(workspace: Path, repo: str, commit: str) -> Graph | None:
-    """The repository's graph read at `commit`, or None."""
+    """The repository's graph read at `commit` by the code that runs now (`made_by`), or None. The code's hash is kept
+    in the label the graph is written with, which `codegraph.store` checks from its first bytes, and taken off again."""
     try:
-        return _load_at(_target(workspace, f"{repo}.graph.json"), commit, LOAD_MAX_BYTES)
+        graph = _load_at(_target(workspace, f"{repo}.graph.json"), _made(commit, "graph"), LOAD_MAX_BYTES)
     except StoreError:
         return None
+    return None if graph is None else replace(graph, commit=commit)
 
 
 def save_graph(workspace: Path, repo: str, graph: Graph) -> None:
-    _saved(workspace, f"{repo}.graph.json", graph.to_json())
+    _saved(workspace, f"{repo}.graph.json", replace(graph, commit=_made(graph.commit, "graph")).to_json())
+
+
+@functools.cache
+def made_by(kind: str) -> str:
+    """A hash of Python's version and the source of the modules that make the cache `kind` (`MADE_BY`), read once a
+    process, so that it is the code that runs; empty where a module's source cannot be read (a zipapp), and the cache
+    is then kept under its key alone, as before (review round 1 of 0.4.0, F11: where none was kept, every open built
+    everything)."""
+    held = source_hash(importlib.import_module(name) for name in MADE_BY[kind])
+    return "" if held is None else hashlib.sha256(f"{sys.version}\0{held}".encode()).hexdigest()[:16]
+
+
+def _made(label: str, kind: str) -> str:
+    """`label`, and the hash of the code that makes the cache `kind` where there is one."""
+    return f"{label} {made}" if (made := made_by(kind)) else label
+
+
+def _stamp(name: str) -> str:
+    """The hash of the code that makes the cache `name`, for those `load` and `save` key by it (`_STAMPED`)."""
+    kind = next((kind for end, kind in _STAMPED.items() if name.endswith(end)), None)
+    return made_by(kind) if kind is not None else ""
 
 
 def load(workspace: Path, name: str, key: object) -> dict[str, Any] | None:
-    """A cached record written with `key` (and this version of the library), or None."""
+    """A cached record written with `key` (and this version of the library, and for the words and the links the code
+    that makes them, `_stamp`), or None."""
     try:
         data = _read(_target(workspace, name), None, LOAD_MAX_BYTES)
         held = json.loads(data) if data is not None else None
     except StoreError, ValueError, RecursionError:
         return None
     if not isinstance(held, dict) or held.get("version") != VERSION or held.get("key") != key:
+        return None
+    if held.get("made_by", "") != _stamp(name):  # another code's
         return None
     value = held.get("value")
     return value if isinstance(value, dict) else None
@@ -57,7 +109,7 @@ def load(workspace: Path, name: str, key: object) -> dict[str, Any] | None:
 def save(workspace: Path, name: str, key: object, value: dict[str, Any], *, compact: bool = False) -> None:
     """`value` kept under `key`; `compact`, with no spaces and its keys as made, for the files' records: 13% smaller,
     written in half the time (10.2 MiB in 0.09 s for 2,432 files, measured for 0.4.0)."""
-    held = {"key": key, "value": value, "version": VERSION}
+    held = {"key": key, "value": value, "version": VERSION} | ({"made_by": stamp} if (stamp := _stamp(name)) else {})
     _saved(workspace, name, json.dumps(held, separators=(",", ":")) if compact else json.dumps(held, sort_keys=True))
 
 

@@ -31,7 +31,9 @@ applyTo: "src/codegraph_rag/**/*.py"
   Printed raw, a newline forged a line of an answer (an outside report on 0.4.1), and a name not UTF-8 stopped the
   MCP server: its stdio writer cannot write a lone surrogate (probed).
 - A file's record (`records.py`) is its facts and words from one parse, kept by path and text hash under `VERSION`,
-  Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in `MAKERS`.
+  Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in `MAKERS`. The
+  graph, the words and a consumer's links are kept under the labels, `VERSION` and a hash of the code that makes each
+  (`cache.MADE_BY`, checked by test_query like `MAKERS`): a module that code imports goes there.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: a golden case of
   codegraph's answers otherwise (link.py's docstring). Only `link.consumer_links` builds under prefixes, and keeps only
   what crosses repositories.

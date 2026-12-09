@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 848 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 850 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -128,12 +128,14 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   pin's rev, folder or group, a distribution's name and a path git's diff names are printed escaped
   (`model.escaped`). Printed raw, a file named `a\nfake_finding.py` forged a line of an answer (an outside report on
   0.4.1), and one not UTF-8 stopped the MCP server (probed).
-- A file is parsed once, and only where its text changed (`records.py`): one record of facts and words per file, kept
-  in `rag.<repo>.files.json` by path and text hash under `VERSION`, Python's version and the hash of `records.MAKERS`'
-  source (a module the record's code imports goes there), checked field by field at each read; a repository is
-  always linked whole. Many records are made on a pool of interpreters (`InterpreterPoolExecutor`, one per 1 MB up
-  to the CPUs), else here: below two workers or 20 files, and where the pool cannot start or breaks. A worker imports
-  `records` alone, never the main module, and prints nothing (the MCP server's stdout).
+- A file is parsed once, and only where its text changed (`records.py`): one record of facts and words per file, kept in
+  `rag.<repo>.files.json` by path and text hash under `VERSION`, Python's version and the hash of `records.MAKERS`'
+  source (a module the record's code imports goes there), checked field by field at each read; a repository is always
+  linked whole; its graph and words, and a consumer's links, under the labels, `VERSION` and a hash of the code that
+  makes each (`cache.MADE_BY`), so a cache older code of the same version made is built again. Many records are made on
+  a pool of interpreters (`InterpreterPoolExecutor`, one per 1 MB up to the CPUs), else here: below two workers or 20
+  files, and where the pool cannot start or breaks. A worker imports `records` alone, never the main module, and prints
+  nothing (the MCP server's stdout).
 - Each repository's own graph is built as it is, never under its name (a golden case answers otherwise under a
   prefix), every file of codegraph's configuration names (`config.NAMES`) git lists, at any depth, passed as `config`
   and held in its label, so an edit to one builds it again; what crosses repositories comes from one more build of a

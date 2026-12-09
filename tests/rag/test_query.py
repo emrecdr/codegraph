@@ -3,6 +3,8 @@ reaches and when, how one file reaches another, and the code a question names.""
 
 from __future__ import annotations
 
+import ast
+import importlib
 import json
 import os
 import re
@@ -11,7 +13,8 @@ from pathlib import Path
 import pytest
 from rag_helpers import SHARED, commit, editable, git, repo, service, write
 
-from codegraph_rag import Step, Workspace, context, dependents, find, impact, link, path
+from codegraph_rag import Step, Workspace, cache, context, dependents, find, impact, link, path
+from codegraph_rag import workspace as workspace_module
 from codegraph_rag.cache import folder_of
 
 
@@ -102,6 +105,45 @@ def test_the_cache_answers_alike_and_a_change_is_read_again(tmp_path: Path) -> N
     head = first.repos["service"].commit.partition("+")[0]
     assert changed.repos["service"].commit != first.repos["service"].commit
     assert changed.repos["service"].commit.startswith(f"{head}+")
+
+
+def test_a_cache_made_by_other_code_of_the_same_version_is_built_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The fix of calls past a definition found it: a graph and links cached by develop's code were read back by the
+    next commit's, as both were 0.4.1 and the repositories' labels the same, so its answers were the older code's. Each
+    is kept under the hash of the code that makes it (`cache.made_by`): another one builds it again, once."""
+    root = editable(tmp_path)
+    first = Workspace.open(root)
+    built: list[str] = []
+    real_build, real_links = workspace_module.build, link.consumer_links
+    monkeypatch.setattr(workspace_module, "build", lambda *one, **kw: built.append("graph") or real_build(*one, **kw))
+    monkeypatch.setattr(link, "consumer_links", lambda *one: built.append("links") or real_links(*one))
+    real_words = workspace_module.records.words_of
+    monkeypatch.setattr(workspace_module.records, "words_of", lambda *one: built.append("words") or real_words(*one))
+    assert Workspace.open(root).graphs == first.graphs and built == []
+    monkeypatch.setattr(cache, "made_by", lambda kind: f"another {kind} code")
+    again = Workspace.open(root)
+    assert sorted(set(built)) == ["graph", "links", "words"] and built.count("graph") == 2  # each repository's
+    assert (again.graphs, again.links, again.uses) == (first.graphs, first.links, first.uses)
+    built.clear()
+    Workspace.open(root)
+    assert built == []
+
+
+def test_the_code_that_makes_a_graph_its_words_or_links_is_all_hashed() -> None:
+    """As the records' (`test_records`): every module of either package that a cache's makers import keys it too, so an
+    edit to one between releases builds the cache again."""
+    for kind, names in cache.MADE_BY.items():
+        for name in names:
+            module = importlib.import_module(name)
+            tree = ast.parse(Path(module.__file__ or "").read_text(encoding="utf-8"))
+            for node in ast.walk(tree):
+                if not (isinstance(node, ast.ImportFrom) and node.module):
+                    continue
+                named = f"{module.__package__}.{node.module}" if node.level else node.module
+                if named.startswith("codegraph") and named not in ("codegraph", "codegraph_rag"):
+                    assert named in names, (kind, name, named)
 
 
 def test_an_answer_says_what_it_is_at_least_of(tmp_path: Path) -> None:

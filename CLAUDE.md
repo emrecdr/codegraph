@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (848 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (850 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -245,10 +245,13 @@ case checked with pytest's `--fixtures-per-test`.
   text, under `VERSION`, Python's version and a hash of the source of `records.MAKERS`, the modules that make a record
   (a module the record's code imports goes there: test_records checks); each record is checked field by field at each
   read, and one that does not read so is made again. A repository is always linked whole, from every file's record.
-  Many records are made on a pool of interpreters (Python 3.14's `InterpreterPoolExecutor`: threads, each with a GIL
-  of its own), one per 1 MB of text up to the CPUs; here below two or below 20 files, and where the pool cannot start
-  or breaks. A worker imports `records` alone, never the main module, so a script needs no `__main__` guard. Its
-  workers print nothing: they share the MCP server's stdout. `test_records.py` holds records against `build` and
+  Its graph and words, and a consumer's links, are kept under the repositories' labels, `VERSION` and a hash of the code
+  that makes each (`cache.MADE_BY`, read once a process): a cache older code of the same version made is built again,
+  once (develop's graph was served by the next commit, both 0.4.1; test_query checks the modules are all there). Many
+  records are made on a pool of interpreters (Python 3.14's `InterpreterPoolExecutor`: threads, each with a GIL of its
+  own), one per 1 MB of text up to the CPUs; here below two or below 20 files, and where the pool cannot start or
+  breaks. A worker imports `records` alone, never the main module, so a script needs no `__main__` guard. Its workers
+  print nothing: they share the MCP server's stdout. `test_records.py` holds records against `build` and
   `words_of_repo`, through the cache's JSON too.
 - **Ranking is its own** (it is codegraph's caller), and measured: `.github/skills/rag-benchmark` replays the
   repositories' history. A change to ranking lands only where its interval is above zero on the kind of question it aims
