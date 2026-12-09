@@ -1,0 +1,211 @@
+"""What a change does to a repository's code, read from two graphs of it, the code before (`base`) and after (`head`):
+the definitions it removes and adds, the uses and imports it breaks, those it leaves ambiguous, and the calls no graph
+resolves that may have run what it removed. adk-review's review of a change, which builds both graphs at review time
+(amb #1179-#1181, the owner's approval of 2026-12-09): its prototype over 0.4.1's records found breaks its own
+resolver missed, a renamed method called through `self` or a typed object, a renamed fixture with each test that
+requests it, a renamed base reached through a module and a renamed name a star import passed on, each in about 1 ms.
+
+Pure: two graphs in, built by the caller from the texts before and after (`build`, its `extracted` sharing the facts
+of the files the change leaves alone); no text, no git, no history read here.
+
+A use or an import is matched across the two by what it is, never by its line, which an edit above it moves: a use by
+its path, its user, its name as written and its kind; an import by its path, module, name and the name it binds.
+Several with one key pair up in line order, and one at the head past the base's count with the base's last, as code
+that adds a call of a name pairs it with the calls of it there were. A file the change moved is read at its head path
+where the caller says so (`moved`, as git's rename detection gives it: amb #1182): without it, a break inside a moved
+file has no counterpart and goes unreported; with it, nothing is guessed, as the caller's git said it.
+
+Broken: the base's record was `local` and reached `lost` (its definition, else its file); the head holds `lost` no
+more; and the head's reaches nothing in its place: `unresolved`; `external`, but where `lost` was a class's member,
+which a base outside the repository may define (`self.get` of a `dict` subclass whose `get` was renamed runs dict's);
+or only the module `lost` was looked up in (a definition's file, a module's package), which binds the name no way: a
+file read, with no definition, import or star import of it, and for a package no folder of the name. Python then
+raises where the code runs it,
+AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under 3.14's
+deferred annotations, raises only where it is read). Never guessed: a head record that reaches a definition that
+still exists is not broken, as Python may run that one; one whose base or head is `ambiguous`, where a candidate or
+the reach is gone, is listed apart; and a file the head lists unparsed is not known, so none of its definitions is
+removed and nothing that reached one broken, every answer "at least" (`head.unparsed()`)."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import PurePosixPath
+
+from .model import Graph, Import, Symbol, Use, _file_of
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class BrokenUse:
+    """A use the change breaks, or leaves ambiguous: `base` as it was, reaching `lost`, a definition's id or a file's
+    path the head holds no more; `head` the same use after the change, its own line, reaching nothing in its place."""
+
+    base: Use
+    head: Use
+    lost: str
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class BrokenImport:
+    """An import the change breaks, or leaves ambiguous: `base` as it was, reaching `lost`; `head` the same import after
+    the change. `from m import old`, `old` renamed, raises ImportError when the module is imported, before any use of
+    it runs (amb #1181)."""
+
+    base: Import
+    head: Import
+    lost: str
+
+
+@dataclass(frozen=True, slots=True)
+class Delta:
+    """`diff`'s answer, each tuple sorted: the definitions `removed` and `added`, by id (one moved is one of each);
+    the uses and imports `broken`; those `ambiguous`, uses first, a candidate or the reach gone where Python's answer
+    turns on how the code runs, apart; and `possibly_broken`, the head's calls no graph resolves named like a removed
+    definition (`Graph.possible_callers`), apart again: leads, never breaks."""
+
+    removed: tuple[Symbol, ...] = ()
+    added: tuple[Symbol, ...] = ()
+    broken_uses: tuple[BrokenUse, ...] = ()
+    broken_imports: tuple[BrokenImport, ...] = ()
+    ambiguous: tuple[BrokenUse | BrokenImport, ...] = ()
+    possibly_broken: tuple[Use, ...] = ()
+
+
+def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> Delta:
+    """What the change from `base` to `head`, two graphs of one repository, does to its code (the module's docstring
+    says each list and its rule). `moved` maps each file the change moved from its base path to its head path, as
+    git's rename detection gives it: a use or an import there is matched under its head path, and `lost` stays the
+    base's id or path. A definition moved is still removed and added, by id."""
+    where = dict(moved or {})
+    after = _After(base, head, where)
+    unread = {one.path for one in base.files if not one.parsed}
+    removed = tuple(one for one in base.symbols if after.gone(one.id, definition=True))
+    added = tuple(one for one in head.symbols if one.id not in base._kinds and one.path not in unread)
+    uses, maybe_uses = _judged(_paired(base.uses, head.uses, _use_key, where), after, BrokenUse)
+    imports, maybe_imports = _judged(_paired(base.imports, head.imports, _import_key, where), after, BrokenImport)
+    told = {one.head for one in (*uses, *maybe_uses)}
+    leads = {one for gone in removed for one in head.possible_callers(gone.id, tests=True)} - told
+    return Delta(
+        removed,
+        added,
+        tuple(sorted(uses)),
+        tuple(sorted(imports)),
+        (*sorted(maybe_uses), *sorted(maybe_imports)),
+        tuple(sorted(leads)),
+    )
+
+
+class _After:
+    """What `diff` asks of the head, each read once: whether a definition or a file is gone, and whether a record
+    reaches nothing in its place."""
+
+    def __init__(self, base: Graph, head: Graph, moved: Mapping[str, str]) -> None:
+        self.moved = moved
+        self.classes = {one.id for one in base.symbols if one.kind == "class"}
+        self.ids = head._kinds
+        self.files = {one.path: one for one in head.files}
+        self.binds = {(one.path, one.bound) for one in head.imports if one.name != "*"}
+        self.stars = {one.path for one in head.imports if one.name == "*"}
+        self.folders = {str(folder) for one in head.files for folder in PurePosixPath(one.path).parents}
+
+    def gone(self, lost: str, *, definition: bool) -> bool:
+        """Whether the head holds `lost` no more: a file it does not list; a definition it does not hold, in a file it
+        read or does not list (one it lists unparsed is not known)."""
+        if not definition:
+            return lost not in self.files
+        file = self.files.get(_file_of(lost))
+        return lost not in self.ids and (file is None or file.parsed)
+
+    def nothing(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
+        """Whether the head's record reaches nothing in place of `lost`: nowhere; outside the repository, but for a
+        class's member, which the graph reads so where a base of the object's class is outside (`link._Uses._object`)
+        and Python may find the member there (a renamed override of Django's `Model.save`: `self.save()` runs the
+        base's); or only the module `lost` was looked up in, which binds its name no way (`_binds_not`)."""
+        if now.status == "unresolved":
+            return True
+        if now.status == "external":
+            path, _, qualname = lost.rpartition("::")
+            return not (definition and f"{path}::{qualname.rpartition('.')[0]}" in self.classes)
+        return now.status == "local" and not now.symbol and self._binds_not(now.target, lost, definition=definition)
+
+    def _binds_not(self, module: str, lost: str, *, definition: bool) -> bool:
+        """Whether `module` is the one `lost` was looked up in, its definition's file or, for a module, its package's
+        `__init__.py`, at its head path where the change moved it, and binds its name no way: read, with no definition,
+        import or star import of it, and, for a package, no folder of the name, a namespace package that may answer.
+        The graph reaches such a module where it binds the name two ways, not at all, or was not read (`link._Uses`):
+        only "not at all" is a break."""
+        held = _looked_up_in(lost, definition=definition)
+        if held is None or self.moved.get(held[0], held[0]) != module:
+            return False
+        name = held[1]
+        file = self.files.get(module)
+        unbound = file is not None and file.parsed and f"{module}::{name}" not in self.ids
+        unbound = unbound and (module, name) not in self.binds and module not in self.stars
+        return unbound and (PurePosixPath(module).name != "__init__.py" or _beside(module, name) not in self.folders)
+
+
+def _looked_up_in(lost: str, *, definition: bool) -> tuple[str, str] | None:
+    """The module `lost` is looked up in, and the name it is looked up by: a definition's file and the first part of
+    its qualified name; a module's package (`pkg/__init__.py` for `pkg/mod.py` and `pkg/mod/__init__.py`) and its
+    name; none for a module at the top, in no package."""
+    if definition:
+        path, _, qualname = lost.rpartition("::")
+        return path, qualname.partition(".")[0]
+    held = PurePosixPath(lost)
+    module = held.parent if held.name == "__init__.py" else held
+    if str(module.parent) == ".":
+        return None
+    return str(module.parent / "__init__.py"), module.stem
+
+
+def _beside(module: str, name: str) -> str:
+    """The folder `name` beside a package's `__init__.py`, where a namespace package of that name would be."""
+    return str(PurePosixPath(module).parent / name)
+
+
+def _use_key(one: Use, path: str) -> Hashable:
+    return path, one.user, one.name, one.kind
+
+
+def _import_key(one: Import, path: str) -> Hashable:
+    return path, one.module, one.name, one.bound
+
+
+def _paired[R: (Use, Import)](
+    base: Sequence[R], head: Sequence[R], key: Callable[[R, str], Hashable], moved: Mapping[str, str]
+) -> Iterator[tuple[R, R]]:
+    """Each head record with the base's of its key, a base record's path read at its head path where the change moved
+    its file: in line order, as a graph sorts each by its path and its line before the rest (a use by its user first),
+    one past the base's count with the base's last."""
+    held: dict[Hashable, list[R]] = defaultdict(list)
+    for one in base:
+        held[key(one, moved.get(one.path, one.path))].append(one)
+    seen: dict[Hashable, int] = defaultdict(int)
+    for one in head:
+        if those := held.get(at := key(one, one.path)):
+            yield those[min(seen[at], len(those) - 1)], one
+            seen[at] += 1
+
+
+def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
+    pairs: Iterator[tuple[R, R]], after: _After, make: Callable[[R, R, str], B]
+) -> tuple[list[B], list[B]]:
+    """The broken records among `pairs`, and apart, the ambiguous: a base `ambiguous` with a candidate gone, once a
+    candidate; a base reaching `lost`, gone, whose head is `ambiguous`."""
+    broken: list[B] = []
+    ambiguous: list[B] = []
+    for was, now in pairs:
+        if was.status == "ambiguous":
+            ambiguous += [make(was, now, one) for one in was.candidates if after.gone(one, definition=False)]
+            continue
+        definition = bool(was.symbol)
+        lost = was.symbol or was.target
+        if was.status != "local" or not after.gone(lost, definition=definition):
+            continue
+        if now.status == "ambiguous":
+            ambiguous.append(make(was, now, lost))
+        elif after.nothing(now, lost, definition=definition):
+            broken.append(make(was, now, lost))
+    return broken, ambiguous

@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 
-from codegraph import Graph, build, looks_like_test
+from codegraph import Delta, Graph, build, diff, looks_like_test
 from codegraph.config import declared
 from codegraph.extract import extract, facts_of
 from codegraph.link import link
@@ -161,3 +161,88 @@ def test_the_same_trees_give_the_same_bytes_under_every_hash_seed() -> None:
     built = "".join(build(files, commit="c", config=config).to_json() for files, config in trees)
     here = hashlib.sha256(built.encode()).hexdigest()
     assert said == {f"{here}\n"}
+
+
+def renamed(seed: int) -> tuple[dict[str, str], dict[str, str]]:
+    """A tree, and the same tree after a change: a name renamed in some of its files and kept in the others, as a
+    rename that misses a caller does, two files deleted and two of another tree added; the same for the same seed.
+    Over the 150, 15 uses and 25 imports broken, 74 calls possibly broken; no tree holds an ambiguous record, so the
+    golden cases and test_delta.py hold that list."""
+    files = tree(seed)
+    pick = random.Random(seed + 2_000_000)
+    old, new = pick.choice(NAMES), pick.choice(("Q", "R", "core2"))
+    head = {path: text.replace(old, new) if pick.random() < 0.5 else text for path, text in files.items()}
+    for _ in range(2):
+        if len(head) > 1:
+            head.pop(pick.choice(sorted(head)))
+    other = tree(seed + SEEDS)
+    head.update(pick.sample(sorted(other.items()), min(2, len(other))))
+    return files, head
+
+
+def _diff_holds(base: Graph, head: Graph, seed: int) -> None:
+    """What every delta holds: nothing against itself; removed and added by id; each broken record matched by its key,
+    reaching nothing gone at the head in its place; the ambiguous an ambiguous record's; the possibly broken unresolved
+    calls none of the broken holds; each list sorted."""
+    assert diff(base, base) == Delta(), seed
+    delta = diff(base, head)
+    ids, files = {one.id for one in head.symbols}, {one.path for one in head.files}
+    assert not {one.id for one in delta.removed} & ids and not {one.id for one in delta.added} & set(base._kinds), seed
+    for one in delta.broken_uses:
+        assert (one.base.path, one.base.user, one.base.name, one.base.kind) == (
+            one.head.path,
+            one.head.user,
+            one.head.name,
+            one.head.kind,
+        ), seed
+    for one in (*delta.broken_uses, *delta.broken_imports):
+        assert one.base.status == "local" and one.lost == (one.base.symbol or one.base.target), seed
+        assert one.lost not in ids | files and one.head.status != "ambiguous" and not one.head.symbol, seed
+    assert all("ambiguous" in (one.base.status, one.head.status) for one in delta.ambiguous), seed
+    told = {one.head for one in delta.broken_uses}
+    assert all(one.status == "unresolved" and one not in told for one in delta.possibly_broken), seed
+    for name in ("removed", "added", "broken_uses", "broken_imports", "possibly_broken"):
+        assert list(getattr(delta, name)) == sorted(getattr(delta, name)), (seed, name)
+
+
+@pytest.mark.parametrize("first", range(0, SEEDS, 50))
+def test_a_change_made_at_random_gives_a_delta_that_holds_what_every_delta_holds(first: int) -> None:
+    """The graph diff (amb #1179-#1181) over trees whose names collide on purpose, each changed by a rename that misses
+    some files."""
+    for seed in range(first, first + 50):
+        base, head = renamed(seed)
+        _diff_holds(build(base, commit="a"), build(head, commit="b"), seed)
+
+
+def test_the_same_change_gives_the_same_delta_under_every_hash_seed() -> None:
+    """`diff` keeps sets of records and ids: none of their order may reach its answer (the Graphify audit's rule for
+    graphs, held for the delta too)."""
+    golden = json.loads((Path(__file__).parent / "golden" / "resolution.json").read_text(encoding="utf-8"))
+    pairs = [
+        (
+            case["files"],
+            {path: text for path, text in {**case["files"], **case["head"]}.items() if text is not None},
+            case.get("moved"),
+        )
+        for case in golden["cases"]
+        if "head" in case
+    ] + [(*renamed(seed), None) for seed in range(30)]
+    code = (
+        "import hashlib, json, sys\nfrom codegraph import build, diff\n"
+        "pairs = json.load(sys.stdin)\n"
+        "text = ''.join(repr(diff(build(a, commit='a'), build(b, commit='b'), m)) for a, b, m in pairs)\n"
+        "print(hashlib.sha256(text.encode()).hexdigest())"
+    )
+    said = {
+        subprocess.run(
+            [sys.executable, "-c", code],
+            input=json.dumps(pairs),
+            env=os.environ | {"PYTHONHASHSEED": seed},
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        for seed in ("0", "1", "2")
+    }
+    here = "".join(repr(diff(build(a, commit="a"), build(b, commit="b"), moved)) for a, b, moved in pairs)
+    assert said == {f"{hashlib.sha256(here.encode()).hexdigest()}\n"}

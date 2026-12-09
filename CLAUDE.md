@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (867 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (890 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -98,6 +98,17 @@ look (`save`, `load`, `path_of`, each taking the folder as a string or any path-
 #721-#725): a folder that ignores itself, written whole or not at all, never through a link, read only from a regular
 file, up to a cap and only as this version wrote it, every failure a `StoreError`.
 
+delta.py compares two graphs of one repository, before and after a change (`diff(base, head) -> Delta`, adk-review's
+review of a change, amb #1179-#1181): pure, no text or I/O; `Delta` is no part of a stored graph, so `SCHEMA` holds.
+`removed` and `added` by id; a use matched by path, user, name and kind, an import by path, module, name and bound,
+lines ignored, pairing in line order (`_paired`), a base path read at its head path where the caller's `moved` (git's
+rename detection) says the file moved (amb #1182); broken where the base reached `lost`, gone at the head, and the head
+reaches nothing in its place, `unresolved`, `external` but for a class's member (a base outside may define it), or
+only the module `lost` was looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import
+or star of it, no folder of the name); `ambiguous` apart, a
+candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each removed definition. A head record
+reaching a definition still there is never broken, and a file the head lists unparsed removes nothing.
+
 ### Import resolution
 
 The rules are in link.py's module docstring, ported from adk-review's `core/blast.py`. Since 0.4.0 an absolute import
@@ -117,7 +128,10 @@ difference, amb #764), and may give `config` (configuration files' text by path,
 may also give `callers` and `callees` (per definition id, the callers' ids as `callers(id, tests=True)` reads them, and
 the ids its calls reach directly, as `callees` gives them): adk-review's ask, kept in this one file; each such case's
 `from` names a real call. A fixture's request is a call: its `callers` are the tests and fixtures requesting it, each
-case checked with pytest's `--fixtures-per-test`.
+case checked with pytest's `--fixtures-per-test`. A case may also give `head` (the files after a change, null for one
+deleted), `moved` (base path to head path, as git's rename detection gives it) and `broken` (the lists `diff(base,
+head)` gives, only those it checks: `uses`, `imports`, `ambiguous`, `possibly`), each checked against CPython 3.14 or
+pytest: the base runs, the head raises, or runs where nothing breaks.
 
 ## Invariants
 

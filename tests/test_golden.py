@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from codegraph import build
+from codegraph import Graph, Import, Use, build, diff
 
 CASES = json.loads((Path(__file__).parent / "golden" / "resolution.json").read_text(encoding="utf-8"))["cases"]
 
@@ -30,6 +30,33 @@ def test_a_golden_case_resolves_as_both_tools_agree(case: dict) -> None:
         assert sorted({one.user_id for one in g.callers(symbol, tests=True)}) == callers, symbol
     for user, callees in case.get("callees", {}).items():
         assert sorted({one.symbol for one in g.callees(user) if one.symbol}) == callees, user
+    if "head" in case:
+        _breaks_as_told(case, g)
+
+
+def _breaks_as_told(case: dict, base: Graph) -> None:
+    """A case of the graph diff (amb #1179-#1181): `head` gives the files after a change, a text by path, null for a
+    file deleted, each other file as `files` holds it; `moved`, where given, each base path git moved and its head path
+    (amb #1182); `broken` holds the lists `diff(base, head, moved)` must give, each record by the head's fields and
+    what it lost, the possibly broken by their path, user, name and line."""
+    after = {path: text for path, text in {**case["files"], **case["head"]}.items() if text is not None}
+    delta = diff(base, build(after, commit="head", config=case.get("config")), case.get("moved"))
+    found = {
+        "uses": [[*_written(one.head)[1:], one.lost] for one in delta.broken_uses],
+        "imports": [[*_written(one.head)[1:], one.lost] for one in delta.broken_imports],
+        "ambiguous": [[*_written(one.head), one.lost] for one in delta.ambiguous],
+        "possibly": [[one.path, one.user, one.name, one.line] for one in delta.possibly_broken],
+    }
+    for name, rows in case["broken"].items():
+        assert found[name] == rows, name
+
+
+def _written(one: Use | Import) -> list[str]:
+    """A use or an import as a case writes it: which it is, its path, then its user, name and kind, or its module,
+    name and the name it binds."""
+    if isinstance(one, Use):
+        return ["use", one.path, one.user, one.name, one.kind]
+    return ["import", one.path, one.module, one.name, one.bound]
 
 
 def test_a_cycle_of_three_thousand_imports_builds_in_time() -> None:

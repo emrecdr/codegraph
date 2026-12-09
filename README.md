@@ -295,6 +295,46 @@ tree. A file's own `sys.path.insert` or `.append`, built from `__file__`, reache
 step taken as CPython takes it (`os.path.dirname` and `.parent` drop the last part as written, a literal `..` among
 them), and a conftest.py's the tests below it; one relative to the working directory is not followed.
 
+### What a change breaks: `diff`
+
+`diff(base, head, moved=None)` compares two graphs of one repository, its code before a change and after it, each
+built by the caller (the facts of the files the change leaves alone kept, as above): two graphs in, no text, no git.
+`moved` maps each file the change moved from its base path to its head path, as git's rename detection gives it
+(`git diff -M --name-status`): a use or an import there is matched under its head path, so a break inside a moved file
+is found; without it, that break has no counterpart. Its `Delta` holds sorted tuples:
+
+- `removed` and `added`: the definitions only one side holds, by id; one moved to another file is one of each.
+- `broken_uses` and `broken_imports`, each a `BrokenUse` or `BrokenImport` of `base`, `head` and `lost`: a use matched
+  by its path, user, name and kind, or an import by its path, module, name and the name it binds, its line ignored,
+  whose base reached `lost`, a definition or a file the head holds no more, and whose head reaches nothing in its
+  place: unresolved; outside the repository, but for a class's member, which a base outside may define (a renamed
+  override of `dict.get` or Django's `Model.save` leaves `self.get()` running the base's); or only the module `lost` was
+  in, which binds the name no way (read, with no definition, import or star import of it). Python raises there:
+  AttributeError, ImportError, NameError, or pytest's "fixture not found" for each test requesting a renamed fixture.
+- `ambiguous`: such records whose base or head is ambiguous, a candidate or the reach gone, uses first: apart, never
+  broken, as which file a run takes turns on how the code runs.
+- `possibly_broken`: the head's calls no graph resolves named like a removed definition (`possible_callers`): leads.
+
+```python
+from codegraph import diff
+
+delta = diff(base, head, {"svc.py": "service.py"})  # a commit's parent's graph and its own; svc.py git moved
+for one in delta.broken_uses:
+    print(f"{one.head.path}:{one.head.line} {one.head.name} reached {one.lost}, which is gone")
+```
+
+Several uses of one key in a definition pair up in line order, one the head adds past the base's count with the base's
+last. Never guessed: a head record that reaches a definition still there is not broken, as Python may run that one; a
+file the head lists unparsed is not known, so none of its definitions is removed. Measured: 10-15 ms for codegraph's
+own tree (0.4.0's 3b19aae against develop); a median of 13 ms over adk-review's history, about 20 ms for its largest
+change, 345 definitions removed. Over all 956 commits of codegraph's and adk-review's history, each with git's renames
+as `moved`, nothing broken, as each rename was finished in its commit: 2,384 uses and imports whose definition or module
+moved reached it at its new place (1,659 of them in the 31 files git moved, matched through the map alone), and 13
+calls were possibly broken, none of the five checked by hand in fact (a method moved up to its base, a name
+another class or pathlib shares). Three renames made by hand in codegraph's tree without their callers
+(`Graph.lookup`, `words_of`, `syspath.py` moved) broke 18 uses and 8 imports, each of the five tried raising in
+CPython 3.14.
+
 ### Keeping a graph: `store`
 
 The graph may be kept where every tool looks for it, `.codegraph/graph.json` under the project, a folder that
@@ -475,8 +515,9 @@ task-service, and stayed in four.
 ### The golden cases
 
 The cases both tools run are in `tests/golden/resolution.json`: imports (a case's configuration among them), the
-definitions they reach, members, calls (`callers`, `callees`) and fixture requests, each checked against CPython,
-pytest's `--fixtures-per-test` or by reading, each call case standing for a real call.
+definitions they reach, members, calls (`callers`, `callees`), fixture requests and what a change breaks (`head`, the
+files after it, and `broken`, what `diff` gives), each checked against CPython, pytest's `--fixtures-per-test` or by
+reading, each call case standing for a real call.
 
 ## Several repositories at once: codegraph_rag
 

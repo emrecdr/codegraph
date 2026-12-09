@@ -43,7 +43,8 @@ applyTo: "src/codegraph/**/*.py"
   base that is no name is written `callee()` or `extract.EXPRESSION`, never with its arguments, and a callee that is
   none so too (`make().run`); a string is read only where it is a dotted name.
 - Never guess. Where Python's answer depends on what runs first, or two answers stand, the answer is unknown (`""`,
-  `link._UNKNOWN`, `ambiguous` with `candidates`), never one picked.
+  `link._UNKNOWN`, `ambiguous` with `candidates`), never one picked. `diff` (delta.py) calls a record broken only where
+  Python raises, each rule a golden case run in CPython at both sides; what may not raise is `ambiguous` or a lead.
 - Deterministic: every record tuple sorted; no set's order reaches the output.
 - McCabe complexity at most 10, line length 120. Python 3.14 syntax: `except A, B:` without parentheses is PEP 758.
 - Docstrings and comments say why, and cite the review, the message (`amb #NNN`) or the measurement behind a rule.

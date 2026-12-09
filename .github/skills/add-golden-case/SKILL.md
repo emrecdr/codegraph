@@ -20,6 +20,11 @@ description: Add or change a case in tests/golden/resolution.json, the resolutio
    - `symbols`: per file, the definition ids its imports reach, in import order, `""` where unknown;
    - `members`: per class id, per member, `list(graph.lookup(cls, member))`;
    - `callers`: per definition id, `sorted({one.user_id for one in graph.callers(id, tests=True)})`;
+   - `head` and `broken`, for what a change breaks (`codegraph.diff`): `head` the files after it, null for one deleted;
+     `moved`, where git moved a file, its base path to its head path, as `git diff -M --name-status` gives it;
+     `broken` the lists `diff` gives that the case checks, `uses`, `imports`, `ambiguous` and `possibly`, as
+     `.github/instructions/golden.instructions.md` writes them; run the entry on both trees, the base running and the
+     head raising, or running where nothing breaks;
    - `callees`: per definition id, `sorted({one.symbol for one in graph.callees(id) if one.symbol})`. A fixture's
      request is a call: its `callers` are the tests and fixtures requesting it, a test module's path where an autouse
      fixture runs for its tests.

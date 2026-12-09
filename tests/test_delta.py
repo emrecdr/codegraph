@@ -1,0 +1,171 @@
+"""What a change does to a repository's code, read from two graphs of it (`codegraph.diff`): the definitions it removes
+and adds, the uses and imports it breaks, those it leaves ambiguous, and the calls no graph resolves that may have run
+what it removed. adk-review's review of a change (amb #1179-#1181, the owner's approval of 2026-12-09); the shapes
+its prototype found are golden cases (tests/golden/resolution.json, `head` and `broken`)."""
+
+from __future__ import annotations
+
+from conftest import graph
+
+from codegraph import BrokenImport, BrokenUse, Delta, Graph, build, diff
+from codegraph.extract import extract
+
+
+def changed(files: dict[str, str], head: dict[str, str | None]) -> tuple[Graph, Graph]:
+    """The graphs of `files` and of the same files after `head`, a file's text by its path, None for one deleted."""
+    after = {**files, **{path: text for path, text in head.items() if text is not None}}
+    return graph(files), graph({path: text for path, text in after.items() if head.get(path, "") is not None})
+
+
+def uses_of(delta: Delta) -> list[tuple[str, str, str, int, int, str]]:
+    """Each broken use: the head's path, user and name, the base's line and the head's, and what it lost."""
+    return [
+        (one.head.path, one.head.user, one.head.name, one.base.line, one.head.line, one.lost)
+        for one in delta.broken_uses
+    ]
+
+
+REPO = {"repo.py": "class Repo:\n    def get(self):\n        pass\n\n    def run(self):\n        self.get()\n"}
+
+
+def test_a_graph_against_itself_changes_nothing() -> None:
+    g = graph({**REPO, "b.py": "from repo import Repo\n\ndef f(r: Repo):\n    r.get()\n"})
+    assert diff(g, g) == Delta()
+
+
+def test_a_moved_definition_is_removed_where_it_was_and_added_where_it_went() -> None:
+    """By id: a definition moved to another file is one of each (amb #1179)."""
+    base, head = changed({"old.py": "def f():\n    pass\n"}, {"old.py": None, "new.py": "def f():\n    pass\n"})
+    delta = diff(base, head)
+    assert [one.id for one in delta.removed] == ["old.py::f"]
+    assert [one.id for one in delta.added] == ["new.py::f"]
+
+
+def test_uses_pair_up_by_what_they_are_in_line_order_and_one_past_the_base_s_count_pairs_with_its_last() -> None:
+    """Matched by path, user, name and kind, never by line, which an edit above moves (amb #1179): two calls of a
+    renamed method pair with the base's two in line order; a third, added at the head, pairs with the base's last."""
+    files = {"repo.py": REPO["repo.py"] + "        self.get()\n"}
+    head = {
+        "repo.py": (
+            "class Repo:\n    def fetch(self):\n        pass\n\n    def run(self):\n        # moved\n"
+            "        self.get()\n        self.get()\n        self.get()\n"
+        )
+    }
+    delta = diff(*changed(files, head))
+    assert uses_of(delta) == [
+        ("repo.py", "Repo.run", "self.get", 6, 7, "repo.py::Repo.get"),
+        ("repo.py", "Repo.run", "self.get", 7, 8, "repo.py::Repo.get"),
+        ("repo.py", "Repo.run", "self.get", 7, 9, "repo.py::Repo.get"),
+    ]
+    assert all(isinstance(one, BrokenUse) for one in delta.broken_uses)
+
+
+def test_a_use_that_reaches_another_definition_still_there_is_not_broken() -> None:
+    """Never guessed: where the head's use reaches a definition that exists, Python may run that one (amb #1179). The
+    import that was edited with the move is another import, its base's gone with the old line: nothing broken."""
+    files = {"old.py": "def f():\n    pass\n", "b.py": "from old import f\n\ndef run():\n    f()\n"}
+    head = {"old.py": None, "new.py": "def f():\n    pass\n", "b.py": "from new import f\n\ndef run():\n    f()\n"}
+    delta = diff(*changed(files, head))
+    assert (delta.broken_uses, delta.broken_imports, delta.ambiguous) == ((), (), ())
+
+
+def test_a_use_whose_definition_is_gone_too_is_no_break() -> None:
+    """A base use whose user the head no longer holds ran with it: no break."""
+    files = {**REPO, "b.py": "from repo import Repo\n\ndef old_user(r: Repo):\n    r.get()\n"}
+    head = {"repo.py": REPO["repo.py"].replace("get", "fetch"), "b.py": "from repo import Repo\n"}
+    delta = diff(*changed(files, head))
+    assert uses_of(delta) == []
+
+
+def test_a_module_that_may_still_bind_the_name_breaks_no_use_of_it() -> None:
+    """Where the head reaches only the module the lost definition was in, the use is broken only where that module binds
+    the name no way: a star import there may pass it on (from outside the repository, never read), an import there may
+    bind it, and a module not parsed is not known. Each is "at least", never a break."""
+    files = {"m.py": "def old():\n    pass\n", "b.py": "from m import old\n\ndef run():\n    old()\n"}
+    for module in ("from fastlib import *\n", "from fastlib import old\n", "def old(:\n"):
+        delta = diff(*changed(files, {"m.py": module}))
+        assert (delta.broken_uses, delta.broken_imports) == ((), ()), module
+    assert diff(*changed(files, {"m.py": "def old(:\n"})).removed == ()  # its definitions are not known: none removed
+
+
+def test_a_deleted_module_breaks_an_import_of_it_from_its_package_unless_a_folder_of_its_name_may_answer() -> None:
+    """`from pkg import mod`, pkg/mod.py deleted: the head reaches pkg/__init__.py alone, which binds `mod` no way, so
+    Python raises ImportError (checked with CPython 3.14). A folder pkg/mod/ left, a namespace package, may answer."""
+    files = {"pkg/__init__.py": "", "pkg/mod.py": "X = 1\n", "b.py": "from pkg import mod\n"}
+    delta = diff(*changed(files, {"pkg/mod.py": None}))
+    assert [(one.head.path, one.head.module, one.head.name, one.lost) for one in delta.broken_imports] == [
+        ("b.py", "pkg", "mod", "pkg/mod.py")
+    ]
+    assert all(isinstance(one, BrokenImport) for one in delta.broken_imports)
+    kept = diff(*changed(files, {"pkg/mod.py": None, "pkg/mod/x.py": "X = 1\n"}))
+    assert kept.broken_imports == ()
+
+
+def test_a_use_whose_head_is_ambiguous_where_its_reach_is_gone_is_listed_apart() -> None:
+    """A use that reached a definition now gone and whose head two files answer is listed apart, never broken: which
+    file a run takes is not known (amb #1180)."""
+    files = {"a/m.py": "def f():\n    pass\n", "a/b/c/run.py": "import m\n\ndef go():\n    m.f()\n"}
+    head = {"a/m.py": "def g():\n    pass\n", "a/b/m.py": "def g():\n    pass\n"}
+    delta = diff(*changed(files, head))
+    assert delta.broken_uses == ()
+    assert [(type(one).__name__, one.head.name, one.head.status, one.lost) for one in delta.ambiguous] == [
+        ("BrokenUse", "m.f", "ambiguous", "a/m.py::f")
+    ]
+
+
+def test_possibly_broken_leaves_out_a_call_already_broken() -> None:
+    """A call broken (its base reached the removed definition) is listed as broken alone, never as possibly broken too;
+    an untyped call named like it is possibly broken."""
+    files = {**REPO, "b.py": "from repo import Repo\n\ndef f(r: Repo, x):\n    r.get()\n    x.get()\n"}
+    delta = diff(*changed(files, {"repo.py": REPO["repo.py"].replace("def get", "def fetch")}))
+    assert {(one.head.path, one.head.name) for one in delta.broken_uses} == {("repo.py", "self.get"), ("b.py", "r.get")}
+    assert [(one.path, one.name) for one in delta.possibly_broken] == [("b.py", "x.get")]
+
+
+def test_a_delta_is_sorted_and_made_of_tuples() -> None:
+    files = {**REPO, "b.py": "from repo import Repo\n\ndef f(r: Repo):\n    r.get()\n", "c.py": "import repo\n"}
+    head = {"repo.py": REPO["repo.py"].replace("get", "fetch").replace("class Repo", "class Store"), "c.py": None}
+    delta = diff(*changed(files, head))
+    for name in ("removed", "added", "broken_uses", "broken_imports", "possibly_broken"):
+        held = getattr(delta, name)
+        assert isinstance(held, tuple) and list(held) == sorted(held), name
+    assert delta.broken_uses and delta.removed and delta.added
+
+
+def test_diff_reads_graphs_alone_and_builds_from_facts_kept() -> None:
+    """Pure: two graphs in, whatever built them; a caller's facts kept for the files a change leaves alone build the
+    same head (`build`'s `extracted`), so the same delta."""
+    files = {**REPO, "b.py": "from repo import Repo\n\ndef f(r: Repo):\n    r.get()\n"}
+    head_files = {**files, "repo.py": REPO["repo.py"].replace("def get", "def fetch")}
+    base = build(files, commit="a")
+    kept = {"b.py": extract("b.py", files["b.py"])}
+    assert diff(base, build(head_files, commit="b", extracted=kept)) == diff(base, build(head_files, commit="b"))
+
+
+MOVED = {"svc.py": "class Service:\n    def get(self):\n        pass\n\n    def run(self):\n        self.get()\n"}
+
+
+def test_a_break_inside_a_file_git_moved_is_found_through_the_moved_map_alone() -> None:
+    """adk-review (amb #1182): a use in a moved file is matched under its head path, as git's rename detection gives
+    it; without the map it has no counterpart, and its break goes unreported. `lost` stays the base's id."""
+    head = {"svc.py": None, "service.py": MOVED["svc.py"].replace("def get", "def fetch")}
+    base, after = changed(MOVED, head)
+    assert diff(base, after).broken_uses == ()
+    assert uses_of(diff(base, after, {"svc.py": "service.py"})) == [
+        ("service.py", "Service.run", "self.get", 6, 6, "svc.py::Service.get")
+    ]
+    assert diff(base, after, {}) == diff(base, after)
+
+
+def test_a_use_whose_definition_moved_with_its_file_is_not_broken_and_a_module_moved_is_looked_up_at_its_head_path():
+    """A use reaching `old/x.py::f` whose head reaches `new/x.py::f`, which exists, is not broken (amb #1182). And the
+    module a lost definition was looked up in is read at its head path: `m.old()`, m.py moved to n.py as `import n as
+    m` and `old` renamed, reaches n.py alone, which binds `old` no way (CPython 3.14: AttributeError)."""
+    files = {"old/x.py": "def f():\n    pass\n", "b.py": "from old.x import f\n\ndef run():\n    f()\n"}
+    head = {"old/x.py": None, "new/x.py": files["old/x.py"], "b.py": "from new.x import f\n\ndef run():\n    f()\n"}
+    assert diff(*changed(files, head), {"old/x.py": "new/x.py"}).broken_uses == ()
+    files = {"m.py": "def old():\n    pass\n", "b.py": "import m\n\ndef run():\n    m.old()\n"}
+    head = {"m.py": None, "n.py": "def new():\n    pass\n", "b.py": "import n as m\n\ndef run():\n    m.old()\n"}
+    base, after = changed(files, head)
+    assert diff(base, after).broken_uses == ()
+    assert uses_of(diff(base, after, {"m.py": "n.py"})) == [("b.py", "run", "m.old", 4, 4, "m.py::old")]
