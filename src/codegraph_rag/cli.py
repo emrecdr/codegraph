@@ -172,9 +172,15 @@ def _clone_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[objec
             return groups, render.groups(groups, _page(args)), DONE
 
 
+def program(script: str, module: str) -> str:
+    """The name a usage line gives: the console script's where the process runs as one (`codegraph-rag`, Windows'
+    `codegraph-rag.exe` alike), else `python -m` and the module, as a checkout with no scripts installed runs it."""
+    return script if Path(sys.argv[0]).stem == script else f"python -m {module}"
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="python -m codegraph_rag",
+        prog=program("codegraph-rag", "codegraph_rag"),
         description="Questions about several repositories' Python code: who depends on what, what a change reaches, "
         "how one file reaches another, every connection of a file or a definition, who calls a definition and what it "
         "calls, where "

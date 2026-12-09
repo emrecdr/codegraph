@@ -6,6 +6,7 @@ from __future__ import annotations
 import inspect
 import shutil
 import subprocess
+import sys
 import sysconfig
 import tomllib
 from importlib.metadata import entry_points
@@ -35,4 +36,14 @@ def test_each_installed_script_is_a_main_that_takes_no_argument_and_answers_help
     found = shutil.which(name, path=sysconfig.get_path("scripts"))
     assert found is not None
     done = subprocess.run([found, "--help"], capture_output=True, text=True, check=False, timeout=60)
-    assert (done.returncode, done.stdout.startswith("usage:")) == (0, True)
+    # its usage names the script it ran as, never `python -m ...` (the README front page of 0.4.1)
+    assert (done.returncode, done.stdout.startswith(f"usage: {name} ")) == (0, True)
+
+
+@pytest.mark.parametrize("module", ["codegraph_rag", "codegraph_rag.mcp_server"])
+def test_run_as_a_module_the_usage_says_python_m(module: str) -> None:
+    """Run with `python -m`, the usage line gives that form, which is how a checkout without the scripts runs it."""
+    if module.endswith("mcp_server"):
+        pytest.importorskip("mcp")
+    done = subprocess.run([sys.executable, "-m", module, "--help"], capture_output=True, text=True, check=False)
+    assert (done.returncode, done.stdout.startswith(f"usage: python -m {module} ")) == (0, True)

@@ -44,6 +44,7 @@ from .cli import (
     TESTS,
     TRANSITIVE,
     WITHIN,
+    program,
     workspace_root,
 )
 from .workspace import Opener, Workspace
@@ -319,7 +320,9 @@ def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:
 
 
 def main(argv: Sequence[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(prog="python -m codegraph_rag.mcp_server", description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        prog=program("codegraph-mcp", "codegraph_rag.mcp_server"), description=__doc__.splitlines()[0]
+    )
     parser.add_argument("--root", type=Path, help="the folder that holds the repositories (default: as the CLI finds)")
     args = parser.parse_args(argv)
     build_server(workspace_root(args.root)).run("stdio")
