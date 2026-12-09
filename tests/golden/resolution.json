@@ -1870,6 +1870,75 @@
           "mod/b.py::Y"
         ]
       }
+    },
+    {
+      "name": "a script's own namespace copy answers its import before a regular package of the name in a folder above",
+      "from": "adk-review's release review, round 3 (amb #1174), codegraph 0.4.1, against CPython 3.14: `python services/b/main.py` puts services/b first on its path and not the top, so no regular `app` is on it and Python imports the namespace portion's services/b/app/repo.py; only a run with the top on its path (`-m services.b.main` from the top, an install) takes app/repo.py, the limit link.py names for a file in a folder no package holds, read as a script; no real one: none in the 20 repositories of the owner's workspace, nor in the standard library or site-packages",
+      "files": {
+        "app/__init__.py": "",
+        "app/repo.py": "def f(): ...\n",
+        "services/b/app/repo.py": "def f(): ...\n",
+        "services/b/main.py": "from app.repo import f\n"
+      },
+      "importers": {
+        "app/__init__.py": [],
+        "app/repo.py": [],
+        "services/b/app/repo.py": [
+          "services/b/main.py"
+        ]
+      },
+      "symbols": {
+        "services/b/main.py": [
+          "services/b/app/repo.py::f"
+        ]
+      }
+    },
+    {
+      "name": "a script's own namespace copy answers its import where the regular package above lacks the module",
+      "from": "adk-review's release review, round 3 (amb #1174), codegraph 0.4.1, against CPython 3.14: `python services/b/main.py` imports services/b/app/repo.py, the regular app/ above holding no repo.py and not being on the script's path (`-m services.b.main` from the top raises ModuleNotFoundError); its release candidate bound nothing; no real one: none in the 20 repositories of the owner's workspace, nor in the standard library or site-packages",
+      "files": {
+        "app/__init__.py": "",
+        "services/b/app/repo.py": "def f(): ...\n",
+        "services/b/main.py": "from app.repo import f\n"
+      },
+      "importers": {
+        "app/__init__.py": [],
+        "services/b/app/repo.py": [
+          "services/b/main.py"
+        ]
+      },
+      "symbols": {
+        "services/b/main.py": [
+          "services/b/app/repo.py::f"
+        ]
+      }
+    },
+    {
+      "name": "a regular package an install puts on every run's path hides a script's own namespace copy",
+      "from": "amb #1174, codegraph 0.4.1, against CPython 3.14: with the top installed (hatch's packages = [\"app\"]) ahead on the path, `python services/b/main.py` imports app/repo.py, as Python takes a namespace portion only where no folder on the path holds a regular package of its name (case 101's rule, from a script's own folder); no real one: none in the 20 repositories of the owner's workspace, nor in the standard library or site-packages",
+      "files": {
+        "app/__init__.py": "",
+        "app/repo.py": "def f(): ...\n",
+        "services/b/app/repo.py": "def f(): ...\n",
+        "services/b/main.py": "from app.repo import f\n"
+      },
+      "config": {
+        "pyproject.toml": "[project]\nname = \"app\"\n\n[build-system]\nrequires = [\"hatchling\"]\nbuild-backend = \"hatchling.build\"\n\n[tool.hatch.build.targets.wheel]\npackages = [\"app\"]\n"
+      },
+      "importers": {
+        "app/__init__.py": [
+          "services/b/main.py"
+        ],
+        "app/repo.py": [
+          "services/b/main.py"
+        ],
+        "services/b/app/repo.py": []
+      },
+      "symbols": {
+        "services/b/main.py": [
+          "app/repo.py::f"
+        ]
+      }
     }
   ]
 }
