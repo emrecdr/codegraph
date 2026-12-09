@@ -425,3 +425,29 @@ def test_a_call_on_another_repository_s_object_is_a_possible_call_of_the_method_
     found = callers(workspace, TOTAL)
     assert found.possible == (PossibleCall(summary, 5, "ORDER.total", TOTAL),)
     assert found.callers == () and Workspace.open(tmp_path).uses == workspace.uses  # and from the links' cache
+
+
+def test_possible_callers_inside_a_repository_are_codegraph_s_own(tmp_path: Path) -> None:
+    """codegraph_rag keeps no copy of the rule (amb #1180): inside one repository, the calls it lists as possible
+    callers of a definition are those its graph's `possible_callers` gives, a class's `__init__` called by the class's
+    name among them."""
+    files = {
+        "pyproject.toml": '[project]\nname = "solo"\nversion = "1.0"\n',
+        "solo/__init__.py": "",
+        "solo/repo.py": "class Repo:\n    def __init__(self):\n        pass\n    def get(self):\n        pass\n",
+        "solo/service.py": (
+            "from solo.repo import Repo\n\n\ndef load(r):\n    return r.get()\n\n\n"
+            "def make(factory):\n    return factory.Repo()\n"
+        ),
+        "solo/web.py": "from solo import service\n\n\ndef page(s):\n    return s.get()\n",
+    }
+    repo(tmp_path, "solo", files)
+    workspace = Workspace.open(tmp_path)
+    graph = workspace.graphs["solo"]
+    for definition in ("solo/repo.py::Repo.get", "solo/repo.py::Repo.__init__"):
+        listed = callers(workspace, f"solo/{definition}", tests=True).possible
+        core = graph.possible_callers(definition, tests=True)
+        assert core
+        assert [(one.user, one.line, one.name) for one in listed] == [
+            (f"solo/{one.user_id}", one.line, one.name) for one in core
+        ]

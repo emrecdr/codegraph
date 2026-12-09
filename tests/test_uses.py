@@ -677,3 +677,77 @@ def test_a_dotted_name_whose_first_part_the_module_also_assigns_reaches_nothing(
     files = {"pkg/__init__.py": "", "pkg/mod.py": "def f():\n    pass\n"}
     g = graph(files | {"m.py": "import pkg.mod\npkg = None\ndef g():\n    pkg.mod.f()\n"})
     assert sites(g, "m.py::g") == [(4, "pkg.mod.f", "call", "unresolved", "")]
+
+
+POSSIBLE = {
+    "repo.py": (
+        "class Repo:\n"
+        "    def __init__(self):\n"
+        "        pass\n"
+        "    def get_user(self):\n"
+        "        pass\n"
+        "class Config:\n"
+        "    pass\n"
+    ),
+    "service.py": (
+        "from repo import Repo\n\n"
+        "def load(r):\n"
+        "    return r.get_user()\n\n"
+        "def make(factory):\n"
+        "    return factory.Repo()\n\n"
+        "def known(r: Repo):\n"
+        "    return r.get_user()\n"
+    ),
+    "web.py": "import service\n\ndef page(s):\n    return s.get_user()\n",
+    "other.py": "from repo import Config\n\ndef fetch(x):\n    return x.get_user()\n",
+    "far.py": "def fetch(x):\n    return x.get_user()\n",
+    "tests/test_service.py": "import service\n\ndef test_load(r):\n    r.get_user()\n",
+}
+
+
+def test_possible_callers_are_the_unresolved_calls_named_like_it_in_the_files_that_reach_it() -> None:
+    """adk-review (amb #1180, the owner's approval of 2026-12-09): codegraph_rag's possible callers, in the core. A
+    call no graph resolves whose name as written ends in the definition's (an untyped parameter's method) may run it:
+    listed where its file reaches the definition's by imports, on through each importer (web.py through service.py),
+    never where an import of the definition's file takes another of its definitions alone (other.py takes Config), nor
+    in a file that reaches it not at all (far.py). A resolved call is a caller, never a possible one; a class's
+    `__init__` is called by the class's name. Tests left apart unless asked."""
+    g = graph(POSSIBLE)
+    found = g.possible_callers("repo.py::Repo.get_user")
+    assert [(one.path, one.user, one.line, one.name) for one in found] == [
+        ("service.py", "load", 4, "r.get_user"),
+        ("web.py", "page", 4, "s.get_user"),
+    ]
+    assert all(one.status == "unresolved" for one in found)
+    assert [one.path for one in g.possible_callers("repo.py::Repo.get_user", tests=True)] == [
+        "service.py",
+        "tests/test_service.py",
+        "web.py",
+    ]
+    assert [(one.user, one.name) for one in g.possible_callers("repo.py::Repo.__init__")] == [("make", "factory.Repo")]
+    assert [one.user_id for one in g.callers("repo.py::Repo.get_user")] == ["service.py::known"]
+
+
+def test_possible_callers_are_leads_never_callers_nor_uses() -> None:
+    """They are listed apart: nothing tells what object such a call is on, so `callers`, `used_by` and `uses_of` keep
+    none of them (amb #1180)."""
+    g = graph(POSSIBLE)
+    leads = set(g.possible_callers("repo.py::Repo.get_user", tests=True))
+    assert leads
+    assert not leads & set(g.callers("repo.py::Repo.get_user", tests=True))
+    assert not leads & set(g.uses_of("repo.py::Repo.get_user", tests=True))
+    assert "service.py::load" not in g.used_by("repo.py::Repo.get_user", tests=True)
+
+
+def test_possible_callers_reach_a_file_that_holds_a_caller_though_it_imports_none_of_its_file() -> None:
+    """A call that dispatches to a base's method may run a subclass's override, in a file the caller never imports:
+    the file holding that caller is in scope, as codegraph_rag scopes them (`callers`' files)."""
+    g = graph(
+        {
+            "base.py": "class Base:\n    def step(self):\n        pass\n",
+            "sub.py": "from base import Base\n\nclass Sub(Base):\n    def step(self):\n        pass\n",
+            "run.py": "from base import Base\n\ndef go(b: Base, x):\n    b.step()\n    x.step()\n",
+        }
+    )
+    assert [one.user_id for one in g.callers("sub.py::Sub.step")] == ["run.py::go"]
+    assert [(one.path, one.name) for one in g.possible_callers("sub.py::Sub.step")] == [("run.py", "x.step")]

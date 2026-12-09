@@ -88,7 +88,11 @@ autouse fixture is one use by each test module's own code in its scope, or by a 
 in it.
 `callers`, `callees`, `overrides` and `used_by` answer the owner's questions: who calls this, what does it call, what
 is it connected to, what does a change affect, `used_by` with `tests` walking through a conftest.py fixture to the
-tests that request it; `uses_of` gives the records `used_by` reads, each saying how. words.py splits identifiers on
+tests that request it; `uses_of` gives the records `used_by` reads, each saying how. `possible_callers` (adk-review,
+amb #1180) gives, apart, the calls resolved nowhere whose written name ends in the definition's (`_written_as`, the
+class's for its `__init__`), in the files that reach its file by imports or hold a caller (`_near`): leads, never in
+`callers`, `used_by` or `uses_of`; codegraph_rag reads the same rule (`_written_as`, `_called_name`) and keeps its own
+scope across repositories. words.py splits identifiers on
 case and underscores for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools
 look (`save`, `load`, `path_of`, each taking the folder as a string or any path-like; agreed with adk-review, amb
 #721-#725): a folder that ignores itself, written whole or not at all, never through a link, read only from a regular
@@ -225,7 +229,9 @@ case checked with pytest's `--fixtures-per-test`.
   file or by definition lists, the rest counted. A use that reads the asked definition as a value (a callback passed on,
   a `key=`) is listed apart from its callers (`Callers.values`), never a caller. `callees` reads the same uses down
   (`calls.down`), a class call's `__init__` and a dispatching call's overrides among them, each `through` what it
-  reaches, its code's unresolved calls counted. `impact` given definitions adds, beside the answer by file (kept as it
+  reaches, its code's unresolved calls counted. Which unresolved call is named like a definition is codegraph's rule
+  (`model._written_as`, `_called_name`, `Graph.possible_callers`'), never a copy here; which files are looked in is
+  this package's. `impact` given definitions adds, beside the answer by file (kept as it
   was), the definitions that may run or use them, transitively and across repositories, with each chain, and the tests
   that reach them: narrower than the answer by file, and never in its place, as replayed on history
   (`query._by_definition`).

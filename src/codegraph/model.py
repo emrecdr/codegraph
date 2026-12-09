@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, fields
 from functools import cache, cached_property
 from itertools import chain, pairwise
@@ -281,6 +281,26 @@ class Graph:
         calls = (one for one in self._uses_into.get(symbol, ()) if one.symbol and one.kind in _CALLS)
         return tuple(sorted(one for one in calls if tests or one.path not in self._tests))
 
+    def possible_callers(self, symbol: str, *, tests: bool = False) -> tuple[Use, ...]:
+        """The calls resolved nowhere that may run `symbol`, a definition's id: each call, decorator or fixture request
+        `unresolved` whose name as written ends in a name a call of it is written with (`_written_as`: its own, or for
+        a class's `__init__` or `__new__` the class's), in a file that may hold one (`_near`): its own, each that
+        reaches it by imports, and each holding one of its `callers`. Leads, never callers: nothing tells what object
+        such a call is on (an untyped parameter's method, an object a function returns), so none is in `callers`,
+        `used_by` or `uses_of`. Tests left apart unless `tests`. In `Use`'s order. codegraph_rag's rule, moved here for
+        adk-review's review of a change (amb #1180, the owner's approval of 2026-12-09); `diff` lists a removed
+        definition's as possibly broken. The same id need not be a definition here: a graph of the code after a change
+        gives those of one the change removed."""
+        names = _written_as(self._kinds, symbol)
+        near = self._near(symbol)
+        found = {
+            one
+            for name in names
+            for one in self._unresolved_calls.get(name, ())
+            if one.path in near and (tests or one.path not in self._tests)
+        }
+        return tuple(sorted(found))
+
     def callees(self, user: str) -> tuple[Use, ...]:
         """Every call site in the code of `user`, a definition's id or a file's path for its module's own code (a
         decorator applied there and a pytest fixture requested there among them): resolved or not, an unresolved one by
@@ -391,10 +411,52 @@ class Graph:
         class's `__init__` and `__new__` where it calls the class."""
         found = {one.symbol}
         if one.kind == "call" and self._kinds.get(one.symbol) == "class":
-            found |= {made for name in ("__init__", "__new__") for made in self.lookup(one.symbol, name)}
+            found |= {made for name in _MAKERS for made in self.lookup(one.symbol, name)}
         if one.dispatch:
             found |= {other for held in tuple(found) for other in self.overrides(held)}
         return found
+
+    def _near(self, symbol: str) -> set[str]:
+        """The files whose code may hold a call of `symbol` no graph resolves, as codegraph_rag scopes them (its
+        `callers` and `_reached`): the definition's own; each file that reaches it by imports (one naming it, taking a
+        definition in it through a re-export, one of an ambiguous import's candidates, or running it as a package on
+        the way), and on through each such file, tests too; and each holding one of its callers. An import of its own
+        file that takes another definition alone, neither it, one holding it nor one inside it, reaches it not:
+        `from repo import Config` brings no `Repo` (review rounds 2 and 3 of 0.3.1, codegraph_rag's narrowed impact);
+        such a file may still be reached through another."""
+        home = _file_of(symbol)
+        found = {home}
+        todo = [home]
+        while todo:
+            here = todo.pop()
+            for importer, taken in self._reaching.get(here, ()):
+                if importer not in found and (here != home or not taken or _takes(taken, symbol)):
+                    found.add(importer)
+                    todo.append(importer)
+        return found | {one.path for one in self.callers(symbol, tests=True)}
+
+    @cached_property
+    def _reaching(self) -> dict[str, list[tuple[str, str]]]:
+        """Each file, and each import that reaches it from another, as its importer and the definition the import takes
+        (`""` for a module whole): the file it names, the file of the definition it takes, each candidate, and each
+        package it runs on the way, as codegraph_rag's import graph reads them (`workspace._imports`)."""
+        reaching: dict[str, list[tuple[str, str]]] = {}
+        for one in self.imports:
+            if one.status in ("local", "ambiguous") or one.packages:
+                named = {one.target, _file_of(one.symbol), *one.candidates, *one.packages} - {"", one.path}
+                for file in named:
+                    reaching.setdefault(file, []).append((one.path, one.symbol))
+        return reaching
+
+    @cached_property
+    def _unresolved_calls(self) -> dict[str, list[Use]]:
+        """The calls, decorators and fixture requests resolved nowhere, by the last part of their name as written
+        (`_called_name`), for `possible_callers`."""
+        held: dict[str, list[Use]] = {}
+        for one in self.uses:
+            if one.status == "unresolved" and one.kind in _CALLS:
+                held.setdefault(_called_name(one.name), []).append(one)
+        return held
 
     @cached_property
     def _below(self) -> dict[str, list[str]]:
@@ -517,6 +579,8 @@ _RECORDS: dict[str, Any] = {
 #: The kinds of use that run what they reach: a call, a decorator, which Python calls with what it decorates, and a
 #: pytest fixture a test or a fixture requests, which pytest runs for it.
 _CALLS = frozenset({"call", "decorator", "fixture"})
+#: The methods a call of a class runs, which `callers` reads, and whose calls are written with the class's name.
+_MAKERS = ("__init__", "__new__")
 #: The fields of each record that name one of the graph's files: a path, or a definition's id, `path::qualname`.
 _NAMING = {
     "symbols": ("path",),
@@ -687,6 +751,30 @@ def _private(name: str) -> bool:
     """A name Python mangles by the class that writes it, `__x`, so no other class's is it: `lookup` reads it on the
     class alone, and `overrides` gives none."""
     return name.startswith("__") and not name.endswith("__")
+
+
+def _written_as(kinds: Mapping[str, str], symbol: str) -> tuple[str, ...]:
+    """The names a call of `symbol` is written with, each the last part of a name as written (`_called_name`): its own,
+    and for a class's `__init__` or `__new__`, the class's, as calling the class runs them; `kinds` each definition's
+    kind by its id. The rule of `possible_callers`, which codegraph_rag's `names_of` reads by its workspace ids too, so
+    that one rule serves both (amb #1180)."""
+    path, _, qualname = symbol.rpartition("::")
+    owner, _, name = qualname.rpartition(".")
+    if name in _MAKERS and owner and kinds.get(f"{path}::{owner}") == "class":
+        return name, owner.rpartition(".")[2]
+    return (name,)
+
+
+def _called_name(name: str) -> str:
+    """The last part of a use's name as written, which `_written_as` matches: `run` for `self.run`, `make().run` and
+    `job.items[].run`. codegraph_rag indexes the calls no graph resolves by it."""
+    return name.rpartition(".")[2]
+
+
+def _takes(taken: str, symbol: str) -> bool:
+    """Whether an import taking the definition `taken` takes `symbol`: it, one holding it (an import binds a class,
+    never its method) or one inside it, as codegraph_rag's narrowed impact reads an import (`query._takes`)."""
+    return taken == symbol or symbol.startswith(f"{taken}.") or taken.startswith(f"{symbol}.")
 
 
 def _file_of(identifier: str) -> str:

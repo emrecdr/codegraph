@@ -206,6 +206,7 @@ graph.open_bases("pkg/core.py::Engine")  # bases no class here answers, by their
 graph.matching("start the engine")  # definitions whose names or module share words with a request, how many
 graph.callers("pkg/core.py::Engine.run")  # the call sites that may run it (tests=True), each a Use
 graph.callees("pkg/core.py::Engine.run")  # every call site in its code, resolved or not (a module's code by its path)
+graph.possible_callers("pkg/core.py::Engine.run")  # calls resolved nowhere, named like it, near it: leads (tests=True)
 graph.overrides("pkg/core.py::Engine.run")  # the subclasses' definitions a dispatching call may run instead
 graph.used_by("pkg/core.py::Engine", transitive=True)  # the definitions whose code uses it, and theirs (tests=True)
 graph.uses_of("pkg/core.py::Engine")  # the Use records behind used_by, each saying how (tests=True)
@@ -397,7 +398,10 @@ definition and calls what no graph resolves, so it is never among the definition
 name) is kept, `unresolved`, by its name as written, so `callees` is "at least"; a builtin's call, a literal's method
 (`", ".join`) and a local's own value are no use, as they reach no code here. Calling a class runs its `__init__` and
 `__new__`, which `callers` reads; a call that dispatches may run each override (`self.step()` in a base, a subclass's
-`step`).
+`step`). `possible_callers` lists apart, as leads, never callers, the calls
+resolved nowhere whose name as written ends in the definition's (the class's for its `__init__` or `__new__`), in its
+own file, each file that reaches it by imports (on through each, an import taking another definition of its file alone
+not counted) and each file holding one of its callers: `def load(r): r.get_user()` in a file that imports `Repo`.
 
 Measured at HEAD (December 2026) on codegraph, adk-spec and adk-review, built with no configuration: of the call sites
 that can reach repository code (all but the 17-33% outside it; codegraph's tests read its `src` package as outside with

@@ -53,10 +53,11 @@ applyTo: "src/codegraph_rag/**/*.py"
   outside or nowhere, and a call it found outside that the build resolves nowhere, as that unresolved call), overrides
   and a class call's `__init__` across repositories. A call no graph resolves (the core reads an attribute's or a module
   object's method, `self.writer.run()`, as a read of it and such a call) is counted in an answer's "at least" and, named
-  like the asked definition, listed apart as a `PossibleCall`; never an edge, never a caller nor a callee. A use that
-  reads the asked definition as a value is listed apart from its callers (`Callers.values`), never a caller; `callees`
-  reads the uses down (`calls.down`), a dispatching call marked. `impact`'s answer by file stays exactly as it was; the
-  answer by definition comes beside it.
+  like the asked definition, listed apart as a `PossibleCall`; never an edge, never a caller nor a callee. Which call is
+  named like a definition is codegraph's rule (`model._written_as`, `_called_name`, the core's `possible_callers`),
+  never a copy here; which files are looked in stays this package's. A use that reads the asked definition as a value is
+  listed apart from its callers (`Callers.values`), never a caller; `callees` reads the uses down (`calls.down`), a
+  dispatching call marked. `impact`'s answer by file stays exactly as it was; the answer by definition comes beside it.
 - `impact_of_diff` maps each changed line of code (tokenized: a comment or a blank line outside a string is none) to
   the innermost definitions holding it, each line on its own side: the old text's from git's objects, the new text's
   from the graph (or git's objects, for a range). A file changed outside its definitions, or losing one, is followed

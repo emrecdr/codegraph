@@ -24,7 +24,12 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from codegraph import Graph, Use
 from codegraph.model import _CALLS as CALLS  # the kinds of use that run what they reach: codegraph's `callers`' own
-from codegraph.model import _private  # a name Python mangles by its class: codegraph's `lookup` and `overrides`' rule
+from codegraph.model import _MAKERS as MAKERS  # the methods a call of a class runs, as codegraph's `callers` reads them
+from codegraph.model import (
+    _called_name,  # the last part of a call's name, by which `possible_callers` matches it
+    _private,  # a name Python mangles by its class: codegraph's `lookup` and `overrides`' rule
+    _written_as,  # the names a call of a definition is written with: `possible_callers`' rule
+)
 
 from .model import Finding, file_of, name_of, repo_of
 from .once import Once
@@ -32,8 +37,6 @@ from .once import Once
 if TYPE_CHECKING:
     from .workspace import Workspace
 
-#: The methods a call of a class runs, as codegraph's `callers` reads them.
-MAKERS = ("__init__", "__new__")
 #: How an answer says a use, by its kind, before its name as written.
 VERBS = {
     "call": "as",
@@ -279,10 +282,11 @@ class UseIndex:
 
     @Once
     def by_name(self) -> dict[str, list[Ref]]:
-        """The calls no graph resolves, by the last part of their name as written: `thing.total` by `total`."""
+        """The calls no graph resolves, by the last part of their name as written (codegraph's `_called_name`):
+        `thing.total` by `total`."""
         found: dict[str, list[Ref]] = defaultdict(list)
         for one in self.unresolved:
-            found[one.name.rpartition(".")[2]].append(one)
+            found[_called_name(one.name)].append(one)
         return found
 
 
@@ -354,15 +358,13 @@ def as_step(ref: Ref, used: str) -> UseStep:
 
 
 def names_of(index: UseIndex, definitions: Iterable[str]) -> dict[str, list[str]]:
-    """The names a call of each definition is written with, as its last part: its own, and for a class's `__init__` or
-    `__new__`, the class's, as calling the class runs them."""
+    """The names a call of each definition is written with, as its last part, by codegraph's own rule (`_written_as`,
+    `Graph.possible_callers`'): its own, and for a class's `__init__` or `__new__`, the class's, as calling the class
+    runs them. Read here by workspace ids, the class in any repository's graph (amb #1180: one rule, the core's)."""
     found: dict[str, list[str]] = defaultdict(list)
     for one in sorted(definitions):
-        qualname = name_of(one)
-        owner, _, name = qualname.rpartition(".")
-        found[name].append(one)
-        if name in MAKERS and owner and index.kinds.get(f"{file_of(one)}::{owner}") == "class":
-            found[owner.rpartition(".")[2]].append(one)
+        for name in _written_as(index.kinds, one):
+            found[name].append(one)
     return found
 
 
@@ -370,7 +372,8 @@ def possible(
     index: UseIndex, definitions: Iterable[str], files: Collection[str] | None = None
 ) -> tuple[tuple[PossibleCall, ...], list[Ref]]:
     """The calls no graph resolves that are named like one of `definitions` (`names_of`), as `PossibleCall`s: in
-    `files` alone where given, the rest returned apart, to be counted."""
+    `files` alone where given, the rest returned apart, to be counted. The rule is codegraph's `possible_callers`';
+    the files are this package's, across repositories (a consumer's that reach the definition, `elsewhere`'s count)."""
     listed: set[PossibleCall] = set()
     elsewhere: list[Ref] = []
     for name, held in names_of(index, definitions).items():

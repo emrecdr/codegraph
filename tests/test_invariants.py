@@ -103,6 +103,9 @@ def _holds(files: dict[str, str], seed: int) -> None:
     assert all(set(g.overrides(one.symbol)) <= ids for one in g.uses if one.dispatch), seed
     assert all(one in g.callees(one.user_id) for one in g.uses if one.kind == "call"), seed
     assert all(one in g.callers(one.symbol, tests=True) for one in g.uses if one.kind == "call" and one.symbol), seed
+    leads = [(one, symbol.qualname) for symbol in g.symbols for one in g.possible_callers(symbol.id, tests=True)]
+    named = all(one.name.endswith(qualname.rpartition(".")[2]) for one, qualname in leads)
+    assert named and all(one.status == "unresolved" for one, _qualname in leads), seed
     facts = [extract(path, text) for path, text in files.items()]
     assert [facts_of(path, text, ast.parse(text)) for path, text in files.items()] == facts, seed
     held = dict(zip(files, facts, strict=True))
