@@ -310,3 +310,34 @@ def test_a_use_a_change_binds_by_an_import_of_a_module_outside_is_never_broken()
     assert (delta.broken_uses, delta.broken_imports) == ((), ())
     gone = files["graph.py"].replace("PYTHON = ('.py', '.pyi')\n", "")
     assert [one.head.name for one in diff(*changed(files, {"graph.py": gone})).broken_uses] == ["PYTHON"]
+
+
+SPACE = {
+    "ws.py": (
+        "class Workspace:\n    def __init__(self):\n        self.graphs = {}\n\n    def load(self):\n        pass\n"
+    ),
+    "calls.py": (
+        "from ws import Workspace\n\n\n"
+        "def index(workspace: Workspace):\n    workspace.load()\n    return workspace.graphs.items()\n"
+    ),
+}
+
+
+def test_the_members_of_a_class_the_change_removes_are_not_broken_one_by_one() -> None:
+    """adk-review's measurement (amb #1204): `class Workspace` renamed in codegraph_rag's workspace.py, nothing else,
+    made `diff` list each `workspace.graphs` on a parameter declared `Workspace`, 32 of its 45 false records: the object
+    is still that class under a new name, and its members run. The break is the class's own name, where it is read:
+    the import and the annotation (CPython 3.14: ImportError at `from ws import Workspace`). A member removed from a
+    class that still exists stays broken (AttributeError)."""
+    renamed = {"ws.py": SPACE["ws.py"].replace("class Workspace", "class Workspace_x")}
+    delta = diff(*changed(SPACE, renamed))
+    assert "ws.py::Workspace" in [one.id for one in delta.removed]
+    assert [(one.head.name, one.lost) for one in delta.broken_imports] == [("Workspace", "ws.py::Workspace")]
+    assert [(one.head.name, one.head.kind, one.lost) for one in delta.broken_uses] == [
+        ("Workspace", "annotation", "ws.py::Workspace")
+    ]
+    assert delta.possibly_broken == ()
+    member = {"ws.py": SPACE["ws.py"].replace("def load", "def fetch")}
+    assert [(one.head.name, one.lost) for one in diff(*changed(SPACE, member)).broken_uses] == [
+        ("workspace.load", "ws.py::Workspace.load")
+    ]

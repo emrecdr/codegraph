@@ -103,7 +103,8 @@ outside, which raises where it lacks the name, or is a member a base outside may
 it was looked up in, which binds its name no way); `ambiguous` apart; `possibly_broken`, the head's
 `possible_callers` of each removed definition, and each use `unresolved` in a file where a star import that runs may
 bind any name (`delta._open`: from outside, from a file not read, or through a module such a star binds names in;
-review round 1 of 0.4.1). A head record reaching a definition still there is never broken.
+review round 1 of 0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a
+class the change removes (gone at its head path too), whose own name, where read, is the break (amb #1204).
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see

@@ -21,20 +21,23 @@ would have no counterpart (`_reads_called`).
 
 Broken: the base's record was `local` and reached `lost` (its definition, else its file); the head holds `lost` no more;
 and the head's reaches nothing in its place: `unresolved`; for an import, `external`; or only the module `lost` was
-looked up in (a definition's file, a module's package), which binds the name no way: a file read,
-with no definition, import or star import of it, and for a package no folder of the name. Python then raises where the
-code runs it, AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under
-3.14's deferred annotations, raises only where it is read). Never guessed: a head record that reaches a definition that
-still exists is not broken, as Python may run that one; nor is a use `external`, bound by an import of a module outside
-the repository, where that import raises if the module lacks the name, never the use (amb #1204: adk_spec replaced its
-own `PYTHON` with `from codegraph.extract import PYTHON`; CPython 3.14: `def cache` replaced by `from functools import
-cache` runs), or a member a base outside may define (`self.get` of a `dict` subclass whose `get` was renamed runs
-dict's); one whose base or head is `ambiguous`, where a candidate or the
-reach is gone, is listed apart; a use `unresolved` in a file where a star import that runs may bind any name (`_open`)
-is a lead, listed with `possibly_broken`, as Python runs that module's name where it has one and raises NameError where
-it lacks it (review round 1 of 0.4.1, CPython 3.14: `def join` removed under `from os.path import *` runs
-`os.path.join`); and a file the head lists unparsed is not known, so none of its definitions is removed and nothing
-that reached one broken, every answer "at least" (`head.unparsed()`)."""
+looked up in (a definition's file, a module's package), which binds the name no way: a file read, with no definition,
+import or star import of it, and for a package no folder of the name. Python then raises where the code runs it,
+AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under 3.14's deferred
+annotations, raises only where it is read). Never guessed: a head record that reaches a definition that still exists is
+not broken, as Python may run that one; nor is a use `external`, bound by an import of a module outside the repository,
+where that import raises if the module lacks the name, never the use (amb #1204: adk_spec replaced its own `PYTHON` with
+`from codegraph.extract import PYTHON`; CPython 3.14: `def cache` replaced by `from functools import cache` runs), or a
+member a base outside may define (`self.get` of a `dict` subclass whose `get` was renamed runs dict's); one whose base
+or head is `ambiguous`, where a candidate or the reach is gone, is listed apart; a use `unresolved` in a file where a
+star import that runs may bind any name (`_open`) is a lead, listed with `possibly_broken`, as Python runs that module's
+name where it has one and raises NameError where it lacks it (review round 1 of 0.4.1, CPython 3.14: `def join` removed
+under `from os.path import *` runs `os.path.join`); a use whose `lost` is a member of a class the change removes (gone
+at its head path too, where git moved its file) is left out, as a lead too: the object is still that class under a new
+name and its members run, and the class's own name, where it is read, is the break (amb #1204: `class Workspace` renamed
+alone listed 32 of the 45 false records, each `workspace.graphs` on a parameter declared `Workspace`); and a file the
+head lists unparsed is not known, so none of its definitions is removed and nothing that reached one broken, every
+answer "at least" (`head.unparsed()`)."""
 
 from __future__ import annotations
 
@@ -100,6 +103,8 @@ def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> De
     told = {one.head for one in (*uses, *maybe_uses)}
     leads = {one for gone in removed for one in head.possible_callers(gone.id, tests=True)} | set(starred)
     leads -= told
+    classes = {one.id for one in removed if one.kind == "class" and not after.moved_here(one)}
+    uses = [one for one in uses if _owner(one.lost) not in classes]
     return Delta(
         removed,
         added,
@@ -122,6 +127,11 @@ class _After:
         self.stars = {one.path for one in head.imports if one.name == "*"}
         self.open = _open(head)
         self.folders = {str(folder) for one in head.files for folder in PurePosixPath(one.path).parents}
+
+    def moved_here(self, symbol: Symbol) -> bool:
+        """Whether a definition the change removed by id is held at its file's head path, where git moved the file: a
+        class moved so keeps its members, and a use of one it lost is broken as any (a golden case)."""
+        return f"{self.moved.get(symbol.path, symbol.path)}::{symbol.qualname}" in self.ids
 
     def gone(self, lost: str, *, definition: bool) -> bool:
         """Whether the head holds `lost` no more: a file it does not list; a definition it does not hold, in a file it
@@ -189,6 +199,13 @@ def _open(head: Graph) -> frozenset[str]:
                 found.add(path)
                 stack.append(path)
     return frozenset(found)
+
+
+def _owner(lost: str) -> str:
+    """The class whose member `lost` is, by its id: empty for a module's own definition, or a file."""
+    path, _, qualname = lost.rpartition("::")
+    owner = qualname.rpartition(".")[0]
+    return f"{path}::{owner}" if path and owner else ""
 
 
 def _looked_up_in(lost: str, *, definition: bool) -> tuple[str, str] | None:

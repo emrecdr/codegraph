@@ -2716,6 +2716,38 @@
         "imports": [],
         "possibly": []
       }
+    },
+    {
+      "name": "a class renamed alone breaks its own name, never each member read on an object of it",
+      "from": "adk-review's measurement (amb #1204), against CPython 3.14: the base's `index(Workspace())` runs; at the head, `class Workspace` renamed `Workspace_x` and nothing else, `from ws import Workspace` raises ImportError: cannot import name 'Workspace' from 'ws', and the renamed class's object still holds `graphs` and `load`, so a member read on it is no break of its own. It stands for codegraph src/codegraph_rag/calls.py:129 at 3b19aae, `workspace.graphs.items()` in `UseIndex.__init__(self, workspace: Workspace)`, one of the 32 member reads adk-review's planted rename of `Workspace` listed",
+      "files": {
+        "ws.py": "class Workspace:\n    def __init__(self):\n        self.graphs = {}\n\n    def load(self):\n        pass\n",
+        "calls.py": "from ws import Workspace\n\n\ndef index(workspace: Workspace):\n    workspace.load()\n    return workspace.graphs.items()\n"
+      },
+      "head": {
+        "ws.py": "class Workspace_x:\n    def __init__(self):\n        self.graphs = {}\n\n    def load(self):\n        pass\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "calls.py",
+            "index",
+            "Workspace",
+            "annotation",
+            "ws.py::Workspace"
+          ]
+        ],
+        "imports": [
+          [
+            "calls.py",
+            "ws",
+            "Workspace",
+            "Workspace",
+            "ws.py::Workspace"
+          ]
+        ],
+        "possibly": []
+      }
     }
   ]
 }
