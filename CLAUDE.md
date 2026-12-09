@@ -141,10 +141,12 @@ case checked with pytest's `--fixtures-per-test`.
   A use is never resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not
   reach stays `unresolved` (a call of it kept, by its name as written), and a member of an object only where the
   object's class is declared (a parameter's or a variable's annotation, `Optional` and `X | None` among them), made
-  by the class's constructor, `self`/`cls`, or `super()`. A call past a function, a variable, a method or a class
-  whose rest no class here defines reads it and calls what no graph resolves, never it: a value's type is not
-  followed. The signal is where the walk stops with parts left, never names compared after: `self.compress.compress`
-  goes past an attribute named as its method.
+  by the class's constructor, `self`/`cls`, or `super()`. A name bound once, by assignment, to `import_module` of a
+  literal, a function's local or at the module's top, is the module the string names, read on as an import's binding
+  (amb #1176; `__import__`, a relative name, a name bound twice or beside a star, as before). A call past a function, a
+  variable, a method or a class whose rest no class here defines reads it and calls what no graph resolves, never it: a
+  value's type is not followed. The signal is where the walk stops with parts left, never names compared after:
+  `self.compress.compress` goes past an attribute named as its method.
 - **Ranking belongs to the caller**: PageRank, word weights and hubs were removed by the owner's decision (8c26f0e).
   `matching` is a plain count of shared words.
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename

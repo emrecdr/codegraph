@@ -237,6 +237,113 @@ def test_a_module_named_in_a_string_or_a_member_in_getattr_is_a_use() -> None:
     ]
 
 
+LOADED = {
+    "app/__init__.py": "",
+    "app/plugins.py": "def handler():\n    pass\nclass Thing:\n    def run(self):\n        pass\n",
+    "run.py": (
+        "import importlib\n"
+        "def go():\n"
+        "    mod = importlib.import_module('app.plugins')\n"
+        "    mod.handler()\n"
+        "    mod.Thing().run()\n"
+        "    mod.missing()\n"
+        "    mod.handler.cache_clear()\n"
+        "plugins = importlib.import_module('app.plugins')\n"
+        "plugins.handler()\n"
+        "def typed(x: plugins.Thing):\n"
+        "    x.run()\n"
+        "def package():\n"
+        "    app = importlib.import_module('app')\n"
+        "    app.plugins.handler()\n"
+    ),
+}
+
+
+def test_a_name_bound_to_import_module_of_a_literal_reaches_the_module_it_names() -> None:
+    """adk-review, amb #1176: after `mod = importlib.import_module("app.plugins")` in a function, `mod.handler()` read
+    as a member of an object the callee made, outside the repository, though the string resolves to app/plugins.py;
+    at the module's top it read as the variable's. CPython 3.14 calls `app.plugins.handler` both ways, and
+    `app.plugins.Thing.run` on the object `mod.Thing()` makes. A name bound once so is the module, read on as an
+    import's binding of it: its member, the module's file where the module binds none, a package's submodule; past a
+    definition, as any call past one. At the module's top it is a variable too, which each such use reads."""
+    g = graph(LOADED)
+    assert sites(g, "run.py::go", "call") == [
+        (3, "importlib.import_module", "call", "external", ""),
+        (4, "mod.handler", "call", "local", "app/plugins.py::handler"),
+        (5, "mod.Thing", "call", "local", "app/plugins.py::Thing"),
+        (5, "mod.Thing().run", "call", "local", "app/plugins.py::Thing.run"),
+        (6, "mod.missing", "call", "local", "app/plugins.py"),
+        (7, "mod.handler.cache_clear", "call", "unresolved", ""),
+    ]
+    assert (7, "mod.handler.cache_clear", "read", "local", "app/plugins.py::handler") in sites(g, "run.py::go")
+    assert sites(g, "run.py") == [
+        (9, "plugins.handler", "call", "local", "app/plugins.py::handler"),
+        (9, "plugins.handler", "read", "local", "run.py::plugins"),
+    ]
+    assert sites(g, "run.py::typed") == [
+        (10, "plugins.Thing", "annotation", "local", "app/plugins.py::Thing"),
+        (10, "plugins.Thing", "read", "local", "run.py::plugins"),
+        (11, "x.run", "call", "local", "app/plugins.py::Thing.run"),
+    ]
+    assert (14, "app.plugins.handler", "call", "local", "app/plugins.py::handler") in sites(g, "run.py::package")
+    assert [one.user_id for one in g.callers("app/plugins.py::handler")] == ["run.py", "run.py::go", "run.py::package"]
+
+
+def test_a_name_import_module_may_not_bind_to_one_module_stays_as_it_was() -> None:
+    """Never guess, as amb #1176 asked: a name bound twice (in a function, at the module's top, or again by a function's
+    `global`), to a name that is no literal, to a relative name, or beside a star import that may bind it again, reads
+    as it did; and `__import__("app.plugins")` is none of this rule's, as CPython returns the top package `app`."""
+    files = {
+        "app/__init__.py": "",
+        "app/plugins.py": "def handler():\n    pass\n",
+        "app/other.py": "def handler():\n    pass\n",
+        "run.py": (
+            "import importlib\n"
+            "def twice():\n"
+            "    mod = importlib.import_module('app.plugins')\n"
+            "    mod = importlib.import_module('app.other')\n"
+            "    mod.handler()\n"
+            "def given(name):\n"
+            "    mod = importlib.import_module(name)\n"
+            "    mod.handler()\n"
+            "def relative():\n"
+            "    mod = importlib.import_module('.plugins', 'app')\n"
+            "    mod.handler()\n"
+            "def top_package():\n"
+            "    mod = __import__('app.plugins')\n"
+            "    mod.handler()\n"
+        ),
+        "again.py": (
+            "import importlib\nplugins = importlib.import_module('app.plugins')\nif plugins is None:\n"
+            "    plugins = importlib.import_module('app.other')\nplugins.handler()\n"
+        ),
+        "rebound.py": (
+            "import importlib\nplugins = importlib.import_module('app.plugins')\ndef swap():\n    global plugins\n"
+            "    plugins = importlib.import_module('app.other')\ndef go():\n    plugins.handler()\n"
+        ),
+        "star.py": "import importlib\nplugins = importlib.import_module('app.plugins')\nfrom app.other import *\n"
+        "plugins.handler()\n",
+    }
+    g = graph(files)
+    found = [
+        (one.path, one.user, one.line, one.kind, one.status, one.symbol)
+        for one in g.uses
+        if one.name.endswith(".handler")
+    ]
+    assert found == [
+        ("again.py", "", 5, "call", "unresolved", ""),
+        ("again.py", "", 5, "read", "local", "again.py::plugins"),
+        ("rebound.py", "go", 7, "call", "unresolved", ""),
+        ("rebound.py", "go", 7, "read", "local", "rebound.py::plugins"),
+        ("run.py", "given", 8, "call", "external", ""),
+        ("run.py", "relative", 11, "call", "external", ""),
+        ("run.py", "twice", 5, "call", "external", ""),
+        ("star.py", "", 4, "call", "unresolved", ""),
+        ("star.py", "", 4, "read", "local", "star.py::plugins"),
+    ]
+    assert g.callers("app/plugins.py::handler") == g.callers("app/other.py::handler") == ()
+
+
 def test_a_decorator_a_signature_a_base_a_variable_s_value_and_the_module_s_own_code_each_use_their_names() -> None:
     """Who uses what: a decorator and an annotation are the decorated definition's, a base its class's (as `Inherit`
     resolves it), a value the variable's it is assigned to, and code at the module's top the module's own, by its

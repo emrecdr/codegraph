@@ -25,7 +25,9 @@ applyTo: "src/codegraph/**/*.py"
   `unresolved`, a call kept by its name as written. A call or a decorator whose name goes on past the definition it
   reaches (`f.cache_clear()`, `self.writer.run()`) is a `read` of it and the call, `unresolved` (`external` past a
   class with a base outside), never a call of it (`link._Uses._stop`): the signal is where the walk stops with parts
-  left, never names compared after, as a renamed re-export or `self.compress.compress` breaks any comparison. A
+  left, never names compared after, as a renamed re-export or `self.compress.compress` breaks any comparison. A name
+  bound once, by assignment, to `import_module` of a literal is the module it names (`uses.Root`'s `dynamic`, amb
+  #1176), never one bound twice, beside a star, by `__import__` (the top package) or to a relative name. A
   fixture request resolves as pytest 9.2 resolves it (`link._Fixtures`), checked with its `--fixtures-per-test`.
 - codegraph_rag imports some private helpers from here, one rule for both packages (`extract._parsed` and `_blocks`,
   `link._packages_of`, `model._private`, `store._write` among them): a rename moves its imports too.

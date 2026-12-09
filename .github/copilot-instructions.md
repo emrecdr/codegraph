@@ -99,7 +99,8 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   ways is asked of the imports that run alone (`_runs`); where it leads is followed through all of them. A use is
   never resolved by a name matched across files: what scopes, imports and `lookup` do not reach stays `unresolved`
   (a call kept by its name as written); an object's member only where its class is declared, constructed, `self`,
-  `cls` or `super()`. A call past a function, a variable, a method or a class whose rest no class here defines reads
+  `cls` or `super()`; a name bound once to `import_module` of a literal is the module it names, read on as an import's
+  binding (amb #1176). A call past a function, a variable, a method or a class whose rest no class here defines reads
   it and calls what no graph resolves, the signal taken where the walk stops with parts left, never by names compared.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks

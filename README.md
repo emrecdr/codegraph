@@ -360,7 +360,8 @@ its imports are, never by a name matched across files: a name of the module, an 
 `import a.b`, `import a.b as c`, a function's own import), through re-exports, packages and submodules; a member of
 `self` or `cls` as `lookup` gives it for the method's class, of `super()` for its bases; a member of an object whose
 class is declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's annotation) or made by the class
-(`r = Repo()`, `Repo().save()`); a module `importlib.import_module("a.b")` or `__import__` names, a member
+(`r = Repo()`, `Repo().save()`); a module `importlib.import_module("a.b")` or `__import__` names, and a name bound
+once to `import_module("a.b")`, a function's local or the module's own, as that module (CPython's answer); a member
 `getattr(x, "m")` names. Past a function or a variable a name stops there, its value's type not followed, so a use
 reaches the deepest definition it can. A member no class here defines is outside the repository where a base is, as
 Python finds it there; unresolved otherwise. A call or a decorator whose name goes on past the definition it reaches

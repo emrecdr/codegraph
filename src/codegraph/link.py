@@ -1018,8 +1018,10 @@ class _Uses:
     module binds, else its package's submodule of that name; where the module binds the part two ways, or not at
     all, or was not read, the use reaches the module's file. A member of an object is `lookup`'s on the object's
     class, its own or a base's, every one where a diamond gives several; where none is here, outside the repository
-    if a base is (`_outside`), else unresolved. A class's base reaches what `Inherit` resolves it to, so the two never
-    disagree. Each answer is kept by file and what it asks, as one function's name is used at every call of it."""
+    if a base is (`_outside`), else unresolved. A name bound once to `import_module` of a literal is the module the
+    string names, read on as an import's binding (`_loaded`, amb #1176). A class's base reaches what `Inherit` resolves
+    it to, so the two never disagree. Each answer is kept by file and what it asks, as one function's name is used at
+    every call of it."""
 
     def __init__(self, index: _Index, graph: Graph) -> None:
         self.index = index
@@ -1068,6 +1070,8 @@ class _Uses:
                 place = self._imported(path, raw.at, raw.chain)
             case "own":
                 place = self._own(path, raw.chain)
+            case "dynamic":
+                place = self._loaded(path, raw.chain, raw.at)
             case "super":
                 return self._super(path, raw.chain, raw.members)
             case "string":
@@ -1149,6 +1153,13 @@ class _Uses:
             return ("module", target, rest)
         found = self.index._follow(target, inner, 1)
         return _placed(found, rest) if found is not None and found != _UNKNOWN else ("local", target, "", (), False)
+
+    def _loaded(self, path: str, chain: tuple[str, ...], at: int) -> _Place | _Reach:
+        """A name bound to `import_module` of a literal (`uses.Root`'s `dynamic`): the module its first `at` parts name,
+        as the string's own use reads it (`_module_named`), then the parts read past it, as an import's binding of the
+        module leads (`_led`); outside, ambiguous or nowhere as the string is (amb #1176, against CPython 3.14)."""
+        reached = self._module_named(path, chain[:at])
+        return ("module", reached[1], chain[at:]) if reached[0] == "local" else reached
 
     def _own(self, path: str, chain: tuple[str, ...]) -> _Place | _Reach:
         """A qualified name of the file's own definitions, its longest that is one, and the parts read past it."""

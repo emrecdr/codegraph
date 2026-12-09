@@ -43,10 +43,12 @@ from .model import UseKind
 #: Where a use's first name is bound, for `link`: `module`, the module's top, or nowhere a builtin's name is not;
 #: `builtin`, a builtin's name the module binds nowhere, which a star import may pass on; `import`, the function's own
 #: import at line `at`; `own`, `chain` is a qualified name of the file's own definitions (a class body's name, a
-#: method's class); `super`, the bases of the class `chain` names; `string`, a module's absolute dotted name. The
-#: rest are unresolved here, by cause: an untyped `parameter`'s member or call, a `local` bound otherwise (a function's
-#: result, a loop, two ways), an `expression` that is no name (a call's result, a subscript, a lambda).
-Root = Literal["module", "builtin", "import", "own", "super", "string", "parameter", "local", "expression"]
+#: method's class); `super`, the bases of the class `chain` names; `string`, a module's absolute dotted name;
+#: `dynamic`, a name bound once to `importlib.import_module` of a literal (`_module_of`), `chain` the module's dotted
+#: name, its first `at` parts, then the parts read past it. The rest are unresolved here, by cause: an untyped
+#: `parameter`'s member or call, a `local` bound otherwise (a function's result, a loop, two ways), an `expression`
+#: that is no name (a call's result, a subscript, a lambda).
+Root = Literal["module", "builtin", "import", "own", "super", "string", "dynamic", "parameter", "local", "expression"]
 #: A callee or a dotted name is read from its first parts this many, as `link` reads a module's and indexes a path by
 #: its last (`link.PARTS_READ`): measured by adk-review, 100 files 1,000 folders deep took 20 s and 432 MB to index
 #: with every tail of every path a key.
@@ -103,10 +105,12 @@ class RawUse:
 
 #: A use's user, line, name as written and kind: what each of a load's records starts with.
 _Head = tuple[str, int, str, UseKind]
-#: Where a type's name is bound, as a use's root and chain, and the line of the function's import binding it.
+#: Where a type's name is bound, as a use's root and chain, and its `at`: the line of the function's import binding
+#: it, or how many parts of a `dynamic` chain name the module.
 _TypeRoot = tuple[tuple[Root, tuple[str, ...]], int]
 _How = tuple  # how a function binds a name: ("import", line), ("param",), ("receiver",), ("def",), ("other",),
-# ("typed", chain, scope, line) for a declared type, ("made", chain, scope, line) for a constructor's object
+# ("typed", chain, scope, line) for a declared type, ("made", chain, scope, line) for a constructor's object,
+# ("module", chain, scope, line, parts) for `import_module` of a literal, the module's dotted name's parts
 
 
 @dataclass(eq=False, slots=True)
@@ -137,6 +141,10 @@ class _Walk:
         #: an assignment or an import: a value of the module's code, as a function's local is of the function's.
         self.loose: set[str] = set()
         self.defined: set[str] = set()
+        #: The module's names bound more than once at its top, or again by a function's `global`; and those an
+        #: assignment binds to `importlib.import_module` of a literal, with the module's parts (`_loaded`).
+        self.again: set[str] = set()
+        self.modules: dict[str, tuple[str, ...]] = {}
         self.stars = False
         self.nodes: list[ast.AST] = []
         self.scopes: list[_Scope] = []
@@ -195,6 +203,7 @@ class _Walk:
             bound = {name for name, how in one.declared.items() if how == "global" and name in one.names}
             self.top |= bound
             self.loose |= bound
+            self.again |= bound
         self.loose -= self.defined
         held = self.named
         found = [one for at in range(0, len(held), 7) if (one := self._named(*held[at : at + 7])) is not None]
@@ -230,6 +239,8 @@ class _Walk:
 
     def _bind(self, scope: _Scope, name: str, how: _How, line: int) -> None:
         if scope.kind == "module":
+            if name in self.top:
+                self.again.add(name)
             self.top.add(name)
             (self.loose if how[0] == "other" else self.defined).add(name)
         elif scope.kind == "class":
@@ -330,6 +341,8 @@ class _Walk:
         names = [one.id for target in targets for one in _names(target)]
         if scope.kind == "module":
             self.defined.update(names)
+            if isinstance(node, ast.Assign) and (parts := _module_of(node.value)) is not None:
+                self.modules.update((one.id, parts) for one in targets if isinstance(one, ast.Name))
         users = dict.fromkeys(self._qualname(scope, one, user) for one in names) if names else {user: None}
         for one in users if len(users) <= SHARED else (user,):
             self._push([node.value], scope, one, False)
@@ -491,6 +504,9 @@ class _Walk:
         if where == "module":
             if chain[0] in self.loose:
                 return RawUse(*head, "local") if call else None
+            if len(chain) > 1 and (parts := self._loaded(chain[0])) is not None:
+                self.uses.append(RawUse(user, line, name, "read", "module", chain[:1]))  # the variable, read
+                return RawUse(*head, "dynamic", (*parts, *chain[1:])[:PARTS], at=len(parts))
             if chain[0] in self.top or chain[0] not in BUILTIN:
                 return RawUse(*head, "module", chain)
             return RawUse(*head, "builtin", chain) if self.stars else None
@@ -516,6 +532,8 @@ class _Walk:
             return RawUse(*head, "own", tuple(binder.owner.split(".")), dispatch=True)
         if kinds <= {"def"}:
             return None
+        if len(chain) > 1 and (parts := _module_bound(ways)) is not None:
+            return RawUse(*head, "dynamic", (*parts, *chain[1:])[:PARTS], at=len(parts))
         if len(chain) > 1 and (typed := _typed(ways)) is not None:
             return self._object(head, *typed, chain[1:], call)
         if not call:
@@ -539,15 +557,24 @@ class _Walk:
         import; "" for a builtin's, None for any other way."""
         where, binder = self._where(scope, chain[0], line)
         if where == "module":
+            if len(chain) > 1 and (parts := self._loaded(chain[0])) is not None:
+                return ("dynamic", (*parts, *chain[1:])[:PARTS]), len(parts)
             if chain[0] in self.top or chain[0] not in BUILTIN:
                 return ("module", chain), 0
             return (("builtin", chain), 0) if self.stars else ""
         if where == "class":
             return (("own", (*binder.owner.split("."), *chain)), 0) if binder.owner else None
         ways = binder.names[chain[0]]
+        if len(chain) > 1 and (parts := _module_bound(ways)) is not None:
+            return ("dynamic", (*parts, *chain[1:])[:PARTS]), len(parts)
         if {how[0] for how in ways} == {"import"} and len({how[1] for how in ways}) == 1:
             return ("import", chain), ways[0][1]
         return None
+
+    def _loaded(self, name: str) -> tuple[str, ...] | None:
+        """The module a name of the module's top is, where its one binding there is an assignment of `import_module` of
+        a literal and no function's `global` or star import may bind it again (amb #1176); None for any other."""
+        return None if self.stars or name in self.again else self.modules.get(name)
 
     def _super(self, scope: _Scope, members: tuple, line: int, kind: UseKind, user: str, name: str) -> RawUse | None:
         here: _Scope | None = scope
@@ -604,6 +631,8 @@ def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scop
     if isinstance(node, ast.AnnAssign) and (declared := _declared(node.annotation)):
         return ("typed", declared, scope, node.lineno)
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and (callee := _chain(node.value.func)):
+        if (parts := _module_of(node.value)) is not None:
+            return ("module", callee, scope, node.lineno, parts)
         return ("made", callee, scope, node.lineno)
     return ("other",)
 
@@ -618,11 +647,31 @@ def _typed(ways: list[_How]) -> tuple[tuple[str, ...], _Scope, int, bool] | None
             return None
         (_kind, chain, scope, line), *_ = declared.values()
         return chain, scope, line, True
-    made = {how[1]: how for how in ways if how[0] == "made"}
-    if len(made) == 1 and all(how[0] == "made" for how in ways):
-        (_kind, chain, scope, line), *_ = made.values()
+    made = {how[1]: how for how in ways if how[0] in _MADE}
+    if len(made) == 1 and all(how[0] in _MADE for how in ways):
+        (_kind, chain, scope, line, *_rest), *_ = made.values()
         return chain, scope, line, False
     return None
+
+
+#: How a constructor's object is bound, and `import_module`'s value bound otherwise than once, read as one as before.
+_MADE = frozenset({"made", "module"})
+
+
+def _module_bound(ways: list[_How]) -> tuple[str, ...] | None:
+    """The module a function's local is, where its one binding is an assignment of `import_module` of a literal; None
+    where it is bound otherwise, or twice, as which binding runs last is not followed."""
+    return ways[0][4] if len(ways) == 1 and ways[0][0] == "module" else None
+
+
+def _module_of(value: ast.expr | None) -> tuple[str, ...] | None:
+    """The module `import_module("a.b")` returns, by its dotted name's parts, the callee read by its last name as the
+    string use reads it (`_IMPORTERS`): a literal absolute name alone. None for a name that is no literal, for a
+    relative one (its package is not read), and for `__import__`, which returns the top package `a` (CPython 3.14)."""
+    if not (isinstance(value, ast.Call) and value.args and _last(value.func) == "import_module"):
+        return None
+    named = _dotted_text(value.args[0])
+    return tuple(named.split("."))[:PARTS] if named else None
 
 
 def _declared(node: ast.expr | None) -> tuple[str, ...] | None:
