@@ -27,6 +27,18 @@ def test_a_saved_graph_is_loaded_back_whole(tmp_path) -> None:
     assert load(tmp_path) == held
 
 
+def test_a_project_given_as_a_string_or_any_path_like_is_the_same_project(tmp_path) -> None:
+    """The audit of 0.4.0: `save`, `load` and `path_of` given a string raised TypeError."""
+
+    class Folder:
+        def __fspath__(self) -> str:
+            return str(tmp_path)
+
+    held = graph(FILES, commit="abc123")
+    assert save(held, str(tmp_path)) == path_of(str(tmp_path)) == path_of(Folder()) == path_of(tmp_path)
+    assert load(str(tmp_path)) == load(Folder(), commit="abc123") == held
+
+
 def test_the_folder_ignores_itself_and_nothing_else_is_left_in_it(tmp_path) -> None:
     """Never committed, and no tool edits the project's own .gitignore, as uv's `.venv` does it."""
     save(graph(FILES), tmp_path)

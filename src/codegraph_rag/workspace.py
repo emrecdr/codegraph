@@ -103,12 +103,14 @@ class Workspace:
     docs_labels: dict[str, str] = field(default_factory=dict, repr=False)
 
     @classmethod
-    def open(cls, root: Path, *, use_cache: bool = True, previous: Workspace | None = None) -> Workspace:
+    def open(
+        cls, root: str | os.PathLike[str], *, use_cache: bool = True, previous: Workspace | None = None
+    ) -> Workspace:
         """The workspace at `root`: every repository in it (and those its manifest names), read now; `previous`
         itself where every repository was read at the same labels as then, so a server asked again pays only for
         reading (the review of 0.3.0: a call reloaded every cache, about 1 s of 1.65 s); else `previous`'s graph and
         words of each repository read as then (`_built`)."""
-        root = root.resolve()
+        root = Path(root).resolve()  # a string too (the audit of 0.4.0: AttributeError)
         members, skipped = discover.members(root)
         read = discover.read_all(members)
         skipped += [Finding("skipped", one.member.name, 0, one.why) for one in read if one.why]

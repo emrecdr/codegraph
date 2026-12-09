@@ -50,12 +50,13 @@ class StoreError(Exception):
     """Why a graph could not be written or read: the message says what, and what stands."""
 
 
-def path_of(root: Path) -> Path:
-    """Where the graph of the project at `root` is kept."""
-    return root / GRAPH_DIR / GRAPH_FILE
+def path_of(root: str | os.PathLike[str]) -> Path:
+    """Where the graph of the project at `root` is kept: a folder named as `open` takes it, a string too (the audit of
+    0.4.0: `save`, `load` and `path_of` given a string raised TypeError)."""
+    return Path(root) / GRAPH_DIR / GRAPH_FILE
 
 
-def save(graph: Graph, root: Path) -> Path:
+def save(graph: Graph, root: str | os.PathLike[str]) -> Path:
     """`graph` written under the project at `root`, whole or not at all: a temporary file in the same folder, then put
     in the graph's place, so a reader never sees half of one. The same bytes on every system, UTF-8 with LF. It is
     not flushed to the disk first: a power cut may leave the file short, which a reader refuses and builds again
@@ -71,7 +72,7 @@ def save(graph: Graph, root: Path) -> Path:
     return target
 
 
-def load(root: Path, *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYTES) -> Graph | None:
+def load(root: str | os.PathLike[str], *, commit: str | None = None, max_bytes: int = LOAD_MAX_BYTES) -> Graph | None:
     """The graph kept under the project at `root`, or None where there is none, or, given `commit`, where it was built
     from another: the label compared whole, so a graph of unsaved work (`abc123+dirty`) never stands for `abc123`
     (adk-review's conditions, amb #731). `StoreError` where the folder or the file is a link, the file is past
@@ -152,7 +153,7 @@ def _said(first: bytes) -> str | None:
     return said if isinstance(said, str) and text[end : end + 1] == "," else None
 
 
-def _target(root: Path) -> Path:
+def _target(root: str | os.PathLike[str]) -> Path:
     target = path_of(root)
     _refuse_link(target.parent)
     _refuse_link(target)
