@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import types
 
 import pytest
 from conftest import graph
@@ -301,3 +302,24 @@ def test_the_facts_of_a_tree_parsed_already_are_extract_s_and_build_takes_facts_
     g = build({"a.py": "x = 1\n", "b.py": "from a import y\n"}, commit="c", extracted={"a.py": held})
     assert [one.id for one in g.symbols] == ["a.py::y"]
     assert [one.symbol for one in g.imports] == ["a.py::y"]
+
+
+def test_a_caller_keeps_each_file_s_facts_by_its_path_and_text_through_the_public_names() -> None:
+    """adk-review builds a commit's graph and its parent's, most files the same text in both, and keeps each file's
+    facts to build the second from the first's (amb #1179-#1181, the owner's approval of 2026-12-09): `facts_of`
+    and `FileFacts` are public, and a fact kept is handed back to `build` as it is. Kept by the text alone, a
+    file's facts would give another file's definitions: each id holds its path."""
+    import codegraph
+
+    assert {"FileFacts", "facts_of"} <= set(codegraph.__all__)
+    assert isinstance(codegraph.extract, types.ModuleType)  # the module, as codegraph_rag's records hash it
+    files = {"pkg/__init__.py": "", "pkg/core.py": "class Engine:\n    def run(self): ...\n", "app.py": SOURCE}
+    kept = {path: codegraph.facts_of(path, text, ast.parse(text)) for path, text in files.items()}
+    assert all(isinstance(one, codegraph.FileFacts) for one in kept.values())
+    assert codegraph.build(files, commit="c", extracted=kept).to_json() == build(files, commit="c").to_json()
+    text = files["pkg/core.py"]
+    assert extract("pkg/other.py", text) != kept["pkg/core.py"]
+    assert [one.id for one in extract("pkg/other.py", text).symbols] == [
+        "pkg/other.py::Engine",
+        "pkg/other.py::Engine.run",
+    ]

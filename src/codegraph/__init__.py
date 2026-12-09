@@ -2,10 +2,12 @@
 library's `ast`. `build` reads no file: the caller passes text; `store` alone reads and writes the graph kept in
 `.codegraph/`. No network, no dependency; no source text in the graph beyond identifiers, paths and line numbers.
 Shared by adk-spec, adk-review and codegraph_rag, which ships beside it; each ranks or reads on top of it its own
-way."""
+way. `extract`, the function, stays in `codegraph.extract`: exported here, it would hide that module, an attribute
+`codegraph_rag.records` hashes."""
 
 from . import store
 from .build import build
+from .extract import FileFacts, facts_of
 from .model import SCHEMA, VERSION, Covers, File, Graph, Import, Inherit, Symbol, Use, looks_like_test
 
 __all__ = [
@@ -13,12 +15,14 @@ __all__ = [
     "VERSION",
     "Covers",
     "File",
+    "FileFacts",
     "Graph",
     "Import",
     "Inherit",
     "Symbol",
     "Use",
     "build",
+    "facts_of",
     "looks_like_test",
     "store",
 ]

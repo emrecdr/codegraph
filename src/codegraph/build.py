@@ -33,9 +33,10 @@ def build(
     too, so an import of it still resolves to it, and every answer still says "at least". Left out, such a file read as
     no file at all, an import of it as outside the repository (adk-spec, amb #755, #756).
 
-    `extracted` holds the facts a caller kept of some of the files, each what `extract(path, text)` gives for its text
-    in `sources` (a cache of them, keyed as extract.py says): each is taken as it is, never checked, and the other files
-    are extracted. codegraph_rag keeps them so, and links every file again (0.4.0).
+    `extracted` holds the facts a caller kept of some of the files, each what `extract(path, text)` or `facts_of` gives
+    for its text in `sources` (a cache of them, keyed by path, text and `VERSION`, as `FileFacts` says): each is taken
+    as it is, never checked, and the other files are extracted. codegraph_rag keeps them so, and links every file
+    again (0.4.0); adk-review builds a commit's graph and its parent's so (amb #1179-#1181).
 
     An absolute import resolves only from the folders a run of its file puts on its path: those above it, and those
     the caller's text declares. `config` holds the text of the files that say how the code runs, by path as git lists

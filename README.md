@@ -250,10 +250,31 @@ A file the caller lists but will not give, as one holding a private key, is pass
 `build(sources, commit=sha, unread={"app/keys.py": "holds a private key"})`: listed unparsed with them, never read, its
 text ignored where `sources` holds it too, so an import of it still resolves to it.
 
-A caller that keeps each file's facts (`codegraph.extract.extract(path, text)`, which depend on the path, the text and
-`VERSION` alone) passes those it kept, `build(sources, commit=sha, extracted={path: facts})`, and only the other files
-are parsed; every file is linked again. One that parses a file for its own reasons too gets the same facts from its
-tree, `facts_of(path, text, tree)` (the text with a byte-order mark taken off, as `extract` parses it).
+A caller that builds several graphs of mostly the same files, as a commit's and its parent's, keeps each file's facts
+(`codegraph.extract.extract(path, text)`) and passes those it kept: only the other files are parsed, and every file is
+linked again. A `FileFacts` is opaque: it is handed back to `build` alone, kept by the file's path, its text and
+`VERSION`, never by the text alone, as each definition's id holds its path. One that parses a file for its own reasons
+too gets the same facts from its tree, `codegraph.facts_of(path, text, tree)` (the text with a byte-order mark taken
+off, as `extract` parses it).
+
+```python
+from codegraph import VERSION, build
+from codegraph.extract import extract
+
+kept = {}  # (path, text, VERSION) -> FileFacts
+
+
+def graph_of(sources, commit):
+    facts = {}
+    for path, text in sources.items():
+        if (key := (path, text, VERSION)) not in kept:
+            kept[key] = extract(path, text)
+        facts[path] = kept[key]
+    return build(sources, commit=commit, extracted=facts)
+
+
+base, head = graph_of(sources_at_parent, "abc123"), graph_of(sources_at_commit, "def456")  # one parse a text
+```
 
 An absolute import resolves only from the folders a run of its file puts on its path, so the files that say how the code
 runs are passed as text too, by path as git lists them:

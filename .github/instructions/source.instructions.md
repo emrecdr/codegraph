@@ -49,4 +49,6 @@ applyTo: "src/codegraph/**/*.py"
 - Docstrings and comments say why, and cite the review, the message (`amb #NNN`) or the measurement behind a rule.
 - A change to what extraction or linking yields bumps `VERSION` in model.py and `version` in pyproject.toml, then
   `uv lock`. A change to the JSON's shape bumps `SCHEMA`. adk-spec imports `extract.PYTHON`, `model.stem_of`,
-  `model.module_parts` and `words.words_of`: keep them as they are.
+  `model.module_parts` and `words.words_of`: keep them as they are. `codegraph.__all__` never names a function after
+  one of the package's modules (`extract`): bound in `__init__.py`, it hides the module, which codegraph_rag's
+  `records.MAKERS` hashes; `build` is the one such name, kept as it was.

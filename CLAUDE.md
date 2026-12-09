@@ -60,7 +60,9 @@ uv run ruff check . && uv run ruff format --check . \
    decide whether a file is a test; that is kept out of the facts on purpose. `facts_of(path, text, tree)` is its every
    step after the parse, for a caller that parsed the file already (codegraph_rag, which reads its words from the same
    tree), and `build(..., extracted={path: facts})` takes facts a caller kept as they are: a new fact goes in
-   `facts_of`, so both get it.
+   `facts_of`, so both get it. `facts_of` and `FileFacts` are public (`codegraph.__all__`, for adk-review's graphs of a
+   commit and its parent, amb #1179-#1181): a `FileFacts` is opaque, handed back to `build` alone. `extract` stays in
+   its module: exported, the function would hide `codegraph.extract`, which codegraph_rag's records hash.
 2. **`link(facts, commit, tests, roots)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves
    each import to a file (and the packages on the way, to a module outside too where its leading parts are packages
    here) and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases, and derives

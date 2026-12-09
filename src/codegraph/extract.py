@@ -69,6 +69,12 @@ class RawBase:
 
 @dataclass(frozen=True, slots=True)
 class FileFacts:
+    """What one file holds, read alone (`extract`, `facts_of`): public, so a caller that builds several graphs of mostly
+    the same files parses each text once (adk-review, a commit's graph and its parent's: amb #1179-#1181, the owner's
+    approval of 2026-12-09). Opaque: its fields are the library's own, and change with `VERSION`. A caller hands it
+    back to `build` alone (`extracted`), and keys it by the file's path, its text and `VERSION`, never by the text
+    alone, as each definition's id holds its path."""
+
     file: File
     symbols: tuple[Symbol, ...] = ()
     imports: tuple[RawImport, ...] = ()
@@ -94,7 +100,8 @@ class FileFacts:
 
 def extract(path: str, text: str) -> FileFacts:
     """The facts of the file at `path`: unparsed, with why, where its path is none git lists, it is no Python, or it
-    does not parse. Whether it is a test is the caller's rule, which `link` applies."""
+    does not parse. Whether it is a test is the caller's rule, which `link` applies. A caller may keep them by the
+    path, the text and `VERSION`, and hand them back to `build` (`extracted`)."""
     text = text.removeprefix("﻿")  # a byte-order mark, as Windows editors save it: Python's import takes it
     tree, why = _tree(path, text)
     if tree is None:
@@ -122,9 +129,10 @@ def _tree(path: str, text: str) -> tuple[ast.Module | None, str]:
 
 def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     """What `extract` gives for a file it parses, from the tree a caller parsed already: `text` as `extract` parses it,
-    a byte-order mark taken off, and `tree` its parse. A caller that reads more of the same tree parses each file once:
-    codegraph_rag's words, which, with a walk of statements alone for the docstrings, took 20 repositories' graphs and
-    words from 18.7-19.5 s of CPU to 11.9-12.7 s (measured for 0.4.0)."""
+    a byte-order mark taken off, and `tree` its parse (`ast.parse(text)`). A caller that reads more of the same tree
+    parses each file once: codegraph_rag's words, which, with a walk of statements alone for the docstrings, took 20
+    repositories' graphs and words from 18.7-19.5 s of CPU to 11.9-12.7 s (measured for 0.4.0); adk-review's own
+    resolver, which parses each file too (amb #1179-#1181). Kept as `extract`'s are, by path, text and `VERSION`."""
     walker = _walked(path, text, tree)
     main = walker.main or stem_of(path) == "__main__"
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)

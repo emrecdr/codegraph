@@ -49,7 +49,9 @@ path:
    `__file__` (syspath.py), the names each definition's code uses with where Python's scopes bind them, and the pytest
    fixtures it defines and requests (uses.py). A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)`
    is every step after the parse, for a caller that parsed already (codegraph_rag); `build`'s `extracted` takes facts a
-   caller kept as they are. A new fact goes in `facts_of`.
+   caller kept as they are. A new fact goes in `facts_of`. `facts_of` and `FileFacts` are public (adk-review, amb
+   #1179-#1181), a `FileFacts` opaque, handed back to `build` alone; `extract` stays in its module, as exported it would
+   hide `codegraph.extract`, which codegraph_rag's records hash.
 2. `link(facts, commit, tests, roots)` (link.py): resolves each import to a file (and the packages on the way, to a
    module outside too where its leading parts are packages here) and, through re-exports, to a definition; resolves
    bases; derives `Covers`; resolves each use through the same machinery and `Graph.lookup` (`_Uses`). `roots` are
