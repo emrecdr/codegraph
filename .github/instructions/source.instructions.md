@@ -40,7 +40,9 @@ applyTo: "src/codegraph/**/*.py"
   kept with its callee (`RawUse.patcher`) for `link._Uses._patches` to say
   whether that is a patch, by every import that binds it or pytest's request (amb #1180, #1187); a string is read as
   `mock.patch` reads it (`_Uses._patched`), and a target renamed stays an `unresolved` read, never dropped
-  (`_walk`'s and `_object`'s `strict`).
+  (`_walk`'s and `_object`'s `strict`), but where the patch says `create=True` or `raising=False` (`uses._lets_be`:
+  any value but the default's literal, or `**` keywords) and only its last part is missing, as the patch then runs
+  (`_Uses._let_be`, review round 1 of 0.4.1, pytest 9.2).
 - codegraph_rag imports some private helpers from here, one rule for both packages (`extract._parsed` and `_blocks`,
   `link._packages_of`, `model._private`, `store._write` among them): a rename moves its imports too.
 - No source text in the graph: identifiers, paths and 1-based lines only. A message (`File.why`) is in the library's

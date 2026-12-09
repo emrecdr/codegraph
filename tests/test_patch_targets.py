@@ -318,3 +318,42 @@ def test_used_by_holds_a_patching_test_and_callers_does_not() -> None:
     g = graph(files)
     assert g.used_by("pkg/mod.py::func", tests=True) == ("tests/test_used.py::test_used",)
     assert g.callers("pkg/mod.py::func", tests=True) == ()
+
+
+def test_a_patch_told_to_create_or_not_to_raise_reads_its_target_and_is_no_use_where_only_its_last_part_is_missing():
+    """Review round 1 of 0.4.1: `create=True` (`mock.patch`, `patch.object`) and `raising=False` (`monkeypatch`) make a
+    missing target or let it be, so the patch runs (pytest 9.2, CPython 3.14): it reads what it names where that is
+    found, and is no use where its last part is missing, never an unresolved read a comparison of two graphs calls
+    broken. Only the last part: a module or class before it is still imported or read whatever they say, and its
+    patch raises (AttributeError, ImportError), so that read stays unresolved. A value not known, or `**` keywords that
+    may hold one, may say so too; `create=False` and `raising=True` say what the default does."""
+    files = {
+        **LIBRARY,
+        "tests/test_lenient.py": (
+            "from unittest import mock\n"
+            "from pkg import mod\n"
+            "def test_lenient(monkeypatch, flag, more):\n"
+            "    mock.patch('pkg.mod.func', create=True)\n"
+            "    mock.patch('pkg.mod.old', create=True)\n"
+            "    mock.patch('pkg.mod.Thing.old', create=True)\n"
+            "    mock.patch.object(mod.Thing, 'old', create=True)\n"
+            "    monkeypatch.setattr('pkg.mod.old', 1, raising=False)\n"
+            "    monkeypatch.setattr(mod, 'old', 1, raising=False)\n"
+            "    monkeypatch.delattr('pkg.mod.old', raising=False)\n"
+            "    mock.patch('pkg.mod.old', create=flag)\n"
+            "    mock.patch('pkg.mod.old', **more)\n"
+            "    mock.patch('pkg.gone.func', create=True)\n"
+            "    mock.patch('pkg.mod.Gone.old', create=True)\n"
+            "    mock.patch('pkg.mod.old', create=False)\n"
+            "    monkeypatch.setattr('pkg.mod.old', 1, raising=True)\n"
+        ),
+    }
+    assert [one for one in reads(graph(files), "tests/test_lenient.py") if not one[2].startswith("mod.Thing.")] == [
+        ("test_lenient", 4, "pkg.mod.func", "local", "pkg/mod.py::func"),
+        ("test_lenient", 7, "mod.Thing", "local", "pkg/mod.py::Thing"),
+        ("test_lenient", 13, "pkg.gone.func", "unresolved", ""),
+        ("test_lenient", 14, "pkg.mod.Gone.old", "unresolved", ""),
+        ("test_lenient", 15, "pkg.mod.old", "unresolved", ""),
+        ("test_lenient", 16, "pkg.mod.old", "unresolved", ""),
+    ]
+    assert [one for one in reads(graph(files), "tests/test_lenient.py") if one[2].startswith("mod.Thing.")] == []

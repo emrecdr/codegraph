@@ -2666,6 +2666,41 @@
           ]
         ]
       }
+    },
+    {
+      "name": "a patch told to create its target or not to raise reads it, and breaks nothing where the target is renamed",
+      "from": "review round 1 of 0.4.1, against pytest 9.2 and CPython 3.14: both tests pass at the base and at the head, `old` renamed, as `create=True` makes the missing attribute and `raising=False` lets it be; without them the head's raise AttributeError: <module 'pkg.lib'> does not have the attribute 'old', and 'module' object at pkg.lib has no attribute 'old'. Only the target's last part: a module or class before it missing still raises. It stands for netlens tests/test_cli_doctor.py:80 at d4b55ef, `patch(\"netlens.cli.doctor.os.geteuid\", return_value=0, create=True)`, a name Windows' `os` lacks",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/lib.py": "def old():\n    pass\n",
+        "tests/test_a.py": "from unittest import mock\n\n\ndef test_a():\n    with mock.patch(\"pkg.lib.old\", create=True):\n        pass\n\n\ndef test_b(monkeypatch):\n    monkeypatch.setattr(\"pkg.lib.old\", 1, raising=False)\n"
+      },
+      "reads": {
+        "tests/test_a.py::test_a": {
+          "pkg.lib.old": [
+            [
+              "local",
+              "pkg/lib.py::old"
+            ]
+          ]
+        },
+        "tests/test_a.py::test_b": {
+          "pkg.lib.old": [
+            [
+              "local",
+              "pkg/lib.py::old"
+            ]
+          ]
+        }
+      },
+      "head": {
+        "pkg/lib.py": "def new():\n    pass\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "possibly": []
+      }
     }
   ]
 }

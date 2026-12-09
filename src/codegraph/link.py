@@ -1189,7 +1189,19 @@ class _Uses:
         if len(rows) < len(reached):
             past = [one for one in reached if _past(one)]
             rows += [(*head, *self._target(one)) for one in past] if raw.patcher else _past_rows(head, past)
-        return rows
+        return self._let_be(path, raw, rows) if raw.lenient else rows
+
+    def _let_be(self, path: str, raw: RawUse, rows: list[tuple]) -> list[tuple]:
+        """A patch told to make a missing target or let it be (`RawUse.lenient`: `create=True`, `raising=False`): no use
+        where only its last part is missing, as the patch runs, its rows `unresolved` dropped; kept where a part before
+        it, its owner, is missing too, as mock and pytest import or read that whatever they are told, and raise
+        AttributeError or ImportError (review round 1 of 0.4.1, pytest 9.2 and CPython 3.14)."""
+        if not any(one[5] == "unresolved" for one in rows) or not (raw.members or len(raw.chain) > 1):
+            return rows
+        owner = replace(raw, members=raw.members[:-1]) if raw.members else replace(raw, chain=raw.chain[:-1])
+        if any(one[0] == "unresolved" for one in self._reach(path, owner)):
+            return rows
+        return [one for one in rows if one[5] != "unresolved"]
 
     def _reach(self, path: str, raw: RawUse) -> list[_Reach]:
         match raw.root:

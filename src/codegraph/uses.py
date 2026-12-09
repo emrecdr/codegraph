@@ -25,7 +25,9 @@ and `patch.object(x, "m")`'s, `monkeypatch.setattr(x, "m", v)`'s and `monkeypatc
 `x.m` (`_patched_member`), each by the name as written and kept with its callee (`patcher`) for
 `link` to say whether the callee is a patch, by the imports or the request that bind it. A patch reads its target and
 replaces it, never calls it; a test that patches a target a change renamed fails as it runs, which a comparison of two
-graphs finds only where the graph holds the patch (adk-review, amb #1180; a read, no new kind, amb #1187).
+graphs finds only where the graph holds the patch (adk-review, amb #1180; a read, no new kind, amb #1187). One told
+to make a missing target or let it be, `create=True` or `raising=False`, is kept `lenient`: it runs where its last part
+is missing (review round 1 of 0.4.1).
 
 Measured at 0.4.0's HEAD (December 2026), built with no configuration, of 6,850, 14,214 and 27,227 calls and
 decorators in codegraph, adk-spec and adk-review, 28%, 19% and 26% are Python's own or a function's own nested ones,
@@ -111,7 +113,8 @@ class RawUse:
     first part, then `members`, looked up on an object of the class `chain` names (`dispatch` where a subclass's
     object may be it, so an override may run instead). `patcher`, a patch's callee as written (`mock.patch`,
     `patch.object`, `monkeypatch.setattr`, `mocker.patch`), where the use is the target it reads: a use only where
-    `link` finds the callee a patch."""
+    `link` finds the callee a patch; `lenient` where that patch is told to make its target or let it be where its last
+    part is missing (`_lets_be`), so it is a use only where that part is found (`link._Uses._let_be`)."""
 
     user: str
     line: int
@@ -123,6 +126,7 @@ class RawUse:
     dispatch: bool = False
     at: int = 0
     patcher: tuple[str, ...] = ()
+    lenient: bool = False
 
 
 #: A use's user, line, name as written and kind: what each of a load's records starts with.
@@ -625,7 +629,14 @@ class _Walk:
         )
 
     def _patch(
-        self, scope: _Scope, patcher: tuple[str, ...], chain: tuple[str, ...], string: bool, line: int, user: str
+        self,
+        scope: _Scope,
+        patcher: tuple[str, ...],
+        chain: tuple[str, ...],
+        string: bool,
+        lenient: bool,
+        line: int,
+        user: str,
     ) -> RawUse | None:
         """A patch's target (`_patch_target`), read where its callee may be a patch's: a dotted string's, by its parts
         (`patch`); an object's member, as any member read is, `getattr(x, "m")`'s. Which callee is a patch is `link`'s
@@ -634,9 +645,9 @@ class _Walk:
             return None
         name = ".".join(chain)
         if string:
-            return RawUse(user, line, name, "read", "patch", chain[:PARTS], patcher=patcher)
+            return RawUse(user, line, name, "read", "patch", chain[:PARTS], patcher=patcher, lenient=lenient)
         found = self._named(scope, chain[:PARTS], line, "read", user, name, False)
-        return None if found is None else replace(found, patcher=patcher)
+        return None if found is None else replace(found, patcher=patcher, lenient=lenient)
 
     def _patching(self, scope: _Scope, head: str, line: int, user: str) -> bool:
         """Whether a patch's callee is bound as one may be: `monkeypatch` or `mocker` as a parameter of the user's own,
@@ -819,18 +830,18 @@ def _getattr(node: ast.expr) -> tuple[tuple[str, ...], list[ast.expr]] | None:
     return (*held, name), [*node.args[2:], *(one.value for one in node.keywords)]
 
 
-def _patch_target(node: ast.Call) -> tuple[tuple[str, ...], tuple[str, ...], bool] | None:
-    """A call that may be a patch, by its callee's parts as written: the callee, its target's dotted parts, and whether
-    a string gives them whole: `patch("a.b.c")` and `mocker.patch("a.b.c")`, as `unittest.mock` takes the string
-    (`pkgutil.resolve_name`), and `monkeypatch.setattr("a.b.c", value)` or `monkeypatch.delattr("a.b.c")`, as pytest 9.2
-    takes it with no name given; or an object and its member's name (`_patched_member`). A string must be a dotted name
-    of two parts or more, as both refuse a single name (`TypeError`), and no text of another enters the graph. None
-    for any other call, as for one whose target is no literal (amb #1180, #1187). Its last name is asked first: this is
-    asked of every call."""
+def _patch_target(node: ast.Call) -> tuple[tuple[str, ...], tuple[str, ...], bool, bool] | None:
+    """A call that may be a patch, by its callee's parts as written: the callee, its target's dotted parts, whether
+    a string gives them whole, and whether it is told to let a missing last part be (`_lets_be`). A string:
+    `patch("a.b.c")` and `mocker.patch("a.b.c")`, as `unittest.mock` takes it (`pkgutil.resolve_name`), and
+    `monkeypatch.setattr("a.b.c", value)` or `monkeypatch.delattr("a.b.c")`, as pytest 9.2 takes it with no name given;
+    or an object and its member's name (`_patched_member`). A string must be a dotted name of two parts or more, as both
+    refuse a single name (`TypeError`), and no text of another enters the graph. None for any other call, as for one
+    whose target is no literal (amb #1180, #1187). Its last name is asked first: this is asked of every call."""
     if _last(node.func) not in _PATCH_LAST or (callee := _chain(node.func)) is None:
         return None
     if (member := _patched_member(node, callee)) is not None:
-        return callee, member, False
+        return callee, member, False, _lets_be(node, callee)
     args = node.args
     if callee[-1] == "patch" and (callee[0] not in PATCHING or callee == ("mocker", "patch")):
         given = bool(args)
@@ -838,7 +849,20 @@ def _patch_target(node: ast.Call) -> tuple[tuple[str, ...], tuple[str, ...], boo
         named = any(one.arg in ("name", "value") for one in node.keywords)
         given = _BY_FIXTURE.get(callee) == len(args) and not named
     parts = tuple(_dotted_text(args[0]).split(".")) if given else ()
-    return (callee, parts, True) if len(parts) >= 2 else None
+    return (callee, parts, True, _lets_be(node, callee)) if len(parts) >= 2 else None
+
+
+def _lets_be(node: ast.Call, callee: tuple[str, ...]) -> bool:
+    """Whether a patch is told to make its target where its last part is missing (mock's `create`) or to let it be
+    (pytest's `monkeypatch`, `raising`): so given anything but the default's literal, `create=False` or `raising=True`,
+    a value not known among them, or `**` keywords, which may hold one. Each such patch runs where the target's last
+    part is missing (review round 1 of 0.4.1, pytest 9.2 and CPython 3.14), so a renamed target breaks nothing."""
+    word, default = ("raising", True) if callee[0] == "monkeypatch" else ("create", False)
+    return any(
+        one.arg is None
+        or (one.arg == word and not (isinstance(one.value, ast.Constant) and one.value.value is default))
+        for one in node.keywords
+    )
 
 
 def _patched_member(node: ast.Call, callee: tuple[str, ...]) -> tuple[str, ...] | None:

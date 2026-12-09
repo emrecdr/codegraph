@@ -269,3 +269,27 @@ def test_a_star_from_a_module_here_that_binds_no_such_name_or_one_that_never_run
         app = star + "\n\ndef foo():\n    pass\n\n\ndef main():\n    foo()\n"
         delta = diff(*changed({**files, "pkg/app.py": app}, {"pkg/app.py": app.replace("def foo():\n    pass\n", "")}))
         assert [(one.head.name, one.lost) for one in delta.broken_uses] == [("foo", "pkg/app.py::foo")], star
+
+
+LENIENT = {
+    "pkg/__init__.py": "",
+    "pkg/lib.py": "def old():\n    pass\n",
+    "tests/test_a.py": (
+        "from unittest import mock\n\n\n"
+        "def test_a():\n    with mock.patch('pkg.lib.old', create=True):\n        pass\n\n\n"
+        "def test_b(monkeypatch):\n    monkeypatch.setattr('pkg.lib.old', 1, raising=False)\n"
+    ),
+}
+
+
+def test_a_patch_told_to_create_or_not_to_raise_is_not_broken_where_its_target_is_renamed() -> None:
+    """Review round 1 of 0.4.1, the probe's second finding: `create=True` and `raising=False` let a missing target be,
+    and each patch runs (pytest 9.2, CPython 3.14); without them each raises AttributeError, a broken use."""
+    head = {"pkg/lib.py": "def new():\n    pass\n"}
+    assert diff(*changed(LENIENT, head)).broken_uses == ()
+    strict = {"tests/test_a.py": LENIENT["tests/test_a.py"].replace(", create=True", "").replace(", raising=False", "")}
+    broken = diff(*changed({**LENIENT, **strict}, head)).broken_uses
+    assert [(one.head.user, one.head.name, one.lost) for one in broken] == [
+        ("test_a", "pkg.lib.old", "pkg/lib.py::old"),
+        ("test_b", "pkg.lib.old", "pkg/lib.py::old"),
+    ]

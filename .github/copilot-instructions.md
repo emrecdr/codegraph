@@ -86,9 +86,11 @@ their string, read as `mock.patch` reads it, and `patch.object(x, "m")`, `monkey
 binds the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`
 (`link._Uses._patches`); a target a module binds no way, or a class here does not define, kept `unresolved`, as patching
 it raises AttributeError and a comparison of two graphs looks for it (adk-review, amb #1180, #1187; the owner's approval
-of 2026-12-09). A `fixture` use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule
-checked with its `--fixtures-per-test` (link.py's `_Fixtures`); an autouse fixture is one use by each test module's own
-code in its scope, or by a test class, standing for every test in it. store.py keeps a graph at
+of 2026-12-09), but no use where the patch says `create=True` or `raising=False` (any value but the default's literal)
+and only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1). A `fixture` use
+is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule checked with its
+`--fixtures-per-test` (link.py's `_Fixtures`); an autouse fixture is one use by each test module's own code in its
+scope, or by a test class, standing for every test in it. store.py keeps a graph at
 `<root>/.codegraph/graph.json` (`save`, `load`, `path_of`, each taking the folder as a string or any path-like): the
 library's only I/O. delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181) compares two graphs of one
 repository, before and after a change, pure and outside the stored graph (`SCHEMA` holds): `removed` and `added` by id;

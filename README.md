@@ -241,7 +241,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   on past the definition it reaches (`f.cache_clear()`, `self.writer.run()`) is two records: a `read` of it, and the
   call, `unresolved` (`external` past a class with a base outside). A patch's target is a `read` by the name as
   written (`mock.patch("app.db.save")`, `patch.object(Repo, "save")`, `monkeypatch.setattr(Repo, "save", fake)`),
-  `unresolved` where renamed.
+  `unresolved` where renamed, and no use where the patch says `create=True` or `raising=False` and only the target's
+  last part is missing, as it then runs.
 
 `graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
 reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in
@@ -445,8 +446,10 @@ longest module, then its names and members), or of the member `patch.object(x, "
 value)` or `monkeypatch.delattr(x, "m")` names, read as any member is, where `unittest.mock` or the `mock` package binds
 the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`: a patch reads its
 target and replaces it, never calls it, and one a module binds no way, or a class here does not define, is kept,
-`unresolved`, as entering the patch raises AttributeError (CPython 3.14). Past a function or a variable a name stops
-there, its value's type not followed, so a use reaches the deepest definition it can. A member no class here defines is
+`unresolved`, as entering the patch raises AttributeError (CPython 3.14), unless the patch is told to make it or let
+it be (`create=True`, `raising=False`): it then runs, and is no use, where only the target's last part is missing.
+Past a function or a variable a name stops there, its value's type not followed, so a use reaches the deepest
+definition it can. A member no class here defines is
 outside the repository where a base is, as Python finds it there; unresolved otherwise. A call or a decorator whose name
 goes on past the definition it reaches (`f.cache_clear()`, `logger.info()`, `self.writer.run()`,
 `Model.model_validate()`, `@app.get("/")`) reads that definition and calls what no graph resolves, so it is never among
