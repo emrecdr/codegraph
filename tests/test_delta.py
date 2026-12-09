@@ -341,3 +341,27 @@ def test_the_members_of_a_class_the_change_removes_are_not_broken_one_by_one() -
     assert [(one.head.name, one.lost) for one in diff(*changed(SPACE, member)).broken_uses] == [
         ("workspace.load", "ws.py::Workspace.load")
     ]
+
+
+TYPED = {
+    "ws.py": "class Workspace:\n    pass\n",
+    "use.py": (
+        "from ws import *\n\n\nclass Box:\n    def __init__(self):\n        self.x: Workspace = 1\n\n\n"
+        "def local():\n    y: Workspace = 1\n    z: Workspace\n    return y\n\n\n"
+        "def signature(\n    a: Workspace,\n) -> Workspace:\n    return a\n"
+    ),
+}
+
+
+def test_a_local_variable_s_annotation_is_never_broken_and_a_signature_s_still_is() -> None:
+    """adk-review's measurement (amb #1204): under a planted rename of `Workspace`, `built: dict[...] = {}` at
+    codegraph_rag/workspace.py:235 and `todo: deque[...] = deque(...)` at calls.py:284 were broken, where CPython never
+    evaluates an annotation in a function's body: `y: Missing = 1`, a bare `z: Missing` and `self.x: Missing = 1` run
+    (CPython 3.14). A parameter's and a return's annotation still break: deferred under 3.14, pydantic and others read
+    them, so codegraph cannot tell they are never read."""
+    renamed = {"ws.py": "class Space:\n    pass\n"}
+    broken = diff(*changed(TYPED, renamed)).broken_uses
+    assert [(one.head.user, one.head.line, one.head.name, one.head.kind) for one in broken] == [
+        ("signature", 16, "Workspace", "annotation"),
+        ("signature", 17, "Workspace", "annotation"),
+    ]

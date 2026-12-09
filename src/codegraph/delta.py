@@ -35,9 +35,11 @@ name where it has one and raises NameError where it lacks it (review round 1 of 
 under `from os.path import *` runs `os.path.join`); a use whose `lost` is a member of a class the change removes (gone
 at its head path too, where git moved its file) is left out, as a lead too: the object is still that class under a new
 name and its members run, and the class's own name, where it is read, is the break (amb #1204: `class Workspace` renamed
-alone listed 32 of the 45 false records, each `workspace.graphs` on a parameter declared `Workspace`); and a file the
-head lists unparsed is not known, so none of its definitions is removed and nothing that reached one broken, every
-answer "at least" (`head.unparsed()`)."""
+alone listed 32 of the 45 false records, each `workspace.graphs` on a parameter declared `Workspace`); an annotation in
+a function's body, past its signature, is never broken, as CPython never evaluates a local variable's
+(`_After.unevaluated`, whose limit is a nested def's or class's, excused too); and a file the head lists unparsed is not
+known, so none of its definitions is removed and nothing that reached one broken, every answer "at least"
+(`head.unparsed()`)."""
 
 from __future__ import annotations
 
@@ -126,6 +128,7 @@ class _After:
         self.binds = {(one.path, one.bound) for one in head.imports if one.name != "*"}
         self.stars = {one.path for one in head.imports if one.name == "*"}
         self.open = _open(head)
+        self.bodies = {one.id: one.head for one in head.symbols if one.kind in ("function", "method")}
         self.folders = {str(folder) for one in head.files for folder in PurePosixPath(one.path).parents}
 
     def moved_here(self, symbol: Symbol) -> bool:
@@ -153,6 +156,14 @@ class _After:
         if now.status == "external":
             return isinstance(now, Import)
         return now.status == "local" and not now.symbol and self._binds_not(now.target, lost, definition=definition)
+
+    def unevaluated(self, now: Use | Import) -> bool:
+        """Whether the head's record is an annotation in a function's body, past the line its signature ends on
+        (`Symbol.head`): a local variable's, `y: T = v` or a bare `z: T`, or an attribute's, `self.x: T = v`, which
+        CPython never evaluates (amb #1204, CPython 3.14). A limit: a nested def's signature or a nested class body's
+        annotation inside a function is past it too, and excused, though Python may read it; deferred under 3.14, it
+        raises only where read, so the rule may miss such a break, never add one. It changes no graph record."""
+        return isinstance(now, Use) and now.kind == "annotation" and now.line > self.bodies.get(now.user_id, now.line)
 
     def starred(self, now: Use | Import) -> bool:
         """Whether the head's use, reaching nothing, is in a file where a star import may bind any name (`_open`): its
@@ -277,12 +288,15 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
 ) -> tuple[list[B], list[B], list[R]]:
     """The broken records among `pairs`, each head record once, the first pair's, and apart, the ambiguous: a base
     `ambiguous` with a candidate gone, once a candidate; a base reaching `lost`, gone, whose head is `ambiguous`; and
-    the head's uses a star import may bind in place of `lost` (`_After.starred`), leads."""
+    the head's uses a star import may bind in place of `lost` (`_After.starred`), leads. An annotation Python never
+    evaluates is none of them (`_After.unevaluated`)."""
     broken: list[B] = []
     ambiguous: list[B] = []
     leads: list[R] = []
     told: set[R] = set()
     for was, now in pairs:
+        if after.unevaluated(now):
+            continue
         if was.status == "ambiguous":
             ambiguous += [make(was, now, one) for one in was.candidates if after.gone(one, definition=False)]
             continue

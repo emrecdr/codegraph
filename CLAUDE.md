@@ -123,7 +123,9 @@ removed definition, and each use `unresolved` in a file where a star import that
 one from outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1). A
 head record reaching a definition still there is never broken, nor a use of a member of a class the change removes
 (gone at its head path too), whose own name, where read, is the break (amb #1204: a class renamed alone listed each
-member read on a parameter of it); and a file the head lists unparsed removes nothing.
+member read on a parameter of it), nor an annotation in a function's body past its signature (`Symbol.head`), as
+CPython never evaluates a local variable's (`_After.unevaluated`; a nested def's or class's there is excused too, a
+named limit); and a file the head lists unparsed removes nothing.
 
 ### Import resolution
 

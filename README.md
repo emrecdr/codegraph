@@ -318,7 +318,9 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   or star import of it). Python raises there: AttributeError, ImportError, NameError, or pytest's "fixture not found"
   for each test requesting a renamed fixture. A use of a member of a class the change removes, gone at its head path
   too, is none: the class renamed, an object of it still holds its members, and the class's own name, where it is read
-  (its import, a call, an annotation), is the break.
+  (its import, a call, an annotation), is the break. Nor is an annotation in a function's body, past its signature:
+  CPython never evaluates a local variable's (`y: T = v`, `z: T`, `self.x: T = v`); one a nested def or class there
+  holds is excused too, though Python may read it, so such a break may be missed, never one added.
 - `ambiguous`: such records whose base or head is ambiguous, a candidate or the reach gone, uses first: apart, never
   broken, as which file a run takes turns on how the code runs.
 - `possibly_broken`: the head's calls no graph resolves named like a removed definition (`possible_callers`), and each

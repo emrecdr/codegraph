@@ -2748,6 +2748,22 @@
         ],
         "possibly": []
       }
+    },
+    {
+      "name": "an annotation in a function's body is never broken, as Python never evaluates a local variable's",
+      "from": "adk-review's measurement (amb #1204), against CPython 3.14: the base's and the head's `build()` both run and return ({}, 1), `class Words` renamed `Terms`, as CPython never evaluates `built: dict[str, search.Words] = {}`, a bare `pending: search.Words` or `self.words: search.Words = 1` in a function's body. It stands for codegraph src/codegraph_rag/workspace.py:235 at 3b19aae, `built: dict[str, tuple[Graph, search.Words]] = {}`, broken under adk-review's planted rename of `search.Words`",
+      "files": {
+        "search.py": "class Words:\n    pass\n",
+        "workspace.py": "import search\n\n\nclass Box:\n    def __init__(self):\n        self.words: search.Words = 1\n\n\ndef build():\n    built: dict[str, search.Words] = {}\n    pending: search.Words\n    return built, Box().words\n"
+      },
+      "head": {
+        "search.py": "class Terms:\n    pass\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "possibly": []
+      }
     }
   ]
 }
