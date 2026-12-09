@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (854 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (862 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -94,10 +94,12 @@ file, up to a cap and only as this version wrote it, every failure a `StoreError
 
 The rules are in link.py's module docstring, ported from adk-review's `core/blast.py`. Since 0.4.0 an absolute import
 resolves only from the folders a run of its file puts on its path: its own folder and those above it, the roots its
-configuration declares or an environment installs, the folders its own `sys.path` edits before it add, and for a test,
-pytest's `pythonpath` and each conftest.py's folder and edits above it; a copy elsewhere in the tree is no answer (50
-wrong answers of arjancodes-examples and ruview, against CPython), unless a copy of a package on the way may extend its
-`__path__` or was not read. A caller that passes no `config` gets no install root: a `src` layout's tests read their
+configuration declares or an environment installs, the folders its own `sys.path` edits before it add, for a test,
+pytest's `pythonpath` and each conftest.py's folder and edits above it, and for each file a test session imports,
+pytest's `pythonpath` beside its other runs (`_Index.settle`: the files the tests reach by imports, read again with it
+until none is added; adk-review's measurement, amb #1190, 64 imports of adk); a copy elsewhere in the tree is no answer
+(50 wrong answers of arjancodes-examples and ruview, against CPython), unless a copy of a package on the way may extend
+its `__path__` or was not read. A caller that passes no `config` gets no install root: a `src` layout's tests read their
 package as outside. **`tests/golden/resolution.json` is a contract shared with adk-review**: both tools run it, and a
 difference is a finding for both. When what an import, a call or a fixture request resolves to changes, add or adjust a
 golden case, not only a unit test. Each case has `files` (path → text), `importers` (each file's direct importers, tests

@@ -16,11 +16,15 @@ applyTo: "src/codegraph/**/*.py"
   unwound one step at a time, at most `syspath._STEPS`. Configuration comes as text (`build`'s `config`), read by
   config.py; a `setup.py` in a package's folder that calls no `setup` is a module of it, no project's
   (`config._module_of`).
-- An absolute import resolves only from the folders a run of its file puts on its path (link.py's docstring). A regular
-  package or a module on every run's path comes before another root's namespace portion of its name (`_regular`,
-  `_every_run`), and an import outside lists the packages here it runs on the way (`_on_the_way`), each checked
-  against CPython 3.14. `Graph.importers` and `tests_for` keep binding semantics by default, as adk-spec and
-  adk-review read them: an ambiguous import counts for its candidates only with `candidates=True`.
+- An absolute import resolves only from the folders a run of its file puts on its path (link.py's docstring). pytest's
+  `pythonpath` is on the path of each file a test session imports too, found by reading the imports again until no file
+  is added (`_Index.settle`), beside its other runs, never in `_every_run`; what is kept is dropped only where a
+  session's new roots hold a module an import asked for (`_moves`, `_forget`), and an answer kept that hangs on a root
+  goes in `_forget`'s list. A regular package or a module on every run's path comes before another root's namespace
+  portion of its name (`_regular`, `_every_run`), and an import outside lists the packages here it runs on the way
+  (`_on_the_way`), each checked against CPython 3.14. `Graph.importers` and `tests_for` keep binding semantics by
+  default, as adk-spec and adk-review read them: an ambiguous import counts for its candidates only with
+  `candidates=True`.
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
   `unresolved`, a call kept by its name as written. A call or a decorator whose name goes on past the definition it
   reaches (`f.cache_clear()`, `self.writer.run()`) is a `read` of it and the call, `unresolved` (`external` past a

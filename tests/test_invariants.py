@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 
 from codegraph import Graph, build, looks_like_test
+from codegraph.config import declared
 from codegraph.extract import extract, facts_of
 from codegraph.link import link
 
@@ -24,6 +25,8 @@ MODULES = ("core", "util", "base", "types", "test_core", "__init__")
 NAMES = ("A", "B", "Base", "core", "util")
 DOTTED = ("core", "util", "pkg", "pkg.core", "pkg.sub", "pkg.sub.util", "app.base", "lib.core", "types", "base")
 SEEDS = 150
+#: pytest's path for the tests, and so for every file a session of them imports (`_Index.settle`).
+SESSION = {"pytest.ini": "[pytest]\npythonpath = lib src app\n"}
 
 
 def tree(seed: int) -> dict[str, str]:
@@ -106,6 +109,10 @@ def _holds(files: dict[str, str], seed: int) -> None:
     assert build(files, commit="c", extracted=held).to_json() == g.to_json(), seed
     random.Random(seed).shuffle(facts)
     assert link(facts, commit="c", tests=looks_like_test).to_json() == g.to_json(), seed
+    session = build(files, commit="c", config=SESSION)
+    assert Graph.from_json(session.to_json()) == session, seed
+    roots = declared(SESSION, files)
+    assert link(facts, commit="c", tests=looks_like_test, roots=roots).to_json() == session.to_json(), seed
     beside = build({**files, "notes.md": "# x\n", "/abs/core.py": "A = 1\n", "a/../util.py": "B = 1\n"}, commit="c")
     assert (beside.symbols, beside.imports, beside.inherits, beside.covers, beside.uses) == (
         g.symbols,
@@ -120,7 +127,8 @@ def _holds(files: dict[str, str], seed: int) -> None:
 def test_a_tree_made_at_random_holds_what_every_graph_holds(first: int) -> None:
     """It reads back whole; each id an import or a base names is a definition's; no class is its own base; an import
     is ambiguous exactly where two files or more answer it; each local import makes an importer; the facts' order
-    changes nothing; nor does a file of another language or at a path git never lists."""
+    changes nothing, with pytest's `pythonpath` read for the files a session imports too; nor does a file of another
+    language or at a path git never lists."""
     for seed in range(first, first + 25):
         _holds(tree(seed), seed)
 
@@ -129,10 +137,11 @@ def test_the_same_trees_give_the_same_bytes_under_every_hash_seed() -> None:
     """A set's order changes with each process's hash seed, so a graph that let one through would differ from run to
     run while every test in one process passed (the Graphify audit)."""
     golden = json.loads((Path(__file__).parent / "golden" / "resolution.json").read_text(encoding="utf-8"))
-    trees = [case["files"] for case in golden["cases"]] + [tree(seed) for seed in range(30)]
+    trees = [(case["files"], case.get("config")) for case in golden["cases"]]
+    trees += [(tree(seed), SESSION if seed % 2 else None) for seed in range(30)]
     code = (
         "import hashlib, json, sys\nfrom codegraph import build\n"
-        "text = ''.join(build(f, commit='c').to_json() for f in json.load(sys.stdin))\n"
+        "text = ''.join(build(f, commit='c', config=c).to_json() for f, c in json.load(sys.stdin))\n"
         "print(hashlib.sha256(text.encode()).hexdigest())"
     )
     said = {
@@ -146,5 +155,6 @@ def test_the_same_trees_give_the_same_bytes_under_every_hash_seed() -> None:
         ).stdout
         for seed in ("0", "1", "2")
     }
-    here = hashlib.sha256("".join(build(files, commit="c").to_json() for files in trees).encode()).hexdigest()
+    built = "".join(build(files, commit="c", config=config).to_json() for files, config in trees)
+    here = hashlib.sha256(built.encode()).hexdigest()
     assert said == {f"{here}\n"}

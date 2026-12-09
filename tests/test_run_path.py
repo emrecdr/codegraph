@@ -214,7 +214,7 @@ def test_each_build_backend_names_its_install_root(config: dict[str, str]) -> No
     ],
     ids=["ini_options", "ini_options-string", "tool.pytest", "pytest.ini", "tox.ini", "setup.cfg"],
 )
-def test_pytests_pythonpath_reaches_a_test_and_nothing_else(config: dict[str, str]) -> None:
+def test_pytests_pythonpath_reaches_a_test_never_a_script_no_test_imports(config: dict[str, str]) -> None:
     """pytest puts `pythonpath` on the path for its own run, a test's: arjancodes-examples' 2024/dataroast/after/tests
     read `events` as 2026/webhook/v3/events.py, where CPython, src on the path, imports after/src/events.py. A script
     of the project runs with no such entry: CPython raises ModuleNotFoundError."""
@@ -222,6 +222,87 @@ def test_pytests_pythonpath_reaches_a_test_and_nothing_else(config: dict[str, st
     g = build(files, commit="c", config=config)
     assert _answers(g, "tests/test_events.py") == [("local", "src/events.py", ())]
     assert _answers(g, "tools/run.py") == [("external", "", ())]
+
+
+SESSION = {"pytest.ini": "[pytest]\npythonpath = src apps\n"}
+AGENT = {
+    "src/_shared/__init__.py": "",
+    "apps/app/__init__.py": "",
+    "apps/app/agent.py": "import _shared\n",
+    "tools/run.py": "import _shared\n",
+}
+
+
+def test_pytests_pythonpath_reaches_the_library_code_a_test_imports_but_no_script() -> None:
+    """adk-review measured it (amb #1190): adk's pyproject.toml says `pythonpath = ["src", "apps"]`, and its
+    apps/app_03_pr_reviewer/pr_review_orchestrator/agent.py:51 `import _shared` read as outside, though pytest puts
+    src on the path for the whole session (64 such imports in adk). pytest 9.2:
+    tests/test_a.py imports apps/app/agent.py, whose `import _shared` binds src/_shared/__init__.py; `python
+    tools/run.py`, `python apps/app/agent.py` and `-m app.agent` from apps raise ModuleNotFoundError, so a script no
+    test imports keeps the run it has."""
+    g = build({**AGENT, "tests/test_a.py": "from app import agent\n"}, commit="c", config=SESSION)
+    assert _answers(g, "apps/app/agent.py") == [("local", "src/_shared/__init__.py", ())]
+    assert _answers(g, "tools/run.py") == [("external", "", ())]
+    alone = build(AGENT, commit="c", config=SESSION)
+    assert _answers(alone, "apps/app/agent.py") == [("external", "", ())]
+
+
+def test_a_test_functions_import_takes_library_code_into_the_session() -> None:
+    """pytest 9.2: a test function's `from app import agent` runs as the test runs, in the session, and agent.py's
+    `import _shared` binds src/_shared/__init__.py, as from the module's top."""
+    test = "def test_l():\n    from app import agent\n"
+    g = build({**AGENT, "tests/test_l.py": test}, commit="c", config=SESSION)
+    assert _answers(g, "apps/app/agent.py") == [("local", "src/_shared/__init__.py", ())]
+
+
+def test_an_import_only_the_type_checker_reads_takes_no_file_into_a_session() -> None:
+    """pytest 9.2 never imports apps/app/agent.py for a test that imports it under `if TYPE_CHECKING:`, and agent.py
+    run alone raises ModuleNotFoundError."""
+    test = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from app import agent\n"
+    g = build({**AGENT, "tests/test_t.py": test}, commit="c", config=SESSION)
+    assert _answers(g, "apps/app/agent.py") == [("external", "", ())]
+
+
+def test_the_files_a_session_imports_are_followed_through_imports_its_path_alone_resolves() -> None:
+    """pytest 9.2, `pythonpath = src lib`: tests/test_a.py imports src/first.py, its `import second` binds
+    lib/second.py, and that one's `import third` src/third.py; each run alone raises ModuleNotFoundError, so the
+    second step is found only once the first is read with pytest's path, and the third once the second is."""
+    files = {
+        "src/first.py": "import second\n",
+        "lib/second.py": "import third\n",
+        "src/third.py": "",
+        "tests/test_a.py": "import first\n",
+    }
+    g = build(files, commit="c", config={"pytest.ini": "[pytest]\npythonpath = src lib\n"})
+    assert _answers(g, "src/first.py") == [("local", "lib/second.py", ())]
+    assert _answers(g, "lib/second.py") == [("local", "src/third.py", ())]
+
+
+def test_a_package_a_session_runs_on_the_way_reads_pytests_path() -> None:
+    """pytest 9.2, `pythonpath = src lib`: tests/test_p.py's `import pkg.mod` runs src/pkg/__init__.py first, whose
+    `import helper` binds lib/helper.py; `-m pkg.mod` from src raises ModuleNotFoundError."""
+    files = {
+        "src/pkg/__init__.py": "import helper\n",
+        "src/pkg/mod.py": "",
+        "lib/helper.py": "",
+        "tests/test_p.py": "import pkg.mod\n",
+    }
+    g = build(files, commit="c", config={"pytest.ini": "[pytest]\npythonpath = src lib\n"})
+    assert _answers(g, "src/pkg/__init__.py") == [("local", "lib/helper.py", ())]
+
+
+def test_where_a_session_and_a_plain_run_answer_apart_the_import_is_ambiguous() -> None:
+    """A file's runs are a union: pytest 9.2, `pythonpath = lib apps`, binds lib/util.py for apps/app/agent.py's
+    `import util`, and `-m app.agent` from apps binds apps/util.py. Which runs is not known; neither is picked."""
+    files = {
+        "apps/app/__init__.py": "",
+        "apps/app/agent.py": "import util\n",
+        "apps/util.py": "",
+        "lib/util.py": "",
+        "tests/test_a.py": "from app import agent\n",
+    }
+    g = build(files, commit="c", config={"pytest.ini": "[pytest]\npythonpath = lib apps\n"})
+    assert _answers(g, "apps/app/agent.py") == [("ambiguous", "", ("apps/util.py", "lib/util.py"))]
 
 
 def test_a_projects_roots_reach_its_own_files_alone() -> None:

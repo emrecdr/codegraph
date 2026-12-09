@@ -1,7 +1,8 @@
 """The roots a run puts on `sys.path` as the configuration a caller passes declares them, read from text alone
-(codegraph opens no file): pytest's `pythonpath`, for the tests below the file that configures pytest, and a packaged
-project's install roots, for every file of the project, as an install puts them on the path of every run in its
-environment; and the folders the caller says an environment installs for every file.
+(codegraph opens no file): pytest's `pythonpath`, for the tests below the file that configures pytest and the files a
+session of them imports (link.py's `_Index.settle`), and a packaged project's install roots, for every file of the
+project, as an install puts them on the path of every run in its environment; and the folders the caller says an
+environment installs for every file.
 
 pytest's configuration is the first of its files in pytest's own order that configures it (`pytest.toml` and
 `.pytest.toml`, `pytest.ini` and `.pytest.ini`, `pyproject.toml`'s `[tool.pytest]` or `[tool.pytest.ini_options]`,

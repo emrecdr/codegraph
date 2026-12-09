@@ -15,11 +15,15 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   its own folder or one above it (a script's, a test's, library code's package root, each a `python -m` run may start
   from); the roots its project's configuration declares or an environment installs, which the caller passes as text
   (`config`); the folders its own `sys.path` edits before the import add, where built from `__file__` (`syspath`);
-  and for a test, pytest's `pythonpath`, each conftest.py's folder above it, as pytest's rootdir insertion puts it,
-  and the folders such a conftest's edits add. A copy elsewhere is no answer, but where some root's copy of a package
-  the name runs may extend its `__path__` or was not read, every root's copy stays a candidate: distributions of one
-  namespace are installed together, or a `__path__` may append another root's folder. Where an edit's folder and the
-  file's own both hold the name, it is ambiguous, as an edit may put its folder first;
+  for a test, pytest's `pythonpath`, each conftest.py's folder above it, as pytest's rootdir insertion puts it, and
+  the folders such a conftest's edits add; and for each file a test session imports, library code a test imports
+  directly or through other files and the packages run on the way, pytest's `pythonpath`, which pytest puts on the
+  path for the whole session (`_Index.settle`; adk-review's measurement, amb #1190: 64 imports of adk read as
+  outside), never for a script no test imports, and beside its other runs, so where they answer apart it is
+  ambiguous. A copy elsewhere is no answer, but where some root's copy of a package the name runs may extend its
+  `__path__` or was not read, every root's copy stays a candidate: distributions of one namespace are installed
+  together, or a `__path__` may append another root's folder. Where an edit's folder and the file's own both hold the
+  name, it is ambiguous, as an edit may put its folder first;
 - a dotted name of two parts or more that no root on the path answers, from a file whose own folder is no package or
   a test, is read from the nearest folder above the file that holds its whole path (adk-review's rule, its d68ea53: a
   script importing `src.hardware.csi` from a folder above it read as importing nothing). A single name is never
@@ -73,8 +77,13 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   arjancodes-examples' 2025/workspaces read as outside); an edit is followed only where built from `__file__`, so
   one relative to the working directory or made by a helper is not (2 imports of adk-spec's research scripts, 7 of
   the standard library's test_namespace_pkgs.py read as outside), and is taken as made before every import written
-  after it, in any function; and with no configuration passed, a project's install root is none, so a `src` layout's
-  tests read their package as outside (codegraph's own 134, adk-review's 293 through pytest's `pythonpath`);
+  after it, in any function; with no configuration passed, a project's install root is none, so a `src` layout's
+  tests read their package as outside (codegraph's own 134, adk-review's 293 through pytest's `pythonpath`); and of
+  what a test session puts on the path, library code reads `pythonpath` alone: pytest 9.2's rootdir insertion puts
+  the test's own first folder up with no `__init__.py` and each conftest.py's above it there too before the test
+  imports it, but put on library code's path they changed no import of adk, adk-spec, adk-review, codegraph,
+  arjancodes-examples, the standard library or site-packages, and made site-packages' link 13% slower (0.4.1's
+  measurement for `settle`);
 - a file at a path git never lists is no import's answer, nor a test's by its name: listed, never read;
 - a name taken from a module is followed to its definition through what that module imports, `PASSED_ON` modules
   deep, and to none where two of its imports pass it on differently (two star imports, or an import and a star), as
@@ -133,6 +142,7 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
     # pyrefly: ignore[unnecessary-type-conversion]
     files = tuple(sorted(replace(one.file, test=bool(tests(one.file.path))) for one in facts))
     index = _Index(facts, {one.path for one in files if one.test}, roots or Roots())
+    index.settle()
     imports = tuple(sorted(index.resolve(one.file.path, raw) for one in facts for raw in one.imports))
     inherits = tuple(sorted(index.inherit(one.file.path, base) for one in facts for base in one.bases))
     symbols = tuple(sorted(symbol for one in facts for symbol in one.symbols))
@@ -185,18 +195,110 @@ class _Index:
                 if self.tops[package] == len(package):
                     self.open_tops[package[-1]].add(package[:-1])
         self._holders: dict[_Parts, dict[int, set[_Parts]]] = {}
+        self._imported: dict[str, frozenset[str]] = {}
+        self._star_lists: dict[tuple[str, bool], list[RawImport]] = {}
+        self._plain_at: dict[str, int] = {}
+        self._lines: dict[str, dict[str, list[int]]] = {}
+        # The roots a test session puts on the path of each file but a test that it imports (`settle`), and what is
+        # kept that hangs on them, made again each time they grow (`_forget`).
+        self.session: dict[str, frozenset[_Parts]] = {}
         self._bound: dict[str, dict[str, _Bound | None]] = {}
         self._followed: dict[tuple[str, str, int], _Found | None] = {}
-        self._imported: dict[str, frozenset[str]] = {}
         self._holding: dict[tuple[str, str, str | None], bool] = {}
-        self._star_lists: dict[tuple[str, bool], list[RawImport]] = {}
         self._sources: dict[tuple[str, int, int, str], FileFacts | None] = {}
-        self._plain_at: dict[str, int] = {}
         self._rebinding: dict[tuple[str, str], tuple[list[int], list[int]]] = {}
-        self._lines: dict[str, dict[str, list[int]]] = {}
         self._ones: dict[tuple[str, int, _Parts, int], tuple[Status, str]] = {}
+        self._resolved: dict[tuple[str, RawImport], Import] = {}
+        self._next: dict[str, tuple[str, ...]] = {}
+
+    def settle(self) -> None:
+        """Put pytest's `pythonpath` on the path of every file a test session imports, as pytest puts it on `sys.path`
+        for the whole session: library code a test imports, directly or through other files, the packages run on the
+        way among them, and never a script no test imports (adk-review measured it, amb #1190: adk's
+        apps/app_03_pr_reviewer/pr_review_orchestrator/agent.py:51 `import _shared` read as outside, where pytest
+        9.2, `pythonpath = ["src", "apps"]`, binds src/_shared/__init__.py; 64 such imports of adk, and 1 of the 21 of
+        arjancodes-examples a `pythonpath` answers, the other 20 in files no test imports; the owner's approval of
+        2026-12-09). Which files a session imports hangs on how their imports resolve, and that on these roots, so the
+        tests' imports are read, the files they reach read again with the roots, and so on until no file is added. A
+        file once reached keeps the roots, so the reading ends, and is the same whatever order the files came in. Its
+        runs are a union: where the session and a plain run answer an import apart, it stays ambiguous among them
+        (`_held`), as roots no run of the file is sure to hold never hide a namespace portion (`_every_run`). Nothing is
+        read where no configuration gives pytest a `pythonpath`, and what was read is kept where the roots answer no
+        import anew (`_moves`): adk-spec's and adk-review's links, whose sessions change no answer, took 45% longer
+        with every answer read again, and take 1-4% longer so."""
+        if not any(self.roots.pytest.values()):
+            return
+        while (reached := self._sessions()) != self.session:
+            if self._moves(reached):
+                self._forget()
+            self.session = reached
+
+    def _moves(self, reached: Mapping[str, frozenset[_Parts]]) -> bool:
+        """Whether the roots a session newly puts on a file's path hold a module one of its absolute imports asked for
+        that no root it had held: only then may an answer kept change, as they enter none but by `_held`. Its own
+        `sys.path` edits are not asked, so a module only they held reads as new, and the answers are read again."""
+        for importer, level, parts, _ in self._ones:
+            added = reached.get(importer, frozenset()) - self.session.get(importer, frozenset())
+            if level or not added or not (new := self._at(added, parts)):
+                continue
+            had = (*self._run_roots(importer), *self.session.get(importer, ()))
+            if new - self._on_path(PurePosixPath(importer).parent.parts, parts) - self._at(had, parts):
+                return True
+        return False
+
+    def _forget(self) -> None:
+        """Drop each answer kept that hangs on a session's roots: what an import resolves to, a module's bindings, a
+        name followed through them, and the files a session reaches from each file."""
+        for held in (self._bound, self._followed, self._holding, self._sources, self._rebinding, self._ones):
+            held.clear()
+        self._resolved.clear()
+        self._next.clear()
+
+    def _sessions(self) -> dict[str, frozenset[_Parts]]:
+        """Each file but a test that a test session imports, with pytest's `pythonpath` for each test that reaches it
+        (the configuration nearest up from the test, as `_pytest_roots` reads it), those it held before kept."""
+        starts: dict[tuple[_Parts, ...], list[str]] = defaultdict(list)
+        for test in sorted(self.tests):
+            if roots := _nearest(self.roots.pytest, PurePosixPath(test).parent.parts)[1]:
+                starts[roots].append(test)
+        found = {path: set(held) for path, held in self.session.items()}
+        for roots, tests in sorted(starts.items()):
+            for path in self._taken(tests) - self.tests:
+                found.setdefault(path, set()).update(roots)
+        return {path: frozenset(held) for path, held in found.items()}
+
+    def _taken(self, tests: list[str]) -> set[str]:
+        """The files a session of `tests` imports: each import that runs, a function's among them as a test calls it,
+        never one only the type checker reads, followed to the file it resolves to and the packages run on the way,
+        transitively. An ambiguous import's candidates are not followed, as `importers` counts none of them."""
+        seen, todo = set(tests), list(tests)
+        while todo:
+            for one in self._runs_next(todo.pop()):
+                if one not in seen:
+                    seen.add(one)
+                    todo.append(one)
+        return seen
+
+    def _runs_next(self, path: str) -> tuple[str, ...]:
+        """The files importing the file at `path` runs next, kept by file until the roots change."""
+        if (held := self._next.get(path)) is None:
+            found: list[str] = []
+            for raw in self.facts[path].imports:
+                if not raw.type_checking:
+                    one = self._resolved[path, raw] = self.resolve(path, raw)
+                    found += [one.target, *one.packages] if one.status == "local" else one.packages
+            held = self._next[path] = tuple(found)
+        return held
 
     def resolve(self, path: str, raw: RawImport) -> Import:
+        """An import's record, as `settle` kept it for the files a session reaches, where the roots changed no answer
+        since, so `link` reads none twice. Only those are kept: keeping every record, each import's key hashed twice,
+        made the standard library's link 7% slower, where no session is read."""
+        if self._resolved and (held := self._resolved.get((path, raw))) is not None:
+            return held
+        return self._resolve(path, raw)
+
+    def _resolve(self, path: str, raw: RawImport) -> Import:
         named = _dotted(raw.module)
         status, target = self.one(path, raw.level, named, raw.line)
         symbol = ""
@@ -315,9 +417,11 @@ class _Index:
 
     def _held(self, importer: str, parts: _Parts, edited: set[str]) -> set[str]:
         """The files `parts` names from each root a run of `importer` puts on its path: those above it, those its own
-        edits add (`edited`, already asked), and those its configuration declares or an environment installs."""
+        edits add (`edited`, already asked), those its configuration declares or an environment installs, and those a
+        test session that imports it puts there (`settle`)."""
         folder = PurePosixPath(importer).parent.parts
-        return self._on_path(folder, parts) | edited | self._at(self._run_roots(importer), parts)
+        roots = (*self._run_roots(importer), *self.session.get(importer, ()))
+        return self._on_path(folder, parts) | edited | self._at(roots, parts)
 
     def _own_first(
         self, importer: str, first: _Parts, parts: _Parts, edited: set[str], every: list[_Parts]

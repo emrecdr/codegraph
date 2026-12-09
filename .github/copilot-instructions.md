@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 854 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 862 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -56,13 +56,15 @@ path:
    what `config` (configuration files' text by path) and `installed` (folders on every file's path) declare, read by
    config.py (a `setup.py` in a package's folder that calls no `setup` is a module of it, no project's).
 
-An absolute import resolves only from the folders a run of its file puts on its path (0.4.0): its own folder and
-those above it, the roots its configuration declares or an environment installs, its own `sys.path` edits before it,
-and for a test pytest's `pythonpath` and each conftest.py's folder and edits above it. A copy elsewhere in the tree is
-no answer, unless a copy of a package on the way may extend its `__path__` or was not read. A regular package or a
-module on every run's path comes before another root's namespace portion (a folder of no `__init__.py`), in any order
-(0.4.1), so a file only the portion holds past it is no answer, as Python raises (0.4.1); two folders above the file
-are each a run's start, never one path. With no `config`, a `src` layout's tests read their package as outside.
+An absolute import resolves only from the folders a run of its file puts on its path (0.4.0): its own folder and those
+above it, the roots its configuration declares or an environment installs, its own `sys.path` edits before it, for a
+test pytest's `pythonpath` and each conftest.py's folder and edits above it, and for each file a test session imports
+pytest's `pythonpath` beside its other runs (`_Index.settle`: the files the tests reach by imports, read again with it
+until none is added; adk-review's measurement, amb #1190). A copy elsewhere in the tree is no answer, unless a copy of a
+package on the way may extend its `__path__` or was not read. A regular package or a module on every run's path comes
+before another root's namespace portion (a folder of no `__init__.py`), in any order (0.4.1), so a file only the portion
+holds past it is no answer, as Python raises (0.4.1); two folders above the file are each a run's start, never one path.
+With no `config`, a `src` layout's tests read their package as outside.
 
 model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Covers`, `Use`) inside `Graph`, whose
 queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `callers`,
