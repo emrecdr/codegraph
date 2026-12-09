@@ -1837,7 +1837,7 @@
     },
     {
       "name": "a regular package or a module on every run's path hides a namespace portion's file, which then answers no import",
-      "from": "codegraph 0.4.2, against CPython 3.14 and pytest 9.2: with `pythonpath = . lib` or `lib .`, pytest runs lib/ns/__init__.py and `from ns.a import X` raises ModuleNotFoundError, and runs lib/mod.py and `from mod.b import Y` raises (\"'mod' is not a package\"), as Python takes a namespace portion (ns/, mod/, no __init__.py) only where no folder on the path holds a regular package or a module of the name; `python run.py` has the top alone on its path and imports ns/a.py and mod/b.py; each read the portion's file for the test before; no real one: none in the eight repositories the study read, nor in the standard library or site-packages",
+      "from": "codegraph 0.4.1, against CPython 3.14 and pytest 9.2: with `pythonpath = . lib` or `lib .`, pytest runs lib/ns/__init__.py and `from ns.a import X` raises ModuleNotFoundError, and runs lib/mod.py and `from mod.b import Y` raises (\"'mod' is not a package\"), as Python takes a namespace portion (ns/, mod/, no __init__.py) only where no folder on the path holds a regular package or a module of the name; `python run.py` has the top alone on its path and imports ns/a.py and mod/b.py; each read the portion's file for the test before; no real one: none in the eight repositories the study read, nor in the standard library or site-packages",
       "files": {
         "ns/a.py": "X = 1\n",
         "lib/ns/__init__.py": "",

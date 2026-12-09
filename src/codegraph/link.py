@@ -61,7 +61,7 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   folder of no `__init__.py`, in any order, as Python takes portions only where no root holds a regular one: beside
   ns/a.py, with lib/ns/__init__.py on the path, `import ns.a` is lib/ns/a.py (0.4.1, against CPython 3.14; it was
   ambiguous), and where lib/ns holds no a.py, or lib holds mod.py, `import ns.a` and `import mod.b` reach no file, as
-  Python raises (0.4.2: each read the portion's file); several regular ones stay ambiguous, as the first on the path
+  Python raises (0.4.1: each read the portion's file); several regular ones stay ambiguous, as the first on the path
   wins, and so do a regular copy and a portion at two folders above the file, each a run's start (`_regular`);
 - an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`, the
   importing file's own package aside; one outside the repository too, where its leading parts are packages here,
@@ -335,7 +335,7 @@ class _Index:
         name, a folder of no `__init__.py`, in any order, as it takes portions only where no root holds a regular one,
         so the files reached through a portion there are none. Against CPython 3.14, beside ns/a.py with lib on the
         path first or last: `import ns.a` is lib/ns/a.py where lib/ns/__init__.py holds it (0.4.1: it was ambiguous),
-        and raises ModuleNotFoundError where lib/ns holds no a.py, or behind lib/ns.py (0.4.2: each read ns/a.py, a
+        and raises ModuleNotFoundError where lib/ns holds no a.py, or behind lib/ns.py (0.4.1: each read ns/a.py, a
         wrong binding); none of either in the eight repositories the study read, the standard library or
         site-packages. Where no root on every run's path holds one, a regular copy and a portion at two folders above
         the importer are two runs' answers, `-m` from each, and both stay (0.4.1 read the regular one alone). Of several
