@@ -18,7 +18,7 @@ change with it; how one file reaches another; every connection of a file, a defi
 and both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds slot in); who
 calls a definition, directly or on through its callers (`callers`); where the code a question names is, as snippets to
 hand a model, each with the tests that reach its file; and which code is copied or alike, as leads with scores. It has a
-Python API, `python -m codegraph_rag`, and an MCP server, the optional extra `codegraph[mcp]` (the owner's choices of
+Python API, `python -m codegraph_rag`, and an MCP server, the optional extra `codegraph-ast[mcp]` (the owner's choices of
 2026-12-08). codegraph never imports it.
 
 ## Commands

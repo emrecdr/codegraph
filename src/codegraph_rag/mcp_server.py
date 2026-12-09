@@ -1,4 +1,5 @@
-"""The workspace's questions as the tools of an MCP server, over stdio: `pip install "codegraph[mcp]"`, then
+"""The workspace's questions as the tools of an MCP server, over stdio: installed from git, never from PyPI, whose
+`codegraph` is another author's (`pip install "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"`), then
 `python -m codegraph_rag.mcp_server --root <workspace>` (the owner's choice of 2026-12-08: the official SDK, at the
 version the three repositories share, as an optional extra; never a server written by hand, as the protocol's
 2026-07-28 revision dropped its handshake and a hand-written one would speak two protocols).

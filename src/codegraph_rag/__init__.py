@@ -7,7 +7,7 @@ and uses among them; who calls a definition, and what a change to it affects, by
 (`calls.py`); where the code a question names is, as snippets to hand a model; and which code is copied or alike, as
 leads with scores (`clones.py`). It reads the workspace's repositories and never writes them; it keeps its caches in
 `<workspace>/.codegraph/rag.*.json`. No network, no dependency; the MCP server is the optional extra
-`codegraph[mcp]`."""
+`codegraph-ast[mcp]`."""
 
 from .calls import Affected, PossibleCall, UseStep
 from .clones import Clone, CloneGroup, Duplicates, Groups, Lead, Share, duplicate_groups, duplicates, similar

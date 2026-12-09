@@ -4,7 +4,7 @@ applyTo: "src/codegraph_rag/**/*.py"
 
 # codegraph_rag's source
 
-- Standard library and codegraph alone, but `mcp_server.py`, the optional extra `codegraph[mcp]` (`mcp` at the version
+- Standard library and codegraph alone, but `mcp_server.py`, the optional extra `codegraph-ast[mcp]` (`mcp` at the version
   codegraph, adk-spec and adk-review share). `tests/rag/test_boundaries.py` checks it, and that codegraph never imports
   codegraph_rag.
 - All I/O is in `discover.py` (git, and reading the repositories' files) and `cache.py`

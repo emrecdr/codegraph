@@ -334,7 +334,7 @@ python -m codegraph_rag duplicates shared/src/shared --tests
 python -m codegraph_rag similar shared/src/shared/models.py::Order
 ```
 
-As an MCP server, with the optional extra `codegraph[mcp]` (eleven read-only tools; the workspace is fixed when the
+As an MCP server, with the optional extra `codegraph-ast[mcp]` (eleven read-only tools; the workspace is fixed when the
 server starts, and no tool names another folder):
 
 ```json

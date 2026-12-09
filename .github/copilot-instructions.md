@@ -18,7 +18,7 @@ usually change with it), how one file reaches another, every connection of a fil
 repository, typed and both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds
 slot in), who calls a definition (`callers`), where the code a question names is, each snippet with the tests that reach
 its file, and which code is copied or alike. It has a Python API, `python -m codegraph_rag` and an MCP server, the
-optional extra `codegraph[mcp]`. codegraph never imports it.
+optional extra `codegraph-ast[mcp]`. codegraph never imports it.
 
 ## Commands
 

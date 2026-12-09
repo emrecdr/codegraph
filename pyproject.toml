@@ -1,8 +1,12 @@
 [project]
-name = "codegraph"
+name = "codegraph-ast"
 version = "0.4.0"
 description = "A small, deterministic graph of a Python repository's code, from its text, with the standard library's ast; and codegraph_rag, questions about several repositories at once from those graphs. No dependency."
 readme = "README.md"
+# Apache-2.0, the owner's choice of 2026-12-09. The distribution is `codegraph-ast`: PyPI's `codegraph` is another
+# author's project, so the import names `codegraph` and `codegraph_rag` stay and only the name pip installs changed.
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.14,<3.15"
 dependencies = []
 
