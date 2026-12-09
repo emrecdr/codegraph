@@ -23,7 +23,7 @@ from .syspath import PathEdit, path_edits
 
 # `EXPRESSION` and `_blocks` are read from here too: CLAUDE.md names the first, codegraph_rag's clones.py imports
 # the second.
-from .uses import EXPRESSION, RawFixture, RawRequest, RawUse, _blocks, _leaves, _names, pytest_facts, walk
+from .uses import EXPRESSION, RawFixture, RawRequest, RawUse, RawValue, _blocks, _leaves, _names, pytest_facts, walk
 
 PYTHON = (".py", ".pyi")
 Scope = Literal["module", "class", "function"]
@@ -78,10 +78,12 @@ class FileFacts:
     extends_path: bool = False
     #: What each definition's code uses, as written, for `link` to resolve (uses.py).
     uses: tuple[RawUse, ...] = ()
-    #: pytest's fixtures the file may define, and the fixtures its functions may request, as written (uses.py): read
-    #: only where its text names a fixture or defines a `test` function.
+    #: pytest's fixtures the file may define, the fixtures its functions may request, and the values its classes'
+    #: `parametrize` marks give, as written (uses.py): read only where its text names a fixture, defines a `test`
+    #: function or names `parametrize`, as a class's mark reaches the classes below it, in any file.
     fixtures: tuple[RawFixture, ...] = ()
     requests: tuple[RawRequest, ...] = ()
+    values: tuple[RawValue, ...] = ()
 
 
 def extract(path: str, text: str) -> FileFacts:
@@ -110,7 +112,8 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
     edits = path_edits(path, tree) if "sys.path" in text else ()
     uses = _by_definitions(walk(tree), walker.symbols)
-    fixtures, requests = pytest_facts(tree) if "fixture" in text or "def test" in text else ([], [])
+    pytest = "fixture" in text or "def test" in text or "parametrize" in text
+    fixtures, requests, values = pytest_facts(tree) if pytest else ([], [], [])
     return FileFacts(
         File(path, test=False, parsed=True, main=main),
         *held,
@@ -119,6 +122,7 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
         uses=uses,
         fixtures=tuple(fixtures),
         requests=_by_definitions(requests, walker.symbols),
+        values=tuple(dict.fromkeys(values)),
     )
 
 

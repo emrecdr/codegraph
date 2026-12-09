@@ -569,3 +569,231 @@ def test_a_fixture_s_name_a_module_binds_two_ways_is_unknown() -> None:
     for name in ("test_a.py::test_x", "test_b.py::test_b", "test_c.py::test_c"):
         assert requested(g, f"tests/{name}") == [("db", "unresolved", "")], name
     assert requested(g, "tests/test_d.py::test_d") == [("db", "local", "tests/test_d.py::db")]
+
+
+def test_a_base_class_s_parametrize_mark_gives_each_class_below_it_its_values() -> None:
+    """Review round 3 of 0.4.0 (H1): a class's `parametrize` mark, a decorator or its `pytestmark`, was read for the
+    functions in its own body alone, where pytest gives a class's marks to each class below it, through the MRO, so a
+    name it gives a subclass's test was read as a request of a conftest.py's fixture. pytest 9.2
+    (`--fixtures-per-test`): no fixture for test_q, test_r, test_i (a class around it inherits the mark) and test_f,
+    whose fixture `f` takes the value; `x` for test_s, whose base another module defines and parametrizes `y`, and for
+    test_t, whose base passes `x` to the fixture (`indirect`)."""
+    files = {
+        "tests/conftest.py": (
+            "import pytest\n@pytest.fixture\ndef x():\n    return 0\n@pytest.fixture\ndef y():\n    return 0\n"
+        ),
+        "tests/helpers.py": "import pytest\n@pytest.mark.parametrize('y', [8])\nclass Far:\n    pass\n",
+        "tests/test_a.py": (
+            "import pytest\n"
+            "from helpers import Far\n"
+            "@pytest.mark.parametrize('x', [1, 2])\n"
+            "class TestP:\n"
+            "    pass\n"
+            "class TestQ(TestP):\n"
+            "    def test_q(self, x):\n"
+            "        pass\n"
+            "class Plain:\n"
+            "    pytestmark = pytest.mark.parametrize('x', [3])\n"
+            "class TestR(Plain):\n"
+            "    def test_r(self, x):\n"
+            "        pass\n"
+            "class TestS(Far):\n"
+            "    def test_s(self, x, y):\n"
+            "        pass\n"
+            "class TestOuter(Plain):\n"
+            "    class TestInner:\n"
+            "        def test_i(self, x):\n"
+            "            pass\n"
+            "@pytest.mark.parametrize('x', [1], indirect=True)\n"
+            "class Ind:\n"
+            "    pass\n"
+            "class TestT(Ind):\n"
+            "    def test_t(self, x):\n"
+            "        pass\n"
+            "class TestF(Plain):\n"
+            "    @pytest.fixture\n"
+            "    def f(self, x):\n"
+            "        return x\n"
+            "    def test_f(self, f):\n"
+            "        pass\n"
+        ),
+    }
+    g = graph(files)
+    x = ("x", "local", "tests/conftest.py::x")
+    for name in ("TestQ.test_q", "TestR.test_r", "TestOuter.TestInner.test_i", "TestF.f"):
+        assert requested(g, f"tests/test_a.py::{name}") == [], name
+    assert requested(g, "tests/test_a.py::TestS.test_s") == [x]
+    assert requested(g, "tests/test_a.py::TestT.test_t") == [x]
+    assert requested(g, "tests/test_a.py::TestF.test_f") == [("f", "local", "tests/test_a.py::TestF.f")]
+
+
+def test_a_star_import_passes_a_fixture_on_by_the_name_its_module_binds_it_by() -> None:
+    """Review round 3 of 0.4.0 (H2): a star import passed a fixture on by its pytest name, where a star passes a
+    module's names, by the name each is bound by, and pytest reads the fixture from the name it is bound by. pytest 9.2
+    (`--fixtures-per-test`): `db -- tests/conftest.py:2` for test_x and test_b (`_db` is private), `_x --
+    tests/helpers.py:5` for test_x, `db -- tests/helpers.py:2` for test_a (bound as `db_fixture`), `thing --
+    tests/conftest.py:5` for test_c (bound as `_hidden`), and `_y` and `z` from tests/listed.py for test_d, whose
+    `__all__` lists `x` and `_w`."""
+    files = {
+        "tests/conftest.py": "".join(
+            f"@pytest.fixture\ndef {name}():\n    return 0\n" for name in ("db", "thing", "_x", "_y", "z")
+        ).join(["import pytest\n", ""]),
+        "tests/helpers.py": (
+            "import pytest\n@pytest.fixture(name='db')\ndef _db():\n    return 1\n"
+            "@pytest.fixture(name='_x')\ndef x():\n    return 1\n@pytest.fixture\ndef thing():\n    return 1\n"
+        ),
+        "tests/listed.py": (
+            "import pytest\n__all__ = ['x', '_w']\n"
+            "@pytest.fixture(name='_y')\ndef x():\n    return 1\n@pytest.fixture(name='z')\ndef _w():\n    return 1\n"
+        ),
+        "tests/mid.py": "from helpers import _db as db_fixture\n",
+        "tests/mid2.py": "from helpers import _db\n",
+        "tests/mid3.py": "from helpers import thing as _hidden\n",
+        "tests/test_x.py": "from helpers import *\ndef test_x(db, _x):\n    pass\n",
+        "tests/test_a.py": "from mid import *\ndef test_a(db):\n    pass\n",
+        "tests/test_b.py": "from mid2 import *\ndef test_b(db):\n    pass\n",
+        "tests/test_c.py": "from mid3 import *\ndef test_c(thing):\n    pass\n",
+        "tests/test_d.py": "from listed import *\ndef test_d(_y, z):\n    pass\n",
+    }
+    g = graph(files)
+    db = ("db", "local", "tests/conftest.py::db")
+    assert requested(g, "tests/test_x.py::test_x") == [("_x", "local", "tests/helpers.py::x"), db]
+    assert requested(g, "tests/test_a.py::test_a") == [("db", "local", "tests/helpers.py::_db")]
+    assert requested(g, "tests/test_b.py::test_b") == [db]
+    assert requested(g, "tests/test_c.py::test_c") == [("thing", "local", "tests/conftest.py::thing")]
+    assert requested(g, "tests/test_d.py::test_d") == [
+        ("_y", "local", "tests/listed.py::x"),
+        ("z", "local", "tests/listed.py::_w"),
+    ]
+
+
+def test_a_module_s_or_an_outer_class_s_usefixtures_is_looked_up_from_each_test_s_class() -> None:
+    """Review round 3 of 0.4.0 (H3): a module's `pytestmark` usefixtures, or a test class's, was looked up from the
+    module, or from the class, where pytest looks it up from each test, so a fixture of its name on the test's own
+    class, a base of it or a class nearer it was passed over. pytest 9.2 (`--fixtures-per-test`): `a --
+    tests/test_m1.py:4`, TestC's, for test_x and none of the conftest's `a` in test_m1; TestC's for test_x and the
+    conftest's for test_top in test_m2; TestInner's for test_in and the conftest's for test_out in test_m3; Base's for
+    test_d and the conftest's for test_e in test_m4. The mark is the module's, or the class's, request where the
+    test's class finds what it finds, and the test class's, at its first line, where it finds another."""
+    fixture = "    @pytest.fixture\n    def a(self):\n        return 'class'\n"
+    marked = "import pytest\npytestmark = pytest.mark.usefixtures('a')\n"
+    files = {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef a():\n    return 0\n",
+        "tests/test_m1.py": f"{marked}class TestC:\n{fixture}    def test_x(self):\n        pass\n",
+        "tests/test_m2.py": (
+            f"{marked}class TestC:\n{fixture}    def test_x(self):\n        pass\ndef test_top():\n    pass\n"
+        ),
+        "tests/test_m3.py": (
+            "import pytest\n@pytest.mark.usefixtures('a')\nclass TestOuter:\n    class TestInner:\n"
+            f"{fixture.replace('    ', '        ')}        def test_in(self):\n            pass\n"
+            "    def test_out(self):\n        pass\n"
+        ),
+        "tests/test_m4.py": (
+            f"{marked}class Base:\n{fixture}class TestD(Base):\n    def test_d(self):\n        pass\n"
+            "class TestE:\n    def test_e(self):\n        pass\n"
+        ),
+    }
+    g = graph(files)
+    conftest = [("a", "local", "tests/conftest.py::a")]
+    assert requested(g, "tests/test_m1.py") == []
+    assert requested(g, "tests/test_m1.py::TestC") == [("a", "local", "tests/test_m1.py::TestC.a")]
+    assert requested(g, "tests/test_m2.py") == conftest
+    assert requested(g, "tests/test_m2.py::TestC") == [("a", "local", "tests/test_m2.py::TestC.a")]
+    assert requested(g, "tests/test_m3.py::TestOuter") == conftest
+    assert requested(g, "tests/test_m3.py::TestOuter.TestInner") == [
+        ("a", "local", "tests/test_m3.py::TestOuter.TestInner.a")
+    ]
+    assert requested(g, "tests/test_m4.py") == conftest
+    assert requested(g, "tests/test_m4.py::TestD") == [("a", "local", "tests/test_m4.py::Base.a")]
+    assert requested(g, "tests/test_m4.py::TestE") == []
+
+
+def test_a_class_s_fixtures_are_looked_up_in_python_s_method_order() -> None:
+    """Review round 3 of 0.4.0 (H4): a class's bases were read breadth first, and those on one line in the order of
+    their names, where pytest reads a class's attributes, in Python's method order (C3). pytest 9.2
+    (`--fixtures-per-test`): `f -- tests/test_a.py:3`, A's, for test_d (TestD(B, C), B(A)); Z's for test_e (TestE(Z,
+    Y)); and R's for test_g (TestG(P, R), P(A), R(A)), which breadth first also read. Where a class writes a base that
+    is no class here before one that is (`L4(E1, L2)`), Python's order may hang on that base's own bases, not read:
+    given tests/ext.py's `class E0` and `class E1(E0)`, pytest takes L0's `f` for test_x, where C3 over the classes here
+    alone takes L2's, so a name two lines define reads unknown there; L0's alone defines it for test_y."""
+
+    def fixture(cls: str, base: str = "") -> str:
+        return f"class {cls}{base}:\n    @pytest.fixture\n    def f(self):\n        return '{cls}'\n"
+
+    files = {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef f():\n    return 0\n",
+        "tests/test_a.py": (
+            "import pytest\n"
+            f"{fixture('A')}class B(A):\n    pass\n{fixture('C')}"
+            "class TestD(B, C):\n    def test_d(self, f):\n        pass\n"
+            f"{fixture('Z')}{fixture('Y')}"
+            "class TestE(Z, Y):\n    def test_e(self, f):\n        pass\n"
+            f"class P(A):\n    pass\n{fixture('R', '(A)')}"
+            "class TestG(P, R):\n    def test_g(self, f):\n        pass\n"
+        ),
+    }
+    files["tests/test_b.py"] = (
+        "import pytest\nfrom ext import E0, E1\n"
+        f"{fixture('L2')}class L4(E1, L2):\n    pass\n{fixture('L0', '(E0)')}"
+        "class TestX(L4, L0):\n    def test_x(self, f):\n        pass\n"
+        "class TestY(L0, E1):\n    def test_y(self, f):\n        pass\n"
+    )
+    g = graph(files)
+    assert requested(g, "tests/test_a.py::TestD.test_d") == [("f", "local", "tests/test_a.py::A.f")]
+    assert requested(g, "tests/test_a.py::TestE.test_e") == [("f", "local", "tests/test_a.py::Z.f")]
+    assert requested(g, "tests/test_a.py::TestG.test_g") == [("f", "local", "tests/test_a.py::R.f")]
+    assert requested(g, "tests/test_b.py::TestX.test_x") == [("f", "unresolved", "")]
+    assert requested(g, "tests/test_b.py::TestY.test_y") == [("f", "local", "tests/test_b.py::L0.f")]
+
+
+def test_a_usefixtures_mark_bound_to_a_name_requests_where_the_name_is_applied() -> None:
+    """Review round 3 of 0.4.0 (H6): a `usefixtures` mark bound to a name at the module's top (`USE_DB =
+    pytest.mark.usefixtures('db')`, as pytest's documentation shows) was read as no mark where the name is applied, a
+    decorator or in a `pytestmark`, so its request was lost. pytest 9.2 (`--fixtures-per-test`): `db --
+    tests/conftest.py:2` for test_a, test_c, test_d and test_m."""
+    files = {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef db():\n    return 0\n",
+        "tests/test_h6.py": (
+            "import pytest\nUSE_DB = pytest.mark.usefixtures('db')\n@USE_DB\ndef test_a():\n    pass\n"
+            "@USE_DB\nclass TestC:\n    def test_c(self):\n        pass\n"
+            "class TestD:\n    pytestmark = [USE_DB]\n    def test_d(self):\n        pass\n"
+        ),
+        "tests/test_h6m.py": (
+            "import pytest\nUSE_DB = pytest.mark.usefixtures('db')\npytestmark = USE_DB\ndef test_m():\n    pass\n"
+        ),
+    }
+    g = graph(files)
+    db = [("db", "local", "tests/conftest.py::db")]
+    assert requested(g, "tests/test_h6.py::test_a") == db
+    assert requested(g, "tests/test_h6.py::TestC") == db
+    assert requested(g, "tests/test_h6.py::TestD") == db
+    assert requested(g, "tests/test_h6m.py") == db
+
+
+def test_a_fixture_s_decorator_bound_to_a_name_makes_a_fixture_where_the_name_is_applied() -> None:
+    """Review round 3 of 0.4.0 (H7): a function a `pytest.fixture(...)` bound to a name at the module's top marks
+    (`module_fixture = pytest.fixture(scope='module')`, then `@module_fixture`) was no fixture, so a request of its name
+    went to a conftest.py's. pytest 9.2 (`--fixtures-per-test`): `x -- tests/test_h7.py:4` and `y --
+    tests/test_h7.py:7` for test_x, by the stored call's `name=`; `runs`, autouse by the stored call's `autouse=`, and
+    the conftest's `x` for test_b."""
+    files = {
+        "tests/conftest.py": (
+            "import pytest\n@pytest.fixture\ndef x():\n    return 0\n@pytest.fixture\ndef y():\n    return 0\n"
+        ),
+        "tests/test_h7.py": (
+            "import pytest\nmodule_fixture = pytest.fixture(scope='module')\nnamed_fixture = pytest.fixture(name='y')\n"
+            "@module_fixture\ndef x():\n    return 7\n@named_fixture\ndef make_y():\n    return 8\n"
+            "def test_x(x, y):\n    pass\n"
+        ),
+        "tests/test_h7b.py": (
+            "from pytest import fixture\nauto = fixture(autouse=True)\n@auto\ndef runs():\n    return 1\n"
+            "def test_b(x):\n    pass\n"
+        ),
+    }
+    g = graph(files)
+    assert requested(g, "tests/test_h7.py::test_x") == [
+        ("x", "local", "tests/test_h7.py::x"),
+        ("y", "local", "tests/test_h7.py::make_y"),
+    ]
+    assert requested(g, "tests/test_h7b.py") == [("runs", "local", "tests/test_h7b.py::runs")]
+    assert requested(g, "tests/test_h7b.py::test_b") == [("x", "local", "tests/conftest.py::x")]

@@ -770,8 +770,9 @@ NO_IDENTIFIER = "<string>"
 @dataclass(frozen=True, slots=True)
 class RawFixture:
     """A function a decorator whose name ends in `fixture` marks, by its qualified name: `decorator` that decorator's
-    dotted name as written, `name` its `name=` (empty where none or no literal, `NO_IDENTIFIER` where it is no
-    identifier), `autouse` its `autouse=True`."""
+    dotted name as written (the callee's, for a call bound to a name the function's decorator applies: `_bind`), `name`
+    its `name=` (empty where none or no literal, `NO_IDENTIFIER` where it is no identifier), `autouse` its
+    `autouse=True`."""
 
     qualname: str
     decorator: str
@@ -792,14 +793,27 @@ class RawRequest:
     mark: str = ""
 
 
-def pytest_facts(tree: ast.Module) -> tuple[list[RawFixture], list[RawRequest]]:
-    """The fixtures a file defines and the requests its tests and fixtures make, by an explicit stack over the
-    statements of its top and its classes' bodies, through `if`, `try`, `with` and loops: a function in a function is
-    none of pytest's. The names a module's or a class's `pytestmark` parametrizes are values for every function in it,
-    before the mark or after, as pytest reads the mark once the module has run (review round 2 of 0.4.0)."""
+@dataclass(frozen=True, slots=True)
+class RawValue:
+    """A name a class's own `parametrize` mark, a decorator or its `pytestmark`, gives its functions as a value
+    (`_direct`), by the class's qualified name. pytest gives a class's marks to each class below it, through the MRO,
+    so a function of a class that inherits it requests no fixture by that name either, which `link` reads, as a class
+    below may be in another file (review round 3 of 0.4.0: such a parameter read as a request)."""
+
+    qualname: str
+    name: str
+
+
+def pytest_facts(tree: ast.Module) -> tuple[list[RawFixture], list[RawRequest], list[RawValue]]:
+    """The fixtures a file defines, the requests its tests and fixtures make and the values its classes' `parametrize`
+    marks give, by an explicit stack over the statements of its top and its classes' bodies, through `if`, `try`,
+    `with` and loops: a function in a function is none of pytest's. The names a module's or a class's `pytestmark`
+    parametrizes are values for every function in it, before the mark or after, as pytest reads the mark once the
+    module has run (review round 2 of 0.4.0)."""
     fixtures: list[RawFixture] = []
     requests: list[RawRequest] = []
-    named: dict[str, frozenset[str]] = {}  # a `parametrize` mark bound to a name at the top: `SHAPES = ...`, `@SHAPES`
+    values: list[RawValue] = []
+    named: dict[str, ast.Call] = {}  # a mark or a `fixture` call bound to a name at the top: `SHAPES = ...`, `@SHAPES`
     marked: dict[str, frozenset[str]] = {}  # the names a `pytestmark` parametrizes, by its module ("") or class
     stack: list[tuple[ast.stmt, str, frozenset[str]]] = [(one, "", frozenset()) for one in reversed(tree.body)]
     while stack:
@@ -807,18 +821,34 @@ def pytest_facts(tree: ast.Module) -> tuple[list[RawFixture], list[RawRequest]]:
         if isinstance(node, ast.ClassDef):
             qualname = f"{owner}.{node.name}" if owner else node.name
             _fixture, given = _marks(node.decorator_list, requests, qualname, named)
+            values += [RawValue(qualname, one) for one in sorted(given)]
             stack += [(one, qualname, params | given) for one in reversed(node.body)]
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             _function_facts(node, owner, params, fixtures, requests, named)
         elif isinstance(node, ast.Assign | ast.AnnAssign):
             if given := _pytestmark(node, owner, requests, named):
                 marked[owner] = marked.get(owner, frozenset()) | given
-            if not owner and isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
-                given = _marks([node.value], [], "", {})[1]
-                named |= {one.id: given for one in node.targets if isinstance(one, ast.Name) and given}
+                values += [RawValue(owner, one) for one in sorted(given) if owner]
+            if not owner:
+                _bind(node, named)
         else:
             stack += [(one, owner, params) for one in reversed(_blocks(node))]
-    return fixtures, [one for one in requests if one.mark or not _marked(one, marked)] if marked else requests
+    return fixtures, [one for one in requests if one.mark or not _marked(one, marked)] if marked else requests, values
+
+
+def _bind(node: ast.Assign | ast.AnnAssign, named: dict[str, ast.Call]) -> None:
+    """A `usefixtures` or a `parametrize` mark, or a `fixture` call that is given no function, bound to a name at the
+    module's top (`USE_DB = pytest.mark.usefixtures("db")`, `module_fixture = pytest.fixture(scope="module")`), read
+    where the name is applied as if written there (`_marks`). Review round 3 of 0.4.0: only a `parametrize` mark was
+    read so, so a `usefixtures` one's request was lost, and a function a stored `fixture` call marks was no fixture,
+    its requests going to a farther fixture of its name. `fixture(f)`, given the function, makes a fixture of no
+    decorator."""
+    value = node.value
+    if not isinstance(node, ast.Assign) or not isinstance(value, ast.Call):
+        return
+    last = _last(value.func)
+    if last in ("usefixtures", "parametrize") or (last == "fixture" and not value.args):
+        named.update({one.id: value for one in node.targets if isinstance(one, ast.Name)})
 
 
 def _marked(request: RawRequest, marked: dict[str, frozenset[str]]) -> bool:
@@ -833,7 +863,7 @@ def _function_facts(
     params: frozenset[str],
     fixtures: list[RawFixture],
     requests: list[RawRequest],
-    named: dict[str, frozenset[str]],
+    named: dict[str, ast.Call],
 ) -> None:
     qualname = f"{owner}.{node.name}" if owner else node.name
     fixture, given = _marks(node.decorator_list, requests, qualname, named)
@@ -887,19 +917,18 @@ def _patched(decorators: list[ast.expr]) -> int:
 
 
 def _marks(
-    decorators: list[ast.expr], requests: list[RawRequest], user: str, named: dict[str, frozenset[str]]
+    decorators: list[ast.expr], requests: list[RawRequest], user: str, named: dict[str, ast.Call]
 ) -> tuple[RawFixture | None, frozenset[str]]:
     """A definition's decorators as pytest reads them: the fixture one marks (with `user` its qualified name), each
-    `usefixtures` string as a request, and the names a `parametrize` gives, which are no requests, a mark bound to a
-    name at the module's top among them. A `name=` string that is no identifier is written `NO_IDENTIFIER`, so that no
-    text of it enters the graph (review round 1 of 0.4.0: an autouse fixture's put it in `to_json()`) and no request
-    reaches the fixture (review round 2: read as none, it took its function's name's); one that is no literal is read
-    as none, the fixture by its function's name, a limit named in the guide."""
+    `usefixtures` string as a request, and the names a `parametrize` gives, which are no requests; a mark or a `fixture`
+    call bound to a name at the module's top is read where the name is applied (`_bind`), its requests at that line. A
+    `name=` string that is no identifier is written `NO_IDENTIFIER`, so that no text of it enters the graph (review
+    round 1 of 0.4.0: an autouse fixture's put it in `to_json()`) and no request reaches the fixture (review round 2:
+    read as none, it took its function's name's); one that is no literal is read as none, the fixture by its function's
+    name, a limit named in the guide."""
     fixture, given = None, set()
-    for one in decorators:
-        if isinstance(one, ast.Name) and one.id in named:
-            given |= named[one.id]
-            continue
+    for applied in decorators:
+        one = named[applied.id] if isinstance(applied, ast.Name) and applied.id in named else applied
         call = one if isinstance(one, ast.Call) else None
         written = ".".join(_chain(call.func if call else one) or ())
         last = written.rpartition(".")[2]
@@ -909,7 +938,8 @@ def _marks(
             spelled = _fixture_name(keywords.get("name"))
             fixture = RawFixture(user, written, spelled, isinstance(auto, ast.Constant) and auto.value is True)
         elif last == "usefixtures" and call:
-            requests += [RawRequest(user, one.lineno, name, written) for arg in call.args for name in _strings(arg)]
+            line = applied.lineno
+            requests += [RawRequest(user, line, name, written) for arg in call.args for name in _strings(arg)]
         elif last == "parametrize" and call:
             names = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "argnames"), None)
             given |= _direct(call, _strings(names))
@@ -942,7 +972,7 @@ def _direct(call: ast.Call, names: list[str]) -> set[str]:
 
 
 def _pytestmark(
-    node: ast.Assign | ast.AnnAssign, owner: str, requests: list[RawRequest], named: dict[str, frozenset[str]]
+    node: ast.Assign | ast.AnnAssign, owner: str, requests: list[RawRequest], named: dict[str, ast.Call]
 ) -> frozenset[str]:
     """`pytestmark = pytest.mark.usefixtures("a")`, or a list or a tuple of marks, read as decorators are (`_marks`):
     the module's, or the class's, requests, and the names its `parametrize` marks give, which are no requests (review

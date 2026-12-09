@@ -1678,6 +1678,112 @@
         "tests/helpers.py::db": [],
         "tests/test_a.py::db": []
       }
+    },
+    {
+      "name": "a parametrize mark on a base class gives each test class below it a value, which requests no fixture",
+      "from": "review round 3 of 0.4.0 (H1), a shape codegraph, adk-spec, adk-review, netlens, adk_audit, task-service, arjancodes-examples, ruview, adk and adk_review_demo hold none of (the corpus diff moved no record); pytest 9.2's --fixtures-per-test on this layout: no fixture for test_q (TestP's decorator) or test_r (Plain's pytestmark), as pytest gives a class's marks to each class below it through the MRO; x @ tests/conftest.py:2 for test_s",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef x():\n    return 0\n",
+        "tests/test_a.py": "import pytest\n@pytest.mark.parametrize(\"x\", [1, 2])\nclass TestP:\n    pass\nclass TestQ(TestP):\n    def test_q(self, x):\n        pass\nclass Plain:\n    pytestmark = pytest.mark.parametrize(\"x\", [3])\nclass TestR(Plain):\n    def test_r(self, x):\n        pass\nclass TestS:\n    def test_s(self, x):\n        pass\n"
+      },
+      "callees": {
+        "tests/test_a.py::TestQ.test_q": [],
+        "tests/test_a.py::TestR.test_r": []
+      },
+      "callers": {
+        "tests/conftest.py::x": [
+          "tests/test_a.py::TestS.test_s"
+        ]
+      }
+    },
+    {
+      "name": "a star import passes a fixture on by the name its module binds it by, never by its name=",
+      "from": "review round 3 of 0.4.0 (H2), a shape codegraph, adk-spec, adk-review, netlens, adk_audit, task-service, arjancodes-examples, ruview, adk and adk_review_demo hold none of (the corpus diff moved no record); pytest 9.2's --fixtures-per-test on this layout: db @ tests/conftest.py:2, as the star passes no private `_db`, and _x @ tests/helpers.py:5, the public `x`, for test_a",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef db():\n    return 0\n@pytest.fixture\ndef _x():\n    return 0\n",
+        "tests/helpers.py": "import pytest\n@pytest.fixture(name=\"db\")\ndef _db():\n    return 1\n@pytest.fixture(name=\"_x\")\ndef x():\n    return 1\n",
+        "tests/test_a.py": "from helpers import *\ndef test_a(db, _x):\n    pass\n"
+      },
+      "callees": {
+        "tests/test_a.py::test_a": [
+          "tests/conftest.py::db",
+          "tests/helpers.py::x"
+        ]
+      },
+      "callers": {
+        "tests/helpers.py::_db": [],
+        "tests/conftest.py::_x": []
+      }
+    },
+    {
+      "name": "a module's pytestmark usefixtures is looked up from each test's class",
+      "from": "review round 3 of 0.4.0 (H3), a shape codegraph, adk-spec, adk-review, netlens, adk_audit, task-service, arjancodes-examples, ruview, adk and adk_review_demo hold none of (the corpus diff moved no record); pytest 9.2's --fixtures-per-test on this layout: a @ tests/test_m1.py:4, TestC's, for test_x in test_m1, whose module uses no conftest a; a @ tests/test_m2.py:4 for test_x and a @ tests/conftest.py:2 for test_top in test_m2",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef a():\n    return 0\n",
+        "tests/test_m1.py": "import pytest\npytestmark = pytest.mark.usefixtures(\"a\")\nclass TestC:\n    @pytest.fixture\n    def a(self):\n        return 1\n    def test_x(self):\n        pass\n",
+        "tests/test_m2.py": "import pytest\npytestmark = pytest.mark.usefixtures(\"a\")\nclass TestC:\n    @pytest.fixture\n    def a(self):\n        return 1\n    def test_x(self):\n        pass\ndef test_top():\n    pass\n"
+      },
+      "callers": {
+        "tests/conftest.py::a": [
+          "tests/test_m2.py"
+        ],
+        "tests/test_m1.py::TestC.a": [
+          "tests/test_m1.py::TestC"
+        ],
+        "tests/test_m2.py::TestC.a": [
+          "tests/test_m2.py::TestC"
+        ]
+      }
+    },
+    {
+      "name": "a class's fixtures are looked up in Python's method order, from its bases as written",
+      "from": "review round 3 of 0.4.0 (H4), a shape codegraph, adk-spec, adk-review, netlens, adk_audit, task-service, arjancodes-examples, ruview, adk and adk_review_demo hold none of (the corpus diff moved no record); pytest 9.2's --fixtures-per-test on this layout: f @ tests/test_a.py:3, A's, for test_d (breadth first read C's), f @ tests/test_a.py:16, Z's, for test_e (the bases on one line read in the order of their names took Y's)",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef f():\n    return 0\n",
+        "tests/test_a.py": "import pytest\nclass A:\n    @pytest.fixture\n    def f(self):\n        return 'A'\nclass B(A):\n    pass\nclass C:\n    @pytest.fixture\n    def f(self):\n        return 'C'\nclass TestD(B, C):\n    def test_d(self, f):\n        pass\nclass Z:\n    @pytest.fixture\n    def f(self):\n        return 'Z'\nclass Y:\n    @pytest.fixture\n    def f(self):\n        return 'Y'\nclass TestE(Z, Y):\n    def test_e(self, f):\n        pass\n"
+      },
+      "callees": {
+        "tests/test_a.py::TestD.test_d": [
+          "tests/test_a.py::A.f"
+        ],
+        "tests/test_a.py::TestE.test_e": [
+          "tests/test_a.py::Z.f"
+        ]
+      },
+      "callers": {
+        "tests/test_a.py::C.f": [],
+        "tests/test_a.py::Y.f": []
+      }
+    },
+    {
+      "name": "a usefixtures mark bound to a name requests where the name is applied",
+      "from": "review round 3 of 0.4.0 (H6), a shape codegraph, adk-spec, adk-review, netlens, adk_audit, task-service, arjancodes-examples, ruview, adk and adk_review_demo hold none of (the corpus diff moved no record), though pytest's documentation shows it; pytest 9.2's --fixtures-per-test on this layout: db @ tests/conftest.py:2 for test_a and test_d",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef db():\n    return 0\n",
+        "tests/test_a.py": "import pytest\nUSE_DB = pytest.mark.usefixtures(\"db\")\n@USE_DB\ndef test_a():\n    pass\nclass TestD:\n    pytestmark = [USE_DB]\n    def test_d(self):\n        pass\n"
+      },
+      "callers": {
+        "tests/conftest.py::db": [
+          "tests/test_a.py::TestD",
+          "tests/test_a.py::test_a"
+        ]
+      }
+    },
+    {
+      "name": "a fixture's decorator bound to a name makes a fixture where the name is applied",
+      "from": "review round 3 of 0.4.0 (H7), a shape codegraph, adk-spec, adk-review, netlens, adk_audit, task-service, arjancodes-examples, ruview, adk and adk_review_demo hold none of (the corpus diff moved no record); pytest 9.2's --fixtures-per-test on this layout: x @ tests/test_a.py:3, the module's, for test_x",
+      "files": {
+        "tests/conftest.py": "import pytest\n@pytest.fixture\ndef x():\n    return 0\n",
+        "tests/test_a.py": "import pytest\nmodule_fixture = pytest.fixture(scope=\"module\")\n@module_fixture\ndef x():\n    return 7\ndef test_x(x):\n    pass\n"
+      },
+      "callees": {
+        "tests/test_a.py::test_x": [
+          "tests/test_a.py::x"
+        ]
+      },
+      "callers": {
+        "tests/conftest.py::x": []
+      }
     }
   ]
 }

@@ -76,7 +76,7 @@ from __future__ import annotations
 
 import sys
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
@@ -84,6 +84,7 @@ from pathlib import PurePosixPath
 from .config import Roots
 from .extract import PYTHON, FileFacts, RawBase, RawImport
 from .model import (
+    _EVERY_CLASS,
     Covers,
     File,
     Graph,
@@ -1169,18 +1170,24 @@ PYTEST_FIXTURES = frozenset(
 class _Fixtures:
     """pytest's fixtures, each request a `fixture` use, resolved as pytest 9.2 resolves it (checked with its own
     `--fixtures-per-test`): a fixture is a function a decorator marks that the module's imports make `pytest.fixture`
-    or `pytest_asyncio.fixture`, which wraps it, with or without a call, by its `name=` or the name its module binds it
-    by (an import's `as` among them); a parameter of a test (a `test*` function in a file the caller's rule marks a
-    test, at the top or in `Test*` classes) or of a fixture requests the fixture of its name, and a
-    `pytest.mark.usefixtures` string, on a test, a test class, a class it inherits from or a test module's
-    `pytestmark`, too, and a `parametrize` name it passes to a fixture (`indirect`). The nearest answers: the test's
-    class and its bases, each class around it with its bases, its module's namespace (what it defines, imports or
-    star-imports), then conftest.py in its folder and in each folder above, up to the folder of the file that configures
-    pytest; a fixture requesting its own name takes the next one up. A name the module binds two ways answers unknown,
-    and the request reads unresolved. pytest's own fixtures (`PYTEST_FIXTURES`) reach nothing; a name no fixture here
-    answers is unresolved, a plugin's or one `pytest_plugins` names, which are not followed. The rules of the nested
-    classes, of the configuring file and of `indirect` came from review round 1 of 0.4.0, those of pytest-asyncio, of a
-    base's marks and of a name bound two ways from review round 2, each checked with `--fixtures-per-test`.
+    or `pytest_asyncio.fixture`, which wraps it, with or without a call (one bound to a name at the module's top and
+    applied by it among them), by its `name=` or the name its module binds it by (an import's `as` among them); a
+    parameter of a test (a `test*` function in a file the caller's rule marks a test, at the top or in `Test*` classes)
+    or of a fixture requests the fixture of its name, unless a `parametrize` mark of its class, a class around it or a
+    base of either gives it as a value; a `pytest.mark.usefixtures` string, on a test, a test class, a class it inherits
+    from or a test module's `pytestmark`, requests one too, a module's or a class's looked up from the class of each
+    test below it (`_spread`), and so does a `parametrize` name it passes to a fixture (`indirect`). The nearest
+    answers: the test's class and its bases, in Python's method order, each class around it with its bases, its
+    module's namespace (what it defines, imports or star-imports, a star passing a fixture on by the name it is bound
+    by), then conftest.py in its folder and in each folder above, up to the folder of the file that configures pytest;
+    a fixture requesting its own name takes the next one up. A name the module binds two ways answers unknown, as does
+    a name two classes define whose order may hang on a base not read (`_class_spaces`), and the request reads
+    unresolved. pytest's own fixtures (`PYTEST_FIXTURES`) reach nothing; a name no fixture here answers is unresolved, a
+    plugin's or one `pytest_plugins` names, which are not followed. The rules of the nested classes, of the configuring
+    file and of `indirect` came from review round 1 of 0.4.0, those of pytest-asyncio, of a base's marks and of a name
+    bound two ways from review round 2, and those of a base's `parametrize` mark, of a star import, of a module's and a
+    class's marks, of the method order and of a mark or a `fixture` call bound to a name from review round 3, each
+    checked with `--fixtures-per-test`.
 
     An autouse fixture runs for every test in its scope: it is one use for each test module in its scope, by the
     module's own code, at line 1, and for a test class, by the class, so that a use by a test module's or a test
@@ -1194,7 +1201,12 @@ class _Fixtures:
     parameter of a `unittest.TestCase` method is read as a request, which pytest never passes: 140 unresolved in the
     standard library, whose own helpers fill such parameters, none in codegraph, adk-spec, adk-review,
     arjancodes-examples, netlens, adk_audit or task-service (measured for 0.4.0). The limit of a fixture's own requests
-    met none of those seven's 44 (measured)."""
+    met none of those seven's 44 (measured). A `test*` method a test class inherits is read for the class defining it
+    alone (review round 3 of 0.4.0, named, not followed): one a class that is no test class defines requests nothing,
+    one a test class defines is looked up from that class, and a test class whose every test is inherited has no
+    autouse use of its own; in those seven, ruview, adk and adk_review_demo, one instance, arjancodes-examples'
+    `PaymentContract` (emre/07_oop_and_design_principles/01_inheritance_pitfalls/test_inheritance.py), whose four
+    tests three test classes inherit, 12 requests of each class's own `method` not read."""
 
     def __init__(self, index: _Index, graph: Graph, facts: Sequence[FileFacts]) -> None:
         self.index = index
@@ -1207,15 +1219,31 @@ class _Fixtures:
         self.own: dict[str, dict[str, str]] = defaultdict(dict)  # each module's fixtures at its top, by name
         self.classes: dict[str, dict[str, str]] = defaultdict(dict)  # each class's own fixtures, by name
         self.marks: dict[str, list[str]] = defaultdict(list)  # each class's `usefixtures` names, for `_inherited`
+        self.values: dict[str, set[str]] = {}  # the names each class's own `parametrize` marks give, for `_valued`
+        #: Each class's bases, in the order written (`Inherit`s are sorted by name), for `_mro`: by id, empty for one
+        #: that is no definition here; `object`, every class's last, left out.
+        self.bases: dict[str, list[str]] = defaultdict(list)
+        targets = {(one.symbol, one.line, one.base): one.target for one in graph.inherits}
         for one in facts:
-            self._defined(one)
+            self._defined(one, targets)
         self.spaces: dict[str, dict[str, str]] = {}
+        self.binds: dict[str, dict[str, tuple[str, str]]] = {}
         self.chains: dict[tuple[str, str], list[dict[str, str]]] = {}
         self.mros: dict[str, list[str]] = {}
+        self.unsure: dict[str, bool] = {}  # whether a class of a class's order is `_unsure`, kept with its order
+        self.tests: dict[str, dict[str, int]] = {}
 
-    def _defined(self, facts: FileFacts) -> None:
-        """A file's fixtures, and the `usefixtures` names each of its classes' marks give."""
+    def _defined(self, facts: FileFacts, targets: dict[tuple[str, int, str], str]) -> None:
+        """A file's fixtures, the `usefixtures` names and the `parametrize` values each of its classes' marks give, and
+        each class's bases in order."""
         path = facts.file.path
+        for raw in facts.values:
+            self.values.setdefault(f"{path}::{raw.qualname}", set()).add(raw.name)
+        for base in facts.bases:
+            own = f"{path}::{base.qualname}"
+            target = targets.get((own, base.line, base.base), "")
+            if target or self.graph._imported_as(path, base.base) not in _EVERY_CLASS:
+                self.bases[own].append(target)
         for raw in facts.fixtures:
             ident = f"{path}::{raw.qualname}"
             decorator = self._pytest(path, raw.decorator)
@@ -1244,6 +1272,39 @@ class _Fixtures:
         return found
 
     def _request(self, path: str, raw: RawRequest) -> set[tuple]:
+        """A request resolved: a `usefixtures` mark of a module (its `pytestmark`) or a class for each test below it,
+        as pytest looks it up from each test (`_spread`)."""
+        if raw.mark and (not raw.user or self.kinds.get(f"{path}::{raw.user}") == "class"):
+            return self._spread(path, raw)
+        return self._one(path, raw)
+
+    def _spread(self, path: str, raw: RawRequest) -> set[tuple]:
+        """A module's or a class's `usefixtures` mark, looked up from the class of each test below it, as pytest looks
+        it up from each test: the module's or the class's request where the test's class finds what it finds, and that
+        class's, at its first line, where it finds another; the module's or the class's alone where no test is below it.
+        Review round 3 of 0.4.0: it was looked up from the module, or the class, so a fixture of its name on the test's
+        class, a base of it or a class between was passed over, and the farther fixture read as used."""
+        mine = self._resolve(path, raw.user, raw.name)
+        found: set[tuple] = set()
+        for owner, line in self._owners(path).items():
+            if raw.user and owner != raw.user and not owner.startswith(f"{raw.user}."):
+                continue
+            same = self._resolve(path, owner, raw.name) == mine
+            found |= self._one(path, raw if same else RawRequest(owner, line, raw.name, raw.mark))
+        return found or self._one(path, raw)
+
+    def _owners(self, path: str) -> dict[str, int]:
+        """Each class of a test module that holds a test itself, by its qualified name, with its first line, and the
+        module's own code ("", at line 1) where a test is at its top. Kept by file."""
+        if (held := self.tests.get(path)) is not None:
+            return held
+        symbols = self.index.facts[path].symbols
+        firsts = {one.qualname: one.first for one in symbols if one.kind == "class"}
+        owners = (one.qualname.rpartition(".")[0] for one in symbols if self._test(path, one.qualname))
+        self.tests[path] = held = {owner: firsts.get(owner, 1) for owner in owners}
+        return held
+
+    def _one(self, path: str, raw: RawRequest) -> set[tuple]:
         if held := self._resolve(path, raw.user, raw.name):
             return {(path, raw.user, raw.line, raw.name, "fixture", "local", "", held, (), False)}
         if held is None and raw.name in PYTEST_FIXTURES:
@@ -1254,10 +1315,22 @@ class _Fixtures:
         """Whether a request is pytest's: a fixture's or a test's parameter; a `usefixtures` mark of a test, a test
         class or a test module. Ordinary code's parameter of a fixture's name requests nothing."""
         if not raw.mark:
-            return f"{path}::{raw.user}" in self.fixtures or self._test(path, raw.user)
+            held = f"{path}::{raw.user}" in self.fixtures or self._test(path, raw.user)
+            return held and not self._valued(path, raw)
         if path not in self.index.tests or self._pytest(path, raw.mark) != _USEFIXTURES:
             return False
         return not raw.user or self._test(path, raw.user) or self._test_class(path, raw.user)
+
+    def _valued(self, path: str, raw: RawRequest) -> bool:
+        """Whether a `parametrize` mark of a base of a class around a function gives its parameter as a value: pytest
+        gives a class's marks to each class below it, through the MRO, wherever the base is defined, so the function
+        requests no fixture by that name, as for its own class's mark, which uses.py reads (review round 3 of 0.4.0:
+        `class TestQ(TestP)` under `@pytest.mark.parametrize("x", ...) class TestP` read `x` as a request)."""
+        classes = raw.user.split(".")[:-1]
+        if not self.values or not classes:
+            return False
+        around = (f"{path}::{'.'.join(classes[:size])}" for size in range(1, len(classes) + 1))
+        return any(raw.name in self.values.get(base, ()) for cls in around for base in self._mro(cls)[1:])
 
     def _inherited(self, path: str, facts: FileFacts) -> set[tuple]:
         """Each `usefixtures` name the marks of a test class's bases give it, as pytest gives a class's marks to each
@@ -1275,7 +1348,8 @@ class _Fixtures:
         return found
 
     def _test(self, path: str, qualname: str) -> bool:
-        """A test pytest collects by its defaults: a `test*` function or method, in `Test*` classes, of a test file."""
+        """A test pytest collects by its defaults: a `test*` function or method, in `Test*` classes, of a test file; one
+        a test class inherits is read for the class defining it alone, a limit named above (review round 3 of 0.4.0)."""
         *classes, name = qualname.split(".")
         kind = self.kinds.get(f"{path}::{qualname}")
         held = path in self.index.tests and kind in ("function", "method") and name.startswith("test")
@@ -1322,51 +1396,89 @@ class _Fixtures:
         return spaces
 
     def _class_spaces(self, cls: str) -> list[dict[str, str]]:
-        """A class's fixtures and its bases' here, nearest first, as pytest reads the class's attributes."""
-        return [self.classes.get(one, {}) for one in self._mro(cls)]
+        """A class's fixtures and its bases' here, nearest first, as pytest reads the class's attributes. Where a class
+        up its hierarchy writes a base that is no class here before one that is, the order of the classes here may hang
+        on that base's own bases, never read: a name two of them define, neither a base of the other, is unknown, held
+        empty first, and its request reads unresolved (review round 3 of 0.4.0: C3 over the classes here alone took
+        another's fixture in 2 of 2,000 random hierarchies, checked against CPython; none since)."""
+        order = self._mro(cls)
+        spaces = [self.classes.get(one, {}) for one in order]
+        if not self.unsure[cls]:
+            return spaces
+        defined: dict[str, list[str]] = defaultdict(list)
+        for one in order:
+            for name in self.classes.get(one, {}):
+                defined[name].append(one)
+        unknown = {name: "" for name, held in defined.items() if any(one not in self._mro(held[0]) for one in held[1:])}
+        return [unknown, *spaces] if unknown else spaces
+
+    def _unsure(self, cls: str) -> bool:
+        """Whether a class writes a base that is no class here before one that is: only then may Python's order of the
+        classes here differ from C3's over them alone, as the bases' own, unread, may come between."""
+        known = [self.kinds.get(one) == "class" for one in self.bases.get(cls, ())]
+        return False in known and True in known[known.index(False) :]
 
     def _mro(self, cls: str) -> list[str]:
-        """A class and its bases here, nearest first, as pytest reads the class's attributes and its marks. Kept by
-        class, as its marks, its requests and its autouse fixtures each ask it: 2,000 test classes each inheriting the
-        one before took 1.41 s to build, 0.88 s kept, against 0.53 s before a base's marks were read, which each class
-        now looks up from itself (review round 2 of 0.4.0, measured, best of three)."""
-        if (held := self.mros.get(cls)) is not None:
-            return held
-        found, seen, todo = [], set(), [cls]
+        """A class and its bases here, nearest first, in Python's method order (C3, from the bases as written), as
+        pytest reads the class's attributes and its marks; a base that is no definition here is left out, its fixtures
+        not read, and where it may change the order of those here, `_class_spaces` says so. Review round 3 of 0.4.0:
+        read breadth first, and the bases on one line in the order of their names, `class TestD(B, C)` with `B(A)`
+        took C's fixture, where Python takes A's. Each class's order is made once its bases' are, by an explicit stack,
+        as a chain of bases may be thousands long; one Python cannot make, its bases contradicting, or a cycle no code
+        makes, is the class alone. Kept by class, as its marks, its requests and its autouse fixtures each ask it:
+        2,000 test classes each inheriting the one before build in 0.60 s, against 0.86 s breadth first (review round
+        3 of 0.4.0, measured, best of three)."""
+        todo, making = [(cls, False)], set()
         while todo:
-            if (here := todo.pop(0)) in seen:
-                continue
-            seen.add(here)
-            found.append(here)
-            todo += [target for target, _written in self.graph._bases.get(here, ()) if target]
-        self.mros[cls] = found
-        return found
+            here, made = todo.pop()
+            bases = list(dict.fromkeys(one for one in self.bases.get(here, ()) if one))
+            if made:
+                making.discard(here)
+                cycle = any(one not in self.mros for one in bases)
+                self.mros[here] = [here] if cycle else _c3(here, [self.mros[one] for one in bases], bases)
+                self.unsure[here] = self._unsure(here) or any(self.unsure.get(one, False) for one in bases)
+            elif here not in self.mros and here not in making:
+                making.add(here)
+                todo += [(here, True), *((one, False) for one in bases if one not in self.mros)]
+        return self.mros[cls]
 
-    def _space(self, path: str, seen: frozenset[str] = frozenset()) -> dict[str, str]:
+    def _space(self, path: str) -> dict[str, str]:
         """A module's fixtures by name, as pytest reads its namespace: those it defines at its top, and those its
         imports that run bind, by the name they bind (a star's, those it passes on), each module read once. A fixture
         by a name the module binds two ways, a definition and an import, or one and a star run after it, as link reads
         any name (`_Index._follow`), is unknown, held empty: which binds last is not followed (review round 2 of 0.4.0:
         the definition stood over a later `from helpers import db`, which pytest takes, as Python keeps the last)."""
-        if (held := self.spaces.get(path)) is not None:
+        if (held := self.spaces.get(path)) is None:
+            held = self.spaces[path] = {name: ident for name, (ident, _bound) in self._bound(path).items()}
+        return held
+
+    def _bound(self, path: str, seen: frozenset[str] = frozenset()) -> dict[str, tuple[str, str]]:
+        """`_space`'s fixtures, each with the name the module binds it by, the function's own or an import's: a star
+        passes a fixture on by that name, as any of the module's names, never by the name pytest knows it by (review
+        round 3 of 0.4.0: asked by `name=`'s, it passed `@pytest.fixture(name="db") def _db()` on, which pytest never
+        sees, and held `name="_x"` on a public `x` back)."""
+        if (held := self.binds.get(path)) is not None:
             return held
-        own = self.own.get(path, {})
-        held = {name: "" if self._bound_twice(path, ident.partition("::")[2]) else ident for name, ident in own.items()}
+        held = {}
+        for name, ident in self.own.get(path, {}).items():
+            bound = ident.partition("::")[2]
+            held[name] = ("" if self._bound_twice(path, bound) else ident, bound)
         for one in _imports_of(self.graph, path):
             if one.lazy or one.type_checking:
                 continue
             if one.name == "*" and one.local and one.target not in seen and self.index.facts[one.target].file.parsed:
-                passed = self._space(one.target, seen | {path})
+                passed = self._bound(one.target, seen | {path})
                 source = self.index.facts[one.target]
                 held.update(
-                    {name: ident for name, ident in passed.items() if name not in held and _passes(source, name)}
+                    {name: each for name, each in passed.items() if name not in held and _passes(source, each[1])}
                 )
             elif one.symbol in self.fixtures:
                 name, named, _auto = self.fixtures[one.symbol]
                 key = name if named else one.bound
-                held[key] = "" if self._bound_twice(path, one.bound) else held.get(key, one.symbol)
+                twice = self._bound_twice(path, one.bound)
+                held[key] = ("", one.bound) if twice else held.get(key, (one.symbol, one.bound))
         if not seen:
-            self.spaces[path] = held
+            self.binds[path] = held
         return held
 
     def _bound_twice(self, path: str, name: str) -> bool:
@@ -1403,6 +1515,27 @@ class _Fixtures:
         if not self.graph._binders.get((path, written.partition(".")[0])):
             return ""
         return self.graph._imported_as(path, written)
+
+
+def _c3(cls: str, orders: list[list[str]], bases: list[str]) -> list[str]:
+    """Python's method order for `cls` (C3, as CPython's `mro_internal` makes it), from each base's order, in the order
+    the bases are written: each step takes the first head, over those orders and the list of the bases, that is in no
+    list's tail; the class alone where none is, an order Python refuses with `TypeError`, so the class is never made."""
+    if len(orders) == 1:
+        return [cls, *orders[0]]
+    lists = [*orders, bases]
+    found, at = [cls], [0] * len(lists)
+    tails = Counter(name for one in lists for name in one[1:])
+    while heads := [one[place] for one, place in zip(lists, at, strict=True) if place < len(one)]:
+        if (pick := next((one for one in heads if not tails[one]), None)) is None:
+            return [cls]
+        found.append(pick)
+        for index, one in enumerate(lists):
+            if at[index] < len(one) and one[at[index]] == pick:
+                at[index] += 1
+                if at[index] < len(one):
+                    tails[one[at[index]]] -= 1
+    return found
 
 
 #: The decorators that make a fixture: pytest's, and pytest-asyncio's, which wraps it for an async fixture and takes its

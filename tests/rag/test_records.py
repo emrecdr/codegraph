@@ -19,6 +19,7 @@ from rag_helpers import commit, repo, write
 import codegraph
 from codegraph import build
 from codegraph.extract import _parsed, extract
+from codegraph.uses import RawValue
 from codegraph_rag import Workspace, cache, records, search
 from codegraph_rag import workspace as workspace_module
 from codegraph_rag.cache import folder_of
@@ -82,19 +83,22 @@ USING = (
     "        for y in job:\n            y.go()\n        importlib.import_module('a.b')\n"
     "@pytest.fixture(name='db', autouse=True)\ndef make_db(tmp_path):\n    return tmp_path\n"
     "@pytest.mark.parametrize('n', [1])\n@pytest.mark.usefixtures('db')\ndef test_it(make_db, n):\n    pass\n"
+    "@pytest.mark.parametrize('k', [2])\nclass TestK:\n    pass\n"
 )
 
 
 def test_a_record_of_a_file_with_every_kind_of_use_reads_back_as_extract_gives_it() -> None:
     """The record cache reads each fact back by its annotations (`_reader`): a use's choices (`kind`, `root`), its
     chains, its dispatch and its import's line too, and the fixtures a file defines and requests, so a file's uses come
-    back from the cache's JSON as `extract` gives them (calls and uses, fixtures, 0.4.0)."""
+    back from the cache's JSON as `extract` gives them (calls and uses, fixtures, 0.4.0), and the values a class's
+    `parametrize` mark gives (review round 3 of 0.4.0)."""
     one = record("m.py", USING)
     assert one.facts == extract("m.py", USING)
     roots = {use.root for use in one.facts.uses}
     assert roots == {"module", "builtin", "import", "own", "super", "string", "parameter", "local", "expression"}
     assert any(use.members and use.dispatch for use in one.facts.uses) and any(use.at for use in one.facts.uses)
     assert one.facts.fixtures and {request.mark for request in one.facts.requests} == {"", "pytest.mark.usefixtures"}
+    assert one.facts.values == (RawValue("TestK", "k"),)
     assert read("m.py", json.loads(json.dumps(written(one)))) == one
 
 
