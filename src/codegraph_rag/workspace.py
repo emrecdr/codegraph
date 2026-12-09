@@ -247,7 +247,7 @@ def _built(
         kept[source.member.name][0][path] = ([records.digest(source.files[path]), records.written(one)], one)
     for source in wanted:
         held, whole = kept[source.member.name]
-        built[source.member.name] = _linked(root, source, held, key, whole)
+        built[source.member.name] = _linked(root, source, held, key if not whole else None, use_cache)
     return built
 
 
@@ -279,13 +279,11 @@ def _then(previous: Workspace | None, source: discover.Source) -> Workspace | No
 
 
 def _config(source: discover.Source) -> dict[str, str]:
-    """The configuration codegraph reads a repository's runs from, as read: its pyproject.toml, which declares the
-    roots its tests and scripts import its package from (a `src` layout's), and its setup.py, which may. The source's
-    label hashes both, so a graph is built again when either changes."""
-    found = {"pyproject.toml": source.pyproject} if source.pyproject is not None else {}
-    if "setup.py" in source.files:
-        found["setup.py"] = source.files["setup.py"]
-    return found
+    """The configuration codegraph reads a repository's runs from, as read: every file of its configuration names, at
+    any depth (`discover._configuration`: pytest's `pythonpath`, a project's install roots), the top's pyproject.toml as
+    the pins and exports read it (`Source.pyproject`). The source's label hashes them all, so a graph is built again
+    when one changes (review round 1 of 0.4.0, F3: the top's pyproject.toml and setup.py alone were passed)."""
+    return source.config | ({"pyproject.toml": source.pyproject} if source.pyproject is not None else {})
 
 
 #: A record as the cache holds it, `[digest, written]`, and as read.
@@ -313,20 +311,22 @@ def _records_kept(root: Path, source: discover.Source, key: dict[str, str] | Non
 
 
 def _linked(
-    root: Path, source: discover.Source, kept: _Kept, key: dict[str, str] | None, whole: bool
+    root: Path, source: discover.Source, kept: _Kept, key: dict[str, str] | None, use_cache: bool
 ) -> tuple[Graph, search.Words]:
-    """The repository's graph, linked whole from its records, and its words; kept in the caches where they are used,
-    the records only where the cache did not hold them all (`whole`): a commit that touched no Python file writes
-    none."""
+    """The repository's graph, linked whole from its records, and its words; kept in the caches where they are used
+    (`use_cache`), the records only under their `key`, None where the cache held them all, so a commit that touched no
+    Python file writes none, or where the code that makes them cannot be read (`cache.code_key`). Review round 1 of
+    0.4.0, F11: the graph and the words were kept under the records' key too, so where the package's source cannot be
+    read (a zipapp) none was kept, where 0.3.3 kept them under `use_cache`."""
     name = source.member.name
     held = {path: one for path, (_written, one) in kept.items()}
     facts = {path: one.facts for path, one in held.items()}
     graph = build(source.files, commit=source.commit, unread=source.unread, extracted=facts, config=_config(source))
     words = records.words_of(name, held, graph)
-    if key is not None:
+    if use_cache:
         cache.save_graph(root, name, graph)
         cache.save(root, f"{name}.words.json", source.commit, {"files": words.files, "definitions": words.definitions})
-    if key is not None and not whole:
+    if key is not None:
         entries = {path: entry for path, (entry, _one) in sorted(kept.items())}
         cache.save(root, f"{name}.files.json", key, entries, compact=True)
     return graph, words

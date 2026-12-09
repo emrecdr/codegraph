@@ -12,9 +12,11 @@ applyTo: "src/codegraph_rag/**/*.py"
   git runs with no optional lock and `core.fsmonitor` off, never as `git status`, `git log` with `--no-show-signature`,
   and no revision reaches it as an option; a link is never followed. Every other module is pure: text and graphs in,
   records out; `records.py` alone starts a pool, of interpreters, whose workers print nothing (they share the MCP
-  server's stdout). Markdown files are read for `docs.py` alone, under a label of their own (`Source.docs_label`), so
-  a document edited alone rebuilds nothing else: their code spans and links to Python files become `Citation`s, never
-  words of the search index (tried for 0.4.0: 0.047 of MRR lost).
+  server's stdout), and imports it only to start one (a Python built without interpreters makes the records here).
+  Every file of codegraph's configuration names (`codegraph.config.NAMES`) git lists, at any depth, is read and passed
+  to `build` as `config`, in the code's label (`discover._configuration`). Markdown files are read for `docs.py` alone,
+  under a label of their own (`Source.docs_label`), so a document edited alone rebuilds nothing else: their code spans
+  and links to Python files become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost).
 - A file's record (`records.py`) is its facts and words from one parse, kept by path and text hash under `VERSION`,
   Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in `MAKERS`.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: a golden case of

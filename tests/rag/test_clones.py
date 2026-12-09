@@ -4,6 +4,7 @@ and definitions like one asked about, by their words and the imports they use.""
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import gc
 import json
@@ -419,3 +420,23 @@ def test_code_that_differs_where_a_list_holds_no_node_is_no_copy(tmp_path: Path)
     held = Workspace.open(tmp_path)
     assert duplicates(held, "r/m.py::merged").clones == ()
     assert duplicates(held, "r/m.py::late").clones == ()
+
+
+def test_an_integer_literal_past_python_s_decimal_limit_is_hashed_and_compared(tmp_path: Path) -> None:
+    """Review round 1 of 0.4.0, F8: `repr` of an integer of more than 4,300 decimal digits raises ValueError, though a
+    hexadecimal literal that long parses, so every question of copies in the workspace failed. Two copies holding one
+    are found, one holding another integer is no exact copy, and a small integer hashes as it did."""
+    big = "0x" + "f" * 3_700
+    body = "    x = {}\n    y = x + 1\n    return y\n\n\n"
+    code = "".join(f"def {name}():\n{body.format(value)}" for name, value in [("f", big), ("g", big), ("h", big + "e")])
+    repo(tmp_path, "r", {"m.py": code})
+    held = Workspace.open(tmp_path)
+    assert [(one.how, one.members) for one in duplicate_groups(held).groups] == [
+        ("exact", ("r/m.py::f", "r/m.py::g")),
+        ("renamed", ("r/m.py::f", "r/m.py::g", "r/m.py::h")),
+    ]
+    small = 2**2000 - 1  # 603 digits: as written, as before
+    assert clones._labels(ast.Constant(small), [("value", small)], False, {}) == (
+        f"Constant\x1e{small}",
+        "Constant\x1eint",
+    )

@@ -155,8 +155,9 @@ case checked with pytest's `--fixtures-per-test`.
   same rules, for `docs.py` alone, under a label of their own (`Source.docs_label`): a document edited alone is linked
   again, and nothing else is built again.
 - **Each repository's own graph is built as it is, never under its name**: a golden case answers otherwise under a
-  `<repo>/` prefix (the standard library's, which looks at the tree's top; two did in 0.3.2); its pyproject.toml and
-  setup.py go to `build` as `config`. What crosses repositories comes from one more build, a consumer with its
+  `<repo>/` prefix (the standard library's, which looks at the tree's top; two did in 0.3.2); every file of codegraph's
+  configuration names (`config.NAMES`) git lists, at any depth, goes to `build` as `config`, and into the repository's
+  label, so an edit to one builds it again. What crosses repositories comes from one more build, a consumer with its
   dependencies' library files (`link.py`), each dependency's package roots `installed` on the consumer's path, and only
   what crosses is kept.
 - **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a

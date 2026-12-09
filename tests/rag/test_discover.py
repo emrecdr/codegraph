@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from rag_helpers import commit, git, repo, write
 
-from codegraph_rag import discover
+from codegraph_rag import Workspace, discover
 from codegraph_rag.discover import MANIFEST, WITHHELD, contains, drift, members, read
 from codegraph_rag.model import Finding
 
@@ -65,10 +65,79 @@ def test_files_are_read_as_git_lists_them_and_some_are_listed_unread(tmp_path: P
 def test_a_link_is_never_followed(tmp_path: Path) -> None:
     outside = tmp_path / "outside.py"
     outside.write_text("secret = 1\n")
+    (tmp_path / "outside.ini").write_text("[pytest]\npythonpath = /\n")
     root = repo(tmp_path, "r", {"a.py": ""}, commit=False)
     (root / "link.py").symlink_to(outside)
+    (root / "pytest.ini").symlink_to(tmp_path / "outside.ini")
     source = read(members(tmp_path)[0][0])
     assert source.unread == {"link.py": "a link, never followed"}
+    assert source.config == {}
+
+
+def test_the_files_that_say_how_the_code_runs_are_read_at_any_depth_as_git_lists_them(tmp_path: Path) -> None:
+    """Review round 1 of 0.4.0, F3: only the top's pyproject.toml and setup.py were passed to codegraph, so pytest's
+    `pythonpath` in any other of its files, and any configuration below the top, was never read. Every file of
+    codegraph's configuration names is (`codegraph.config.NAMES`), as git lists it: never an ignored one, nor one the
+    manifest withholds."""
+    files = {
+        ".gitignore": "ignored/\n",
+        "pyproject.toml": "[project]\n",
+        "pytest.ini": "[pytest]\n",
+        "setup.py": "import setuptools\n",
+        "sub/tox.ini": "[pytest]\n",
+        "sub/deeper/setup.cfg": "[tool:pytest]\n",
+        "sub/deeper/.pytest.toml": "[pytest]\n",
+        "secret/pytest.ini": "[pytest]\n",
+        "ignored/pytest.ini": "[pytest]\n",
+        "notes/pytest.ini.bak": "[pytest]\n",
+    }
+    repo(tmp_path, "r", files)
+    found = members(tmp_path)[0][0]
+    source = read(type(found)(found.name, found.root, withhold=("secret/*",)))
+    left = ("secret/pytest.ini", "ignored/pytest.ini", "notes/pytest.ini.bak", ".gitignore")
+    assert source.config == {path: text for path, text in sorted(files.items()) if path not in left}
+
+
+#: A project that is not packaged (no `[build-system]`), whose tests import its `src` folder by pytest's `pythonpath`.
+PYTEST_SRC = {
+    "pyproject.toml": '[project]\nname = "app"\n',
+    "src/app/__init__.py": "",
+    "src/app/core.py": "def f():\n    pass\n",
+    "tests/test_core.py": "from app.core import f\n",
+}
+
+
+@pytest.mark.parametrize(
+    ("path", "text"),
+    [
+        ("pytest.ini", "[pytest]\npythonpath = src\n"),
+        (".pytest.ini", "[pytest]\npythonpath = src\n"),
+        ("pytest.toml", '[pytest]\npythonpath = ["src"]\n'),
+        ("tox.ini", "[pytest]\npythonpath = src\n"),
+        ("setup.cfg", "[tool:pytest]\npythonpath = src\n"),
+    ],
+)
+@pytest.mark.parametrize("folder", ["", "app/"], ids=["at the top", "below it"])
+def test_pytest_s_pythonpath_is_read_from_each_of_its_files_at_any_depth(
+    tmp_path: Path, path: str, text: str, folder: str
+) -> None:
+    """Review round 1 of 0.4.0, F3, the reviewer's reproduction: the import resolved in codegraph given the same
+    pytest.ini, and in 0.3.3, and read as outside the repository in the workspace."""
+    repo(tmp_path, "app", {f"{folder}{name}": text for name, text in {**PYTEST_SRC, path: text}.items()})
+    (one,) = Workspace.open(tmp_path).graphs["app"].imports
+    assert (one.path, one.status, one.target) == (f"{folder}tests/test_core.py", "local", f"{folder}src/app/core.py")
+
+
+def test_editing_pytest_ini_builds_the_graph_again(tmp_path: Path) -> None:
+    """Review round 1 of 0.4.0, F3: a configuration file is in the repository's label, so a graph is built again, from
+    the disk's cache or a workspace held, when one changes."""
+    root = repo(tmp_path, "app", {**PYTEST_SRC, "pytest.ini": "[pytest]\n"})
+    first = Workspace.open(tmp_path)
+    assert first.graphs["app"].imports[0].status == "external"
+    write(root, {"pytest.ini": "[pytest]\npythonpath = src\n"})
+    for again in (Workspace.open(tmp_path), Workspace.open(tmp_path, previous=first)):
+        assert again.repos["app"].commit != first.repos["app"].commit
+        assert again.graphs["app"].imports[0].status == "local"
 
 
 def test_the_label_is_head_and_a_hash_of_what_was_read(tmp_path: Path) -> None:

@@ -241,6 +241,37 @@ def test_a_change_to_a_definition_reaches_what_may_run_or_use_it_beside_the_file
     )
 
 
+@pytest.mark.parametrize(
+    ("body", "reach", "why"),
+    [
+        ("outer()", "now", "service takes shared by editable at ../shared"),
+        ("pass", "unknown", "no chain of uses says which changed repository service takes"),
+    ],
+    ids=["a test calls it", "a test imports it alone"],
+)
+def test_a_repository_the_answer_by_definition_reaches_through_tests_alone_says_when(
+    tmp_path: Path, body: str, reach: str, why: str
+) -> None:
+    """Review round 1 of 0.4.0, F1: a repository reached by definition through test code alone, and by no import of the
+    change, read when the change reaches it from its code's chains, of which it had none, and `min()` of nothing
+    raised. A test's chain says it: the service takes shared by editable, so the change reaches it now. A test that
+    imports an affected definition and uses it not holds no chain (`_tests_by_definition` finds it): unknown."""
+    models = "def inner():\n    return 1\n\n\ndef outer():\n    return inner()\n"
+    shared = {"pyproject.toml": SHARED["pyproject.toml"], "src/shared/__init__.py": "", "src/shared/models.py": models}
+    repo(tmp_path, "shared", shared)
+    pyproject = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n\n[tool.uv.sources]\n'
+    files = {
+        "pyproject.toml": pyproject + 'shared-lib = { path = "../shared", editable = true }\n',
+        "tests/test_x.py": f"from shared.models import outer\n\n\ndef test_outer():\n    {body}\n",
+    }
+    repo(tmp_path, "service", files)
+    found = impact(Workspace.open(tmp_path), {"shared": [MODELS[7:]]}, symbols=[f"{MODELS[7:]}::inner"])
+    service_ = next(one for one in found.repos if one.repo == "service")
+    assert (service_.reach, service_.why) == (reach, why)
+    assert (service_.files, service_.definitions) == ((), ())
+    assert service_.definition_tests == ("service/tests/test_x.py",)
+
+
 def test_a_change_named_by_file_alone_has_no_answer_by_definition(tmp_path: Path) -> None:
     found = impact(billing(tmp_path), {"shared": ["src/shared/models.py"]})
     assert found.symbols == () and all(not (one.definitions or one.possible) for one in found.repos)

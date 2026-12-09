@@ -1,9 +1,10 @@
 """Finding the workspace's repositories and reading them: with `cache`, the package's only I/O. Each repository is
-read, never written: its Python and Markdown files as git lists them (tracked, and untracked but not ignored), its
-pyproject.toml and uv.lock, and, once an impact asks, which Python files its last commits changed (`history`). git runs
-with no optional lock and `core.fsmonitor` off, and never as `git status`, which rewrites the index and runs the
-repository's own hooks and filters (the code review of 0.3.0): no repository's configuration runs a program of its
-choosing, and nothing in a repository is written. A revision a repository names (a pin) never reaches git as an option.
+read, never written: its Python and Markdown files as git lists them (tracked, and untracked but not ignored), and the
+files that say how its code runs, at any depth (codegraph's `config.NAMES`); its pyproject.toml and uv.lock; and, once
+an impact asks, which Python files its last commits changed (`history`). git runs with no optional lock and
+`core.fsmonitor` off, and never as `git status`, which rewrites the index and runs the repository's own hooks and
+filters (the code review of 0.3.0): no repository's configuration runs a program of its choosing, and nothing in a
+repository is written. A revision a repository names (a pin) never reaches git as an option.
 
 Zero configuration: every child folder of the workspace that is a git working tree is a repository, named by its
 folder; a second working tree of one already found is skipped (the review of the plan: `adk_review-adk2151`, a
@@ -26,6 +27,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from codegraph.config import NAMES
 from codegraph.extract import PYTHON
 
 from .docs import is_markdown
@@ -96,9 +98,9 @@ class Member:
 @dataclass(frozen=True, slots=True)
 class Source:
     """A repository as read: its Python files' text by path, those listed but not read with why, its pyproject.toml
-    and uv.lock (`None` where there is none), the commit label they were read at, and its Markdown files' text by
+    and uv.lock (`None` where there is none), the commit label they were read at, its Markdown files' text by
     path (`docs`), which `docs.py` links to the code and nothing else reads, with a label of their own (`docs_label`,
-    a hash of them)."""
+    a hash of them), and the text of the files that say how its code runs, by path (`config`, `_configuration`)."""
 
     member: Member
     commit: str
@@ -109,6 +111,7 @@ class Source:
     why: str = ""
     docs: dict[str, str] = field(default_factory=dict)
     docs_label: str = ""
+    config: dict[str, str] = field(default_factory=dict)
 
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
@@ -251,8 +254,9 @@ def read(member: Member) -> Source:
     of 0.3.0: a label from `git status`, taken after the read, named an edit undone in between, and ignored a file
     withheld since). The Markdown files it reads have a label of their own, a hash of them, so a document edited since
     is linked again and nothing else is built again (the simplify pass over 0.4.0: in the one label, a README edited
-    rebuilt the repository's graph, words, fingerprints and links). `why` says why it could not be read, where git
-    refused it."""
+    rebuilt the repository's graph, words, fingerprints and links). The files that say how its code runs are in the
+    code's label, so a graph is built again when one changes (review round 1 of 0.4.0, F3). `why` says why it could not
+    be read, where git refused it."""
     listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", errors="surrogateescape")
     if listed is None:
         return Source(member, "", why="git could not list its files")
@@ -271,8 +275,11 @@ def read(member: Member) -> Source:
     head = (git(member.root, "rev-parse", "--verify", "-q", "HEAD") or "none").strip()
     settings = "\0".join([*member.withhold, "\1", *member.packages, "\2", *member.inner])
     docs = _documents(member, listed)
-    label = f"{head}+{_digest(files, unread, pyproject, uv_lock, settings)}"
-    return Source(member, label, files, unread, pyproject, uv_lock, docs=docs, docs_label=_digest(docs, {}))
+    config = _configuration(member, listed, files)
+    label = f"{head}+{_digest(files, unread, pyproject, uv_lock, settings, _digest(config, {}))}"
+    return Source(
+        member, label, files, unread, pyproject, uv_lock, docs=docs, docs_label=_digest(docs, {}), config=config
+    )
 
 
 def _documents(member: Member, listed: str) -> dict[str, str]:
@@ -282,6 +289,24 @@ def _documents(member: Member, listed: str) -> dict[str, str]:
     found: dict[str, str] = {}
     for path, why in _listed_files(member, listed, is_markdown):
         if not why and isinstance(text := _text(member.root / path), str):
+            found[path] = text
+    return found
+
+
+def _configuration(member: Member, listed: str, files: dict[str, str]) -> dict[str, str]:
+    """The files git lists whose name is one of codegraph's configuration names (`config.NAMES`: pytest's files, a
+    project's pyproject.toml, setup.cfg and setup.py), at any depth, by path, read as the Python files are
+    (`_listed_files`), never a link, a setup.py as its Python file was read. One that cannot be read is left out:
+    codegraph reads a configuration it is not given as none, so what it would have declared reads as outside, never as
+    a guess. Review round 1 of 0.4.0, F3: only the top's pyproject.toml and setup.py were passed, so a `pythonpath` in
+    pytest.ini, tox.ini or setup.cfg, or any configuration below the top, was never read, and imports that resolved in
+    0.3.3 read as outside under 0.4.0's run path."""
+    found: dict[str, str] = {}
+    for path, why in _listed_files(member, listed, lambda path: path.rpartition("/")[2] in NAMES):
+        if why:
+            continue  # never read: a name that is not UTF-8, or a file the manifest withholds
+        text = files.get(path) if path.endswith(PYTHON) else _text(member.root / path)
+        if isinstance(text, str):
             found[path] = text
     return found
 

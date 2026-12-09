@@ -113,7 +113,8 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   to the CPUs), else here: below two workers or 20 files, and where the pool cannot start or breaks. A worker imports
   `records` alone, never the main module, and prints nothing (the MCP server's stdout).
 - Each repository's own graph is built as it is, never under its name (a golden case answers otherwise under a
-  prefix), its pyproject.toml and setup.py passed as `config`; what crosses repositories comes from one more build of a
+  prefix), every file of codegraph's configuration names (`config.NAMES`) git lists, at any depth, passed as `config`
+  and held in its label, so an edit to one builds it again; what crosses repositories comes from one more build of a
   consumer with its dependencies' library files, their package roots `installed` on its path.
 - Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a test
   crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it; an id that names

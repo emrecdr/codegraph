@@ -5,6 +5,7 @@ and the pool of interpreters that makes many, which falls back to making them he
 from __future__ import annotations
 
 import ast
+import concurrent.futures
 import json
 import subprocess
 import sys
@@ -19,6 +20,7 @@ import codegraph
 from codegraph import build
 from codegraph.extract import _parsed, extract
 from codegraph_rag import Workspace, cache, records, search
+from codegraph_rag import workspace as workspace_module
 from codegraph_rag.cache import folder_of
 from codegraph_rag.records import made, read, record, words_of, written
 
@@ -240,6 +242,21 @@ def test_no_record_is_kept_where_the_code_that_makes_one_cannot_be_read(
     assert _answers(workspace) == _answers(Workspace.open(tmp_path, use_cache=False))
 
 
+def test_the_graph_and_words_are_kept_where_the_code_that_makes_a_record_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 1 of 0.4.0, F11: the graph and the words were kept only under the records' key, so where the
+    package's source cannot be read (a zipapp) nothing was kept, where 0.3.3 kept them under `use_cache`. They are
+    kept, and read back at the next open; the records alone are not."""
+    monkeypatch.setattr(cache, "source_hash", lambda _modules: None)
+    repo(tmp_path, "r", FILES)
+    first = Workspace.open(tmp_path)
+    assert (folder_of(tmp_path) / "rag.r.graph.json").exists() and (folder_of(tmp_path) / "rag.r.words.json").exists()
+    assert not (folder_of(tmp_path) / "rag.r.files.json").exists()
+    monkeypatch.setattr(workspace_module, "build", lambda *_args, **_kwargs: pytest.fail("a graph built again"))
+    assert _answers(Workspace.open(tmp_path)) == _answers(first)
+
+
 def _first_line_a_string(entry: list) -> None:
     entry[1][0][1][0][3] = "4"
 
@@ -352,8 +369,27 @@ class _NoThread(_Broken):
 def test_records_are_made_here_where_the_pool_fails(monkeypatch: pytest.MonkeyPatch, pool) -> None:
     here = [record(path, text) for path, text in WORK]
     _pooled(monkeypatch)
-    monkeypatch.setattr(records, "InterpreterPoolExecutor", pool)
+    monkeypatch.setattr(concurrent.futures, "InterpreterPoolExecutor", pool)
     assert made(WORK) == here
+
+
+def test_a_python_with_no_interpreters_imports_the_package_and_makes_the_records_here(tmp_path: Path) -> None:
+    """Review round 1 of 0.4.0, F10: a build of Python 3.14 without `_interpreters` has no `InterpreterPoolExecutor`,
+    and its import at the top of `records` made `import codegraph_rag` fail. The pool is asked for only when the
+    records are many, and where there is none they are made here."""
+    script = tmp_path / "no_interpreters.py"
+    script.write_text(
+        "import sys\n"
+        "sys.modules['_interpreters'] = None  # as a build without them: importing it raises ImportError\n"
+        "from codegraph_rag import records\n"
+        "records.PER_WORKER, records.FEWEST = 1, 2\n"
+        "records.os.process_cpu_count = lambda: 2\n"
+        "work = [(f'm{n}.py', f'def f{n}():\\n    pass\\n') for n in range(4)]\n"
+        "print([one.facts.symbols[0].qualname for one in records.made(work)])\n",
+        encoding="utf-8",
+    )
+    done = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=300, check=False)
+    assert (done.returncode, done.stderr, done.stdout) == (0, "", "['f0', 'f1', 'f2', 'f3']\n")
 
 
 def test_a_main_module_with_no_guard_runs_once_and_the_workers_print_nothing(tmp_path: Path) -> None:

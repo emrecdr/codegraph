@@ -81,6 +81,10 @@ _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 _DECLARATIONS = (ast.AnnAssign, ast.Assign, ast.Pass, ast.Expr)
 #: Literals that say what code does, kept in the renamed hash and a piece.
 _KEPT = (bool, type(None), type(...))
+#: The most bits of an integer the exact hash reads in decimal, past them in hexadecimal (`_literal`): one below 2**2000
+#: has at most 603 decimal digits, which Python converts whatever its limit, never set below 640
+#: (`sys.int_info.str_digits_check_threshold`).
+_DECIMAL_BITS = 2000
 
 
 @dataclass(frozen=True, slots=True)
@@ -481,7 +485,7 @@ def _labels(node: ast.AST, scalars: list[tuple[str, object]], root: bool, number
         if root and field == "name":
             continue
         if isinstance(node, ast.Constant):
-            exact.append(repr(value))
+            exact.append(_literal(value))
             renamed.append(repr(value) if isinstance(value, _KEPT) else type(value).__name__)
         elif isinstance(value, str) or (isinstance(value, list) and value):  # a name, or names (`global a, b`)
             spelled = [value] if isinstance(value, str) else [str(one) for one in value]
@@ -491,6 +495,18 @@ def _labels(node: ast.AST, scalars: list[tuple[str, object]], root: bool, number
             exact.append(repr(value))
             renamed.append(repr(value))
     return "\x1e".join(exact), "\x1e".join(renamed)
+
+
+def _literal(value: object) -> str:
+    """A literal as the exact hash reads it: as written (`repr`), but an integer of more than `_DECIMAL_BITS` bits in
+    hexadecimal, which no decimal `repr` can be. Review round 1 of 0.4.0, F8: `repr` of an integer past Python's limit
+    on decimal digits (4,300 by default, `sys.get_int_max_str_digits`) raised ValueError, though `0x` and 3,700 f's
+    parse, and every question of copies in the workspace failed. A size, not that limit, says which: the limit is the
+    process's own setting, and a fingerprint is the same in every process. The renamed hash reads an integer by its
+    type alone."""
+    if isinstance(value, int) and value.bit_length() > _DECIMAL_BITS:
+        return hex(value)
+    return repr(value)
 
 
 def _named(field: str, name: str) -> str:

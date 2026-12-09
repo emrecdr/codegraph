@@ -22,7 +22,6 @@ import os
 import sys
 import types
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import InterpreterPoolExecutor
 from dataclasses import astuple, dataclass, fields, is_dataclass
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
@@ -189,7 +188,8 @@ def made(work: Sequence[tuple[str, str]]) -> list[Record]:
     """The record of each `(path, text)`, in order: on a pool of interpreters where the text is worth it (`workers`),
     else here, as also where the pool cannot start or breaks: an interpreter that cannot be made, or that cannot import
     this package (one a host put on its path at run time), its initializer failing (`BrokenInterpreterPool`), or no
-    thread to start, each a `RuntimeError`; any other error of a worker's is the record's own, and is met here again.
+    thread to start, each a `RuntimeError`; or a Python built without interpreters, which has no pool to import (an
+    `ImportError`: `_pooled`); any other error of a worker's is the record's own, and is met here again.
     An interpreter imports `records` alone, never the main module, so a script with no `__main__` guard runs once (a
     pool of processes ran it again in each, which died: Graphify's `_extract_parallel` met it on Windows). Nothing is
     printed: an interpreter writes to the process's stdout, the MCP server's own (`_quiet`)."""
@@ -197,7 +197,7 @@ def made(work: Sequence[tuple[str, str]]) -> list[Record]:
     if count:
         try:
             return _pooled(work, count)
-        except RuntimeError:
+        except RuntimeError, ImportError:
             pass
     return [record(path, text) for path, text in work]
 
@@ -212,7 +212,11 @@ def workers(files: int, chars: int) -> int:
 
 
 def _pooled(work: Sequence[tuple[str, str]], count: int) -> list[Record]:
-    """The records made on `count` interpreters, each sent `CHUNK` characters of files at a time."""
+    """The records made on `count` interpreters, each sent `CHUNK` characters of files at a time. The pool is imported
+    here, not with the module: a build of Python 3.14 without `_interpreters` has none, and importing it at the top made
+    `import codegraph_rag` fail (review round 1 of 0.4.0, F10)."""
+    from concurrent.futures import InterpreterPoolExecutor
+
     order = sorted(range(len(work)), key=lambda at: (-len(work[at][1]), at))
     chunks: list[list[int]] = [[]]
     size = 0

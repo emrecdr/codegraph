@@ -200,14 +200,14 @@ def impact(
     reached = _reached(workspace, changed, named)
     for one in reached.values():
         by_repo[repo_of(one.file)].append(one)
-    level, far = _by_definition(workspace, named, {*changed, *reached}) if named else ({}, [])
+    level, origins, far = _by_definition(workspace, named, {*changed, *reached}) if named else ({}, {}, [])
     own, installed = _changed_modules(workspace, changes)
     repos = []
     for repo in sorted(by_repo.keys() | changes.keys() | level.keys()):
         if repo in by_repo or repo in changes:
             reach, why = _reach(workspace, repo, by_repo.get(repo, []), changes, commit)
         else:  # reached by a use alone, no import: `importlib.import_module("shared.models")`'s module
-            reach, why = _soonest(workspace, repo, {repo_of(one.via[0].used) for one in level[repo][0]}, commit)
+            reach, why = _soonest(workspace, repo, origins.get(repo, ()), commit)
         files = tuple(sorted(one for one in by_repo.get(repo, []) if one.file not in workspace.tests))
         covering = {one.file for one in by_repo.get(repo, []) if one.file in workspace.tests}
         covering |= _named_tests(
@@ -284,21 +284,28 @@ def _repos_of(workspace: Workspace, subject: Subject) -> tuple[set[str], set[str
     return repos, {name for name, held in dependencies(workspace.pins).items() if held & repos}
 
 
+#: The answer by definition in one repository: its definitions, its tests and its possible calls, as `RepoImpact` holds
+#: them.
+_Level = tuple[tuple[Affected, ...], tuple[str, ...], tuple[PossibleCall, ...]]
+
+
 def _by_definition(
     workspace: Workspace, named: set[str], scope: set[str]
-) -> tuple[dict[str, tuple[tuple[Affected, ...], tuple[str, ...], tuple[PossibleCall, ...]]], list[Finding]]:
+) -> tuple[dict[str, _Level], dict[str, set[str]], list[Finding]]:
     """The answer by definition of a change to `named` (and each definition inside one, `_inside`), by repository: the
     definitions that may run or use one, transitively (codegraph's `used_by(transitive=True)`, across repositories
     through the links' uses and on in each consumer), each by its chain; the tests that reach them
-    (`_tests_by_definition`); and the calls no graph resolves named like a changed one, in the files `scope` (the
-    answer by file's) or this answer lists, apart, and those elsewhere counted as findings. Narrower than the answer by
-    file, which it never replaces: a file that imports a changed one and uses none of the changed definitions, by any
-    use a graph resolves, is in that answer alone. Replayed on 223 commits of codegraph, adk-spec and adk-review that
-    change a function's body, against what the commit or its next three changed: 3.2, 4.5 and 7.6 code files listed
-    for 8.1, 10.2 and 24.1 by file, 7.5, 21.7 and 7.6 tests for 9.9, 30.3 and 11.6, at about the same precision; recall
-    0.09-0.16 lower on tests and 0.15-0.49 on code files, 97% of the code files left out holding no resolved use of
-    the code the change runs and no unresolved call named like it. The possible callers added 0.03 of adk-review's
-    tests and nothing elsewhere."""
+    (`_tests_by_definition`); and the calls no graph resolves named like a changed one, in the files `scope` (the answer
+    by file's) or this answer lists, apart, and those elsewhere counted as findings. Beside it, by repository, the
+    changed repositories its chains start from, a test's too, for when the change reaches one no import of it does
+    (review round 1 of 0.4.0, F1: read from the code's chains alone, a repository reached through its tests alone had
+    none, and `min()` of nothing raised). Narrower than the answer by file, which it never replaces: a file that imports
+    a changed one and uses none of the changed definitions, by any use a graph resolves, is in that answer alone.
+    Replayed on 223 commits of codegraph, adk-spec and adk-review that change a function's body, against what the commit
+    or its next three changed: 3.2, 4.5 and 7.6 code files listed for 8.1, 10.2 and 24.1 by file, 7.5, 21.7 and 7.6
+    tests for 9.9, 30.3 and 11.6, at about the same precision; recall 0.09-0.16 lower on tests and 0.15-0.49 on code
+    files, 97% of the code files left out holding no resolved use of the code the change runs and no unresolved call
+    named like it. The possible callers added 0.03 of adk-review's tests and nothing elsewhere."""
     index = workspace.calls
     starts = _inside(workspace, named)
     found = walk(index, starts)
@@ -308,6 +315,9 @@ def _by_definition(
     tested |= _tests_by_definition(workspace, {_file(workspace, one) for one in affected}, affected)
     listed, far = possible(index, starts, {*scope, *(_file(workspace, one) for one in found), *tested})
     held: dict[str, tuple[list[Affected], list[str], list[PossibleCall]]] = defaultdict(lambda: ([], [], []))
+    origins: dict[str, set[str]] = defaultdict(set)
+    for one in found.values():
+        origins[repo_of(one.definition)].add(repo_of(one.via[0].used))
     for one in code:
         held[repo_of(one.definition)][0].append(one)
     for test in tested:
@@ -317,7 +327,7 @@ def _by_definition(
             held[repo_of(call.user)][2].append(call)
     level = {repo: (tuple(sorted(a)), tuple(sorted(b)), tuple(sorted(c))) for repo, (a, b, c) in held.items()}
     then = "an object passed in may run a changed definition there too"
-    return level, elsewhere(far, "files the change does not reach", then)
+    return level, dict(origins), elsewhere(far, "files the change does not reach", then)
 
 
 def _inside(workspace: Workspace, named: set[str]) -> set[str]:
@@ -749,9 +759,12 @@ def _reach(
 
 
 def _soonest(workspace: Workspace, consumer: str, origins: Iterable[str], commit: str) -> tuple[str, str]:
-    """The soonest a change in one of `origins` reaches `consumer` (`_reach_of`)."""
+    """The soonest a change in one of `origins` reaches `consumer` (`_reach_of`); `unknown` where none is known: a
+    repository the answer by definition reaches only through a test that imports an affected file, which no chain of
+    uses holds (review round 1 of 0.4.0, F1)."""
     reaches = (_reach_of(workspace, consumer, one, commit) for one in sorted(origins))
-    return min(reaches, key=lambda one: _SOONEST.index(one[0]))
+    unknown = (UNKNOWN, f"no chain of uses says which changed repository {consumer} takes")
+    return min(reaches, key=lambda one: _SOONEST.index(one[0]), default=unknown)
 
 
 def _mentioned_alone(
