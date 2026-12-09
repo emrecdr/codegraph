@@ -20,20 +20,27 @@ LinkKind = Literal["imports", "inherits", "covers"]
 #: not known); `unresolved`, an import of a dependency's package that reached no file; `duplicate`, two repositories
 #: with one distribution name, neither matched; `worktree`, a second working tree of a repository, skipped, or a folder
 #: read under the name the workspace manifest gives it; `skipped`, a folder left out: git would not read it, the
-#: manifest gives its name to another, or its name holds a control character (`CONTROL`);
-#: `unparsed`, files an answer could not read, a repository's files whose names hold one among them (never read, one
-#: finding a repository, which every answer about it is at least of); `ambiguous`, a step that may go to one of several
-#: files; `cache`, a repository's cache past what a reader takes, so built again at every open (`cache.past_cap`).
+#: manifest gives its name to another, or an answer cannot print its name as it is (`CONTROL`);
+#: `unparsed`, files an answer could not read, a repository's files whose names it cannot print among them (never read,
+#: one finding a repository, which every answer about it is at least of); `ambiguous`, a step that may go to one of
+#: several files; `cache`, a repository's cache past what a reader takes, so built again at every open
+#: (`cache.past_cap`).
 FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree", "skipped", "unparsed", "ambiguous", "cache"]
-#: A control character, C0, DEL or C1: in a name or a string a repository gives, printed in an answer, it forged a
-#: line a model reads or sent a terminal escape sequence (an outside report on 0.4.1: git listed `a\nfake_finding.py`,
-#: and an answer's second line read `fake_finding.py (syntax error ...)`). No identifier holds one, so no import does.
-CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+#: What an answer cannot print as it is, in a name or a string a repository gives. A control character, C0, DEL or C1:
+#: it forged a line a model reads or sent a terminal escape sequence (an outside report on 0.4.1: git listed
+#: `a\nfake_finding.py`, and an answer's second line read `fake_finding.py (syntax error ...)`). The line and paragraph
+#: separators, U+2028 and U+2029, where a renderer may break a line; and Unicode's bidi controls (`Bidi_Control`:
+#: U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069), which reorder what a reader sees (Trojan Source), so a name
+#: holding one forges an answer as a newline does. A lone surrogate, as a name that is not UTF-8 decodes from git
+#: (Linux holds one): the MCP server's stdio writer cannot write it (pydantic: "surrogates not allowed"), and an
+#: answer holding one stopped the server, every later call refused (probed for 0.4.1). No identifier holds any of
+#: them, so no import does.
+CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069\ud800-\udfff]")
 
 
 def escaped(text: str) -> str:
-    """`text` with each control character written as Python escapes it in a string, `\\n`, `\\x1b`: how an answer
-    names what a repository gives that holds one."""
+    """`text` with each character of `CONTROL` written as Python escapes it in a string, `\\n`, `\\x1b`, `\\u202e`,
+    `\\udce9`: how an answer names what a repository gives that holds one."""
     return CONTROL.sub(lambda found: repr(found[0])[1:-1], text)
 
 

@@ -512,8 +512,8 @@ def _ambiguous_uses(found: Iterable[Affected]) -> list[Finding]:
 
 
 def _unparsed(workspace: Workspace, repos: Iterable[str]) -> list[Finding]:
-    """The files not parsed in each of `repos`, one finding a repository, and those never read for a control character
-    in their names, as `discover` said them (`discover._printable`): what an answer is "at least" of."""
+    """The files not parsed in each of `repos`, one finding a repository, and those never read as an answer cannot
+    print their names, as `discover` said them (`discover._printable`): what an answer is "at least" of."""
     found = []
     for repo in sorted(repos):
         if unparsed := workspace.graphs[repo].unparsed():

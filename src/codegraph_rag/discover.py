@@ -42,7 +42,7 @@ MANIFEST = "codegraph-workspace.toml"
 #: Why a file is listed and not read, in the package's own words.
 WITHHELD = "withheld by the workspace manifest"
 #: Why a child folder is not read: its name begins every id an answer prints (`model.CONTROL`).
-CONTROLLED = "its name holds a control character, never read"
+CONTROLLED = "its name an answer cannot print as it is, never read"
 #: Each definite answer of `contains`, by repository, change and pin.
 _HOLDS: dict[tuple[Path, str, str], bool] = {}
 #: git by its full path, found once (where it is not there, by its name, which fails as it did): CPython starts a
@@ -135,7 +135,7 @@ class Source:
     and uv.lock (`None` where there is none), the commit label they were read at, its Markdown files' text by
     path (`docs`), which `docs.py` links to the code and nothing else reads, with a label of their own (`docs_label`,
     a hash of them), the text of the files that say how its code runs, by path (`config`, `_configuration`), and what
-    the read left out unlisted (`findings`: the files whose names hold a control character, `_printable`)."""
+    the read left out unlisted (`findings`: the files whose names an answer cannot print, `_printable`)."""
 
     member: Member
     commit: str
@@ -156,8 +156,9 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     configures it, by the entry's name (an outside review of 0.3.0, F2: read as a copy instead, the repository lost
     its `withhold`); a name the manifest claims is never another folder's, even where git cannot read the entry's
     (the review of 0.3.1, round 1: that folder was read without the entry's `withhold`); a second working tree of a
-    repository already read is skipped; a folder whose name holds a control character too, said escaped, as it would
-    begin every id an answer prints (an outside report on 0.4.1). Every folder left out is said."""
+    repository already read is skipped; a folder whose name an answer cannot print as it is (`model.CONTROL`) too,
+    said escaped, as it would begin every id an answer prints (an outside report on 0.4.1). Every folder left out is
+    said."""
     if not root.is_dir():
         raise ValueError(f"{root} is no folder")
     config = workspace_config(root)
@@ -295,7 +296,7 @@ def read(member: Member) -> Source:
     is linked again and nothing else is built again (the simplify pass over 0.4.0: in the one label, a README edited
     rebuilt the repository's graph, words, fingerprints and links). The files that say how its code runs are in the
     code's label, so a graph is built again when one changes (review round 1 of 0.4.0, F3). `why` says why it could not
-    be read, where git refused it. A file whose name holds a control character is never read (`_printable`)."""
+    be read, where git refused it. A file whose name an answer cannot print as it is is never read (`_printable`)."""
     listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", errors="surrogateescape")
     if listed is None:
         return Source(member, "", why="git could not list its files")
@@ -332,12 +333,13 @@ def read(member: Member) -> Source:
 
 
 def _printable(member: Member, listed: str) -> tuple[str, tuple[Finding, ...]]:
-    """git's listing less every name holding a control character (`model.CONTROL`), and one `unparsed` finding saying
-    how many files `read` would have read are left out so, the first named escaped, which every answer about the
+    """git's listing less every name an answer cannot print as it is (`model.CONTROL`), and one `unparsed` finding
+    saying how many files `read` would have read are left out so, the first named escaped, which every answer about the
     repository is at least of (`query._unparsed`): such a file may import its code, or be a test pytest collects.
     Never read, never listed unread: printed in an answer, such a name forged a line of it (an outside report on
-    0.4.1: `a\\nfake_finding.py`, not parsed, made an answer's line read `fake_finding.py (syntax error ...)`) or sent
-    a terminal escape sequence. No import of one is lost: no identifier holds one."""
+    0.4.1: `a\\nfake_finding.py`, not parsed, made an answer's line read `fake_finding.py (syntax error ...)`), sent a
+    terminal escape sequence, or, not UTF-8, stopped the MCP server (probed for 0.4.1; listed unread since the code
+    review of 0.3.0, round 2). No import of one is lost: no identifier holds one."""
     names = listed.split("\0")
     if not any(map(CONTROL.search, names)):
         return listed, ()
@@ -346,7 +348,7 @@ def _printable(member: Member, listed: str) -> tuple[str, tuple[Finding, ...]]:
     kept = "\0".join(name for name in names if not CONTROL.search(name))
     if not left:
         return kept, ()
-    detail = f"{len(left)} file(s) whose name holds a control character, never read, e.g. {escaped(left[0])}"
+    detail = f"{len(left)} file(s) whose name an answer cannot print as it is, never read, e.g. {escaped(left[0])}"
     return kept, (Finding("unparsed", member.name, 0, detail),)
 
 
@@ -377,7 +379,7 @@ def _configuration(member: Member, listed: str, files: dict[str, str]) -> dict[s
     found: dict[str, str] = {}
     for path, why in _listed_files(member, listed, lambda path: path.rpartition("/")[2] in NAMES):
         if why:
-            continue  # never read: a name that is not UTF-8, or a file the manifest withholds
+            continue  # never read: a file the manifest withholds
         text = files.get(path) if path.endswith(PYTHON) else _text(member.root / path)
         if isinstance(text, str):
             found[path] = text
@@ -386,13 +388,12 @@ def _configuration(member: Member, listed: str, files: dict[str, str]) -> dict[s
 
 def _listed_files(member: Member, listed: str, wanted: Callable[[str], bool]) -> Iterator[tuple[str, str]]:
     """The paths in git's listing that `wanted` takes, sorted, none inside a repository of its own, each with why it is
-    never read (`""` where it may be): a name that is not UTF-8 (it decoded to U+FFFD and was dropped: round 2), or
-    one the manifest withholds. One filter for the Python files and the documents (the simplify pass over 0.4.0)."""
+    never read (`""` where it may be): one the manifest withholds. A name that is not UTF-8 never comes here: `read`
+    leaves it out first (`_printable`). One filter for the Python files and the documents (the simplify pass over
+    0.4.0)."""
     inner = tuple(f"{folder}/" for folder in member.inner)
     for path in sorted({path for path in listed.split("\0") if wanted(path) and not path.startswith(inner)}):
-        if not _utf8(path):
-            yield path, "a name that is not UTF-8"
-        elif any(PurePosixPath(path).full_match(glob) for glob in member.withhold):
+        if any(PurePosixPath(path).full_match(glob) for glob in member.withhold):
             yield path, WITHHELD
         else:
             yield path, ""

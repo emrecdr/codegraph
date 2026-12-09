@@ -523,8 +523,8 @@ def diff(found: DiffImpact, page: Page = PAGE) -> str:
     """A diff's answer (`query.impact_of_diff`): what it compared; the files it does not follow first, as the answer is
     at least of them, then those followed whole, each with why, and the definitions that narrow the rest, each list
     paged on its own (`Page`); then `impact`'s own answer, paged alike. Each path git's diff names, and the name a
-    renamed file had, is written escaped (`escaped`): git lists a name `discover` never reads, one holding a control
-    character (an outside report on 0.4.1), which JSON escapes itself."""
+    renamed file had, is written escaped (`escaped`): git lists a name `discover` never reads, one an answer cannot
+    print as it is (an outside report on 0.4.1; not UTF-8, it stopped the MCP server), which JSON escapes itself."""
     against = f"{found.base[:12]}..{found.head[:12]}" if found.head else f"the working tree against {found.base[:12]}"
     lines = [f"The diff of {found.repo}: {against}, {len(found.files)} file(s) changed."]
     left = [f"  {escaped(one.file)} ({one.left})" for one in found.files if one.left]

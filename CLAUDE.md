@@ -29,7 +29,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (835 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (838 tests at 0.4.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -169,11 +169,12 @@ case checked with pytest's `--fixtures-per-test`.
   working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O (`cache.source_hash` reads the
   package's own modules); `records.py` starts its pool's interpreters. Markdown files are read too, by the same rules,
   for `docs.py` alone, under a label of their own (`Source.docs_label`): a document edited alone is linked again, and
-  nothing else is built again. A name holding a control character (`model.CONTROL`), a file's or a child folder's,
-  is never read, and is said escaped: a folder in a `skipped` finding, a repository's files in one `unparsed`
-  finding, which every answer about it is at least of (`query._unparsed`); a pin's rev, folder or group, a
-  distribution's name and a path git's diff names are printed escaped (`model.escaped`): printed raw, a file named
-  `a\nfake_finding.py` forged a line of an answer (an outside report on 0.4.1).
+  nothing else is built again. A name an answer cannot print as it is (`model.CONTROL`: a control character, a line
+  or paragraph separator, a bidi control, or a name that is not UTF-8), a file's or a child folder's, is never read,
+  and is said escaped: a folder in a `skipped` finding, a repository's files in one `unparsed` finding, which every
+  answer about it is at least of (`query._unparsed`); a pin's rev, folder or group, a distribution's name and a path
+  git's diff names are printed escaped (`model.escaped`). Printed raw, a file named `a\nfake_finding.py` forged a
+  line of an answer (an outside report on 0.4.1), and one not UTF-8 stopped the MCP server (probed).
 - **Each repository's own graph is built as it is, never under its name**: a golden case answers otherwise under a
   `<repo>/` prefix (the standard library's, which looks at the tree's top; two did in 0.3.2); every file of codegraph's
   configuration names (`config.NAMES`) git lists, at any depth, goes to `build` as `config`, and into the repository's

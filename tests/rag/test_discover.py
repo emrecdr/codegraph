@@ -277,12 +277,14 @@ def test_a_workspace_that_is_no_folder_is_said() -> None:
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="macOS and Windows hold no name that is not UTF-8")
-def test_a_file_whose_name_is_no_utf_8_is_listed_unread(tmp_path: Path) -> None:
-    """The code review of 0.3.0, round 2: its name decoded to U+FFFD, it was dropped as gone, and no answer said so."""
+def test_a_file_whose_name_is_no_utf_8_is_never_read_and_is_said_escaped(tmp_path: Path) -> None:
+    """The code review of 0.3.0, round 2: its name decoded to U+FFFD, it was dropped as gone, and no answer said so.
+    Listed unread since, its lone surrogate in an answer stopped the MCP server (0.4.1, probed: `test_mcp.py`)."""
     root = repo(tmp_path, "r", {"a.py": ""}, commit=False)
     (root / os.fsdecode(b"caf\xe9.py")).write_text("x = 1\n")
     source = read(members(tmp_path)[0][0])
-    assert list(source.unread.values()) == ["a name that is not UTF-8"]
+    detail = "1 file(s) whose name an answer cannot print as it is, never read, e.g. caf\\udce9.py"
+    assert source.unread == {} and source.findings == (Finding("unparsed", "r", 0, detail),)
 
 
 def test_two_packages_of_one_monorepo_are_two_repositories(tmp_path: Path) -> None:
@@ -500,7 +502,7 @@ def test_a_file_whose_name_holds_a_control_character_is_never_read_and_is_said_e
     repo(tmp_path, "evil", files)
     workspace = Workspace.open(tmp_path, use_cache=False)
     assert sorted(workspace.files) == ["evil/ok.py"] and workspace.docs == {"evil": ()}
-    detail = "3 file(s) whose name holds a control character, never read, e.g. a\\nfake_finding.py"
+    detail = "3 file(s) whose name an answer cannot print as it is, never read, e.g. a\\nfake_finding.py"
     said = Finding("unparsed", "evil", 0, detail)
     assert [one for one in workspace.findings if one.where == "evil"] == [said]
     connections = query.connections(workspace, "evil/ok.py")
@@ -516,4 +518,22 @@ def test_a_folder_whose_name_holds_a_control_character_is_left_out_and_said_esca
     repo(tmp_path, "good", {"a.py": ""})
     found, skipped = members(tmp_path)
     assert [one.name for one in found] == ["good"]
-    assert skipped == [Finding("skipped", "bad\\x1b[2Jname", 0, "its name holds a control character, never read")]
+    said = "its name an answer cannot print as it is, never read"
+    assert skipped == [Finding("skipped", "bad\\x1b[2Jname", 0, said)]
+
+
+@pytest.mark.parametrize(
+    ("mark", "written"), [("\u2028", "\\u2028"), ("\u202e", "\\u202e")], ids=["line separator", "bidi override"]
+)
+def test_a_name_holding_a_line_separator_or_a_bidi_control_is_never_read_and_is_said_escaped(
+    tmp_path: Path, mark: str, written: str
+) -> None:
+    """The follow-up to an outside report on 0.4.1: a renderer may break a line at U+2028, and a bidi control reorders
+    what a reader sees (Trojan Source), so a name holding one forges an answer as a newline does."""
+    repo(tmp_path, "evil", {f"a{mark}fake.py": "x = 1\n", "ok.py": "y = 1\n"})
+    workspace = Workspace.open(tmp_path, use_cache=False)
+    assert sorted(workspace.files) == ["evil/ok.py"]
+    detail = f"1 file(s) whose name an answer cannot print as it is, never read, e.g. a{written}fake.py"
+    assert [one for one in workspace.findings if one.where == "evil"] == [Finding("unparsed", "evil", 0, detail)]
+    for text in (render.findings(workspace), render.connections(query.connections(workspace, "evil"))):
+        assert mark not in text and written in text, text

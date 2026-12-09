@@ -14,7 +14,9 @@ from rag_helpers import SHARED, editable, repo, text_of, write
 pytest.importorskip("mcp")
 
 from mcp.server.mcpserver import MCPServer
+from mcp.types import CallToolResult, InputRequiredResult
 
+from codegraph_rag import discover
 from codegraph_rag.mcp_server import build_server
 
 
@@ -74,6 +76,33 @@ def test_a_question_asked_wrongly_is_a_tool_error_saying_why(tmp_path: Path) -> 
     (tmp_path / "codegraph-workspace.toml").write_text("[broken\n")
     with pytest.raises(Exception, match="does not parse"):
         asyncio.run(asked("find_code", {"question": "a"}))
+
+
+def test_a_name_that_is_no_utf_8_is_said_escaped_and_the_answer_is_written_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Probed for 0.4.1 over stdio, with the `mcp` library's client: git lists a name that is not UTF-8 (Linux holds
+    one) decoded with a lone surrogate, and listed unread it reached an answer, which the stdio writer could not write
+    (pydantic: "surrogates not allowed"). The call timed out and the server stopped, every later call refused. The
+    name is built here, as macOS and Windows hold none on disk; its answer is written as the stdio writer writes it."""
+    repo(tmp_path, "lat", {"ok.py": "x = 1\n"})
+    listing = discover.git
+
+    def git(root: Path, *args: str, errors: str = "replace") -> str | None:
+        out = listing(root, *args, errors=errors)
+        held = out is not None and args[:1] == ("ls-files",) and "--cached" in args
+        return f"{out}caf\udce9.py\0" if held else out
+
+    monkeypatch.setattr(discover, "git", git)
+    server = build_server(tmp_path)
+
+    async def asked() -> CallToolResult | InputRequiredResult:
+        return await server.call_tool("connections", {"id": "lat"})
+
+    answer = asyncio.run(asked())
+    said = "lat: 1 file(s) whose name an answer cannot print as it is, never read, e.g. caf\\udce9.py"
+    assert said in text_of(answer)
+    assert "\\udce9" in answer.model_dump_json()  # as the stdio writer writes it: pydantic refused a lone surrogate
 
 
 def test_impact_takes_at_least_one_path_and_names_the_file_a_loose_one_may_be(tmp_path: Path) -> None:
