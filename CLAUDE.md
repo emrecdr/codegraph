@@ -115,7 +115,8 @@ lines ignored, pairing in line order (`_paired`), a base path read at its head p
 rename detection) says the file moved (amb #1182), and a base `read` whose key the head lacks paired with the head's
 call written the same (`_reads_called`: a call past a definition is a read and a call, and where the definition is gone
 the call stays alone); broken where the base reached `lost`, gone at the head, and the head reaches nothing in its
-place, `unresolved`, `external` but for a class's member (a base outside may define it), or only the module `lost` was
+place, `unresolved`, `external` for an import alone (a use outside is bound by an import of a module outside, which
+raises where it lacks the name, or is a member a base outside may define; amb #1204), or only the module `lost` was
 looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of it, no folder of
 the name); `ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each
 removed definition, and each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`:

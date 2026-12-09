@@ -310,11 +310,13 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
 - `removed` and `added`: the definitions only one side holds, by id; one moved to another file is one of each.
 - `broken_uses` and `broken_imports`, each a `BrokenUse` or `BrokenImport` of `base`, `head` and `lost`: a use matched
   by its path, user, name and kind, or an import by its path, module, name and the name it binds, its line ignored,
-  whose base reached `lost`, a definition or a file the head holds no more, and whose head reaches nothing in its
-  place: unresolved; outside the repository, but for a class's member, which a base outside may define (a renamed
-  override of `dict.get` or Django's `Model.save` leaves `self.get()` running the base's); or only the module `lost` was
-  in, which binds the name no way (read, with no definition, import or star import of it). Python raises there:
-  AttributeError, ImportError, NameError, or pytest's "fixture not found" for each test requesting a renamed fixture.
+  whose base reached `lost`, a definition or a file the head holds no more, and whose head reaches nothing in its place:
+  unresolved; for an import, outside the repository (a use outside is bound by an import of a module outside, which
+  raises where the module lacks the name, never the use, `def cache` replaced by `from functools import cache`; or is a
+  member a base outside may define, a renamed override of `dict.get` or Django's `Model.save` leaving `self.get()`
+  running the base's); or only the module `lost` was in, which binds the name no way (read, with no definition, import
+  or star import of it). Python raises there: AttributeError, ImportError, NameError, or pytest's "fixture not found"
+  for each test requesting a renamed fixture.
 - `ambiguous`: such records whose base or head is ambiguous, a candidate or the reach gone, uses first: apart, never
   broken, as which file a run takes turns on how the code runs.
 - `possibly_broken`: the head's calls no graph resolves named like a removed definition (`possible_callers`), and each

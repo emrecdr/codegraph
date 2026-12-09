@@ -293,3 +293,20 @@ def test_a_patch_told_to_create_or_not_to_raise_is_not_broken_where_its_target_i
         ("test_a", "pkg.lib.old", "pkg/lib.py::old"),
         ("test_b", "pkg.lib.old", "pkg/lib.py::old"),
     ]
+
+
+def test_a_use_a_change_binds_by_an_import_of_a_module_outside_is_never_broken() -> None:
+    """adk-review's measurement (amb #1204): adk_spec e5f11a60c1 replaced graph.py's own `PYTHON` with `from
+    codegraph.extract import PYTHON`, and `diff` called each use of it broken, its head outside the repository. The
+    name is bound by the import: whether the module outside holds it is not read, and where it does not, the import
+    raises, never the use (CPython 3.14: `def cache` replaced by `from functools import cache` runs). An unresolved
+    head still breaks."""
+    files = {"graph.py": "PYTHON = ('.py', '.pyi')\n\n\ndef cache(f):\n    return f\n\n\n@cache\ndef python(path):\n"}
+    files["graph.py"] += "    return path.endswith(PYTHON)\n"
+    imported = files["graph.py"].replace("PYTHON = ('.py', '.pyi')\n", "from codegraph.extract import PYTHON\n")
+    imported = imported.replace("def cache(f):\n    return f\n", "from functools import cache\n")
+    delta = diff(*changed(files, {"graph.py": imported}))
+    assert [one.id for one in delta.removed] == ["graph.py::PYTHON", "graph.py::cache"]
+    assert (delta.broken_uses, delta.broken_imports) == ((), ())
+    gone = files["graph.py"].replace("PYTHON = ('.py', '.pyi')\n", "")
+    assert [one.head.name for one in diff(*changed(files, {"graph.py": gone})).broken_uses] == ["PYTHON"]

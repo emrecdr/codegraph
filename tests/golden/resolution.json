@@ -2701,6 +2701,21 @@
         "imports": [],
         "possibly": []
       }
+    },
+    {
+      "name": "a use a change binds by an import of a module outside the repository is never broken",
+      "from": "adk-review's measurement (amb #1204), against CPython 3.14: the base's `joined('a', 'b')` runs its own `cache` and `SEP`, the head's `functools.cache` and `os.sep`, both returning 'a/b'; where the module outside lacks the name, the import raises (ImportError: cannot import name 'nothing_here' from 'functools'), never the use. It stands for adk_spec adk_spec/workspace/graph.py:108 at e5f11a60c1, a use of `PYTHON` once that commit replaced the module's own `PYTHON = (\".py\", \".pyi\")` with `from codegraph.extract import PYTHON`",
+      "files": {
+        "graph.py": "SEP = \"/\"\n\n\ndef cache(f):\n    return f\n\n\n@cache\ndef joined(a, b):\n    return a + SEP + b\n"
+      },
+      "head": {
+        "graph.py": "from functools import cache\nfrom os import sep as SEP\n\n\n@cache\ndef joined(a, b):\n    return a + SEP + b\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "possibly": []
+      }
     }
   ]
 }

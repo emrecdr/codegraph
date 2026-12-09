@@ -20,13 +20,16 @@ and a call resolved nowhere), and where that definition is gone the head keeps t
 would have no counterpart (`_reads_called`).
 
 Broken: the base's record was `local` and reached `lost` (its definition, else its file); the head holds `lost` no more;
-and the head's reaches nothing in its place: `unresolved`; `external`, but where `lost` was a class's member, which a
-base outside the repository may define (`self.get` of a `dict` subclass whose `get` was renamed runs dict's); or only
-the module `lost` was looked up in (a definition's file, a module's package), which binds the name no way: a file read,
+and the head's reaches nothing in its place: `unresolved`; for an import, `external`; or only the module `lost` was
+looked up in (a definition's file, a module's package), which binds the name no way: a file read,
 with no definition, import or star import of it, and for a package no folder of the name. Python then raises where the
 code runs it, AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under
 3.14's deferred annotations, raises only where it is read). Never guessed: a head record that reaches a definition that
-still exists is not broken, as Python may run that one; one whose base or head is `ambiguous`, where a candidate or the
+still exists is not broken, as Python may run that one; nor is a use `external`, bound by an import of a module outside
+the repository, where that import raises if the module lacks the name, never the use (amb #1204: adk_spec replaced its
+own `PYTHON` with `from codegraph.extract import PYTHON`; CPython 3.14: `def cache` replaced by `from functools import
+cache` runs), or a member a base outside may define (`self.get` of a `dict` subclass whose `get` was renamed runs
+dict's); one whose base or head is `ambiguous`, where a candidate or the
 reach is gone, is listed apart; a use `unresolved` in a file where a star import that runs may bind any name (`_open`)
 is a lead, listed with `possibly_broken`, as Python runs that module's name where it has one and raises NameError where
 it lacks it (review round 1 of 0.4.1, CPython 3.14: `def join` removed under `from os.path import *` runs
@@ -87,7 +90,7 @@ def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> De
     git's rename detection gives it: a use or an import there is matched under its head path, and `lost` stays the
     base's id or path. A definition moved is still removed and added, by id."""
     where = dict(moved or {})
-    after = _After(base, head, where)
+    after = _After(head, where)
     unread = {one.path for one in base.files if not one.parsed}
     removed = tuple(one for one in base.symbols if after.gone(one.id, definition=True))
     added = tuple(one for one in head.symbols if one.id not in base._kinds and one.path not in unread)
@@ -111,9 +114,8 @@ class _After:
     """What `diff` asks of the head, each read once: whether a definition or a file is gone, and whether a record
     reaches nothing in its place."""
 
-    def __init__(self, base: Graph, head: Graph, moved: Mapping[str, str]) -> None:
+    def __init__(self, head: Graph, moved: Mapping[str, str]) -> None:
         self.moved = moved
-        self.classes = {one.id for one in base.symbols if one.kind == "class"}
         self.ids = head._kinds
         self.files = {one.path: one for one in head.files}
         self.binds = {(one.path, one.bound) for one in head.imports if one.name != "*"}
@@ -130,15 +132,16 @@ class _After:
         return lost not in self.ids and (file is None or file.parsed)
 
     def nothing(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
-        """Whether the head's record reaches nothing in place of `lost`: nowhere; outside the repository, but for a
-        class's member, which the graph reads so where a base of the object's class is outside (`link._Uses._object`)
-        and Python may find the member there (a renamed override of Django's `Model.save`: `self.save()` runs the
-        base's); or only the module `lost` was looked up in, which binds its name no way (`_binds_not`)."""
+        """Whether the head's record reaches nothing in place of `lost`: nowhere; outside the repository, for an
+        import alone: a use outside is bound by an import of a module outside, which raises where the module lacks the
+        name, or is a member a base outside may define, the graph reading it so where a base of the object's class is
+        outside (`link._Uses._object`: a renamed override of Django's `Model.save` leaves `self.save()` running the
+        base's), and Python may run either (amb #1204); or only the module `lost` was looked up in, which binds its
+        name no way (`_binds_not`)."""
         if now.status == "unresolved":
             return True
         if now.status == "external":
-            path, _, qualname = lost.rpartition("::")
-            return not (definition and f"{path}::{qualname.rpartition('.')[0]}" in self.classes)
+            return isinstance(now, Import)
         return now.status == "local" and not now.symbol and self._binds_not(now.target, lost, definition=definition)
 
     def starred(self, now: Use | Import) -> bool:
