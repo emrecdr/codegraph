@@ -11,7 +11,9 @@
   and uses among them;
 - `callers`: who calls a definition (or a file's, a folder's, a repository's), directly or on through its callers,
   each with its chain of calls, and the calls no graph resolves that are named like it, apart;
-- `find` and `context`: the code a question names, ranked, and the snippets to hand a model.
+- `find` and `context`: the code a question names, ranked, and the snippets to hand a model;
+- `impact_of_diff`: `impact` of the change git's diff says, each changed line of code mapped to the innermost
+  definition holding it.
 
 Inside a repository a change is followed through importers and the files that take a definition through a re-export,
 and through a test file too, as `conftest.py` and a test's helpers take the code for the tests that import them:
@@ -22,14 +24,17 @@ change only with their agreement."""
 from __future__ import annotations
 
 import ast
+import io
 import re
+import tokenize
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from codegraph import Graph, Symbol
-from codegraph.extract import PYTHON, _parsed
+from codegraph import File, Graph, Symbol
+from codegraph.config import NAMES
+from codegraph.extract import PYTHON, _parsed, extract
 from codegraph.link import _first_package, _packages_of, _trie  # how link reads roots: one rule for both packages
 from codegraph.model import _EVERY_CLASS, _private, module_parts
 
@@ -1472,3 +1477,193 @@ def _unresolved_mine(subject: Subject, mine: Sequence[Ref]) -> list[Finding]:
         return []
     detail = f"{len(mine)} call(s) in its code resolve to no definition, e.g. {first_call(mine)}: it may call more"
     return [Finding("unresolved", subject.id, 0, detail)]
+
+
+#: Why a changed file is followed whole, or not followed, in the package's own words.
+ADDED = "added: every line is new"
+DELETED = "deleted: what imported it is not followed, as the graph holds it no more"
+NOT_PYTHON = "not Python: not followed"
+CONFIGURES = "says how the code runs: how it changes what imports resolve to is not followed"
+NOT_HELD = "not in the graph read now: not followed"
+MODE = "only its mode changed: nothing runs otherwise"
+COMMENTS = "only blank lines and comments changed: nothing runs otherwise"
+BINARY = "git reads it as binary: its lines are not compared"
+TYPE = "its type changed (a file, a link): every line counts"
+UNREAD = "its text on one side of the change does not parse: its definitions there are not known"
+#: A change as git's status letter says it.
+_CHANGE = {"A": "added", "C": "copied", "D": "deleted", "R": "renamed", "T": "type changed"}
+#: The tokens that are no code: a changed line holding only these changes nothing that runs.
+_NO_CODE = frozenset(
+    {
+        tokenize.COMMENT,
+        tokenize.NL,
+        tokenize.NEWLINE,
+        tokenize.INDENT,
+        tokenize.DEDENT,
+        tokenize.ENCODING,
+        tokenize.ENDMARKER,
+    }
+)
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class ChangedFile:
+    """A file a diff changes and how `impact_of_diff` follows it: `change` (modified, added, deleted, renamed, copied,
+    type changed), the file it was (`was`, renamed or copied), the innermost definitions its changed lines of code
+    touch (`definitions`, by id, on either side of the change); `whole`, why it is given to `impact` with no
+    definition narrowing it, or `left`, why it is not given at all. A file with neither is given with its
+    definitions."""
+
+    file: str
+    change: str
+    was: str = ""
+    definitions: tuple[str, ...] = ()
+    whole: str = ""
+    left: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DiffImpact:
+    """`impact` of a diff: the repository, the commit compared from (`base`) and to (`head`, empty for the working
+    tree), each file changed and how it is followed, and `impact`'s answer (None where no file is followed)."""
+
+    repo: str
+    base: str
+    head: str
+    files: tuple[ChangedFile, ...]
+    impact: Impact | None
+
+
+def impact_of_diff(workspace: Workspace, repo: str, revisions: str = "HEAD") -> DiffImpact:
+    """`impact` of the change git's diff of `repo` says (`discover.diff`): `REV` (HEAD by default), the working tree
+    against it, its untracked files as added; `A..B`, the commits after A up to B, given to `impact` as the change's
+    commit, so each git pin says whether it holds the change. Each changed line of code is mapped to the innermost
+    definitions holding it on its own side of the change (`_mapped`): the old text's, from git's objects, so a
+    definition the change removes is seen; the new text's, from the graph, or for a range from git's objects, as the
+    working tree may have moved on. They are the answer by definition's, and narrow their file's importers as
+    `impact`'s `symbols` do. A file is followed whole, no definition narrowing it, where a changed line of code lies
+    outside every definition (code that runs at import), a definition it held is gone, or it is added, renamed,
+    binary, of another type or not parsed; it is said and not followed where it is deleted, is no Python, or changes no
+    line of code (comments, blank lines, its mode). The replay of 0.4.0 took a commit's changed definitions the same
+    way. Limit: a line is numbered as git numbers it, at each `\\n`, and the graph's lines as Python's, at a lone `\\r`
+    too, so a file holding one maps lines below it elsewhere (found in none of codegraph's own files). `ValueError` as
+    `discover.diff` says, and for a repository the workspace lacks."""
+    known(workspace, repo)
+    read = discover.diff(_root(workspace, repo), revisions)
+    held = {one.path: one for one in workspace.graphs[repo].files}
+    files = [_followed(workspace, repo, read, one, held) for one in read.changes]
+    files += [_followed(workspace, repo, read, discover.Change(path, "A"), held) for path in read.untracked]
+    given = [one for one in files if not one.left]
+    paths = [one.file.partition("/")[2] for one in given]
+    named = [definition for one in given if not one.whole for definition in one.definitions]
+    found = impact(workspace, {repo: paths}, symbols=named, commit=read.head) if paths else None
+    return DiffImpact(repo, read.base, read.head, tuple(sorted(files)), found)
+
+
+def _followed(
+    workspace: Workspace, repo: str, read: discover.Diff, change: discover.Change, held: Mapping[str, File]
+) -> ChangedFile:
+    """How one changed file is followed: not at all, whole, or by the definitions its changed lines touch."""
+    file, was = f"{repo}/{change.path}", f"{repo}/{change.was}" if change.was else ""
+    kind = _CHANGE.get(change.status, "modified")
+    if left := _left(change, held):
+        return ChangedFile(file, kind, was, left=left)
+    if kind != "modified" or change.binary or not held[change.path].parsed:
+        return ChangedFile(file, kind, was, whole=_whole(change, held[change.path]))
+    return _mapped(workspace, repo, read, change)
+
+
+def _left(change: discover.Change, held: Mapping[str, File]) -> str:
+    """Why a changed file is not followed, or `""`: a file `impact` cannot be given, or one no line of whose runs
+    otherwise."""
+    if change.status == "D":
+        return DELETED
+    if not change.path.endswith(PYTHON):
+        return CONFIGURES if change.path.rpartition("/")[2] in NAMES else NOT_PYTHON
+    if change.path not in held:
+        return NOT_HELD
+    if change.status == "M" and change.mode and not (change.removed or change.added or change.binary):
+        return MODE
+    return ""
+
+
+def _whole(change: discover.Change, file: File) -> str:
+    """Why a changed file is followed whole: no line of it is mapped to a definition."""
+    if change.status == "R":
+        return f"renamed from {change.was}: what imported it by that name is not followed"
+    if change.status == "C":
+        return f"copied from {change.was}: every line is new"
+    if change.status == "A":
+        return ADDED
+    if change.status == "T":
+        return TYPE
+    return BINARY if change.binary else f"not parsed ({file.why}): no definition of it is known"
+
+
+def _mapped(workspace: Workspace, repo: str, read: discover.Diff, change: discover.Change) -> ChangedFile:
+    """A modified file by the innermost definitions holding its changed lines of code, each line on its own side: the
+    removed ones in the text as it was, the added ones in the text as it is. Followed whole where a line of code lies
+    outside every definition, or a definition it touches is gone from the graph."""
+    file = f"{repo}/{change.path}"
+    root = _root(workspace, repo)
+    old = _side(change.path, discover.blob(root, change.blob)) if change.removed else ((), frozenset())
+    if read.head:
+        new = _side(change.path, discover.blob(root, change.now)) if change.added else ((), frozenset())
+    else:  # the working tree's, as the graph was built from it
+        symbols = tuple(one for one in workspace.graphs[repo].symbols if one.path == change.path)
+        new = (symbols, _code_lines(workspace.texts[repo][change.path]))
+    if old is None or new is None:
+        return ChangedFile(file, "modified", whole=UNREAD)
+    removed = [line for line in change.removed if line in old[1]]
+    added = [line for line in change.added if line in new[1]]
+    if not removed and not added:
+        return ChangedFile(file, "modified", left=COMMENTS)
+    (gone, outside_old), (touched, outside) = _innermost(old[0], removed), _innermost(new[0], added)
+    definitions = tuple(sorted(f"{file}::{name}" for name in gone | touched))
+    lost = [one for one in definitions if one not in workspace.definitions]
+    whole = ""
+    if outside or outside_old:
+        where = f"line {outside[0]}" if outside else f"line {outside_old[0]} as it was"
+        whole = f"{where} changes code outside its definitions, which runs at import"
+    elif lost:
+        are = "is" if len(lost) == 1 else "are"
+        whole = f"{_first(lost, CANDIDATES)} {are} no longer defined here: what used it is followed by file"
+    return ChangedFile(file, "modified", definitions=definitions, whole=whole)
+
+
+def _side(path: str, text: str | None) -> tuple[tuple[Symbol, ...], frozenset[int]] | None:
+    """A side of a change read from git's objects: its definitions and its lines of code; None where it does not
+    parse."""
+    if text is None or not (facts := extract(path, text)).file.parsed:
+        return None
+    return facts.symbols, _code_lines(text)
+
+
+def _code_lines(text: str) -> frozenset[int]:
+    """The lines of `text` holding code, numbered as git numbers them (at each `\\n`): every line of a string among
+    them (a blank line in a docstring is the string's), never a comment or a blank line outside one, but a comment on
+    the first two, which may be a script's `#!` or the file's encoding. Every line where it does not tokenize."""
+    text = text.removeprefix("﻿")
+    try:
+        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
+    except tokenize.TokenError, SyntaxError:
+        return frozenset(range(1, text.count("\n") + 2))
+    found: set[int] = set()
+    for token in tokens:
+        if token.type not in _NO_CODE or (token.type == tokenize.COMMENT and token.start[0] <= 2):
+            found.update(range(token.start[0], token.end[0] + 1))
+    return frozenset(found)
+
+
+def _innermost(symbols: Sequence[Symbol], lines: Iterable[int]) -> tuple[set[str], list[int]]:
+    """The innermost definitions holding each line, by qualified name: a method, never its class, but where the line is
+    the class's own (its signature, a decorator, a statement of its body between methods); an attribute a method sets
+    on its object beside the method, as neither holds the other. And the lines none holds: the module's own code."""
+    found: set[str] = set()
+    outside: list[int] = []
+    for line in lines:
+        holding = [one.qualname for one in symbols if one.first <= line <= one.last]
+        if not holding:
+            outside.append(line)
+        found |= {name for name in holding if not any(other.startswith(f"{name}.") for other in holding)}
+    return found, outside

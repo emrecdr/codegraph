@@ -7,7 +7,7 @@ version the three repositories share, as an optional extra; never a server writt
 The workspace is the one the server was started for, and no tool names another: an agent misled by text it read could
 otherwise point the server at any folder of the person's (adk-spec's MCP server, after its outside audit). Each call
 reads the workspace again, from the cache where nothing changed (1.5 s for 20 repositories, measured), so an answer is
-never older than the call. Twelve tools, each a few words for the agent to choose by (Anthropic's "Writing effective
+never older than the call. Thirteen tools, each a few words for the agent to choose by (Anthropic's "Writing effective
 tools for agents"); every answer is text, under 24,000 characters, saying what it left out, each list of it cut on its
 own and paged with `limit` and `offset` (the audit of 0.4.0: "ask a narrower question" could not be followed)."""
 
@@ -31,6 +31,7 @@ from .cli import (
     COPIES_IN_TESTS,
     DEPTH_MOST,
     DETAILED,
+    DIFF,
     LIMIT,
     LINES_MOST,
     MAX_DEPTH,
@@ -57,7 +58,9 @@ connections lists every connection of a file, definition, folder or repository, 
 repositories (imports with the definition each takes, importers, tests, bases, subclasses, overrides, calls, callers,
 uses); callers says who calls a definition, directly or on through its callers, each with its chain, and apart who
 reads it as a value; callees says what it calls, directly or on down; impact given changed definitions says, beside
-the files, the definitions that may run or use them; workspace lists the
+the files, the definitions that may run or use them; impact_of_diff reads the change from git's diff (the
+uncommitted work, or a range of commits) and answers as impact, by the definitions its changed lines touch;
+workspace lists the
 repositories, their dependencies and what could not be followed; duplicates, duplicate_groups and similar_code give
 copies of code and code like a definition, as leads with scores, never as links. Every answer says what it is at least
 of: a call that resolves to no definition is counted there, and named like the definition asked of, listed as a
@@ -75,7 +78,7 @@ MATCHES = (
 
 
 def build_server(root: Path) -> MCPServer:
-    """The server for the workspace at `root`, with its eleven tools."""
+    """The server for the workspace at `root`, with its thirteen tools."""
     server = MCPServer(name="codegraph", instructions=INSTRUCTIONS)
     held: list[Workspace] = []
 
@@ -193,6 +196,7 @@ def build_server(root: Path) -> MCPServer:
         return render.bounded(render.context(entries, left))
 
     _callees_tool(server, opened)
+    _diff_tool(server, opened)
     _clone_tools(server, opened)
     return server
 
@@ -219,6 +223,29 @@ def _callees_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     ) -> str:
         found = _asked(query.callees, opened(), id, transitive=transitive, tests=tests, max_depth=max_depth)
         return render.bounded(render.callees(found, render.Page(limit, offset, detailed)))
+
+
+def _diff_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
+    """`impact` read from git's diff (`query.impact_of_diff`), apart from `build_server`, as the clone tools are."""
+
+    @server.tool(
+        description="What a change reaches, as impact answers, read from git's diff of a repository: by default the "
+        "uncommitted work against HEAD, staged or not, untracked files as added; given a revision, the work against "
+        "it; given A..B, the commits after A up to B, with whether each consumer's git pin holds B. Each changed line "
+        "of code maps to the innermost definitions holding it, which narrow the answer; a file changed outside its "
+        "definitions, added, renamed or binary is followed whole. At least: each file it does not follow is said "
+        "(deleted, not Python, or only comments, blank lines or its mode changed), with what impact is at least of.",
+        annotations=READS,
+    )
+    def impact_of_diff(
+        repo: Annotated[str, Field(description="The changed repository's name")],
+        base: Annotated[str, Field(description=DIFF)] = "HEAD",
+        limit: Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)] = render.LINES,
+        offset: Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)] = 0,
+        detailed: Annotated[bool, Field(description=DETAILED)] = False,
+    ) -> str:
+        found = _asked(query.impact_of_diff, opened(), repo, base)
+        return render.bounded(render.diff(found, render.Page(limit, offset, detailed)))
 
 
 def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:

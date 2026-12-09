@@ -27,6 +27,7 @@ from .query import (
     CoChange,
     Connections,
     Dependent,
+    DiffImpact,
     Edge,
     Entry,
     Impact,
@@ -514,3 +515,18 @@ def _place(identifier: str, line: int, single: str) -> str:
 
 def _maybe(ambiguous: bool) -> str:
     return " (one of several answers)" if ambiguous else ""
+
+
+def diff(found: DiffImpact, page: Page = PAGE) -> str:
+    """A diff's answer (`query.impact_of_diff`): what it compared; the files it does not follow first, as the answer is
+    at least of them, then those followed whole, each with why, and the definitions that narrow the rest, each list
+    paged on its own (`Page`); then `impact`'s own answer, paged alike."""
+    against = f"{found.base[:12]}..{found.head[:12]}" if found.head else f"the working tree against {found.base[:12]}"
+    lines = [f"The diff of {found.repo}: {against}, {len(found.files)} file(s) changed."]
+    lines += _listed("Not followed", [f"  {one.file} ({one.left})" for one in found.files if one.left], page)
+    lines += _listed("Followed whole", [f"  {one.file} ({one.whole})" for one in found.files if one.whole], page)
+    given = [f"  {name}" for one in found.files if not (one.left or one.whole) for name in one.definitions]
+    lines += _listed("By definition", given, page)
+    if found.impact is None:
+        return "\n".join([*lines, "", "Nothing to follow: no Python file the graph holds changes a line of code."])
+    return "\n".join([*lines, "", impact(found.impact, page)])

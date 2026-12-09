@@ -14,12 +14,14 @@ directly (`adk_spec/workspace/`), so keep those four as they are or tell adk-spe
 from codegraph's graphs: who depends on a repository and at which pin; what a change reaches, in its repository and in
 every one that depends on it, and whether now or only on the next pin bump, by file and, given changed definitions, by
 definition, with, apart, the tests and the documents that name the changed code and the files its history says usually
-change with it; how one file reaches another; every connection of a file, a definition, a folder or a repository, typed
-and both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds slot in); who
-calls a definition, directly or on through its callers (`callers`), and what it calls, directly or on down (`callees`);
-where the code a question names is, as snippets to hand a model, each with the tests that reach its file; and which code
-is copied or alike, as leads with scores. It has a Python API, `python -m codegraph_rag`, and an MCP server, the
-optional extra `codegraph-ast[mcp]` (the owner's choices of 2026-12-08). codegraph never imports it.
+change with it, the change given by its files or read from git's diff (`impact_of_diff`, each changed line of code
+mapped to the innermost definition holding it); how one file reaches another; every connection of a file, a definition,
+a folder or a repository, typed and both ways, its calls and uses among them (`connections`, whose list of groups is
+where more kinds slot in); who calls a definition, directly or on through its callers (`callers`), and what it calls,
+directly or on down (`callees`); where the code a question names is, as snippets to hand a model, each with the tests
+that reach its file; and which code is copied or alike, as leads with scores. It has a Python API,
+`python -m codegraph_rag`, and an MCP server, the optional extra `codegraph-ast[mcp]` (the owner's choices of
+2026-12-08). codegraph never imports it.
 
 ## Commands
 
@@ -153,7 +155,12 @@ case checked with pytest's `--fixtures-per-test`.
 - **Reads the workspace's repositories, never writes them.** Files as git lists them, git run with no optional lock and
   `core.fsmonitor` off, never as `git status` (which writes the index and runs hooks), `git log` never checking a
   signature (a repository's `log.showSignature` runs its own `gpg.program`), a revision never read as an option, a link
-  never followed; it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A
+  never followed; a diff (`discover.diff`) read by git's plumbing (`diff-index`, `diff-tree`), never `git diff`, which
+  rewrote the index for a file whose stat alone changed, with every filter driver turned off (comparing the working
+  tree ran a clean filter `.git/info/attributes` chose), no submodule asked (its `git status` ran its own filter), no
+  missing blob fetched (`protocol.allow=never`: a partial clone's fetch ran its `core.sshCommand`), and no program
+  `diff.external`, a diff driver or textconv names, each probed (`tests/rag/test_diff.py`); it writes only
+  `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. A
   second working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O (`cache.source_hash`
   reads the package's own modules); `records.py` starts its pool's interpreters. Markdown files are read too, by the
   same rules, for `docs.py` alone, under a label of their own (`Source.docs_label`): a document edited alone is linked

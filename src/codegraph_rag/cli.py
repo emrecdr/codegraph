@@ -51,6 +51,11 @@ WITHIN = "a repository, folder (repo/folder) or file: only the groups with a mem
 FIND_MOST, CONTEXT_MOST, SIMILAR_MOST = 50, 20, 50
 BUDGET_LEAST, BUDGET_MOST = 1_000, 20_000
 LINES_MOST, OFFSET_MOST, DEPTH_MOST = 500, 1_000_000, 100
+#: What `impact`'s `--diff` and the MCP tool `impact_of_diff`'s `base` take, in one wording.
+DIFF = (
+    "read the change from git's diff: HEAD (given nothing) for the uncommitted work, staged or not, untracked files "
+    "as added; another revision to compare the work with; or A..B for the commits after A up to B"
+)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -99,8 +104,7 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
                 DONE,
             )
         case "impact":
-            found = query.impact(workspace, {args.repo: args.paths}, symbols=args.symbol, commit=args.commit)
-            return found, render.impact(found, _page(args)), DONE
+            return _impact_answer(workspace, args)
         case "connections":
             joined = query.connections(workspace, args.id, groups=args.group)
             return joined, render.connections(joined, _page(args)), DONE
@@ -138,6 +142,20 @@ def _call_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object
     return reached, render.callees(reached, _page(args)), DONE
 
 
+def _impact_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
+    """`impact` of the files given, or of git's diff (`--diff`), which gives the files, the definitions and, for a
+    range, the commit: the two ways are never mixed. Either is paged alike (`_page`)."""
+    if args.diff is None:
+        if not args.paths:
+            raise ValueError("give the changed files, by path in the repository, or --diff to read them from git")
+        found = query.impact(workspace, {args.repo: args.paths}, symbols=args.symbol, commit=args.commit)
+        return found, render.impact(found, _page(args)), DONE
+    if args.paths or args.symbol or args.commit:
+        raise ValueError("give the changed files or --diff, not both: --diff reads files, definitions and commit")
+    read = query.impact_of_diff(workspace, args.repo, args.diff)
+    return read, render.diff(read, _page(args)), DONE
+
+
 def _clone_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
     """The copies a clone command asks for, apart from `answer` (its branches passed the limit once both the
     connections and the clones commands joined)."""
@@ -173,7 +191,7 @@ def _parser() -> argparse.ArgumentParser:
         "impact", help="what a change to files in a repository reaches, here and elsewhere, and the documents naming it"
     )
     impact.add_argument("repo")
-    impact.add_argument("paths", nargs="+", help="the changed files, by path in the repository")
+    impact.add_argument("paths", nargs="*", help="the changed files, by path in the repository (or --diff)")
     impact.add_argument(
         "--symbol",
         action="append",
@@ -182,6 +200,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     impact.add_argument("--commit", default="", help="the change's commit, to tell whether each pin holds it")
     _paging(impact, detailed=True)
+    impact.add_argument("--diff", nargs="?", const="HEAD", metavar="REV", help=DIFF)
     path = commands.add_parser("path", help="the chain of imports from one file (or definition) to another")
     path.add_argument("source", help="repo/path, or repo/path::Name")
     path.add_argument("target", help="repo/path, or repo/path::Name")

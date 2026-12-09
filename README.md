@@ -242,6 +242,7 @@ from codegraph_rag import (
     duplicates,
     find,
     impact,
+    impact_of_diff,
     path,
     similar,
 )
@@ -255,6 +256,8 @@ connections(workspace, "shared/src/shared/models.py::Order")  # every connection
 callers(workspace, "shared/src/shared/models.py::Order.total", transitive=True)  # who calls it, and on, nearest first
 callees(workspace, "service/service/report.py::page", transitive=True)  # what it calls, and what those call, downward
 impact(workspace, {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order.total"])  # by definition
+impact_of_diff(workspace, "shared")  # the uncommitted work's, by the definitions its changed lines touch
+impact_of_diff(workspace, "shared", "v1.2..HEAD")  # a range's, and whether each git pin holds its end
 find(workspace, "where are orders written to disk")  # files and their definitions, best first
 context(workspace, "where are orders written to disk")  # the definitions' code, lines and neighbours, for a model
 duplicates(workspace, "shared/src/shared")  # its code's copies elsewhere: exact, renamed or near, per other folder
@@ -330,6 +333,22 @@ code files it leaves out hold no use of the code the change runs that a graph re
 like it: they change with it as one piece of work; of the tests it leaves out in adk-review, 30 of 48 reach it through a
 call no graph resolves. It says what runs the change, and never replaces the answer by file.
 
+`impact_of_diff` (`impact REPO --diff [REV]`, and the MCP tool of that name) reads the change from git's diff instead
+of being told it: by default the uncommitted work against HEAD, staged or not, untracked files as added; given a
+revision, the work against it; given `A..B`, the commits after A up to B, whose end is the change's commit, so each git
+pin says whether it holds the change. Each changed line of code (a comment or a blank line outside a string is none) is
+mapped to the innermost definition holding it, on its own side of the change: the old text's read from git's objects,
+so a definition the change removes is seen. Those definitions give the answer by definition and narrow their file's
+importers, as `symbols` do. A file is followed whole where a changed line lies outside every definition (code that runs
+at import, a module's docstring among it, as `__doc__` is read at run time), a definition it held is gone, or it is
+added, renamed, binary or not parsed; a deleted file, one of another language and one whose code did not change
+(comments, blank lines, its mode) are said and not followed. git reads it by its plumbing, never `git diff`, which
+rewrote the index, with every filter driver turned off, no submodule asked and no missing blob fetched. Measured on five
+codegraph commits: in each of their 18 Python files the definitions found were those a plain `ast` mapping of the
+commit's diff found, but module constants, which codegraph keeps as definitions; 14 files were followed by definition
+and 4 whole (two module docstrings, an import, a method the commit removed); git's part took 13-15 ms for a range, and
+the command 0.2 s with a warm cache.
+
 Copies are leads with scores, never links. `duplicates` takes a definition (a class with its methods), a file or a
 folder, and finds each of its functions, methods and classes another holds `exact` (the same code: docstrings, comments,
 formatting and decorators aside), `renamed` (the same code under other names and literals) or `near` (80% or more of its
@@ -354,13 +373,14 @@ python -m codegraph_rag connections shared/src/shared/models.py::Order
 python -m codegraph_rag callers shared/src/shared/models.py::Order.total --transitive --tests --limit 50
 python -m codegraph_rag callees service/service/report.py::page --max-depth 3 --detailed
 python -m codegraph_rag impact shared src/shared/models.py --symbol src/shared/models.py::Order.total
+python -m codegraph_rag impact shared --diff  # or --diff REV, or --diff A..B
 python -m codegraph_rag context "where are orders written to disk"
 python -m codegraph_rag duplicates shared/src/shared --tests
 python -m codegraph_rag duplicate-groups --within shared --offset 30
 python -m codegraph_rag similar shared/src/shared/models.py::Order
 ```
 
-As an MCP server, with the optional extra `codegraph-ast[mcp]` (twelve read-only tools, each taking what its command
+As an MCP server, with the optional extra `codegraph-ast[mcp]` (thirteen read-only tools, each taking what its command
 takes; the workspace is fixed when the server starts, and no tool names another folder):
 
 ```json

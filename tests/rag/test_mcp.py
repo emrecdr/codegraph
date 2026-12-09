@@ -1,4 +1,4 @@
-"""The MCP server, where its optional extra is installed: twelve read-only tools over the workspace it was started
+"""The MCP server, where its optional extra is installed: thirteen read-only tools over the workspace it was started
 for, each answering in text, and a repository not in the workspace a tool error, never a crash."""
 
 from __future__ import annotations
@@ -19,7 +19,7 @@ def text_of(result: object) -> str:
     return "\n".join(getattr(block, "text", "") for block in getattr(result, "content", ()))
 
 
-def test_twelve_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
+def test_thirteen_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
     server = build_server(editable(tmp_path))
 
     async def asked() -> tuple[list[str], str, str, str]:
@@ -40,6 +40,7 @@ def test_twelve_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> Non
         "duplicates",
         "find_code",
         "impact",
+        "impact_of_diff",
         "import_path",
         "similar_code",
         "workspace",

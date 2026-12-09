@@ -15,9 +15,11 @@ from .model import Finding, Link, Pin, Repo
 from .query import (
     Callees,
     Callers,
+    ChangedFile,
     CoChange,
     Connections,
     Dependent,
+    DiffImpact,
     Edge,
     Entry,
     Group,
@@ -32,6 +34,7 @@ from .query import (
     dependents,
     find,
     impact,
+    impact_of_diff,
     path,
 )
 from .search import Hit
@@ -41,11 +44,13 @@ __all__ = [
     "Affected",
     "Callees",
     "Callers",
+    "ChangedFile",
     "Clone",
     "CloneGroup",
     "CoChange",
     "Connections",
     "Dependent",
+    "DiffImpact",
     "Duplicates",
     "Edge",
     "Entry",
@@ -74,6 +79,7 @@ __all__ = [
     "duplicates",
     "find",
     "impact",
+    "impact_of_diff",
     "path",
     "similar",
 ]

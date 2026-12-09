@@ -14,7 +14,8 @@ those as they are.
 `codegraph_rag` (`src/codegraph_rag`, the same distribution) answers questions about several repositories at once from
 codegraph's graphs: who depends on a repository and at which pin, what a change reaches across them and when (by file,
 and by definition given changed definitions; apart, the tests and documents naming the changed code and the files that
-usually change with it), how one file reaches another, every connection of a file, a definition, a folder or a
+usually change with it; the change given by its files or read from git's diff, `impact_of_diff`), how one file reaches
+another, every connection of a file, a definition, a folder or a
 repository, typed and both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds
 slot in), who calls a definition (`callers`) and what it calls (`callees`), where the code a question names is, each
 snippet with the tests that reach its file, and which code is copied or alike. It has a Python API,
@@ -104,7 +105,10 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
 
 - It reads the workspace's repositories and never writes them (files as git lists them, git with no optional lock,
   `core.fsmonitor` off and never as `git status`, `git log` never checking a signature, as a repository's
-  `log.showSignature` runs its own `gpg.program`, no revision read as an option, no link followed); it writes only
+  `log.showSignature` runs its own `gpg.program`, no revision read as an option, no link followed; a diff read by git's
+  plumbing, `diff-index` and `diff-tree`, never `git diff`, which rewrote the index, with every filter driver turned
+  off, no submodule asked, no missing blob fetched (`protocol.allow=never`) and no program a diff driver names, each
+  probed in `tests/rag/test_diff.py`); it writes only
   `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules. All its I/O is in `discover.py` and `cache.py`
   (`records.py` starts its pool's interpreters); a second working tree of a repository is skipped. Markdown files are
   read too, by the same rules, for `docs.py` alone, under a label of their own: a document edited alone is linked

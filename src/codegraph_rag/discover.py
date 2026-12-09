@@ -1,7 +1,8 @@
 """Finding the workspace's repositories and reading them: with `cache`, the package's only I/O. Each repository is
 read, never written: its Python and Markdown files as git lists them (tracked, and untracked but not ignored), and the
-files that say how its code runs, at any depth (codegraph's `config.NAMES`); its pyproject.toml and uv.lock; and, once
-an impact asks, which Python files its last commits changed (`history`). git runs with no optional lock and
+files that say how its code runs, at any depth (codegraph's `config.NAMES`); its pyproject.toml and uv.lock; once
+an impact asks, which Python files its last commits changed (`history`); and, once a diff is asked, git's diff of
+its work or of a range, with the blobs it names (`diff`, `blob`). git runs with no optional lock and
 `core.fsmonitor` off, and never as `git status`, which rewrites the index and runs the repository's own hooks and
 filters (the code review of 0.3.0): no repository's configuration runs a program of its choosing, and nothing in a
 repository is written. A revision a repository names (a pin) never reaches git as an option.
@@ -81,6 +82,35 @@ HISTORY = 1000
 BIG = 30
 #: Where `history`'s output starts a commit: `%x01` and its id, a token no path ending in `.py` can be.
 _STARTS = re.compile(r"\x01(?:[0-9a-f]{40}|[0-9a-f]{64})")
+#: The diff `diff` reads, each option for a reason. It runs git's plumbing (`diff-index`, `diff-tree`), never `git
+#: diff`: the porcelain rewrote `.git/index` for a file whose stat alone had changed, `--no-optional-locks` or not,
+#: and reads the settings a person keeps for reading diffs (`diff.algorithm`, `diff.interHunkContext`, `diff.renames`,
+#: `diff.relative`, `diff.noprefix`, `diff.external`, ...), so its answer hung on them (each probed for 0.4.1, git
+#: 2.56). `--raw -p -z` gives, in one call, so one view of the working tree, each file's status, blobs and paths
+#: (NUL-separated, never quoted), then its hunks.
+_DIFF = (
+    "--raw",
+    "-p",
+    "-z",
+    "-U0",  # the changed lines alone, no context around them
+    "--no-abbrev",  # whole blob ids, as `blob` takes them
+    "-M",  # a rename said as one (git's 50% likeness), not a deletion and an addition: either is followed the same way
+    "--no-ext-diff",  # no program `diff.external` or a diff driver's `command` names
+    "--no-textconv",  # no program a diff driver's `textconv` names
+    "--no-color",
+    "--relative",  # paths from the repository's folder, a monorepo's package reading its own, as `history` does
+    "--ignore-submodules=all",  # never a submodule's `git status`, which ran the submodule's own clean filter (probed)
+    "--src-prefix=a/",  # the names a file's hunks are keyed by (`_name`)
+    "--dst-prefix=b/",
+)
+#: No blob a partial clone lacks is fetched: the fetch a patch needed ran the repository's own `core.sshCommand`
+#: (probed); every transport refused, the read fails and says so.
+_OFFLINE = ("-c", "protocol.allow=never")
+#: A hunk's header in a -U0 patch: where its removed lines start in the old text, where its added lines start in the
+#: new one (each count after a comma, left out where it is one).
+_HUNK = re.compile(r"@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+#: git's C escapes in a quoted path, each one byte (`quote_c_style`); any other byte is three octal digits.
+_ESCAPED = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 
 
 @dataclass(frozen=True, slots=True)
@@ -381,6 +411,221 @@ def history(root: Path, commit: str) -> tuple[tuple[str, ...], ...] | None:
         if 0 < len(python) <= BIG and (named := tuple(filter(_utf8, python))):
             found.append(named)
     return tuple(found)
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Change:
+    """A file a diff changes, as git says: `status` its letter (`A` added, `D` deleted, `M` modified, `R` renamed, `T`
+    its type changed, `U` unmerged); `path` where it is, a deleted file's own; `was` where it was, renamed; `blob` the
+    blob it was and `now` the one it is (empty for none, and for the working tree's text); whether its mode changed,
+    and whether git reads it as binary (no line compared); and the lines it changes, by number: `removed` in the text
+    as it was, `added` in the text as it is. Numbers alone: no source text is kept."""
+
+    path: str
+    status: str
+    was: str = ""
+    blob: str = ""
+    now: str = ""
+    mode: bool = False
+    binary: bool = False
+    removed: tuple[int, ...] = ()
+    added: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Diff:
+    """What `diff` read: the commit compared from (`base`), the commit compared to (`head`, empty for the working
+    tree), each file changed, by path, and, for the working tree, the files git lists untracked and not ignored,
+    which no diff shows."""
+
+    base: str
+    head: str
+    changes: tuple[Change, ...]
+    untracked: tuple[str, ...] = ()
+
+
+def diff(root: Path, revisions: str = "HEAD") -> Diff:
+    """A change, as git's diff of the repository at `root` says: `REV` (HEAD by default), the working tree against
+    that commit, staged or not, with the untracked files as added; `A..B`, the commits after A up to B (HEAD for a side
+    left out), from git's objects alone. Each revision becomes its whole commit id first, never one that reads as an
+    option (`_REVISION`), and only that id reaches the diff. Comparing the working tree, every filter git's
+    configuration names is turned off (`_unfiltered`). `ValueError` for a revision naming no commit, a symmetric range,
+    or a diff git cannot read (a blob a partial clone lacks, never fetched)."""
+    base, head = _revisions(root, revisions)
+    if head:
+        done = _run(root, *_OFFLINE, "diff-tree", "-r", *_DIFF, "--end-of-options", base, head)
+    else:
+        done = _run(root, *_OFFLINE, *_unfiltered(root), "diff-index", *_DIFF, "--end-of-options", base)
+    if done is None or done.returncode != 0:
+        said = done.stderr.decode("utf-8", "replace").strip().splitlines()[-1:] if done is not None else []
+        raise ValueError(f"git could not read the diff of {root}{f': {said[0]}' if said else ''}")
+    untracked = () if head else _untracked(root)
+    return Diff(base, head, _changes(done.stdout), untracked)
+
+
+def blob(root: Path, name: str) -> str | None:
+    """A blob's text as git keeps it, None where git has it not: `cat-file` runs no filter or textconv unless asked,
+    and a blob a partial clone lacks is never fetched (`_OFFLINE`). Only a whole object id reaches git."""
+    return git(root, *_OFFLINE, "cat-file", "blob", name) if _COMMIT.fullmatch(name) else None
+
+
+def _revisions(root: Path, given: str) -> tuple[str, str]:
+    """The commits a diff compares: from, and to (empty for the working tree)."""
+    if "..." in given:
+        raise ValueError(f"{given!r} is a symmetric range: give A..B, A their merge base (`git merge-base A B`)")
+    start, dots, end = given.partition("..")
+    if not dots:
+        return _commit(root, given or "HEAD"), ""
+    return _commit(root, start or "HEAD"), _commit(root, end or "HEAD")
+
+
+def _commit(root: Path, revision: str) -> str:
+    """The whole id of the commit `revision` names; `ValueError` where it names none, or reads as an option."""
+    found = (
+        git(root, "rev-parse", "--verify", "-q", f"{revision}^{{commit}}") if _REVISION.fullmatch(revision) else None
+    )
+    if not found:
+        raise ValueError(f"{revision!r} names no commit in {root}")
+    return found.strip()
+
+
+def _unfiltered(root: Path) -> tuple[str, ...]:
+    """`-c` settings turning off each filter driver git's configuration names (its `clean`, `process` and `required`):
+    comparing the working tree, git ran the clean or the process command a repository's attributes chose, from
+    `.gitattributes` or from `.git/info/attributes`, which no option turns off (probed). `ValueError` where a driver's
+    name cannot be given to `-c`, which reads its first `=` as the value's start."""
+    done = _run(root, "config", "-z", "--name-only", "--get-regexp", r"^filter\.")
+    if done is None or done.returncode not in (0, 1):  # 1: none is configured
+        raise ValueError(f"git could not read the configuration of {root}")
+    keys = done.stdout.decode("utf-8", "surrogateescape").split("\0")
+    names = sorted({key.removeprefix("filter.").rpartition(".")[0] for key in keys if key.startswith("filter.")} - {""})
+    if any("=" in name or not _utf8(name) for name in names):
+        raise ValueError(f"a filter {root} configures cannot be turned off, so its working tree is not compared")
+    settings = ("clean=", "process=", "required=false")
+    return tuple(arg for name in names for setting in settings for arg in ("-c", f"filter.{name}.{setting}"))
+
+
+def _untracked(root: Path) -> tuple[str, ...]:
+    """The files git lists untracked and not ignored, as `read` lists them."""
+    listed = git(root, "ls-files", "-z", "--others", "--exclude-standard", errors="surrogateescape")
+    if listed is None:
+        raise ValueError(f"git could not list the untracked files of {root}")
+    return tuple(sorted(one for one in listed.split("\0") if one))
+
+
+def _changes(out: bytes) -> tuple[Change, ...]:
+    """Each file of the raw part with the lines its hunks change; a file listed for its stat alone, whose lines and
+    mode are as they were (plumbing lists it, unrefreshed), is no change."""
+    records, patch = _raw(out)
+    hunks = _hunks(patch.decode("utf-8", "surrogateescape"))
+    found = []
+    for one in records:
+        binary, removed, added = hunks.get(one.path, (False, [], []))
+        if one.status == "M" and not (binary or removed or added or one.mode):
+            continue
+        found.append(replace(one, binary=binary, removed=tuple(removed), added=tuple(added)))
+    return tuple(sorted(found))
+
+
+def _raw(out: bytes) -> tuple[list[Change], bytes]:
+    """The raw part's records (`:<mode> <mode> <blob> <blob> <status>`, then one path, or two for a rename or a copy,
+    each ended by a NUL), and the patch after them. Read record by record, never split at every NUL: a text file may
+    hold one past where git looks for binary."""
+    records = []
+    at = 0
+    while out.startswith(b":", at):
+        end = out.index(b"\0", at)
+        mode, now_mode, was, now, status = out[at + 1 : end].decode("ascii").split(" ")
+        paths = []
+        for _ in range(2 if status[0] in "RC" else 1):
+            at, end = end + 1, out.index(b"\0", end + 1)
+            paths.append(out[at:end].decode("utf-8", "surrogateescape"))
+        at = end + 1
+        before = paths[0] if len(paths) == 2 else ""
+        records.append(Change(paths[-1], status[0], before, _object(was), _object(now), mode != now_mode))
+    return records, out[at + 1 :] if out.startswith(b"\0", at) else out[at:]
+
+
+def _object(name: str) -> str:
+    """A blob's id; empty for none (git's zeros: no file, or the working tree's, not hashed)."""
+    return "" if not name.strip("0") else name
+
+
+def _hunks(patch: str) -> dict[str, tuple[bool, list[int], list[int]]]:
+    """Each file's part of the patch, by its path: whether git reads it as binary, and the lines it removes and adds. A
+    type change is two parts of one path, joined."""
+    parts: list[list[str]] = []
+    for line in patch.split("\n"):
+        if line.startswith("diff --git "):
+            parts.append([line])
+        elif parts:
+            parts[-1].append(line)
+    found: dict[str, tuple[bool, list[int], list[int]]] = {}
+    for part in parts:
+        name, binary, removed, added = _part(part)
+        if name is not None:
+            had = found.get(name, (False, [], []))
+            found[name] = (had[0] or binary, had[1] + removed, had[2] + added)
+    return found
+
+
+def _part(lines: list[str]) -> tuple[str | None, bool, list[int], list[int]]:
+    """One file's part of the patch: its path, whether git reads it as binary, and the numbers of the lines it removes
+    (in the old text) and adds (in the new). Its header is read only before its first hunk: a removed line `-- x` is
+    written `--- x` among them."""
+    header: dict[str, str] = {}
+    removed: list[int] = []
+    added: list[int] = []
+    old = new = -1
+    for line in lines[1:]:
+        if line.startswith("@@ ") and (hunk := _HUNK.match(line)):
+            old, new = int(hunk[1]), int(hunk[2])
+        elif old < 0:
+            label = next((one for one in ("--- ", "+++ ", "rename to ", "Binary files ") if line.startswith(one)), "")
+            header.setdefault(label, line.removeprefix(label))
+        elif line.startswith("-"):
+            removed.append(old)
+            old += 1
+        elif line.startswith("+"):
+            added.append(new)
+            new += 1
+    return _name(lines[0], header), "Binary files " in header, removed, added
+
+
+def _name(first: str, header: dict[str, str]) -> str | None:
+    """The path a file's part of the patch is about: its new name, or its old one where it is deleted; a rename's new
+    name where no line is compared; else the one name of git's first line, `a/<name> b/<name>` (a binary file)."""
+    for label, prefix in (("+++ ", "b/"), ("--- ", "a/")):
+        if (written := header.get(label, "/dev/null")) != "/dev/null":
+            return _unquoted(written).removeprefix(prefix)
+    if "rename to " in header:
+        return _unquoted(header["rename to "])
+    both = first.removeprefix("diff --git ")
+    if both.startswith('"'):
+        return _unquoted(both).removeprefix("a/")
+    name = both[2 : 2 + (len(both) - 5) // 2]
+    return name if both == f"a/{name} b/{name}" else None
+
+
+def _unquoted(written: str) -> str:
+    """A path as a patch writes it: as it is, less the tab git ends a name holding a space with; or, where it holds a
+    quote, a backslash, a control character or a byte past ASCII, between quotes, escaped as C escapes them."""
+    if not written.startswith('"'):
+        return written.removesuffix("\t")
+    found = bytearray()
+    at = 1
+    while at < len(written) and written[at] != '"':
+        escaped = written[at + 1 : at + 2] if written[at] == "\\" else ""
+        if not escaped:
+            found += written[at].encode("utf-8", "surrogateescape")
+            at += 1
+        elif escaped in "01234567":
+            found.append(int(written[at + 1 : at + 4], 8))
+            at += 4
+        else:
+            found.append(_ESCAPED.get(escaped, ord(escaped)))
+            at += 2
+    return found.decode("utf-8", "surrogateescape")
 
 
 def git(root: Path, *args: str, errors: str = "replace") -> str | None:

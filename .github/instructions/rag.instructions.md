@@ -10,13 +10,17 @@ applyTo: "src/codegraph_rag/**/*.py"
 - All I/O is in `discover.py` (git, and reading the repositories' files) and `cache.py`
   (`<workspace>/.codegraph/rag.*.json`, written by `codegraph.store`'s rules). The repositories are read, never written;
   git runs with no optional lock and `core.fsmonitor` off, never as `git status`, `git log` with `--no-show-signature`,
-  and no revision reaches it as an option; a link is never followed. Every other module is pure: text and graphs in,
-  records out; `records.py` alone starts a pool, of interpreters, whose workers print nothing (they share the MCP
-  server's stdout), and imports it only to start one (a Python built without interpreters makes the records here).
-  Every file of codegraph's configuration names (`codegraph.config.NAMES`) git lists, at any depth, is read and passed
-  to `build` as `config`, in the code's label (`discover._configuration`). Markdown files are read for `docs.py` alone,
-  under a label of their own (`Source.docs_label`), so a document edited alone rebuilds nothing else: their code spans
-  and links to Python files become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost).
+  and no revision reaches it as an option; a link is never followed. A diff (`discover.diff`) is read by `diff-index` or
+  `diff-tree`, never `git diff` (it rewrote `.git/index`), with each option of `_DIFF` for a reason given beside it,
+  every filter driver turned off (`_unfiltered`) and `protocol.allow=never` (`_OFFLINE`); a new git call that reads a
+  blob or the working tree takes the same guards, each probed in `tests/rag/test_diff.py`. Every other module is pure:
+  text and graphs in, records out; `records.py` alone starts a pool, of interpreters, whose workers print nothing (they
+  share the MCP server's stdout), and imports it only to start one (a Python built without interpreters makes the
+  records here). Every file of codegraph's configuration names (`codegraph.config.NAMES`) git lists, at any depth, is
+  read and passed to `build` as `config`, in the code's label (`discover._configuration`). Markdown files are read for
+  `docs.py` alone, under a label of their own (`Source.docs_label`), so a document edited alone rebuilds nothing else:
+  their code spans and links to Python files become `Citation`s, never words of the search index (tried for 0.4.0: 0.047
+  of MRR lost).
 - A file's record (`records.py`) is its facts and words from one parse, kept by path and text hash under `VERSION`,
   Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in `MAKERS`.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: a golden case of
@@ -35,6 +39,11 @@ applyTo: "src/codegraph_rag/**/*.py"
   a caller nor a callee. A use that reads the asked definition as a value is listed apart from its callers
   (`Callers.values`), never a caller; `callees` reads the uses down (`calls.down`), a dispatching call marked.
   `impact`'s answer by file stays exactly as it was; the answer by definition comes beside it.
+- `impact_of_diff` maps each changed line of code (tokenized: a comment or a blank line outside a string is none) to
+  the innermost definitions holding it, each line on its own side: the old text's from git's objects, the new text's
+  from the graph (or git's objects, for a range). A file changed outside its definitions, or losing one, is followed
+  whole; an added, renamed, binary or unparsed one too; a deleted one, or one of another language, is said, never
+  followed. Then it calls `impact` unchanged, with a range's end as `commit`.
 - Ranking is measured: run `.github/skills/rag-benchmark` before and after a change to `search.py`, and keep it only
   where its MRR interval is above zero on the kind of question it aims at, with no loss beyond its interval on the
   others. Embeddings need 5 points of recall@10 on questions with the code words taken out (the owner's gates of
