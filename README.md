@@ -429,32 +429,32 @@ NamedTuple or a pydantic model declares one. A class defined in the same list of
 
 What a definition's code uses is read with Python's scopes (a function's names are those it binds anywhere in it, a
 class body's are read by the body alone, a comprehension, a lambda and type parameters have their own) and resolved as
-its imports are, never by a name matched across files: a name of the module, an import's (`from x import f`,
-`import a.b`, `import a.b as c`, a function's own import), through re-exports, packages and submodules; a member of
-`self` or `cls` as `lookup` gives it for the method's class, of `super()` for its bases; a member of an object whose
-class is declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's annotation) or made by the class
-(`r = Repo()`, `Repo().save()`), never by a call past it (`Repo.load()`, a classmethod's or an outside factory's result,
-is of no class here); a module `importlib.import_module("a.b")` or `__import__` names, and a name bound once to
-`import_module("a.b")`, a function's local or the module's own, as that module (CPython's answer); a member
-`getattr(x, "m")` names; a patch's target, a `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`,
-`monkeypatch.setattr("a.b.c", value)` or `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest
-module, then its names and members), or of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or
-`monkeypatch.delattr(x, "m")` names, read as any member is, where `unittest.mock` or the `mock`
-package binds the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`: a
-patch reads its target and replaces it, never calls it, and one a module binds no way, or a class here does not define,
-is kept, `unresolved`, as entering the patch raises AttributeError (CPython 3.14). Past a function or a variable a name stops there, its value's type not followed, so a use
-reaches the deepest definition it can. A member no class here defines is outside the repository where a base is, as
-Python finds it there; unresolved otherwise. A call or a decorator whose name goes on past the definition it reaches
-(`f.cache_clear()`, `logger.info()`, `self.writer.run()`, `Model.model_validate()`, `@app.get("/")`) reads that
-definition and calls what no graph resolves, so it is never among the definition's callers, nor a call of a class's
-`__init__`. A call of what cannot be known (an untyped parameter's member, a local bound otherwise, a callee that is no
-name) is kept, `unresolved`, by its name as written, so `callees` is "at least"; a builtin's call, a literal's method
-(`", ".join`) and a local's own value are no use, as they reach no code here. Calling a class runs its `__init__` and
-`__new__`, which `callers` reads; a call that dispatches may run each override (`self.step()` in a base, a subclass's
-`step`). `possible_callers` lists apart, as leads, never callers, the calls
-resolved nowhere whose name as written ends in the definition's (the class's for its `__init__` or `__new__`), in its
-own file, each file that reaches it by imports (on through each, an import taking another definition of its file alone
-not counted) and each file holding one of its callers: `def load(r): r.get_user()` in a file that imports `Repo`.
+its imports are, never by a name matched across files: a name of the module, an import's (`from x import f`, `import
+a.b`, `import a.b as c`, a function's own import), through re-exports, packages and submodules; a member of `self` or
+`cls` as `lookup` gives it for the method's class, of `super()` for its bases; a member of an object whose class is
+declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's annotation) or made by the class (`r =
+Repo()`, `Repo().save()`), never by a call past it (`Repo.load()`, a classmethod's or an outside factory's result, is of
+no class here); a module `importlib.import_module("a.b")` or `__import__` names, and a name bound once to
+`import_module("a.b")`, a function's local or the module's own, as that module (CPython's answer); a member `getattr(x,
+"m")` names; a patch's target, a `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`,
+`monkeypatch.setattr("a.b.c", value)` or `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the
+longest module, then its names and members), or of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m",
+value)` or `monkeypatch.delattr(x, "m")` names, read as any member is, where `unittest.mock` or the `mock` package binds
+the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`: a patch reads its
+target and replaces it, never calls it, and one a module binds no way, or a class here does not define, is kept,
+`unresolved`, as entering the patch raises AttributeError (CPython 3.14). Past a function or a variable a name stops
+there, its value's type not followed, so a use reaches the deepest definition it can. A member no class here defines is
+outside the repository where a base is, as Python finds it there; unresolved otherwise. A call or a decorator whose name
+goes on past the definition it reaches (`f.cache_clear()`, `logger.info()`, `self.writer.run()`,
+`Model.model_validate()`, `@app.get("/")`) reads that definition and calls what no graph resolves, so it is never among
+the definition's callers, nor a call of a class's `__init__`. A call of what cannot be known (an untyped parameter's
+member, a local bound otherwise, a callee that is no name) is kept, `unresolved`, by its name as written, so `callees`
+is "at least"; a builtin's call, a literal's method (`", ".join`) and a local's own value are no use, as they reach no
+code here. Calling a class runs its `__init__` and `__new__`, which `callers` reads; a call that dispatches may run each
+override (`self.step()` in a base, a subclass's `step`). `possible_callers` lists apart, as leads, never callers, the
+calls resolved nowhere whose name as written ends in the definition's (the class's for its `__init__` or `__new__`), in
+its own file, each file that reaches it by imports (on through each, an import taking another definition of its file
+alone not counted) and each file holding one of its callers: `def load(r): r.get_user()` in a file that imports `Repo`.
 
 Measured at HEAD (December 2026) on codegraph, adk-spec and adk-review, built with no configuration: of the call sites
 that can reach repository code (all but the 17-33% outside it; codegraph's tests read its `src` package as outside with
