@@ -1,8 +1,9 @@
 """The links that cross repositories, by codegraph's own resolution: no resolver of this package's.
 
 Each repository's own graph is built alone, its paths as they are: it answers everything inside the repository. Under
-a `<repo>/` prefix two of codegraph's 59 golden cases answer otherwise, as a few rules look at the repository's top
-(a module that shadows the standard library's; library code's own root), so the prefix is never used for that.
+a `<repo>/` prefix a golden case of codegraph's answers otherwise, as a rule looks at the repository's top (a module
+that shadows the standard library's); two of 59 did in 0.3.2, library code's own root the other, which 0.4.0's run
+path answers alike (85 cases, measured). So the prefix is never used for that.
 
 Each consumer is then built once more, with the library files of every repository it depends on, directly or through
 another (the closure: a re-export in one dependency of another's definition is followed only with both), every path

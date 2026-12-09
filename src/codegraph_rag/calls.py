@@ -119,11 +119,11 @@ class UseIndex:
     may run or use, each such use; and `unresolved`, each call no graph resolves.
 
     Inside a repository, who may run or use each definition and file is its graph's own `uses_of`, each record saying
-    how, whatever it comes to read (a pytest fixture, one day: the core's to decide). Only what crosses is read here: a
-    consumer's uses the links keep, and what a use may run in another repository, by `lookup` and `overrides` read
-    across them (the simplify pass over 0.4.0: a copy of `uses_of` made by hand, from `used_by` and `callers`, gave
-    the same `into`, in order, on five repositories of 2,850 files, and took 0.31-0.43 s where this takes 0.23-0.26
-    s)."""
+    how, whatever it comes to read (a pytest fixture's request among them, since 0.4.0: the core's to decide). Only
+    what crosses is read here: a consumer's uses the links keep, and what a use may run in another repository, by
+    `lookup` and `overrides` read across them (the simplify pass over 0.4.0: a copy of `uses_of` made by hand, from
+    `used_by` and `callers`, gave the same `into`, in order, on five repositories of 2,850 files, and took 0.31-0.43 s
+    where this takes 0.23-0.26 s)."""
 
     def __init__(self, workspace: Workspace) -> None:
         self.kinds = {f"{repo}/{one.id}": one.kind for repo, graph in workspace.graphs.items() for one in graph.symbols}

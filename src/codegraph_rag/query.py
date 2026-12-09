@@ -229,12 +229,12 @@ def impact(
 
 def callers(workspace: Workspace, identifier: str, *, transitive: bool = False, tests: bool = False) -> Callers:
     """Who calls the definition `identifier` names, or a file's, a folder's or a repository's definitions, from outside
-    it: the calls and decorators that may run it (codegraph's `callers`, across repositories: a dispatching call to
-    what it overrides, a call of a class whose `__init__` it is), each caller once with its chain; with `transitive`,
-    who calls those, and on; the tests left out unless `tests` (a helper or a fixture in a test folder is a caller,
-    as it is an importer). Apart, `possible`: the calls no graph resolves named like it, in the files that reach it by
-    imports (`_reached`) or hold a caller, which may call it; those elsewhere counted in `unknown`. `ValueError` for an
-    id that names nothing exactly, naming what it may be, as `connections` refuses."""
+    it: the calls, decorators and pytest fixture requests that may run it (codegraph's `callers`, across repositories:
+    a dispatching call to what it overrides, a call of a class whose `__init__` it is), each caller once with its
+    chain; with `transitive`, who calls those, and on; the tests left out unless `tests` (a helper or a fixture in a
+    test folder is a caller, as it is an importer). Apart, `possible`: the calls no graph resolves named like it, in
+    the files that reach it by imports (`_reached`) or hold a caller, which may call it; those elsewhere counted in
+    `unknown`. `ValueError` for an id that names nothing exactly, naming what it may be, as `connections` refuses."""
     subject = _subject(workspace, identifier)
     index = workspace.calls
     leave = frozenset() if tests else workspace.collected

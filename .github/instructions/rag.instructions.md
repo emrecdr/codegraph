@@ -12,32 +12,34 @@ applyTo: "src/codegraph_rag/**/*.py"
   git runs with no optional lock and `core.fsmonitor` off, never as `git status`, `git log` with `--no-show-signature`,
   and no revision reaches it as an option; a link is never followed. Every other module is pure: text and graphs in,
   records out; `records.py` alone starts a pool, of interpreters, whose workers print nothing (they share the MCP
-  server's stdout). Markdown files are read for `docs.py` alone: their code spans and links to Python files become
-  `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost).
+  server's stdout). Markdown files are read for `docs.py` alone, under a label of their own (`Source.docs_label`), so
+  a document edited alone rebuilds nothing else: their code spans and links to Python files become `Citation`s, never
+  words of the search index (tried for 0.4.0: 0.047 of MRR lost).
 - A file's record (`records.py`) is its facts and words from one parse, kept by path and text hash under `VERSION`,
   Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in `MAKERS`.
-- Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: two of codegraph's
-  golden cases answer otherwise. Only `link.consumer_links` builds under prefixes, and keeps only what crosses
-  repositories.
+- Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: a golden case of
+  codegraph's answers otherwise (link.py's docstring). Only `link.consumer_links` builds under prefixes, and keeps only
+  what crosses repositories.
 - Never guess: two repositories that answer an import stay `ambiguous`; an undeclared import is a `Finding`, never a
   `Link`; a test crosses by import (`via == "imports"`), never by its name; a git pin holds a change only where git
   says its commit holds it. A document's code span or link to a Python file counts only where it names exactly one
   definition or file, with Graphify's guards for prose words. An answer says what it is "at least" of. What history
   says (`RepoImpact.changed_with`) is listed apart, never among the graph's files or tests.
 - Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `uses_of` gives, each record saying
-  how; never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged).
-  Only what crosses repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own
-  graph found the use outside or nowhere), overrides and a class call's `__init__` across repositories. A call no
-  graph resolves is counted in an answer's "at least" and, named like the asked definition, listed apart as a
-  `PossibleCall`; never an edge, never a caller. `impact`'s answer by file stays exactly as it was; the answer by
-  definition comes beside it.
+  how; never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged). Only what crosses
+  repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own graph found the use
+  outside or nowhere), overrides and a class call's `__init__` across repositories. A call no graph resolves is
+  counted in an answer's "at least" and, named like the asked definition, listed apart as a `PossibleCall`; never an
+  edge, never a caller. `impact`'s answer by file stays exactly as it was; the answer by definition comes beside it.
 - Ranking is measured: run `.github/skills/rag-benchmark` before and after a change to `search.py`, and keep it only
-  where its MRR interval is above zero. Embeddings need 5 points of recall@10 on questions with the code words taken
-  out (the owner's gate of 2026-12-08).
+  where its MRR interval is above zero on the kind of question it aims at, with no loss beyond its interval on the
+  others. Embeddings need 5 points of recall@10 on questions with the code words taken out (the owner's gates of
+  2026-12-08).
 - An answer stays under `render.LIMIT` characters and says what it left out. An MCP tool never takes a folder: the
   workspace is the one the server was started for.
 - Deterministic: every record tuple sorted, BM25 summed in the words' sorted order, ties broken by id.
-- Copies (`clones.py`) are leads with scores, never links; its cache holds hashes, sizes and imported names, never
-  source text (the renamed hash reduces a literal to its type); near copies are made in memory, never kept.
+- Copies (`clones.py`) are leads with scores, never links; its cache holds hashes, sizes and the names a body uses,
+  per file by the hash of its text, as the records are, never source text (the renamed hash reduces a literal to its
+  type); near copies are made in memory, never kept.
 - McCabe complexity at most 10, line length 120. Docstrings say why, and cite the measurement or decision behind a
   rule.

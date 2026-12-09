@@ -25,8 +25,9 @@ matched every other record, hence their not counting; similar leads, 26% relevan
 on this module over the owner's workspace of 20 repositories (2026-12-08): the 298 before/after pairs of
 arjancodes-examples identical in text hash alike, and the 206 of them above the floor are each found; fingerprints
 take 1.4 s for adk_review's 3,560 definitions (one more parse of each file), 0.6 MB of JSON, 11-13 s for the
-workspace's 38,500, once a commit; the near pieces 6.6 s and 155 MB for its 25,500 definitions of 3 statements or
-more, 4.5 s of it parsing again, at the first question that asks; after it, an answer takes 0.01-0.05 s."""
+workspace's 38,500 made anew, then only an edited file's again (`prints`); the near pieces 6.6 s and 155 MB for its
+25,500 definitions of 3 statements or more, 4.5 s of it parsing again, at the first question that asks; after it, an
+answer takes 0.01-0.05 s."""
 
 from __future__ import annotations
 

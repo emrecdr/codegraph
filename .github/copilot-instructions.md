@@ -13,11 +13,12 @@ those as they are.
 
 `codegraph_rag` (`src/codegraph_rag`, the same distribution) answers questions about several repositories at once from
 codegraph's graphs: who depends on a repository and at which pin, what a change reaches across them and when (by file,
-and by definition given changed definitions), how one file reaches another, every connection of a file, a definition, a
-folder or a repository, typed and both ways, its calls and uses among them (`connections`, whose list of groups is where
-more kinds slot in), who calls a definition (`callers`), where the code a question names is, each snippet with the tests
-that reach its file, and which code is copied or alike. It has a Python API, `python -m codegraph_rag` and an MCP
-server, the optional extra `codegraph[mcp]`. codegraph never imports it.
+and by definition given changed definitions; apart, the tests and documents naming the changed code and the files that
+usually change with it), how one file reaches another, every connection of a file, a definition, a folder or a
+repository, typed and both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds
+slot in), who calls a definition (`callers`), where the code a question names is, each snippet with the tests that reach
+its file, and which code is copied or alike. It has a Python API, `python -m codegraph_rag` and an MCP server, the
+optional extra `codegraph[mcp]`. codegraph never imports it.
 
 ## Commands
 
@@ -41,12 +42,12 @@ ruff: line length 120, McCabe complexity at most 10: split a function rather tha
 `build(sources, commit=, tests=, unread=, extracted=, config=, installed=)` runs two stages over the files sorted by
 path:
 
-1. `extract(path, text)` (extract.py): one file alone gives `FileFacts`: symbols (a method's `self.x` attributes
-   among them), imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where built
-   from `__file__` (syspath.py), and the names each definition's code uses with where Python's scopes bind them
-   (uses.py). A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)` is every step after the
-   parse, for a caller that parsed already (codegraph_rag); `build`'s `extracted` takes facts a caller kept as they
-   are. A new fact goes in `facts_of`.
+1. `extract(path, text)` (extract.py): one file alone gives `FileFacts`: symbols (a method's `self.x` attributes among
+   them), imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where built from
+   `__file__` (syspath.py), the names each definition's code uses with where Python's scopes bind them, and the pytest
+   fixtures it defines and requests (uses.py). A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)`
+   is every step after the parse, for a caller that parsed already (codegraph_rag); `build`'s `extracted` takes facts a
+   caller kept as they are. A new fact goes in `facts_of`.
 2. `link(facts, commit, tests, roots)` (link.py): resolves each import to a file and, through re-exports, to a
    definition; resolves bases; derives `Covers`; resolves each use through the same machinery and `Graph.lookup`
    (`_Uses`). `roots` are what `config` (configuration files' text by path) and `installed` (folders on every file's
@@ -68,9 +69,11 @@ use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 doe
 scope, or by a test class, standing for every test in it. store.py keeps a graph at `<root>/.codegraph/graph.json`:
 the library's only I/O.
 
-`tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of resolution
-gets a golden case, not only a unit test (see `.github/instructions/golden.instructions.md`). A case may give the
-calls too, `callers` and `callees` per definition id, each such case's `from` naming a real call.
+`tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
+import, a call or a fixture request resolves to gets a golden case, not only a unit test (see
+`.github/instructions/golden.instructions.md`). A case may give `config`, and the calls too, `callers` and `callees`
+per definition id, each such case's `from` naming a real call; a fixture's request is a call, checked with pytest's
+`--fixtures-per-test`.
 
 ## Invariants: never break these
 
@@ -109,7 +112,7 @@ calls too, `callers` and `callees` per definition id, each such case's `from` na
   always linked whole. Many records are made on a pool of interpreters (`InterpreterPoolExecutor`, one per 1 MB up
   to the CPUs), else here: below two workers or 20 files, and where the pool cannot start or breaks. A worker imports
   `records` alone, never the main module, and prints nothing (the MCP server's stdout).
-- Each repository's own graph is built as it is, never under its name (two golden cases answer otherwise under a
+- Each repository's own graph is built as it is, never under its name (a golden case answers otherwise under a
   prefix), its pyproject.toml and setup.py passed as `config`; what crosses repositories comes from one more build of a
   consumer with its dependencies' library files, their package roots `installed` on its path.
 - Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a test
@@ -176,9 +179,10 @@ a harder one is named as an option, never built unasked.
 
 ## How a change is made here
 
-A finding is reproduced before it is fixed; Python's own behaviour is checked against CPython; the new test fails on
-the commit before; the graphs of real code (the stdlib, the venv, adk-spec, adk-review) are compared before and
-after, and every changed record is explained. The skills in `.github/skills/` hold each step.
+A finding is reproduced before it is fixed; Python's own behaviour is checked against CPython, and pytest's fixtures
+against its `--fixtures-per-test`; the new test fails on the commit before; the graphs of real code (the stdlib, the
+venv, adk-spec, adk-review) are compared before and after, and every changed record is explained. The skills in
+`.github/skills/` hold each step.
 
 Docstrings and comments say *why*, and cite the review or the measurement behind a rule. Commit subjects start
 `codegraph:` or `ci:`; the body gives the rationale and where it came from. Actions in workflows are pinned by commit

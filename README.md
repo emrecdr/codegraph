@@ -32,10 +32,10 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   (a class's attribute a method sets on its object among them), from its first decorator (`first`) through its
   signature's colon (`head`) to its last line (`last`).
 - `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`: `status`
-  is `local` (`target` the file it names), `external`, `ambiguous` (`candidates` each file that answers, or one
-  behind a module of no package that keeps another from standing alone) or
-  `unresolved`; `symbol` the definition a name reaches through re-exports, empty where unknown; `packages` the
-  `__init__.py` files it runs on the way; `lazy` inside a function, `type_checking` under `TYPE_CHECKING`.
+  is `local` (`target` the file it names), `external`, `ambiguous` (`candidates` each file that answers, or one behind a
+  module of no package that keeps another from standing alone) or `unresolved`; `symbol` the definition a name reaches
+  through re-exports, empty where unknown; `packages` the `__init__.py` files it runs on the way; `lazy` inside a
+  function, `type_checking` under `TYPE_CHECKING`.
 - `Inherit(symbol, line, base, target)`: a class's base as written (`namedtuple()` for a call, `<expression>` for
   anything else no name writes), `target` its definition's id where resolved.
 - `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
@@ -43,10 +43,9 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   `user` its qualified name (empty for the module's own code; `user_id` is the definition's id, or the path), `name`
   as written (`self.run`, `Repo().save`, `super().step`, `job.items[].run` for a callee that is no name), `kind`
   `call`, `read`, `base`, `decorator`, `annotation`, `import` (a module a string names) or `fixture` (a pytest fixture
-  a test or a fixture requests); `status` as an import's,
-  `local` reaching `symbol` (the deepest definition the name reaches) or `target` (a file reached as a module),
-  `candidates` where `ambiguous`; `dispatch` where it is a member of an object a subclass may make, so each of
-  `overrides(symbol)` may run instead.
+  a test or a fixture requests); `status` as an import's, `local` reaching `symbol` (the deepest definition the name
+  reaches) or `target` (a file reached as a module), `candidates` where `ambiguous`; `dispatch` where it is a member of
+  an object a subclass may make, so each of `overrides(symbol)` may run instead.
 
 `graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
 reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in
@@ -63,11 +62,12 @@ tree, `facts_of(path, text, tree)` (the text with a byte-order mark taken off, a
 
 An absolute import resolves only from the folders a run of its file puts on its path, so the files that say how the
 code runs are passed as text too, by path as git lists them: `build(sources, commit=sha, config={"pyproject.toml":
-text, "tests/pytest.ini": text})`, any of `pyproject.toml`, `setup.cfg`, `setup.py`, `pytest.ini`, `pytest.toml` and
-`tox.ini`. pytest's `pythonpath` reaches the tests below the file that configures pytest; a packaged project's
-install root (a `[build-system]`, or a `setup.py`: setuptools' `package-dir` and `packages.find`, hatch's wheel
-`packages`, poetry's `from`, uv_build's `module-root`, else `src` where it holds Python, else the project's folder)
-reaches every file of that project, never another's. Left out, a `src` layout's tests read their package as outside.
+text, "tests/pytest.ini": text})`, any of `pyproject.toml`, `setup.cfg`, `setup.py`, `pytest.toml`, `.pytest.toml`,
+`pytest.ini`, `.pytest.ini` and `tox.ini`. pytest's `pythonpath` reaches the tests below the file that configures
+pytest; a packaged project's install root (a `[build-system]`, or a `setup.py`: setuptools' `package-dir` and
+`packages.find`, hatch's wheel `packages`, poetry's `from`, uv_build's `module-root`, setup.cfg's or setup.py's
+`package_dir`, else `src` where it holds Python, else the project's folder) reaches every file of that project, never
+another's. Left out, a `src` layout's tests read their package as outside.
 `installed=["dep/src"]` puts folders on every file's path, as an environment installs a dependency built in the same
 tree. A file's own `sys.path.insert` or `.append`, built from `__file__`, reaches the imports written after it, and a
 conftest.py's the tests below it; one relative to the working directory is not followed.
@@ -87,7 +87,8 @@ A graph's `commit` says what it was built from: a commit, with `+dirty` where th
 uses a kept graph only for that commit, and only as leads it confirms by its own reading.
 
 Each caller reads files its own way and passes their text: adk-spec from the files git lists in a working tree,
-adk-review from git objects at a commit. Ranking, weighing and what to read are each caller's own policy.
+adk-review from git objects at a commit, codegraph_rag from the files git lists in each repository of a workspace.
+Ranking, weighing and what to read are each caller's own policy.
 
 Resolution follows adk-review's measured rules: relative imports by the file's own folder; absolute ones by the last
 parts of a path, only from an import root (never from inside a package), and only from a root a run of the file puts
@@ -116,16 +117,17 @@ followed. `users` takes no definition through a star import, which imports the p
 where Python reads it, a nested class's in the body around it first, never a definition the module makes after the
 class, and none where a star import run between the base's definition or import and the class may bind it again (a
 limit: an import in a class body is read as the module's, and a star and an import in two branches, `try:` and
-`except ImportError:` or an `if` and its `else`, as both run, so the later stands);
-its members are looked up as Python's own (`lookup`), every nearest definition up its bases where a diamond gives
-several, a private `__x` the class's own alone, as Python mangles it, and none of `object`'s, never an open base. A
-member defined under a condition (`if TYPE_CHECKING:`, a platform's `if`) is taken as the class's own, where Python
-takes a base's when it is false. A method's bare annotation, `self.x: int`, sets nothing; a class body's, `x: int`,
-is a member, as a dataclass, a NamedTuple or a pydantic model declares one. A class defined in the same list of
-statements as a plain name of its own, `Enum = None` before `class Enum`, is the class; in another branch, an
-alternative.
-The cases both tools run are in `tests/golden/resolution.json`: imports, the definitions they reach, members, and
-calls (`callers`, `callees`), each checked against CPython or by reading, each call case standing for a real call.
+`except ImportError:` or an `if` and its `else`, as both run, so the later stands); its members are looked up as
+Python's own (`lookup`), every nearest definition up its bases where a diamond gives several, a private `__x` the
+class's own alone, as Python mangles it, and none of `object`'s, never an open base. A member defined under a
+condition (`if TYPE_CHECKING:`, a platform's `if`) is taken as the class's own, where Python takes a base's when it is
+false. A method's bare annotation, `self.x: int`, sets nothing; a class body's, `x: int`, is a member, as a dataclass,
+a NamedTuple or a pydantic model declares one. A class defined in the same list of statements as a plain name of its
+own, `Enum = None` before `class Enum`, is the class; in another branch, an alternative.
+
+The cases both tools run are in `tests/golden/resolution.json`: imports (a case's configuration among them), the
+definitions they reach, members, calls (`callers`, `callees`) and fixture requests, each checked against CPython,
+pytest's `--fixtures-per-test` or by reading, each call case standing for a real call.
 
 What a definition's code uses is read with Python's scopes (a function's names are those it binds anywhere in it, a
 class body's are read by the body alone, a comprehension, a lambda and type parameters have their own) and resolved
@@ -165,9 +167,10 @@ fixtures that request it, and `used_by(..., tests=True, transitive=True)` walks 
 as it walks every test file's code with `tests`. Limits: a fixture's own requests are read from where it is defined,
 where pytest reads them from each test using it (none of seven repositories differs); and a parameter of a `test*`
 method of a `unittest.TestCase` class is read as a request, which pytest never passes (140 unresolved in the
-standard library, whose helpers fill such parameters; none in the seven). Measured on 40 commits
-each of seven repositories, the test files changed with a commit or its next three that impact reaches by definition
-rose from 84% to 90% in adk-spec, 80% to 86% in adk-review and 43% to 74% in task-service, and stayed in four.
+standard library, whose helpers fill such parameters; none in the seven). Measured on 40 commits each of seven
+repositories (33 of task-service), the test files changed with a commit or its next three that impact reaches by
+definition rose from 84% to 90% in adk-spec, 80% to 86% in adk-review and 43% to 74% in task-service, and stayed in
+four.
 
 Python 3.14 only, on Windows, macOS and Linux alike. Pass each path as git lists it, relative and with `/`, on
 Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter of a file's name, as on POSIX, never a
@@ -183,8 +186,10 @@ repositories first (found elsewhere, or a child folder under another name), each
 exports, and leaves folders out; every folder left out is said. A repository it names inside another is read by it
 alone: the outer repository's imports into it are not followed, and a finding says so. It reads the repositories, never
 writes them, and keeps its caches in `<workspace>/.codegraph/rag.*.json`: each repository's graph and words, and each
-file's facts and words, so a re-open parses only the files whose text changed. A first open parses the files on a pool
-of Python's interpreters where they hold more than 2 MB of text.
+file's facts and words by a hash of its text, so a re-open parses only the files whose text changed, and a document
+edited alone, which has a label of its own, builds nothing else again. The files to parse are parsed on a pool of
+Python 3.14's interpreters where they are 20 or more and hold more than a million characters, an interpreter a million
+up to the CPUs.
 
 ```python
 from pathlib import Path
@@ -275,17 +280,17 @@ piece of work; of the tests it leaves out in adk-review, 30 of 48 reach it throu
 what runs the change, and never replaces the answer by file.
 
 Copies are leads with scores, never links. `duplicates` takes a definition (a class with its methods), a file or a
-folder, and finds each of its functions, methods and classes another holds `exact` (the same code: docstrings,
-comments, formatting and decorators aside), `renamed` (the same code under other names and literals) or `near` (80% or
-more of its 5-node pieces of tree in common, the share given), a file or folder rolled up per other file or folder ("7
-of 8 definitions are in ..."); code in tests only with `tests=True` (`--tests`). A definition is compared from 2
-statements of logic for an exact copy and 3 for the others, a class's field declarations not counted, as smaller ones
-matched any other of their form. `similar` ranks definitions by the words of their names and docstrings fused with the
-imports both use (where it uses 3 or more). Measured on four repositories: exact groups 27 of 29 real copies and none
-false, renamed 6 of 9 outside the tests, near about half, similar's top 3 a quarter relevant. Each definition's two
-8-byte hashes, size and imported names are cached by file beside the graph, never its text (the renamed hash
-reduces a literal to its type); near copies are found in memory at the first question that asks, one more parse of
-each file (6.6 s and 155 MB for 25,500 definitions in 20 repositories), never kept.
+folder, and finds each of its functions, methods and classes another holds `exact` (the same code: docstrings, comments,
+formatting and decorators aside), `renamed` (the same code under other names and literals) or `near` (80% or more of its
+5-node pieces of tree in common, the share given), a file or folder rolled up per other file or folder ("7 of 8
+definitions are in ..."); code in tests only with `tests=True` (`--tests`). A definition is compared from 2 statements
+of logic for an exact copy and 3 for the others, a class's field declarations not counted, as smaller ones matched any
+other of their form. `similar` ranks definitions by the words of their names and docstrings fused with the imports both
+use (where it uses 3 or more). Measured on four repositories: exact groups 27 of 29 real copies and none false, renamed
+6 of 9 outside the tests, near about half, similar's top 3 a quarter relevant. Each definition's two 8-byte hashes, size
+and the names it uses that its file binds are cached per file beside the graph, by a hash of the file's text, never its
+text (the renamed hash reduces a literal to its type); near copies are found in memory at the first question that asks,
+one more parse of each file (6.6 s and 155 MB for 25,500 definitions in 20 repositories), never kept.
 
 From a terminal, or an agent's shell (`--json` for records):
 

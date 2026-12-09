@@ -13,11 +13,12 @@ directly (`adk_spec/workspace/`), so keep those four as they are or tell adk-spe
 `codegraph_rag` (`src/codegraph_rag`, in the same distribution) answers questions about several repositories at once,
 from codegraph's graphs: who depends on a repository and at which pin; what a change reaches, in its repository and in
 every one that depends on it, and whether now or only on the next pin bump, by file and, given changed definitions, by
-definition; how one file reaches another; every connection of a file, a definition, a folder or a repository, typed and
-both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds slot in); who calls a
-definition, directly or on through its callers (`callers`); where the code a question names is, as snippets to hand a
-model, each with the tests that reach its file; and which code is copied or alike, as leads with scores. It has a Python
-API, `python -m codegraph_rag`, and an MCP server, the optional extra `codegraph[mcp]` (the owner's choices of
+definition, with, apart, the tests and the documents that name the changed code and the files its history says usually
+change with it; how one file reaches another; every connection of a file, a definition, a folder or a repository, typed
+and both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds slot in); who
+calls a definition, directly or on through its callers (`callers`); where the code a question names is, as snippets to
+hand a model, each with the tests that reach its file; and which code is copied or alike, as leads with scores. It has a
+Python API, `python -m codegraph_rag`, and an MCP server, the optional extra `codegraph[mcp]` (the owner's choices of
 2026-12-08). codegraph never imports it.
 
 ## Commands
@@ -26,7 +27,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, a second or so
+uv run pytest -q                                       # whole suite, about half a minute
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -51,13 +52,13 @@ uv run ruff check . && uv run ruff format --check . \
 
 1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, an attribute a method sets on its
    object among them, imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where
-   built from `__file__`, syspath.py, and the names each definition's code uses, with where Python's scopes bind
-   them, uses.py). It depends on nothing but the path and text, so a caller may cache it by path, text and
-   `VERSION`, never by text alone: each definition's id holds its path. It does **not** decide whether a file is a
-   test; that is kept out of the facts on purpose. `facts_of(path, text, tree)` is its every step after the parse,
-   for a caller that parsed the file already (codegraph_rag, which reads its words from the same tree), and
-   `build(..., extracted={path: facts})` takes facts a caller kept as they are: a new fact goes in `facts_of`, so
-   both get it.
+   built from `__file__`, syspath.py, the names each definition's code uses, with where Python's scopes bind them, and
+   the pytest fixtures it defines and requests, uses.py). It depends on nothing but the path and text, so a caller may
+   cache it by path, text and `VERSION`, never by text alone: each definition's id holds its path. It does **not**
+   decide whether a file is a test; that is kept out of the facts on purpose. `facts_of(path, text, tree)` is its every
+   step after the parse, for a caller that parsed the file already (codegraph_rag, which reads its words from the same
+   tree), and `build(..., extracted={path: facts})` takes facts a caller kept as they are: a new fact goes in
+   `facts_of`, so both get it.
 2. **`link(facts, commit, tests, roots)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves
    each import to a file and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases,
    and derives `Covers` (a test reaches a file by importing it, or by its name: `test_x.py` for `x.py`). `roots` are
@@ -85,19 +86,20 @@ failure a `StoreError`.
 
 The rules are in link.py's module docstring, ported from adk-review's `core/blast.py`. Since 0.4.0 an absolute import
 resolves only from the folders a run of its file puts on its path: its own folder and those above it, the roots its
-configuration declares or an environment installs, the folders its own `sys.path` edits before it add, and for a
-test, pytest's `pythonpath` and each conftest.py's folder and edits above it; a copy elsewhere in the tree is no
-answer (50 wrong answers of arjancodes-examples and ruview, against CPython), unless a copy of a package on the way may
-extend its `__path__` or was not read. A caller that passes no `config` gets no install root: a `src` layout's tests
-read their package as outside. **`tests/golden/resolution.json`
-is a contract shared with adk-review**: both tools run it, and a difference is a finding for both. When resolution
-changes, add or adjust a golden case, not only a unit test. Each case has `files` (path → text), `importers` (each
-file's direct importers, tests included), `symbols` (per file, the definition ids its imports reach, in order) and
-`members` (per class id, each member's definitions as `lookup` gives them, checked against CPython; adk-review's
-single pick in a diamond is a known difference, amb #764), and may give `config` (configuration files' text by path,
-passed as `build`'s `config`). A case may also give `callers` and `callees` (per definition id, the callers' ids as
-`callers(id, tests=True)` reads them, and the ids its calls reach directly, as `callees` gives them): adk-review's
-ask, kept in this one file; each such case's `from` names a real call.
+configuration declares or an environment installs, the folders its own `sys.path` edits before it add, and for a test,
+pytest's `pythonpath` and each conftest.py's folder and edits above it; a copy elsewhere in the tree is no answer (50
+wrong answers of arjancodes-examples and ruview, against CPython), unless a copy of a package on the way may extend its
+`__path__` or was not read. A caller that passes no `config` gets no install root: a `src` layout's tests read their
+package as outside. **`tests/golden/resolution.json` is a contract shared with adk-review**: both tools run it, and a
+difference is a finding for both. When what an import, a call or a fixture request resolves to changes, add or adjust a
+golden case, not only a unit test. Each case has `files` (path → text), `importers` (each file's direct importers, tests
+included), `symbols` (per file, the definition ids its imports reach, in order) and `members` (per class id, each
+member's definitions as `lookup` gives them, checked against CPython; adk-review's single pick in a diamond is a known
+difference, amb #764), and may give `config` (configuration files' text by path, passed as `build`'s `config`). A case
+may also give `callers` and `callees` (per definition id, the callers' ids as `callers(id, tests=True)` reads them, and
+the ids its calls reach directly, as `callees` gives them): adk-review's ask, kept in this one file; each such case's
+`from` names a real call. A fixture's request is a call: its `callers` are the tests and fixtures requesting it, each
+case checked with pytest's `--fixtures-per-test`.
 
 ## Invariants
 
@@ -152,10 +154,11 @@ ask, kept in this one file; each such case's `from` names a real call.
   reads the package's own modules); `records.py` starts its pool's interpreters. Markdown files are read too, by the
   same rules, for `docs.py` alone, under a label of their own (`Source.docs_label`): a document edited alone is linked
   again, and nothing else is built again.
-- **Each repository's own graph is built as it is, never under its name**: two golden cases answer otherwise under a
-  `<repo>/` prefix; its pyproject.toml and setup.py go to `build` as `config`. What crosses repositories comes from
-  one more build, a consumer with its dependencies' library files (`link.py`), each dependency's package roots
-  `installed` on the consumer's path, and only what crosses is kept.
+- **Each repository's own graph is built as it is, never under its name**: a golden case answers otherwise under a
+  `<repo>/` prefix (the standard library's, which looks at the tree's top; two did in 0.3.2); its pyproject.toml and
+  setup.py go to `build` as `config`. What crosses repositories comes from one more build, a consumer with its
+  dependencies' library files (`link.py`), each dependency's package roots `installed` on the consumer's path, and only
+  what crosses is kept.
 - **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a
   repository with no dependency declared is a finding, never a link; a test crosses by import, never by its name; a
   change reaches a git pin only once the pin's commit holds it; an id that names nothing exactly is refused with what
@@ -187,8 +190,8 @@ ask, kept in this one file; each such case's `from` names a real call.
   Many records are made on a pool of interpreters (Python 3.14's `InterpreterPoolExecutor`: threads, each with a GIL
   of its own), one per 1 MB of text up to the CPUs; here below two or below 20 files, and where the pool cannot start
   or breaks. A worker imports `records` alone, never the main module, so a script needs no `__main__` guard. Its
-  workers print nothing: they share the MCP server's stdout.
-  `test_records.py` holds records against `build` and `words_of_repo`, through the cache's JSON too.
+  workers print nothing: they share the MCP server's stdout. `test_records.py` holds records against `build` and
+  `words_of_repo`, through the cache's JSON too.
 - **Ranking is its own** (it is codegraph's caller), and measured: `.github/skills/rag-benchmark` replays the
   repositories' history. A change to ranking lands only where its interval is above zero on the kind of question it aims
   at, with no loss beyond its interval on the others (a defect fix the benchmark never reaches, with no loss: the
@@ -262,13 +265,13 @@ owner; never build it unasked.
 A fix that cannot wait branches from `main`, with the owner's word, and merges under the same steps; `develop` then
 takes it in.
 
-Here, a finding about what an import, a base or a member resolves to is validated against CPython
-(`.github/skills/cpython-ground-truth`), and a fix that changes answers is measured with the corpus diff
-(`.github/skills/validate-change`). The gate is the CI gate under Commands. A feature joins `develop` rebased onto it
-and merged with `git merge --ff-only`; the gate runs on `develop`, and CI runs on every pushed branch, so `develop` is
-pushed and green on Windows, Ubuntu and macOS before `main` fast-forwards to it. A dependency pin moved with its lock is
-a version-number change unless it forces code to change. GitHub Copilot follows the same steps with
-`.github/skills/simplify` and `.github/skills/code-review`, which state them for this repository.
+Here, a finding about what an import, a base, a member or a call resolves to is validated against CPython, and one about
+a fixture against pytest's `--fixtures-per-test` (`.github/skills/cpython-ground-truth`), and a fix that changes answers
+is measured with the corpus diff (`.github/skills/validate-change`). The gate is the CI gate under Commands. A feature
+joins `develop` rebased onto it and merged with `git merge --ff-only`; the gate runs on `develop`, and CI runs on every
+pushed branch, so `develop` is pushed and green on Windows, Ubuntu and macOS before `main` fast-forwards to it. A
+dependency pin moved with its lock is a version-number change unless it forces code to change. GitHub Copilot follows
+the same steps with `.github/skills/simplify` and `.github/skills/code-review`, which state them for this repository.
 
 ## Conventions
 

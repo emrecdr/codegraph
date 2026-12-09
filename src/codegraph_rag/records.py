@@ -40,8 +40,9 @@ from .search import Bag, Words
 
 #: A byte-order mark, which `extract` takes off and the words keep (a file holding one is parsed again for them).
 BOM = "﻿"
-#: Characters of uncached text per worker of the pool; below two workers' worth, or `FEWEST` files, the records are
-#: made here, where starting workers costs more than it saves (Graphify's `_extract_parallel`, measured for 0.4.0).
+#: Characters of uncached text per worker of the pool; at one worker's worth or less (so below two workers), or below
+#: `FEWEST` files, the records are made here, where starting workers costs more than it saves (Graphify's
+#: `_extract_parallel`, measured for 0.4.0).
 PER_WORKER = 1_000_000
 FEWEST = 20
 #: Characters of text sent to a worker at a time, the largest files first, so no worker is left with the longest.
