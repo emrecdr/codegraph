@@ -6,6 +6,7 @@ from __future__ import annotations
 from conftest import graph
 
 from codegraph import Graph, build
+from codegraph.extract import extract
 
 #: The layout checked against pytest: which fixture each test gets.
 CHECKED = {
@@ -259,3 +260,147 @@ def test_uses_of_a_definition_are_the_records_used_by_reads() -> None:
     assert {one.kind for one in found} == {"fixture"} and list(found) == sorted(found)
     assert g.uses_of("conftest.py::db") == ()  # tests left apart, as used_by leaves them
     assert [one.name for one in g.uses_of("app/db.py::connect", tests=True)] == ["connect"]
+
+
+def test_a_fixture_s_name_that_is_no_identifier_puts_no_text_in_the_graph() -> None:
+    """Review round 1 of 0.4.0 (F2): a `name=` string went into the graph as written, so an autouse fixture's put its
+    text in `to_json()` and in the facts codegraph_rag keeps. pytest 9.2 runs it for every test below it
+    (`--fixtures-per-test`: `token=s3cr3t-value here -- tests/conftest.py:2`); the graph keeps that run, by the
+    function's own name, and no text of the string."""
+    conftest = "import pytest\n@pytest.fixture(name='token=s3cr3t-value here', autouse=True)\ndef _env():\n    pass\n"
+    files = {"tests/conftest.py": conftest, "tests/test_a.py": "def test_a():\n    pass\n"}
+    g = graph(files)
+    assert "s3cr3t" not in g.to_json()
+    assert "s3cr3t" not in repr(extract("tests/conftest.py", conftest))
+    assert requested(g, "tests/test_a.py") == [("_env", "local", "tests/conftest.py::_env")]
+
+
+def test_a_class_s_usefixtures_takes_the_class_s_own_fixture_first() -> None:
+    """Review round 1 of 0.4.0 (F4): a `usefixtures` mark on a test class, or its own `pytestmark`, was read from the
+    module, past the class's own fixture. pytest 9.2 (`--fixtures-per-test`): `setup -- test_x.py:7` for TestX's test
+    and `setup -- test_x.py:14` for TestY's, each its class's; a class with none of its own takes the module's."""
+    files = {
+        "test_x.py": (
+            "import pytest\n"
+            "@pytest.fixture\n"
+            "def setup():\n"
+            "    return 'module'\n"
+            "@pytest.mark.usefixtures('setup')\n"
+            "class TestX:\n"
+            "    @pytest.fixture\n"
+            "    def setup(self):\n"
+            "        return 'class'\n"
+            "    def test_a(self):\n"
+            "        pass\n"
+            "class TestY:\n"
+            "    pytestmark = pytest.mark.usefixtures('setup')\n"
+            "    @pytest.fixture\n"
+            "    def setup(self):\n"
+            "        return 'class'\n"
+            "    def test_b(self):\n"
+            "        pass\n"
+            "@pytest.mark.usefixtures('setup')\n"
+            "class TestZ:\n"
+            "    def test_c(self):\n"
+            "        pass\n"
+        ),
+    }
+    g = graph(files)
+    assert requested(g, "test_x.py::TestX") == [("setup", "local", "test_x.py::TestX.setup")]
+    assert requested(g, "test_x.py::TestY") == [("setup", "local", "test_x.py::TestY.setup")]
+    assert requested(g, "test_x.py::TestZ") == [("setup", "local", "test_x.py::setup")]
+
+
+def test_a_test_in_a_nested_class_takes_an_enclosing_class_s_fixture_before_the_module_s() -> None:
+    """Review round 1 of 0.4.0 (F5): only the innermost class and its bases were read, then the module. pytest 9.2
+    (`--fixtures-per-test`): `outer_fix -- test_n.py:6`, TestOuter's, for TestInner's test."""
+    files = {
+        "test_n.py": (
+            "import pytest\n"
+            "@pytest.fixture\n"
+            "def outer_fix():\n"
+            "    return 'module'\n"
+            "class TestOuter:\n"
+            "    @pytest.fixture\n"
+            "    def outer_fix(self):\n"
+            "        return 'outer'\n"
+            "    class TestInner:\n"
+            "        def test_b(self, outer_fix):\n"
+            "            pass\n"
+        ),
+    }
+    assert requested(graph(files), "test_n.py::TestOuter.TestInner.test_b") == [
+        ("outer_fix", "local", "test_n.py::TestOuter.outer_fix")
+    ]
+
+
+def test_no_conftest_above_the_file_that_configures_pytest_is_read() -> None:
+    """Review round 1 of 0.4.0 (F6): pytest reads no conftest.py above its `confcutdir`, the folder of the file that
+    configures it by default, and the walk climbed to the tree's top. pytest 9.2 given sub/test_a.py, sub/pytest.ini
+    its configuration: `fixture 'x' not found`; sub/conftest.py, in that folder, is read (`y -- conftest.py:2`). With
+    no configuration, the walk climbs to the top, as before."""
+    files = {
+        "conftest.py": "import pytest\n@pytest.fixture\ndef x():\n    return 1\n",
+        "sub/conftest.py": "import pytest\n@pytest.fixture\ndef y():\n    return 2\n",
+        "sub/test_a.py": "def test_a(x, y):\n    pass\n",
+    }
+    configured = build(files, commit="c", config={"sub/pytest.ini": "[pytest]\n"})
+    assert requested(configured, "sub/test_a.py::test_a") == [
+        ("x", "unresolved", ""),
+        ("y", "local", "sub/conftest.py::y"),
+    ]
+    assert requested(build(files, commit="c"), "sub/test_a.py::test_a") == [
+        ("x", "local", "conftest.py::x"),
+        ("y", "local", "sub/conftest.py::y"),
+    ]
+
+
+def test_an_indirect_parametrize_still_requests_its_fixture() -> None:
+    """Review round 1 of 0.4.0 (F7): a name `parametrize` passes to a fixture (`indirect=True`, or in its `indirect`
+    list) still runs that fixture, and every name was read as a value. pytest 9.2 (`--fixtures-per-test`): `db` for
+    each test here but test_direct, and `other` for none. An `indirect` that is no literal `True`, `False` or list of
+    strings (a name, a `**` mapping) may make any name a fixture's: its request is kept, so the answer stays "at
+    least"."""
+    files = {
+        "test_ind.py": (
+            "import pytest\n"
+            "@pytest.fixture\n"
+            "def db(request):\n"
+            "    return request.param\n"
+            "@pytest.fixture\n"
+            "def other(request):\n"
+            "    return request.param\n"
+            "FLAG = True\n"
+            "OPTIONS = {'indirect': True}\n"
+            "@pytest.mark.parametrize('db', ['a', 'b'], indirect=True)\n"
+            "def test_x(db):\n"
+            "    pass\n"
+            "@pytest.mark.parametrize('db, other', [('a', 'b')], indirect=['db'])\n"
+            "def test_list(db, other):\n"
+            "    pass\n"
+            "@pytest.mark.parametrize('db', ['a'], indirect=('db',))\n"
+            "def test_tuple(db):\n"
+            "    pass\n"
+            "@pytest.mark.parametrize('db', ['a'], indirect=FLAG)\n"
+            "def test_unknown(db):\n"
+            "    pass\n"
+            "@pytest.mark.parametrize('db', ['a'], **OPTIONS)\n"
+            "def test_splat(db):\n"
+            "    pass\n"
+            "@pytest.mark.parametrize('db', ['a'], indirect=False)\n"
+            "def test_direct(db):\n"
+            "    pass\n"
+            "@pytest.mark.parametrize('db', ['a'], indirect=True)\n"
+            "class TestD:\n"
+            "    def test_n(self, db):\n"
+            "        pass\n"
+            "INDIRECT = pytest.mark.parametrize('db', ['a'], indirect=True)\n"
+            "@INDIRECT\n"
+            "def test_named(db):\n"
+            "    pass\n"
+        ),
+    }
+    g = graph(files)
+    for name in ("test_x", "test_list", "test_tuple", "test_unknown", "test_splat", "TestD.test_n", "test_named"):
+        assert requested(g, f"test_ind.py::{name}") == [("db", "local", "test_ind.py::db")], name
+    assert requested(g, "test_ind.py::test_direct") == []

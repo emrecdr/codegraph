@@ -258,3 +258,50 @@ def test_an_edit_and_the_files_own_folder_that_both_hold_the_name_leave_it_ambig
     }
     g = graph(files)
     assert _answers(g, "tools/edited.py")[-1] == ("ambiguous", "", ("lib/util.py", "tools/util.py"))
+
+
+#: Each edit of a/b/m.py with the folder CPython 3.14 puts on the path, run as a script: `os.path.dirname` and
+#: `.parent` drop the last part as written, a literal `..`, `.` or empty one among them, where `abspath`, `normpath`,
+#: `realpath` and `.resolve()` collapse them first, and `Path` drops `.` and empty parts but keeps `..`.
+LEXICAL = [
+    ("", "os.path.dirname(os.path.join(os.path.dirname(__file__), '..'))", "a/b"),
+    ("", "str((Path(__file__).parent / '..').parent)", "a/b"),
+    ("", "str((Path(__file__).parent / '..').parents[0])", "a/b"),
+    ("", "str(Path(__file__).parent.joinpath('..').parent)", "a/b"),
+    ("", "str((Path(__file__).parent / '..').absolute().parent)", "a/b"),
+    ("", "os.path.dirname(str(Path(__file__).parent / '..'))", "a/b"),
+    ("", "os.path.dirname(os.path.dirname(os.path.join(os.path.dirname(__file__), '..', '..')))", "a/b"),
+    ("", "os.path.dirname(os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), '..'))", ""),
+    ("", "os.path.dirname(os.path.join(os.path.dirname(__file__), 'x/..'))", "a/b/x"),
+    ("", "str((Path(__file__).parent / 'x/..').parent)", "a/b/x"),
+    ("", "os.path.dirname(os.path.join(os.path.dirname(__file__), '.'))", "a/b"),
+    ("", "os.path.dirname(os.path.join(os.path.dirname(__file__), ''))", "a/b"),
+    ("", "os.path.dirname(os.path.join(os.path.dirname(__file__), 'x/'))", "a/b/x"),
+    ("", "os.path.dirname(os.path.join(os.path.dirname(__file__), 'x', ''))", "a/b/x"),
+    ("", "os.path.dirname(os.path.join(os.path.dirname(__file__), 'x//y'))", "a/b/x"),
+    ("HERE = os.path.join(os.path.dirname(__file__), '..')\n", "os.path.dirname(HERE)", "a/b"),
+    ("HERE = Path(__file__).parent / '..'\n", "str(HERE.parent)", "a/b"),
+    ("HERE = os.path.join(os.path.dirname(__file__), '.')\n", "os.path.dirname(HERE)", "a/b"),
+    ("", "os.path.dirname(os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))", ""),
+    ("", "os.path.dirname(os.path.realpath(os.path.join(os.path.dirname(__file__), '..')))", ""),
+    ("", "str((Path(__file__).parent / '..').resolve().parent)", ""),
+    ("", "str(Path(os.path.join(os.path.dirname(__file__), '.')).parent)", "a"),
+    ("", "str((Path(__file__).parent / './x/').parent)", "a/b"),
+    ("", "os.path.join(os.path.dirname(__file__), '..')", "a"),
+]
+
+
+@pytest.mark.parametrize(("bound", "edit", "folder"), LEXICAL)
+def test_dirname_and_parent_drop_the_last_part_as_written(bound: str, edit: str, folder: str) -> None:
+    """Review round 1 of 0.4.0 (F9): each step was read as if it collapsed `..`, so `os.path.dirname` after a literal
+    `..` read one folder up from where CPython stands, and after a literal `.` or a trailing `/` too."""
+    text = f"import os, sys\nfrom pathlib import Path\n{bound}sys.path.insert(0, {edit})\n"
+    assert [one.folder for one in extract("a/b/m.py", text).path_edits] == [folder]
+
+
+def test_a_parents_index_past_the_tree_s_top_is_no_folder() -> None:
+    """`Path(__file__).parents[i]` past the tree's top is none of its folders; an index too large for a tuple of that
+    many steps raised OverflowError from the whole build (found fixing F9 of review round 1 of 0.4.0)."""
+    edit = "import sys\nfrom pathlib import Path\nsys.path.insert(0, str(Path(__file__).parents[{}]))\n"
+    assert extract("a/b/m.py", edit.format(1_000)).path_edits == ()
+    assert extract("a/b/m.py", edit.format(10**20)).path_edits == ()

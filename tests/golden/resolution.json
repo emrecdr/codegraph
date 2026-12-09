@@ -1511,6 +1511,78 @@
       "callers": {
         "tests/conftest.py::symbols": []
       }
+    },
+    {
+      "name": "a test class's usefixtures mark takes the class's own fixture before the module's",
+      "from": "review round 1 of 0.4.0 (F4); adk_audit tests/test_audit.py:960, `@pytest.mark.usefixtures(\"_no_provider_needed\")` on `class TestEveryExitCodeIsReachable`, the module's `_no_provider_needed` (line 951), which no fixture of the class overrides; pytest 9.2's --fixtures-per-test: _no_provider_needed @ tests/test_audit.py:2 for test_a_clean_audit_exits_zero, @ tests/test_audit.py:11, the class's own, for test_its_own",
+      "files": {
+        "tests/test_audit.py": "import pytest\n@pytest.fixture\ndef _no_provider_needed():\n    return None\n@pytest.mark.usefixtures(\"_no_provider_needed\")\nclass TestEveryExitCodeIsReachable:\n    def test_a_clean_audit_exits_zero(self):\n        pass\n@pytest.mark.usefixtures(\"_no_provider_needed\")\nclass TestItsOwnFixture:\n    @pytest.fixture\n    def _no_provider_needed(self):\n        return None\n    def test_its_own(self):\n        pass\n"
+      },
+      "callees": {
+        "tests/test_audit.py::TestEveryExitCodeIsReachable": [
+          "tests/test_audit.py::_no_provider_needed"
+        ],
+        "tests/test_audit.py::TestItsOwnFixture": [
+          "tests/test_audit.py::TestItsOwnFixture._no_provider_needed"
+        ]
+      },
+      "callers": {
+        "tests/test_audit.py::_no_provider_needed": [
+          "tests/test_audit.py::TestEveryExitCodeIsReachable"
+        ]
+      }
+    },
+    {
+      "name": "a test in a nested test class takes the enclosing class's fixture before the module's",
+      "from": "review round 1 of 0.4.0 (F5), a nesting codegraph, adk-spec, adk-review, netlens, adk_audit, task-service and arjancodes-examples hold none of; pytest 9.2's --fixtures-per-test on this layout: store @ tests/test_nested.py:6, TestOuter's",
+      "files": {
+        "tests/test_nested.py": "import pytest\n@pytest.fixture\ndef store():\n    return 'module'\nclass TestOuter:\n    @pytest.fixture\n    def store(self):\n        return 'outer'\n    class TestInner:\n        def test_inner(self, store):\n            pass\n"
+      },
+      "callees": {
+        "tests/test_nested.py::TestOuter.TestInner.test_inner": [
+          "tests/test_nested.py::TestOuter.store"
+        ]
+      },
+      "callers": {
+        "tests/test_nested.py::store": []
+      }
+    },
+    {
+      "name": "no conftest.py above the file that configures pytest is read",
+      "from": "review round 1 of 0.4.0 (F6), a layout codegraph, adk-spec, adk-review, netlens, adk_audit, task-service and arjancodes-examples hold none of; pytest 9.2 given sub/'s tests, sub/pytest.ini its configuration and so its confcutdir: `fixture 'x' not found`, and --fixtures-per-test: y @ sub/conftest.py",
+      "files": {
+        "conftest.py": "import pytest\n@pytest.fixture\ndef x():\n    return 1\n",
+        "sub/conftest.py": "import pytest\n@pytest.fixture\ndef y():\n    return 2\n",
+        "sub/test_a.py": "def test_a(x, y):\n    pass\n"
+      },
+      "config": {
+        "sub/pytest.ini": "[pytest]\n"
+      },
+      "callees": {
+        "sub/test_a.py::test_a": [
+          "sub/conftest.py::y"
+        ]
+      },
+      "callers": {
+        "conftest.py::x": []
+      }
+    },
+    {
+      "name": "a name parametrize passes to a fixture by indirect requests that fixture",
+      "from": "review round 1 of 0.4.0 (F7), an `indirect=` codegraph, adk-spec, adk-review, netlens, adk_audit, task-service and arjancodes-examples hold none of; pytest 9.2's --fixtures-per-test on this layout: db @ tests/test_ind.py:2 for test_every_name_indirect and test_one_name_indirect, none for test_direct, and name for no test",
+      "files": {
+        "tests/test_ind.py": "import pytest\n@pytest.fixture\ndef db(request):\n    return request.param\n@pytest.fixture\ndef name(request):\n    return request.param\n@pytest.mark.parametrize(\"db\", [\"a\", \"b\"], indirect=True)\ndef test_every_name_indirect(db):\n    pass\n@pytest.mark.parametrize(\"db, name\", [(\"a\", \"b\")], indirect=[\"db\"])\ndef test_one_name_indirect(db, name):\n    pass\n@pytest.mark.parametrize(\"db\", [\"a\"])\ndef test_direct(db):\n    pass\n"
+      },
+      "callees": {
+        "tests/test_ind.py::test_direct": []
+      },
+      "callers": {
+        "tests/test_ind.py::db": [
+          "tests/test_ind.py::test_every_name_indirect",
+          "tests/test_ind.py::test_one_name_indirect"
+        ],
+        "tests/test_ind.py::name": []
+      }
     }
   ]
 }

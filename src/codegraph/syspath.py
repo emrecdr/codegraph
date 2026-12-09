@@ -1,8 +1,10 @@
 """The folders a file adds to `sys.path` itself, where its text builds each exactly from `__file__`:
 `sys.path.insert(i, X)` and `sys.path.append(X)`, X a chain of `os.path` calls (`dirname`, `join` with literals,
 `abspath`, `realpath`, `normpath`) or `pathlib` steps (`Path(...)`, `.parent`, `.parents[i]`, `.resolve()`, `/`
-with a literal, `.joinpath`) from `__file__`, or a name the file binds once to one. Read from the file alone, as
-`extract` reads it; `link` applies each to the file's imports after it, and a conftest.py's to the tests below it.
+with a literal, `.joinpath`) from `__file__`, or a name the file binds once to one. Each step is taken as CPython
+takes it (`_Step`): `dirname` and `.parent` drop the last part as written, a literal `..` among them, and only
+`abspath`, `realpath`, `normpath` and `.resolve()` collapse one (review round 1 of 0.4.0). Read from the file alone,
+as `extract` reads it; `link` applies each to the file's imports after it, and a conftest.py's to the tests below it.
 
 Measured for 0.4.0 against CPython (the prototype's options.py): over the standard library, the owner's three
 repositories, arjancodes-examples and ruview, every edit's folder an import then reached was built from `__file__`
@@ -15,18 +17,40 @@ from __future__ import annotations
 
 import ast
 from dataclasses import dataclass
+from typing import Literal
 
 from .uses import _blocks, _names
 
 #: The most steps an edit's folder is followed through, `Path(__file__).resolve().parent / "x"` being four: a longer
 #: chain is no folder known.
 _STEPS = 64
-_UP = frozenset({"os.path.dirname"})
-_SAME = frozenset(
-    {"os.path.abspath", "os.path.realpath", "os.path.normpath", "os.fspath", "str"}
-    | {f"pathlib.{name}" for name in ("Path", "PurePath", "PosixPath", "PurePosixPath", "WindowsPath")}
-)
+#: A folder's parts from the tree's top: as written, `..`, `.` and empty parts among them, until a step collapses them.
 _Folder = tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Step:
+    """One step of a folder's chain, as CPython takes it: `up` drops the last `count` parts as written (`dirname`,
+    `.parent`, `.parents[i]`), a literal `..` or `.` among them, where it collapses nothing; `join` adds `parts` as
+    `os.path.join` does (pathlib's `/` and `joinpath` give no `.` or empty part); `pure` drops each `.` and empty
+    part, as a path object does; `norm` collapses each `..` too. Review round 1 of 0.4.0: every step was read as if
+    it collapsed `..`, so `dirname(join(dirname(__file__), '..'))` read one folder up from CPython's."""
+
+    kind: Literal["up", "join", "pure", "norm"]
+    parts: tuple[str, ...] = ()
+    count: int = 1
+
+
+#: The calls of one argument a chain is followed through, each with its step: `dirname` drops a part as written;
+#: `abspath`, `realpath` and `normpath` collapse `..`, `.` and empty parts; a path object drops `.` and empty parts but
+#: keeps `..`; `str` and `os.fspath` change nothing.
+_ONE: dict[str, tuple[_Step, ...]] = {
+    "os.path.dirname": (_Step("up"),),
+    **dict.fromkeys(("os.path.abspath", "os.path.realpath", "os.path.normpath"), (_Step("norm"),)),
+    **{f"pathlib.{one}": (_Step("pure"),) for one in ("Path", "PurePath", "PosixPath", "PurePosixPath", "WindowsPath")},
+    "os.fspath": (),
+    "str": (),
+}
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -45,7 +69,8 @@ def path_edits(path: str, tree: ast.Module) -> tuple[PathEdit, ...]:
     bound = _bound(path, statements, names)
     added = ((node.lineno, _added(node, names)) for node in statements)
     found = ((line, _folder(one, path, bound, names)) for line, one in added if one is not None)
-    return tuple(sorted(PathEdit(line, "/".join(folder)) for line, folder in found if folder is not None))
+    folders = ((line, _normal(folder, ups=True)) for line, folder in found if folder is not None)
+    return tuple(sorted(PathEdit(line, "/".join(folder)) for line, folder in folders if folder is not None))
 
 
 def _statements(tree: ast.Module) -> list[ast.stmt]:
@@ -146,9 +171,10 @@ def _added(node: ast.stmt, names: dict[str, str]) -> ast.expr | None:
 
 
 def _folder(node: ast.expr, path: str, bound: dict[str, _Folder], names: dict[str, str]) -> _Folder | None:
-    """The folder an expression builds from `__file__`, from the tree's top: its steps read from the outside in, one
-    at a time, then applied from `__file__` out; None where any step is no exact one, or the folder leaves the tree."""
-    steps: list[tuple[str, ...]] = []
+    """The folder an expression builds from `__file__`, from the tree's top, its parts as written: its steps read from
+    the outside in, one at a time, then applied from `__file__` out; None where any step is no exact one, or the
+    folder leaves the tree."""
+    steps: list[_Step] = []
     for _ in range(_STEPS):
         match node:
             case ast.Name(id="__file__"):
@@ -162,56 +188,93 @@ def _folder(node: ast.expr, path: str, bound: dict[str, _Folder], names: dict[st
     return None
 
 
-def _step(node: ast.expr, names: dict[str, str], steps: list[tuple[str, ...]]) -> ast.expr | None:
-    """One step of a folder's chain: what it is built from, the step noted in `steps` (`..` to go up, literal parts
-    to go down); None where the step is no exact one."""
+def _step(node: ast.expr, names: dict[str, str], steps: list[_Step]) -> ast.expr | None:
+    """One step of a folder's chain: what it is built from, the step noted in `steps`; None where the step is no exact
+    one."""
     match node:
         case ast.Attribute(value=inner, attr="parent"):
-            steps.append(("..",))
+            steps.append(_Step("up"))
             return inner
         case ast.Subscript(value=ast.Attribute(value=inner, attr="parents"), slice=ast.Constant(value=int() as up)):
-            steps.append(("..",) * (up + 1))
+            steps.append(_Step("up", count=up + 1))
             return inner
         case ast.BinOp(left=inner, op=ast.Div(), right=ast.Constant(value=str() as part)):
-            steps.append(tuple(part.split("/")))
+            steps.append(_Step("join", _parts(part)))
             return inner if not part.startswith("/") else None
         case ast.Call(func=func, args=[*args], keywords=[]):
             return _called(func, args, names, steps)
     return None
 
 
-def _called(
-    func: ast.expr, args: list[ast.expr], names: dict[str, str], steps: list[tuple[str, ...]]
-) -> ast.expr | None:
-    """A call's step: `dirname` up, `join` and `joinpath` down by literals, `abspath`, `Path(...)`, `.resolve()` and
-    the like none; None for any other call."""
+def _called(func: ast.expr, args: list[ast.expr], names: dict[str, str], steps: list[_Step]) -> ast.expr | None:
+    """A call's step: `dirname` up, `join` and `joinpath` down by literals, `abspath`, `.resolve()` and the like
+    collapsing, `Path(...)` dropping `.`, `str`, `os.fspath` and `.absolute()` none; None for any other call."""
     if isinstance(func, ast.Attribute) and func.attr in ("resolve", "absolute") and not args:
+        steps += [_Step("norm")] if func.attr == "resolve" else []
         return func.value
     if isinstance(func, ast.Attribute) and func.attr == "joinpath":
-        head, parts = func.value, args
+        head, parts, pathlib = func.value, args, True
     elif (name := _dotted(func, names)) == "os.path.join" and args:
-        head, parts = args[0], args[1:]
-    elif len(args) == 1 and name in _UP:
-        steps.append(("..",))
+        head, parts, pathlib = args[0], args[1:], False
+    elif len(args) == 1 and name in _ONE:
+        steps += _ONE[name]
         return args[0]
     else:
-        return args[0] if len(args) == 1 and name in _SAME else None
+        return None
     literal = [one.value for one in parts if isinstance(one, ast.Constant) and isinstance(one.value, str)]
     if len(literal) != len(parts) or any(one.startswith("/") for one in literal):
         return None
-    steps.append(tuple(piece for one in literal for piece in one.split("/")))
+    steps += [_Step("join", _parts(one) if pathlib else tuple(one.split("/"))) for one in reversed(literal)]
     return head
 
 
-def _applied(start: _Folder, steps: list[tuple[str, ...]]) -> _Folder | None:
-    """`start` with each step applied, the innermost first; None where a `..` leaves the tree's top."""
+def _parts(written: str) -> tuple[str, ...]:
+    """A literal's parts as a path object holds them: no `.` and no empty part."""
+    return tuple(one for one in written.split("/") if one not in ("", "."))
+
+
+def _applied(start: _Folder, steps: list[_Step]) -> _Folder | None:
+    """`start` with each step applied, the innermost first, its parts kept as written; None where one leaves the
+    tree's top."""
     held = list(start)
     for step in reversed(steps):
-        for part in step:
-            if part == "..":
-                if not held:
-                    return None
-                held.pop()
-            elif part not in ("", "."):
-                held.append(part)
+        if step.kind == "up":
+            found = _up(held, step.count)
+        elif step.kind == "join":  # `os.path.join("a/", "b")` is "a/b"
+            found = [*(held[:-1] if held and not held[-1] else held), *step.parts]
+        else:
+            found = _normal(held, ups=step.kind == "norm")
+        if found is None:
+            return None
+        held = found
     return tuple(held)
+
+
+def _up(held: list[str], count: int) -> list[str] | None:
+    """`held` with its last `count` parts dropped as `os.path.dirname` drops one, as written, then the empty parts it
+    ends with (`dirname("a/b/")` is "a/b"); None where that leaves the tree's top. An index past the parts is checked
+    first, so no count makes a step per part (an index too large for a tuple made the build raise OverflowError)."""
+    if count > len(held):
+        return None
+    held = list(held)
+    for _ in range(count):
+        if not held:
+            return None
+        held.pop()
+        while held and not held[-1]:
+            held.pop()
+    return held
+
+
+def _normal(held: _Folder | list[str], *, ups: bool) -> list[str] | None:
+    """The parts with each `.` and empty one dropped and, with `ups`, each `..` taking off the part before it, as
+    `os.path.normpath` does (a path object keeps `..`); None where a `..` leaves the tree's top."""
+    found: list[str] = []
+    for part in held:
+        if part == ".." and ups:
+            if not found:
+                return None
+            found.pop()
+        elif part not in ("", "."):
+            found.append(part)
+    return found

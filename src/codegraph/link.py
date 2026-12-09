@@ -1172,21 +1172,27 @@ class _Fixtures:
     with or without a call, by its `name=` or the name its module binds it by (an import's `as` among them); a
     parameter of a test (a `test*` function in a file the caller's rule marks a test, at the top or in `Test*`
     classes) or of a fixture requests the fixture of its name, and a `pytest.mark.usefixtures` string, on a test, a
-    test class or a test module's `pytestmark`, too. The nearest answers: the test's class and its bases, its module's
-    namespace (what it defines, imports or star-imports), then conftest.py in its folder and in each folder above; a
-    fixture requesting its own name takes the next one up. pytest's own fixtures (`PYTEST_FIXTURES`) reach nothing; a
-    name no fixture here answers is unresolved, a plugin's or one `pytest_plugins` names, which are not followed.
+    test class or a test module's `pytestmark`, too, and a `parametrize` name it passes to a fixture (`indirect`). The
+    nearest answers: the test's class and its bases, each class around it with its bases, its module's namespace (what
+    it defines, imports or star-imports), then conftest.py in its folder and in each folder above, up to the folder of
+    the file that configures pytest; a fixture requesting its own name takes the next one up. pytest's own fixtures
+    (`PYTEST_FIXTURES`) reach nothing; a name no fixture here answers is unresolved, a plugin's or one `pytest_plugins`
+    names, which are not followed. The rules of the nested classes, of the configuring file and of `indirect` came from
+    review round 1 of 0.4.0, each checked with `--fixtures-per-test`.
 
     An autouse fixture runs for every test in its scope: it is one use for each test module in its scope, by the
     module's own code, at line 1, and for a test class, by the class, so that a use by a test module's or a test
     class's own code stands for every test in it. Limits, each named in the guide: a fixture's own requests are read
     from where it is defined, where pytest reads them from the requesting test, so a test module's override of a fixture
     a conftest.py fixture requests is not reached through it; `usefixtures` and `parametrize` are read by their names
-    alone, `pytest_plugins` and `request.getfixturevalue` not at all, nor pytest's `python_functions` and
-    `python_classes` options: `test*` and `Test*` are its defaults. A parameter of a `unittest.TestCase` method is read
-    as a request, which pytest never passes: 140 unresolved in the standard library, whose own helpers fill such
-    parameters, none in codegraph, adk-spec, adk-review, arjancodes-examples, netlens, adk_audit or task-service
-    (measured for 0.4.0). The limit of a fixture's own requests met none of those seven's 44 (measured)."""
+    alone; a fixture's `name=` only where it is an identifier, else the fixture is known by its function's name; the
+    file that configures pytest is the nearest one up from the test, as config.py reads it, so a run pytest configures
+    from a folder above reads more conftest.py files; `pytest_plugins` and `request.getfixturevalue` are not read at
+    all, nor pytest's `python_functions` and `python_classes` options: `test*` and `Test*` are its defaults. A
+    parameter of a `unittest.TestCase` method is read as a request, which pytest never passes: 140 unresolved in the
+    standard library, whose own helpers fill such parameters, none in codegraph, adk-spec, adk-review,
+    arjancodes-examples, netlens, adk_audit or task-service (measured for 0.4.0). The limit of a fixture's own requests
+    met none of those seven's 44 (measured)."""
 
     def __init__(self, index: _Index, graph: Graph, facts: Sequence[FileFacts]) -> None:
         self.index = index
@@ -1253,9 +1259,11 @@ class _Fixtures:
 
     def _resolve(self, path: str, user: str, name: str) -> str | None:
         """The fixture `name` is, requested by `user` at `path`, nearest first; a fixture requesting its own name takes
-        the next one up (pytest's override: `def db(db)`)."""
+        the next one up (pytest's override: `def db(db)`). A test class's request, its `usefixtures` mark or its own
+        `pytestmark`, is looked up from the class itself, as pytest looks it up from each of its tests (review round 1
+        of 0.4.0: it was read from the module, past the class's own fixture)."""
         me = f"{path}::{user}"
-        spaces = self._chain(path, user.rpartition(".")[0])
+        spaces = self._chain(path, user if self.kinds.get(me) == "class" else user.rpartition(".")[0])
         if me in self.fixtures and self.fixtures[me][0] == name:
             at = next((index for index, held in enumerate(spaces) if held.get(name) == me), -1)
             spaces = spaces[at + 1 :]
@@ -1263,16 +1271,22 @@ class _Fixtures:
 
     def _chain(self, path: str, owner: str) -> list[dict[str, str]]:
         """The namespaces a request at `path`, in the class `owner` (empty for none), is looked up in, nearest first:
-        the class and its bases here, the module, and conftest.py in its folder and in each folder above. Kept by file
-        and class, as each request of a module asks it."""
+        the class and its bases here, each class around it with its bases, the module, and conftest.py in its folder
+        and in each folder above, up to the folder of the file that configures pytest, its default `confcutdir`, or
+        the top. Review round 1 of 0.4.0: the classes around a nested class were not read, where pytest 9.2 reads
+        them, and a conftest.py above the configuring file was, where pytest reads none (`--fixtures-per-test`). Kept
+        by file and class, as each request of a module asks it."""
         if (held := self.chains.get((path, owner))) is not None:
             return held
-        spaces = self._class_spaces(f"{path}::{owner}") if owner else []
+        classes = owner.split(".") if owner else []
+        around = (f"{path}::{'.'.join(classes[:size])}" for size in range(len(classes), 0, -1))
+        spaces = [space for cls in around for space in self._class_spaces(cls)]
         spaces.append(self._space(path))
         folder = PurePosixPath(path).parent.parts
-        for size in range(len(folder), -1, -1):
-            if (conftest := self.index.conftests.get(folder[:size])) is not None and conftest != path:
-                spaces.append(self._space(conftest))
+        cut = _nearest(self.index.roots.pytest, folder)[0]
+        sizes = range(len(folder), len(cut) - 1 if cut is not None else -1, -1)
+        conftests = (self.index.conftests.get(folder[:size]) for size in sizes)
+        spaces += [self._space(one) for one in conftests if one is not None and one != path]
         self.chains[path, owner] = spaces
         return spaces
 

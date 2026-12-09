@@ -765,7 +765,8 @@ def _names(target: ast.expr) -> list[ast.Name]:
 @dataclass(frozen=True, slots=True)
 class RawFixture:
     """A function a decorator whose name ends in `fixture` marks, by its qualified name: `decorator` that decorator's
-    dotted name as written, `name` its `name=` (empty where none), `autouse` its `autouse=True`."""
+    dotted name as written, `name` its `name=` (empty where none, or where it is no identifier), `autouse` its
+    `autouse=True`."""
 
     qualname: str
     decorator: str
@@ -777,7 +778,8 @@ class RawFixture:
 class RawRequest:
     """A fixture a definition requests by `name`: a parameter of a function named `test*` or of a fixture (`mark`
     empty), as pytest reads its parameters (`_argnames`), or a string of a `usefixtures` mark on a function, a class
-    or a module's `pytestmark` (`mark` the mark's dotted name as written); never a name a `parametrize` gives."""
+    or a module's `pytestmark` (`mark` the mark's dotted name as written); never a name a `parametrize` gives as a
+    value (`_direct`)."""
 
     user: str
     line: int
@@ -875,7 +877,9 @@ def _marks(
 ) -> tuple[RawFixture | None, frozenset[str]]:
     """A definition's decorators as pytest reads them: the fixture one marks (with `user` its qualified name), each
     `usefixtures` string as a request, and the names a `parametrize` gives, which are no requests, a mark bound to a
-    name at the module's top among them."""
+    name at the module's top among them. A `name=` that is no identifier is read as none, as one that is no literal:
+    the fixture by its function's name, so that no text of the string enters the graph (review round 1 of 0.4.0: an
+    autouse fixture's put it in `to_json()`), a limit named in the guide."""
     fixture, given = None, set()
     for one in decorators:
         if isinstance(one, ast.Name) and one.id in named:
@@ -889,13 +893,32 @@ def _marks(
             name = keywords.get("name")
             auto = keywords.get("autouse")
             spelled = name.value if isinstance(name, ast.Constant) and isinstance(name.value, str) else ""
+            spelled = spelled if spelled.isidentifier() else ""
             fixture = RawFixture(user, written, spelled, isinstance(auto, ast.Constant) and auto.value is True)
         elif last == "usefixtures" and call:
             requests += [RawRequest(user, one.lineno, name, written) for arg in call.args for name in _strings(arg)]
         elif last == "parametrize" and call:
             names = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "argnames"), None)
-            given |= set(_strings(names))
+            given |= _direct(call, _strings(names))
     return fixture, frozenset(given)
+
+
+def _direct(call: ast.Call, names: list[str]) -> set[str]:
+    """The names a `parametrize` passes to the test as values: all where its `indirect` is left out or `False`, none
+    where it is `True`, those its literal list or tuple leaves out; a name it passes to the fixture of that name, which
+    pytest then runs, stays a request (review round 1 of 0.4.0: `indirect=True` dropped it). An `indirect` written
+    any other way (a name, a `**` mapping), or a list holding anything but strings, may make any name a fixture's: none
+    is taken for a value, so each request is kept and the answer stays "at least". pytest 9.2 takes `indirect` by
+    keyword alone (9.1 made it so)."""
+    if any(one.arg is None for one in call.keywords):
+        return set()
+    indirect = next((one.value for one in call.keywords if one.arg == "indirect"), None)
+    if indirect is None or (isinstance(indirect, ast.Constant) and indirect.value is False):
+        return set(names)
+    if isinstance(indirect, ast.List | ast.Tuple):
+        held = [one.value for one in indirect.elts if isinstance(one, ast.Constant) and isinstance(one.value, str)]
+        return set(names) - set(held) if len(held) == len(indirect.elts) else set()
+    return set()
 
 
 def _pytestmark(node: ast.Assign | ast.AnnAssign, owner: str, requests: list[RawRequest]) -> None:
