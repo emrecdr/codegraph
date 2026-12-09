@@ -22,8 +22,11 @@ applyTo: "src/codegraph/**/*.py"
   against CPython 3.14. `Graph.importers` and `tests_for` keep binding semantics by default, as adk-spec and
   adk-review read them: an ambiguous import counts for its candidates only with `candidates=True`.
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
-  `unresolved`, a call kept by its name as written. A fixture request resolves as pytest 9.2 resolves it
-  (`link._Fixtures`), checked with its `--fixtures-per-test`.
+  `unresolved`, a call kept by its name as written. A call or a decorator whose name goes on past the definition it
+  reaches (`f.cache_clear()`, `self.writer.run()`) is a `read` of it and the call, `unresolved` (`external` past a
+  class with a base outside), never a call of it (`link._Uses._stop`): the signal is where the walk stops with parts
+  left, never names compared after, as a renamed re-export or `self.compress.compress` breaks any comparison. A
+  fixture request resolves as pytest 9.2 resolves it (`link._Fixtures`), checked with its `--fixtures-per-test`.
 - codegraph_rag imports some private helpers from here, one rule for both packages (`extract._parsed` and `_blocks`,
   `link._packages_of`, `model._private`, `store._write` among them): a rename moves its imports too.
 - No source text in the graph: identifiers, paths and 1-based lines only. A message (`File.why`) is in the library's

@@ -48,7 +48,8 @@ applyTo: "src/codegraph_rag/**/*.py"
 - Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `uses_of` gives, each record saying how;
   never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged). Only what crosses
   repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own graph found the use
-  outside or nowhere), overrides and a class call's `__init__` across repositories. A call no graph resolves is counted
+  outside or nowhere), overrides and a class call's `__init__` across repositories. A call no graph resolves (the core
+  reads an attribute's or a module object's method, `self.writer.run()`, as a read of it and such a call) is counted
   in an answer's "at least" and, named like the asked definition, listed apart as a `PossibleCall`; never an edge, never
   a caller nor a callee. A use that reads the asked definition as a value is listed apart from its callers
   (`Callers.values`), never a caller; `callees` reads the uses down (`calls.down`), a dispatching call marked.

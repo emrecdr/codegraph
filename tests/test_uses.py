@@ -358,6 +358,173 @@ def test_a_use_is_a_record_of_the_graph_that_reads_back() -> None:
     assert Graph.from_json(g.to_json()) == g
 
 
+def test_a_call_past_a_function_reads_it_and_calls_what_no_graph_resolves() -> None:
+    """An outside report on 0.4.1: `f.cache_clear()` read as a call of `f`, so `reset` was among `f`'s callers. It
+    reads `f`, and calls a member of the object `f` names, which no class here holds: who uses `f` keeps it, who calls
+    `f` does not, and the call stays, unresolved, in what `reset`'s calls are at least of."""
+    g = graph(
+        {
+            "m.py": (
+                "import functools\n@functools.cache\ndef f():\n    return 1\n"
+                "def reset():\n    f.cache_clear()\ndef run():\n    f()\n"
+            )
+        }
+    )
+    assert sites(g, "m.py::reset") == [
+        (6, "f.cache_clear", "call", "unresolved", ""),
+        (6, "f.cache_clear", "read", "local", "m.py::f"),
+    ]
+    assert [one.user_id for one in g.callers("m.py::f")] == ["m.py::run"]
+    assert g.used_by("m.py::f") == ("m.py::reset", "m.py::run")
+    assert [(one.name, one.status) for one in g.callees("m.py::reset")] == [("f.cache_clear", "unresolved")]
+
+
+def test_a_call_past_a_class_is_no_call_of_its_init_and_is_outside_where_a_base_is() -> None:
+    """The outside report on 0.4.1: pydantic's `Report.model_validate()` reached the class `Report`, so it read as a
+    call of the class, running its `__init__`. A member no class here defines is outside the repository where a base
+    up the class's walk is (`open_bases`), as `_object` reads an object's; else unresolved."""
+    g = graph(
+        {
+            "schemas.py": (
+                "from pydantic import BaseModel\n"
+                "class Report(BaseModel):\n    def __init__(self):\n        pass\n"
+                "class Plain:\n    pass\n"
+            ),
+            "use.py": (
+                "from schemas import Plain, Report\n"
+                "def load(text):\n    return Report.model_validate(text)\n"
+                "def make():\n    return Report()\n"
+                "def odd():\n    Plain.missing()\n"
+            ),
+        }
+    )
+    assert sites(g, "use.py::load") == [
+        (3, "Report.model_validate", "call", "external", ""),
+        (3, "Report.model_validate", "read", "local", "schemas.py::Report"),
+    ]
+    assert [one.user_id for one in g.callers("schemas.py::Report.__init__")] == ["use.py::make"]
+    assert sites(g, "use.py::odd") == [
+        (7, "Plain.missing", "call", "unresolved", ""),
+        (7, "Plain.missing", "read", "local", "schemas.py::Plain"),
+    ]
+    assert g.callers("schemas.py::Plain") == ()
+    # A name one branch binds to a class and another otherwise is a variable, as the walk takes it: ctypes' `c_int`
+    aliased = "import sys\nfrom _ctypes import _SimpleCData\nif sys.maxsize:\n    c_int = int\nelse:\n"
+    aliased += "    class c_int(_SimpleCData):\n        pass\ndef go():\n    c_int.in_dll()\n"
+    assert sites(graph({"ct.py": aliased}), "ct.py::go") == [
+        (9, "c_int.in_dll", "call", "unresolved", ""),
+        (9, "c_int.in_dll", "read", "local", "ct.py::c_int"),
+    ]
+
+
+AGENTS = {
+    "agent.py": (
+        "class Agent:\n    def run_async(self):\n        pass\n    def step(self):\n        pass\nAGENT = Agent()\n"
+    ),
+    "orch.py": (
+        "from agent import AGENT, Agent\n"
+        "class Orch:\n"
+        "    def __init__(self):\n"
+        "        self.writer = Agent()\n"
+        "    def by_attribute(self):\n"
+        "        self.writer.run_async()\n"
+        "        return self.writer.size\n"
+        "def by_singleton():\n"
+        "    AGENT.run_async()\n"
+        "def by_method(a: Agent):\n"
+        "    a.step.__name__.upper()\n"
+    ),
+}
+
+
+def test_a_call_through_an_attribute_or_a_module_s_object_reads_it_and_calls_what_no_graph_resolves() -> None:
+    """The outside report on 0.4.1: `self.writer.run_async()` reached the attribute `Orch.writer`, `AGENT.run_async()`
+    the variable `AGENT`, and `a.step.__name__.upper()` the method `Agent.step`, each read as a call of what it reached,
+    whose value's type is not followed: so they read it, as a plain read of a member past it does, and the call reaches
+    nothing a graph resolves, never `Agent.run_async` by its name."""
+    g = graph(AGENTS)
+    assert sites(g, "orch.py::Orch.by_attribute") == [
+        (6, "self.writer.run_async", "call", "unresolved", ""),
+        (6, "self.writer.run_async", "read", "local", "orch.py::Orch.writer"),
+        (7, "self.writer.size", "read", "local", "orch.py::Orch.writer"),
+    ]
+    (read, _size) = [one for one in g.uses if one.user == "Orch.by_attribute" and one.kind == "read"]
+    assert read.dispatch  # a subclass may set its own `writer`, as for the read alone
+    assert sites(g, "orch.py::by_singleton") == [
+        (9, "AGENT.run_async", "call", "unresolved", ""),
+        (9, "AGENT.run_async", "read", "local", "agent.py::AGENT"),
+    ]
+    assert sites(g, "orch.py::by_method", "call", "read") == [
+        (11, "a.step.__name__.upper", "call", "unresolved", ""),
+        (11, "a.step.__name__.upper", "read", "local", "agent.py::Agent.step"),
+    ]
+    assert g.callers("orch.py::Orch.writer") == g.callers("agent.py::AGENT") == g.callers("agent.py::Agent.step") == ()
+    assert g.callers("agent.py::Agent.run_async") == ()  # at least: no graph tells what `writer` holds
+    assert g.used_by("agent.py::AGENT") == ("orch.py::by_singleton",)
+
+
+def test_a_decorator_past_a_variable_or_a_function_reads_it_and_calls_what_no_graph_resolves() -> None:
+    """The outside report on 0.4.1: `@app.get("/")` was a use of the variable `app` as a decorator, and `@cli.group()`
+    a call of the function `cli`: each reads what it reaches, and what decorates is unresolved."""
+    g = graph(
+        {
+            "web.py": (
+                "import click\nfrom fastapi import FastAPI\napp = FastAPI()\n"
+                "@click.group()\ndef cli():\n    pass\n"
+                "@app.get('/')\ndef index():\n    return 1\n"
+                "@cli.group()\ndef sub():\n    pass\n"
+            )
+        }
+    )
+    assert sites(g, "web.py::index") == [
+        (7, "app.get", "decorator", "unresolved", ""),
+        (7, "app.get", "read", "local", "web.py::app"),
+    ]
+    assert sites(g, "web.py::sub") == [
+        (10, "cli.group", "decorator", "unresolved", ""),
+        (10, "cli.group", "read", "local", "web.py::cli"),
+    ]
+    assert g.callers("web.py::cli") == g.callers("web.py::app") == ()
+
+
+def test_a_call_past_several_members_a_class_s_bases_give_reads_each() -> None:
+    """Where `lookup` gives several definitions and parts of the name are left past them, each is read, and the call
+    reaches nothing a graph resolves, once."""
+    g = graph(
+        {
+            "m.py": (
+                "class B:\n    def k(self):\n        pass\n"
+                "class C:\n    def k(self):\n        pass\n"
+                "class D(B, C):\n    pass\n"
+                "def go():\n    D.k.cache_clear()\n"
+            )
+        }
+    )
+    assert sites(g, "m.py::go") == [
+        (10, "D.k.cache_clear", "call", "unresolved", ""),
+        (10, "D.k.cache_clear", "read", "local", "m.py::B.k"),
+        (10, "D.k.cache_clear", "read", "local", "m.py::C.k"),
+    ]
+
+
+def test_a_call_whose_name_reaches_its_definition_whole_stays_a_call_of_it() -> None:
+    """A guard for the rule above, right before it too: `self.handler()` calls what the attribute holds, and `f()` the
+    function, as before; a stop at a module, `keys.load()` of a withheld one, still reaches its file (above)."""
+    g = graph(
+        {
+            "m.py": (
+                "class A:\n    def __init__(self, handler):\n        self.handler = handler\n"
+                "    def go(self):\n        self.handler()\n"
+                "def f():\n    pass\n"
+                "def g():\n    f()\n"
+            )
+        }
+    )
+    assert sites(g, "m.py::A.go") == [(5, "self.handler", "call", "local", "m.py::A.handler")]
+    assert [one.user_id for one in g.callers("m.py::A.handler")] == ["m.py::A.go"]
+    assert [one.user_id for one in g.callers("m.py::f")] == ["m.py::g"]
+
+
 def test_a_dotted_name_whose_first_part_the_module_also_assigns_reaches_nothing() -> None:
     """`import pkg.mod` binds `pkg`, and `pkg = None` binds it again: which runs last is not followed, so `pkg.mod.f`
     is unknown, as the plain name is (found reviewing `_Uses._top`: the dotted name read the import's file)."""

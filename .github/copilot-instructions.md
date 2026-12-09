@@ -68,7 +68,9 @@ model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Cover
 queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `callers`,
 `callees`, `overrides`, `used_by`, `uses_of`, `unparsed`) build their indexes lazily. A `Use` is a name a definition's
 code uses (`user` its qualified name, empty for the module's own code), with what it reaches as an import's `status`
-says: `symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override may run instead. A `fixture`
+says: `symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override may run instead. A call or a
+decorator whose name goes on past the definition it reaches (`f.cache_clear()`, `self.writer.run()`) is a `read` of
+it and the call as written, `unresolved` (`external` past a class with a base outside), never a call of it. A `fixture`
 use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule checked with its
 `--fixtures-per-test` (link.py's `_Fixtures`); an autouse fixture is one use by each test module's own code in its
 scope, or by a test class, standing for every test in it. store.py keeps a graph at `<root>/.codegraph/graph.json`
@@ -97,7 +99,8 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   ways is asked of the imports that run alone (`_runs`); where it leads is followed through all of them. A use is
   never resolved by a name matched across files: what scopes, imports and `lookup` do not reach stays `unresolved`
   (a call kept by its name as written); an object's member only where its class is declared, constructed, `self`,
-  `cls` or `super()`.
+  `cls` or `super()`. A call past a function, a variable, a method or a class whose rest no class here defines reads
+  it and calls what no graph resolves, the signal taken where the walk stops with parts left, never by names compared.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks
   (extract.py, uses.py), a declared type and a callee unwound with loops, and a `sys.path` edit's folder one step at
@@ -150,12 +153,12 @@ per definition id, each such case's `from` naming a real call; a fixture's reque
   ids, in `rag.<consumer>.links.json` beside the links, read back field by field; its own graph's answer stands, and two
   repositories that answer stay ambiguous. Inside a repository, who may run or use a definition is what `uses_of` gives,
   each record saying how, never a reading of this package's; only what crosses is read here (overrides and a class
-  call's `__init__` across repositories). A call no graph resolves is never an edge nor a caller: counted in what an
-  answer is at least of, and, named like the asked definition, listed apart as a `PossibleCall`; a use that reads it as
-  a value is listed apart from its callers (`Callers.values`), never a caller. `callees` reads the same uses down
-  (`calls.down`), a class call's `__init__` and a dispatching call's overrides among them. `impact` given
-  definitions adds the answer by definition beside the answer by file, which stays as it was: narrower, and never in its
-  place, as replayed on history (`query._by_definition`).
+  call's `__init__` across repositories). A call no graph resolves (`self.writer.run()` among them) is never an edge
+  nor a caller: counted in what an answer is at least of, and, named like the asked definition, listed apart as a
+  `PossibleCall`; a use that reads it as a value is listed apart from its callers (`Callers.values`), never a caller.
+  `callees` reads the same uses down (`calls.down`), a class call's `__init__` and a dispatching call's overrides among
+  them. `impact` given definitions adds the answer by definition beside the answer by file, which stays as it was:
+  narrower, and never in its place, as replayed on history (`query._by_definition`).
 - Every answer says what it is at least of, first, after its counts (`render.py`). Each list of an answer in text is
   cut on its own (`render.Page`: `limit` lines from `offset`), the rest counted with how to ask for it, so no list
   pushes another out before `bounded`'s last cut; a chain is one step a line, nearest first, whole where `detailed`;

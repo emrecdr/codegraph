@@ -10,8 +10,10 @@ What a use may run is codegraph's own reading (`Graph.callers`, `Graph.used_by`)
 a class runs its `__init__` and `__new__`, wherever `lookup`'s walk up its bases finds them, another repository's too;
 a dispatching use (`self.m()`, a declared type's member) may run each override of what it reaches, in a subclass of
 another repository too. Never guessed: a use two files answer reaches each, `ambiguous`; a call no graph resolves is
-kept apart (`unresolved`), by its name as written, as "at least", never as a caller nor as a callee. `walk` follows
-the uses up, to who calls; `down` follows the calls down, to what is called (`callees`), each step a `UseStep`."""
+kept apart (`unresolved`), by its name as written, as "at least", never as a caller nor as a callee: a call whose name
+goes on past the definition it reaches (`self.writer.run()`, `AGENT.run()`) among them, which codegraph reads as a read
+of that definition beside such a call, never a call of it. `walk` follows the uses up, to who calls; `down` follows the
+calls down, to what is called (`callees`), each step a `UseStep`."""
 
 from __future__ import annotations
 
@@ -107,8 +109,9 @@ class Affected:
 @dataclass(frozen=True, slots=True, order=True)
 class PossibleCall:
     """A call no graph resolves, in `user`'s code at `line`, whose name as written (`name`) ends in the name of `of`:
-    it may run `of`, as nothing tells (an untyped parameter's method, an object a function returns). A lead to check,
-    never a caller."""
+    it may run `of`, as nothing tells (an untyped parameter's method, an object a function returns, an attribute's or
+    a module object's method, `self.writer.run()`, whose value's type codegraph does not follow: an outside report on
+    0.4.1 found such calls neither callers nor possible ones). A lead to check, never a caller."""
 
     user: str
     line: int

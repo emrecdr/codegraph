@@ -75,9 +75,13 @@ with `cached_property`. A `Use` is a name a definition's code uses (a call, a re
 annotation, a module a string imports), by `path` and `user` (the definition's qualified name, empty for the module's
 own code, `user_id` its path), with what it reaches as an import's `status` gives it: `symbol` (the deepest
 definition reached) or `target` (a file), `candidates` where ambiguous, `dispatch` where an override may run instead
-(`overrides`). A `fixture` use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each
-rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`, from uses.py's `pytest_facts`); an autouse fixture
-is one use by each test module's own code in its scope, or by a test class, standing for every test in it.
+(`overrides`). A call or a decorator whose name goes on past the definition it reaches (`f.cache_clear()`,
+`self.writer.run()`, `@app.get("/")`) is two records: a `read` of that definition, and the call as written,
+`unresolved`, or `external` past a class with a base outside (`link._Uses._stop`); never a call of the definition
+(an outside report on 0.4.1). A `fixture` use is a pytest fixture a test or a fixture requests, resolved as pytest
+9.2 does, each rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`, from uses.py's `pytest_facts`); an
+autouse fixture is one use by each test module's own code in its scope, or by a test class, standing for every test
+in it.
 `callers`, `callees`, `overrides` and `used_by` answer the owner's questions: who calls this, what does it call, what
 is it connected to, what does a change affect, `used_by` with `tests` walking through a conftest.py fixture to the
 tests that request it; `uses_of` gives the records `used_by` reads, each saying how. words.py splits identifiers on
@@ -137,7 +141,10 @@ case checked with pytest's `--fixtures-per-test`.
   A use is never resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not
   reach stays `unresolved` (a call of it kept, by its name as written), and a member of an object only where the
   object's class is declared (a parameter's or a variable's annotation, `Optional` and `X | None` among them), made
-  by the class's constructor, `self`/`cls`, or `super()`.
+  by the class's constructor, `self`/`cls`, or `super()`. A call past a function, a variable, a method or a class
+  whose rest no class here defines reads it and calls what no graph resolves, never it: a value's type is not
+  followed. The signal is where the walk stops with parts left, never names compared after: `self.compress.compress`
+  goes past an attribute named as its method.
 - **Ranking belongs to the caller**: PageRank, word weights and hubs were removed by the owner's decision (8c26f0e).
   `matching` is a plain count of shared words.
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename
@@ -201,15 +208,16 @@ case checked with pytest's `--fixtures-per-test`.
   two repositories that answer stay `ambiguous`. Inside a repository, who may run or use a definition is what its
   graph's `uses_of` gives, each record saying how, never a reading of this package's (a kind the core adds flows in as
   it is); only what crosses is read here: a dispatching use's overrides and a class call's `__init__`, by `lookup` and
-  `overrides` over the links' bases too. A call no graph resolves is never an edge nor a caller: it is counted in what
-  an answer is at least of, and, where its name as written ends in the asked definition's, listed apart as a
-  `PossibleCall`, in the files the answer by file or by definition lists, the rest counted. A use that reads the asked
-  definition as a value (a callback passed on, a `key=`) is listed apart from its callers (`Callers.values`), never a
-  caller. `callees` reads the same uses down (`calls.down`), a class call's `__init__` and a dispatching call's
-  overrides among them, each `through` what it reaches, its code's unresolved calls counted. `impact` given definitions
-  adds, beside the answer by file (kept as it was), the definitions that may run or use them, transitively and across
-  repositories, with each chain, and the tests that reach them: narrower than the answer by file, and never in its
-  place, as replayed on history (`query._by_definition`).
+  `overrides` over the links' bases too. A call no graph resolves (an attribute's or a module object's method,
+  `self.writer.run()`, among them) is never an edge nor a caller: it is counted in what an answer is at least of,
+  and, where its name as written ends in the asked definition's, listed apart as a `PossibleCall`, in the files the
+  answer by file or by definition lists, the rest counted. A use that reads the asked definition as a value (a
+  callback passed on, a `key=`) is listed apart from its callers (`Callers.values`), never a caller. `callees` reads the
+  same uses down (`calls.down`), a class call's `__init__` and a dispatching call's overrides among them, each `through`
+  what it reaches, its code's unresolved calls counted. `impact` given definitions adds, beside the answer by file (kept
+  as it was), the definitions that may run or use them, transitively and across repositories, with each chain, and the
+  tests that reach them: narrower than the answer by file, and never in its place, as replayed on history
+  (`query._by_definition`).
 - **Every answer says what it is at least of, first** (`render.py`), after its counts. Each list of an answer in text
   is cut on its own (`render.Page`: `limit` lines from `offset`, `LINES` unless asked), the rest counted with how to
   ask for it, so no list pushes another out before `bounded`'s last cut at `LIMIT`; a chain is one step a line, nearest

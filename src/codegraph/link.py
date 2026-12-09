@@ -1,5 +1,6 @@
 """The files joined: each import resolved to the file it names and, through re-exports, to a definition; each base
-to its class; each test file to what it names; each use a definition's code makes to what it reaches (`_Uses`), and
+to its class; each test file to what it names; each use a definition's code makes to what it reaches (`_Uses`): a
+call whose name goes on past the definition it reaches reads that definition, and calls what no graph resolves; and
 each pytest fixture a test or a fixture requests to the fixture pytest takes (`_Fixtures`).
 
 Resolution follows the rules adk-review measured (its `core/blast.py`, ported with its tests as shared golden cases):
@@ -92,6 +93,7 @@ from pathlib import PurePosixPath
 from .config import Roots
 from .extract import PYTHON, FileFacts, RawBase, RawImport
 from .model import (
+    _CALLS,
     _EVERY_CLASS,
     Covers,
     File,
@@ -989,7 +991,9 @@ def _covers(files: Sequence[File], imports: Sequence[Import]) -> tuple[Covers, .
 #: Where a use's name leads, before its members: a definition's id and the parts read past it, a module's file and the
 #: parts read past it, or an answer already (`_Reach`).
 _Place = tuple[str, str, tuple[str, ...]]
-#: What a use reaches, as its record holds it: status, target file, definition id, candidates, and dispatch.
+#: What a use reaches, as its record holds it: status, target file, definition id, candidates, and dispatch. One whose
+#: status is not `local` and that names a definition stopped there with parts of its name left (`_Uses._stop`): it
+#: reads the definition, and the rest reaches what the status says; `_Uses.of` makes its records, never this as one.
 _Reach = tuple[Status, str, str, tuple[str, ...], bool]
 _NOWHERE: _Reach = ("unresolved", "", "", (), False)
 _OUTSIDE: _Reach = ("external", "", "", (), False)
@@ -1004,13 +1008,18 @@ class _Uses:
     bound two ways; one its import names outside the repository is external, and two files answering it ambiguous,
     each a candidate. Past a definition, a name's parts are read as a class's members (`lookup`) and stop at the
     deepest definition reached: past a function or a variable, whose value's type is not followed, or at a class
-    that defines no such member here (an outside base may), the use reaches it. Past a module, each part is what the
+    that defines no such member here (an outside base may), the use reads it, and a call or a decorator is two
+    records (`_stop`, `of`): a read of it, and the call as written, which reaches what no graph resolves, outside the
+    repository where it stopped at a class with a base outside (`_outside`). Read as a call of what it stopped at,
+    `f.cache_clear()` was a caller of `f`, pydantic's `Model.model_validate()` a call of the class, running its
+    `__init__`, and `self.writer.run_async()` a call of the attribute, never a possible call of `Agent.run_async`
+    (an outside report on 0.4.1; in 20 repositories, 8,149 calls went past what they reached, 7,876 past a variable,
+    180 past a class and 93 past a function or a method, and 513 decorators). Past a module, each part is what the
     module binds, else its package's submodule of that name; where the module binds the part two ways, or not at
     all, or was not read, the use reaches the module's file. A member of an object is `lookup`'s on the object's
     class, its own or a base's, every one where a diamond gives several; where none is here, outside the repository
     if a base is (`_outside`), else unresolved. A class's base reaches what `Inherit` resolves it to, so the two never
-    disagree. Each answer is kept by file and what it
-    asks, as one function's name is used at every call of it."""
+    disagree. Each answer is kept by file and what it asks, as one function's name is used at every call of it."""
 
     def __init__(self, index: _Index, graph: Graph) -> None:
         self.index = index
@@ -1033,7 +1042,8 @@ class _Uses:
         return {row for one in facts for raw in one.uses for row in self.of(one.file.path, raw)}
 
     def of(self, path: str, raw: RawUse) -> list[tuple]:
-        """The fields of each `Use` a use's name makes, as `Use` takes them."""
+        """The fields of each `Use` a use's name makes, as `Use` takes them; where it stopped at a definition with
+        parts of its name left, each of `_past_rows`."""
         base = self.bases.get(f"{path}::{raw.user}\0{raw.line}\0{raw.name}") if raw.kind == "base" else None
         if base:
             return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", base, (), False)]  # `Inherit`'s
@@ -1043,8 +1053,12 @@ class _Uses:
         if raw.kind == "base":
             reached = _as_inherited(base, reached)
         elif raw.members and raw.kind != "call":  # an object's member no class here is known to hold, read: as an
-            reached = tuple(one for one in reached if one[0] != "unresolved")  # untyped local's, no use
-        return [(path, raw.user, raw.line, raw.name, raw.kind, *one) for one in reached]
+            reached = tuple(one for one in reached if one[0] != "unresolved" or _past(one))  # untyped local's, no use
+        head = (path, raw.user, raw.line, raw.name, raw.kind)
+        rows = [(*head, *one) for one in reached if not _past(one)]
+        if len(rows) < len(reached):
+            rows += _past_rows(head, [one for one in reached if _past(one)])
+        return rows
 
     def _reach(self, path: str, raw: RawUse) -> list[_Reach]:
         match raw.root:
@@ -1150,7 +1164,7 @@ class _Uses:
                 return [place]
             how, here, rest = place
             if how == "definition":
-                return [("local", "", one, (), False) for one in self._members(here, rest)]
+                return self._members(here, rest)
             if not rest or not self.index.facts[here].file.parsed:
                 return [("local", here, "", (), False)]
             place = self._in_module(here, rest)
@@ -1167,21 +1181,38 @@ class _Uses:
             return ("module", sub, rest[1:])
         return ("local", path, "", (), False)
 
-    def _members(self, here: str, rest: tuple[str, ...]) -> list[str]:
+    def _members(self, here: str, rest: tuple[str, ...], dispatch: bool = False) -> list[_Reach]:
         """A definition's parts read as a class's members, as `lookup` finds them, to the deepest reached: past a
-        function or a variable, or a member no class here defines, the definition itself; a diamond's several, each."""
+        function or a variable, or a member no class here defines, the definition itself, the parts left past it
+        (`_stop`); a diamond's several, each. `dispatch`, an object's member's (`_object`), stays where the use stops
+        at `here` itself, as a subclass's object may hold its own."""
         for at, part in enumerate(rest):
             if self.kinds.get(here) != "class" or not (found := self.graph.lookup(here, part)):
-                return [here]
+                return [self._stop(here, dispatch and not at, past=True)]
             if len(found) > 1 or at == len(rest) - 1:
-                return list(found)
+                return [self._stop(one, False, past=at < len(rest) - 1) for one in found]
             here = found[0]
-        return [here]
+        return [self._stop(here, dispatch, past=False)]
+
+    def _stop(self, symbol: str, dispatch: bool, *, past: bool) -> _Reach:
+        """What a use reaches at the definition `symbol`: it, where the use's name ends there. Where parts are left past
+        it, the use reads it, and what the rest reaches is the status, never `symbol`: what no class here defines is
+        outside the repository where `symbol` is a class with a base outside (`_outside`, as `_object` reads an
+        object's member), and otherwise no graph resolves it, as a function's or a variable's value's type is not
+        followed. A class only by its kind, as the walk took it: a name a branch binds otherwise, `c_int = c_long`
+        beside `class c_int(_SimpleCData)`, is a variable, whose bases `Inherit` still holds (23 calls of the standard
+        library and site-packages, measured)."""
+        if not past:
+            return ("local", "", symbol, (), dispatch)
+        status = self._outside(symbol)[0] if self.kinds.get(symbol) == "class" else "unresolved"
+        return (status, "", symbol, (), dispatch)
 
     def _object(self, place: _Place | _Reach, members: tuple[str, ...], dispatch: bool) -> list[_Reach]:
         """A member of an object of the class `place` names: `lookup`'s on that class, then read on; outside the
-        repository where the class is, unresolved where it is no class here or defines no such member."""
-        classes = self._walk(place)
+        repository where the class is, unresolved where it is no class here or defines no such member. A type's name
+        that goes past a definition, `x: Model.Missing`, is read as that definition, as it always was: the type is
+        no name the use writes, so `_stop`'s rule for a call's name is not its."""
+        classes = [_as_read(one) for one in self._walk(place)]
         if len(classes) != 1 or classes[0][0] != "local":
             return [one if one[0] in ("external", "ambiguous") else _NOWHERE for one in classes[:1]]
         cls = classes[0][2]
@@ -1189,11 +1220,7 @@ class _Uses:
             return [_NOWHERE]
         if not (found := self.graph.lookup(cls, members[0])):
             return [self._outside(cls)]
-        return [
-            ("local", "", held, (), dispatch and held == one)
-            for one in found
-            for held in (self._members(one, members[1:]) if len(members) > 1 else [one])
-        ]
+        return [held for one in found for held in self._members(one, members[1:], dispatch)]
 
     def _super(self, path: str, chain: tuple[str, ...], members: tuple[str, ...]) -> list[_Reach]:
         """`super().m` in a method: `lookup`'s answer on each base of the method's class here, read on."""
@@ -1201,7 +1228,7 @@ class _Uses:
         bases = [base for base, _written in self.graph._bases.get(cls, ()) if base]
         if not (found := {held for base in bases for held in self.graph.lookup(base, members[0])}):
             return [self._outside(cls)]
-        return [("local", "", held, (), False) for one in sorted(found) for held in self._members(one, members[1:])]
+        return [held for one in sorted(found) for held in self._members(one, members[1:])]
 
     def _outside(self, cls: str) -> _Reach:
         """A member no class here defines for `cls`: outside the repository where a base up its walk is no class here,
@@ -1235,7 +1262,30 @@ def _as_inherited(base: str | None, reached: tuple[_Reach, ...]) -> tuple[_Reach
     it finds one."""
     if base is None:  # no base of the module's classes: a class's inside a function
         return reached
-    return tuple(one if one[0] != "local" else _NOWHERE for one in reached[:1])  # `Inherit` found no definition
+    # `Inherit` found no definition: none is read, whether the base's name ends at one or goes on past it
+    return tuple(_NOWHERE if one[0] == "local" or _past(one) else one for one in reached[:1])
+
+
+def _past(one: _Reach) -> bool:
+    """Whether a use stopped at a definition with parts of its name left (`_Uses._stop`): no other reach that is not
+    `local` names a definition."""
+    return one[0] != "local" and bool(one[2])
+
+
+def _as_read(one: _Reach) -> _Reach:
+    """A reach as a read of what it reached: a stop with parts left, the definition it stopped at."""
+    return ("local", "", one[2], (), one[4]) if _past(one) else one
+
+
+def _past_rows(head: tuple, reached: list[_Reach]) -> list[tuple]:
+    """The fields of the `Use`s of a use, `head` its path, user, line, name and kind, that stopped at each definition
+    of `reached` with parts of its name left: a call or a decorator (`model._CALLS`) reads each, and is itself a call
+    of what the rest reaches, which no graph resolves; any other kind reads each, as a read of a member past one
+    always did (an attribute's `self.config.timeout`)."""
+    if head[4] not in _CALLS:
+        return [(*head, *_as_read(one)) for one in reached]
+    reads = [(*head[:4], "read", *_as_read(one)) for one in reached]
+    return reads + [(*head, one[0], "", "", (), False) for one in reached]
 
 
 def _placed(found: _Found, rest: tuple[str, ...]) -> _Place:

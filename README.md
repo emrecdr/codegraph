@@ -236,7 +236,9 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   `call`, `read`, `base`, `decorator`, `annotation`, `import` (a module a string names) or `fixture` (a pytest fixture
   a test or a fixture requests); `status` as an import's, `local` reaching `symbol` (the deepest definition the name
   reaches) or `target` (a file reached as a module), `candidates` where `ambiguous`; `dispatch` where it is a member of
-  an object a subclass may make, so each of `overrides(symbol)` may run instead.
+  an object a subclass may make, so each of `overrides(symbol)` may run instead. A call or a decorator whose name goes
+  on past the definition it reaches (`f.cache_clear()`, `self.writer.run()`) is two records: a `read` of it, and the
+  call, `unresolved` (`external` past a class with a base outside).
 
 `graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
 reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in
@@ -361,19 +363,24 @@ class is declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a varia
 (`r = Repo()`, `Repo().save()`); a module `importlib.import_module("a.b")` or `__import__` names, a member
 `getattr(x, "m")` names. Past a function or a variable a name stops there, its value's type not followed, so a use
 reaches the deepest definition it can. A member no class here defines is outside the repository where a base is, as
-Python finds it there; unresolved otherwise. A call of what cannot be known (an untyped parameter's member, a local
-bound otherwise, a callee that is no name) is kept, `unresolved`, by its name as written, so `callees` is "at least"; a
-builtin's call, a literal's method (`", ".join`) and a local's own value are no use, as they reach no code here. Calling
-a class runs its `__init__` and `__new__`, which `callers` reads; a call that dispatches may run each override
-(`self.step()` in a base, a subclass's `step`).
+Python finds it there; unresolved otherwise. A call or a decorator whose name goes on past the definition it reaches
+(`f.cache_clear()`, `logger.info()`, `self.writer.run()`, `Model.model_validate()`, `@app.get("/")`) reads that
+definition and calls what no graph resolves, so it is never among the definition's callers, nor a call of a class's
+`__init__`. A call of what cannot be known (an untyped parameter's member, a local bound otherwise, a callee that is no
+name) is kept, `unresolved`, by its name as written, so `callees` is "at least"; a builtin's call, a literal's method
+(`", ".join`) and a local's own value are no use, as they reach no code here. Calling a class runs its `__init__` and
+`__new__`, which `callers` reads; a call that dispatches may run each override (`self.step()` in a base, a subclass's
+`step`).
 
 Measured at HEAD (December 2026) on codegraph, adk-spec and adk-review, built with no configuration: of the call sites
 that can reach repository code (all but the 17-33% outside it; codegraph's tests read its `src` package as outside with
-no `config`), 66%, 67% and 58% resolve to a definition. Of all call sites, 35-53% resolve by a name of the module or an
-import, 1-7% on `self` or `cls`, 1% on a declared type and under 1% on a constructor's object; unresolved are calls of a
-local bound otherwise (9-18%), an untyped parameter (2-9%), an object a function returns (3-5%: a function's declared
-return type is not read) and a callee that is no name (3-5%). A build takes about twice as long as with no uses, and its
-JSON is 4-7 times the size.
+no `config`), 60%, 63% and 55% resolve to a definition (66%, 67% and 58% before 0.4.1 read a call past the definition
+it reaches as unresolved: 2-4% of all call sites). Of all call sites, 35-53% resolve by a name of the module or an
+import (measured before that, 1-3 points fewer since), 1-7% on `self` or `cls`, 1% on a declared type and under 1% on
+a constructor's object; unresolved are calls of a local bound otherwise (9-18%), an untyped parameter (2-9%), an
+object a function returns (3-5%: a function's declared return type is not read), a callee that is no name (3-5%) and a
+call past the definition it reaches (2-4%). A build takes about twice as long as with no uses, and its JSON is 4-7 times
+the size.
 
 ### pytest fixtures
 

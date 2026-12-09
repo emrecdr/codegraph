@@ -113,7 +113,10 @@ class Use:
     `local` reaches `symbol`, the deepest definition the name reaches, or `target`, a file it reaches as a module or
     no definition of which it reaches; `ambiguous` lists `candidates`, the files its import may be; `external` and
     `unresolved` reach nothing here. `dispatch` where the name is a member looked up on an object a subclass may make
-    (`self.m`, a declared type's), so each of `Graph.overrides(symbol)` may run instead."""
+    (`self.m`, a declared type's), so each of `Graph.overrides(symbol)` may run instead. A call or a decorator whose
+    name goes on past the definition it reaches, `f.cache_clear()`, `self.writer.run()`, is two records: a `read` of
+    that definition, and itself, reaching what no graph resolves, `external` past a class with a base outside (an
+    outside report on 0.4.1: read as a call of the definition, `f.cache_clear()` was a caller of `f`)."""
 
     path: str
     user: str
@@ -272,7 +275,8 @@ class Graph:
         reaching it, and each request of it as a pytest fixture, which pytest runs for the test or fixture asking;
         each of a class whose `__init__` or `__new__` it is, as `lookup` gives them; and each that dispatches
         (`self.m`, a declared type's object) to a member it overrides, which may run instead. Tests left apart unless
-        `tests`. "At least": a call resolved nowhere may be one too (`callees` lists those)."""
+        `tests`. A call whose name goes on past `symbol`, `f.cache_clear()`, is none: it reads `symbol` (`used_by`), and
+        calls what no graph resolves. "At least": a call resolved nowhere may be one too (`callees` lists those)."""
         # A use with no symbol is among `_uses_into`'s by the file it reaches, never a call of a definition.
         calls = (one for one in self._uses_into.get(symbol, ()) if one.symbol and one.kind in _CALLS)
         return tuple(sorted(one for one in calls if tests or one.path not in self._tests))

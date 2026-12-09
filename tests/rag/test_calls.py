@@ -11,7 +11,7 @@ import pytest
 from rag_helpers import SHARED, editable, repo, service, write
 
 from codegraph import Graph, Use
-from codegraph_rag import Affected, PossibleCall, UseStep, Workspace, callers, connections, impact, render
+from codegraph_rag import Affected, PossibleCall, UseStep, Workspace, callees, callers, connections, impact, render
 from codegraph_rag.cache import folder_of
 from codegraph_rag.calls import DISPATCH
 from codegraph_rag.model import Finding
@@ -363,3 +363,43 @@ def test_a_change_reaches_a_test_through_the_conftest_fixture_it_requests(tmp_pa
     assert [one.definition for one in callers(workspace, "r/conftest.py::db", tests=True).callers] == [
         "r/tests/test_reads.py::test_reads"
     ]
+
+
+AGENT_PY = "r/pkg/agent.py"
+RUN = f"{AGENT_PY}::Agent.run_async"
+BY_ATTRIBUTE, BY_SINGLETON = "r/pkg/orch.py::Orch.by_attribute", "r/pkg/orch.py::by_singleton"
+
+
+def test_a_call_through_an_attribute_or_a_module_s_object_is_a_possible_call_never_a_call_of_it(
+    tmp_path: Path,
+) -> None:
+    """An outside report on 0.4.1: `self.writer.run_async()` and `AGENT.run_async()` reached the attribute and the
+    module's object, read as calls of them, so `callers` of `Agent.run_async` neither listed them nor counted them, and
+    `callees` of the calling method named the attribute. codegraph reads them now as reads of what they reach and calls
+    no graph resolves: each is a possible call of the method, named like it, and counted in what `callees` is at least
+    of."""
+    code = (
+        "from pkg.agent import AGENT, Agent\n\n\n"
+        "class Orch:\n    def __init__(self):\n        self.writer = Agent()\n\n"
+        "    def by_attribute(self):\n        self.writer.run_async()\n\n\n"
+        "def by_singleton():\n    AGENT.run_async()\n"
+    )
+    agent = "class Agent:\n    def run_async(self):\n        pass\n\n\nAGENT = Agent()\n"
+    files = {"pyproject.toml": '[project]\nname = "r"\n', "pkg/__init__.py": "", "pkg/agent.py": agent}
+    repo(tmp_path, "r", files | {"pkg/orch.py": code})
+    workspace = Workspace.open(tmp_path)
+    found = callers(workspace, RUN)
+    assert found.callers == ()
+    assert found.possible == (
+        PossibleCall(BY_ATTRIBUTE, 9, "self.writer.run_async", RUN),
+        PossibleCall(BY_SINGLETON, 13, "AGENT.run_async", RUN),
+    )
+    singleton = callers(workspace, f"{AGENT_PY}::AGENT")
+    assert singleton.callers == ()
+    assert [one.user for one in singleton.values] == [BY_SINGLETON]  # it reads the object, then calls its member
+    down = callees(workspace, BY_ATTRIBUTE)
+    assert down.callees == ()
+    said = (
+        "1 call(s) in its code resolve to no definition, e.g. r/pkg/orch.py:9 self.writer.run_async: it may call more"
+    )
+    assert Finding("unresolved", BY_ATTRIBUTE, 0, said) in down.unknown
