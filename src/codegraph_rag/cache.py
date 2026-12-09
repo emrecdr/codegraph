@@ -5,7 +5,8 @@ fingerprints of copies, by path, each with a hash of the text it was made from, 
 of the consumer and of every repository it depends on; and each repository's history, keyed by HEAD's commit. Read and
 written by `codegraph.store`'s own steps (whole or not at all, never through a link, a folder that ignores itself, a
 graph of another commit refused from its first bytes), so the two packages keep one set of rules. A cache is a cache:
-one that cannot be read or written is built again (the owner's choice of 2026-12-08: JSON caches loaded in memory)."""
+one that cannot be read or written is built again (the owner's choice of 2026-12-08: JSON caches loaded in memory),
+and one past what a reader takes, built again at every open, is a finding (`past_cap`)."""
 
 from __future__ import annotations
 
@@ -58,6 +59,25 @@ def save(workspace: Path, name: str, key: object, value: dict[str, Any], *, comp
     written in half the time (10.2 MiB in 0.09 s for 2,432 files, measured for 0.4.0)."""
     held = {"key": key, "value": value, "version": VERSION}
     _saved(workspace, name, json.dumps(held, separators=(",", ":")) if compact else json.dumps(held, sort_keys=True))
+
+
+#: The caches every open reads of a repository, after its graph's label: one refused is built again.
+OPENED = ("graph.json", "words.json")
+
+
+def past_cap(workspace: Path, repo: str) -> list[str]:
+    """The repository's caches every open reads (`OPENED`) that are past what a reader takes (`LOAD_MAX_BYTES`): each is
+    refused, so built and written again, at every open. A finding says so (the audit of 0.4.0: silent, as a cache that
+    cannot be read is None; with the cap at 1 MB, three opens each built everything; at 256 MB, about 30,000 Python
+    files' graph, from arjancodes-examples' 16.9 MB for 2,103). Read by a stat, after the open wrote them."""
+    found = []
+    for kind in OPENED:
+        try:
+            if _target(workspace, f"{repo}.{kind}").stat().st_size > LOAD_MAX_BYTES:
+                found.append(f"{PREFIX}{repo}.{kind}")
+        except OSError, StoreError:
+            continue  # none, or a link, which is refused on its own
+    return found
 
 
 def source_hash(modules: Iterable[ModuleType]) -> str | None:

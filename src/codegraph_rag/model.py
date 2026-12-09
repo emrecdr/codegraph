@@ -20,8 +20,9 @@ LinkKind = Literal["imports", "inherits", "covers"]
 #: with one distribution name, neither matched; `worktree`, a second working tree of a repository, skipped, or a folder
 #: read under the name the workspace manifest gives it; `skipped`, a folder left out: git would not read it, or the
 #: manifest gives its name to another;
-#: `unparsed`, files an answer could not read; `ambiguous`, a step that may go to one of several files.
-FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree", "skipped", "unparsed", "ambiguous"]
+#: `unparsed`, files an answer could not read; `ambiguous`, a step that may go to one of several files; `cache`, a
+#: repository's cache past what a reader takes, so built again at every open (`cache.past_cap`).
+FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree", "skipped", "unparsed", "ambiguous", "cache"]
 
 
 @dataclass(frozen=True, slots=True, order=True)

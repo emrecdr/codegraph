@@ -8,7 +8,7 @@ from __future__ import annotations
 import os
 import threading
 from collections import defaultdict
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import astuple, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Self, overload
@@ -131,7 +131,7 @@ class Workspace:
             for dist, names in sorted(duplicates.items())
         )
         cited = {one.member.name: _cited(root, one, graphs[one.member.name], use_cache, previous) for one in sources}
-        findings = tuple(sorted({*skipped, *named, *found}))
+        findings = tuple(sorted({*skipped, *named, *found, *_capped(root, graphs, use_cache)}))
         labels = {source.member.name: source.docs_label for source in sources}
         return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses, labels)
 
@@ -476,6 +476,19 @@ def _history(root: Path, repo: Repo, use_cache: bool) -> tuple[tuple[str, ...], 
     if use_cache:
         cache.save(root, name, head, {"commits": [list(one) for one in found]})
     return found
+
+
+def _capped(root: Path, names: Iterable[str], use_cache: bool) -> list[Finding]:
+    """A finding for each repository whose caches read at every open are past the reader's cap (`cache.past_cap`): it
+    is built again at every open, a cost no answer would say otherwise."""
+    if not use_cache:
+        return []
+    cap = f"past the {cache.LOAD_MAX_BYTES:,} bytes a reader takes: built again at every open"
+    return [
+        Finding("cache", name, 0, f"{' and '.join(files)} {cap}")
+        for name in sorted(names)
+        if (files := cache.past_cap(root, name))
+    ]
 
 
 def _paths(value: object) -> bool:

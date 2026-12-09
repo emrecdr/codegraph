@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from rag_helpers import editable
 
-from codegraph_rag import Workspace
+from codegraph_rag import Workspace, cache
+from codegraph_rag import workspace as opening
 
 
 def test_a_workspace_given_as_a_string_or_any_path_like_opens_as_its_path(tmp_path: Path) -> None:
@@ -21,3 +23,26 @@ def test_a_workspace_given_as_a_string_or_any_path_like_opens_as_its_path(tmp_pa
     for given in (str(root), Folder()):
         opened = Workspace.open(given)
         assert (opened.root, opened.repos, opened.findings) == (by_path.root, by_path.repos, by_path.findings)
+
+
+def test_a_cache_past_the_reader_s_cap_is_a_finding_as_it_is_built_again_at_every_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The audit of 0.4.0: a graph cache past `LOAD_MAX_BYTES` (256 MB, about 30,000 Python files) was refused at each
+    read and written again at each open, silently; with a 1 MB cap, three opens each built everything."""
+    root = editable(tmp_path)
+    assert [one for one in Workspace.open(root).findings if one.kind == "cache"] == []
+    built: list[str] = []
+    real = opening.build
+
+    def counted(sources: dict[str, str], **kwargs: object) -> object:
+        built.append(min(sources))
+        return real(sources, **kwargs)
+
+    monkeypatch.setattr(opening, "build", counted)
+    monkeypatch.setattr(cache, "LOAD_MAX_BYTES", 1_000)  # each of the two repositories' graphs is larger
+    for _ in range(2):
+        found = [one for one in Workspace.open(root).findings if one.kind == "cache"]
+        assert [(one.where, one.line) for one in found] == [("service", 0), ("shared", 0)]
+        assert all("past the 1,000 bytes a reader takes: built again at every open" in one.detail for one in found)
+    assert len(built) == 2 + 2
