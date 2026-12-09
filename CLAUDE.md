@@ -122,9 +122,10 @@ case checked with pytest's `--fixtures-per-test`.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
   the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
 - **Never guess**: an import that two files answer is `ambiguous`, each in `candidates` (`importers` and `tests_for`
-  count them only with `candidates=True`, a "may" answer; a regular package or a module before another root's
-  namespace portion, as CPython takes it in any order, two regular ones still ambiguous); a name bound two ways (two
-  imports, or a definition and an import that runs, as a `try:`/`except ImportError:` fallback binds it, or a star
+  count them only with `candidates=True`, a "may" answer; a regular package or a module on every run's path before
+  another root's namespace portion, as CPython takes it in any order, so a file only the portion holds past it is no
+  answer; two regular ones still ambiguous, and two folders above the file each a run's start); a name bound two ways
+  (two imports, or a definition and an import that runs, as a `try:`/`except ImportError:` fallback binds it, or a star
   run after the definition that may pass it on), or passed on differently by two imports (two star imports, or an
   import and a star), binds nothing, as which runs last is not followed; an unparsed or withheld file stops
   re-export following, and a star from it, or from outside the repository, makes unknown any name it may pass on

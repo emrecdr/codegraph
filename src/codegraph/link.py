@@ -56,10 +56,13 @@ Resolution follows the rules adk-review measured (its `core/blast.py`, ported wi
   holds the first part as a module or a package lacking the rest, another root's package holding it is taken
   alone, though which runs first decides and Python may raise; and a package that extends its `__path__`
   (`pkgutil.extend_path`) is read as holding its own folder alone;
-- a regular package or a module comes before another root's namespace portion of its name, a folder of no
-  `__init__.py`, in any order on the path, as Python takes portions only where no root holds a regular one: beside
+- a regular package or a module on every run's path of the file (where it starts, a root its configuration declares
+  or an environment installs, a folder its edits add) comes before another root's namespace portion of its name, a
+  folder of no `__init__.py`, in any order, as Python takes portions only where no root holds a regular one: beside
   ns/a.py, with lib/ns/__init__.py on the path, `import ns.a` is lib/ns/a.py (0.4.1, against CPython 3.14; it was
-  ambiguous); several regular ones stay ambiguous, as the first on the path wins (`_regular`);
+  ambiguous), and where lib/ns holds no a.py, or lib holds mod.py, `import ns.a` and `import mod.b` reach no file, as
+  Python raises (0.4.2: each read the portion's file); several regular ones stay ambiguous, as the first on the path
+  wins, and so do a regular copy and a portion at two folders above the file, each a run's start (`_regular`);
 - an import depends on every package on the way to what it names, as Python runs each package's `__init__.py`, the
   importing file's own package aside; one outside the repository too, where its leading parts are packages here,
   `from pkg.fast._native import encode` with `_native` compiled or not listed (0.4.1, adk-review's proposal P1:
@@ -274,23 +277,36 @@ class _Index:
         folder = PurePosixPath(importer).parent
         below = importer not in self.tests and any(parent.parts in self.packages for parent in folder.parents)
         library = folder.parts in self.packages or below
-        edited = self._at(self._edited(importer, line), parts)
+        moved = self._edited(importer, line)
+        edited = self._at(moved, parts)
+        every = self._every_run(importer, folder.parts, library, moved)
         # First on the path: a script's folder or a test's, or, where the name's first part is library code's own top
         # package, that package's root (`_own_root`); but a `sys.path` edit before the import may come before it, so
         # where one holds the name too, which is first is not followed.
         if (first := self._own_root(folder.parts, parts) if library else folder.parts) is not None:
             if first + parts in self.exact:
-                return self._reached(self._own_first(importer, first, parts, edited), parts)  # adk-review measured
+                return self._reached(self._own_first(importer, first, parts, edited, every), parts)  # adk-review
             if self.exact.get(first + parts[:1], "").endswith(".py"):
                 # Its first part is a module or a package there, which Python imports and takes at once, and which
                 # lacks the rest: `from shop import repo` beside `shop/__init__.py` read a lone `other/shop/repo.py`
                 # (the Gemini audit's pass 11 measured; CPython raises ImportError).
                 return set()
-        held = self._held(importer, parts, edited)
-        found = self._reached(self._regular(self._past_folders(folder.parts, parts, held, library), parts), parts)
+        held = self._past_folders(folder.parts, parts, self._held(importer, parts, edited), library)
+        found = self._reached(self._regular(held, parts, every), parts)
         if not found and (above := self._above(importer, folder, parts)) is not None:
-            found = self._reached(self._past_folders(folder.parts, parts, {self.exact[above + parts]}, library), parts)
+            held = self._past_folders(folder.parts, parts, {self.exact[above + parts]}, library)
+            found = self._reached(self._regular(held, parts, every), parts)
         return found
+
+    def _every_run(self, importer: str, folder: _Parts, library: bool, moved: list[_Parts]) -> list[_Parts]:
+        """The roots on the path of every run of `importer`, as runs are read here: where it starts (a script's or a
+        test's own folder; for library code, the tree's top where its package is there, as `_past_folders` reads it:
+        below a folder of no `__init__.py` it may run from any folder above, `src/company/product` as
+        `company.product` from `src`), the folders its `sys.path` edits before the import add (`moved`), and those its
+        configuration declares or an environment installs. Another folder above it is a run's start on its own, as
+        `python -m` from there, never on one path with this one."""
+        certain = not library or self.tops.get(folder, 0) == 1
+        return [*([() if library else folder] if certain else []), *moved, *self._run_roots(importer)]
 
     def _held(self, importer: str, parts: _Parts, edited: set[str]) -> set[str]:
         """The files `parts` names from each root a run of `importer` puts on its path: those above it, those its own
@@ -298,36 +314,48 @@ class _Index:
         folder = PurePosixPath(importer).parent.parts
         return self._on_path(folder, parts) | edited | self._at(self._run_roots(importer), parts)
 
-    def _own_first(self, importer: str, first: _Parts, parts: _Parts, edited: set[str]) -> set[str]:
+    def _own_first(
+        self, importer: str, first: _Parts, parts: _Parts, edited: set[str], every: list[_Parts]
+    ) -> set[str]:
         """The files a name may be where the root first on the importer's path holds it, its `sys.path` edits' copies
         beside it: that root's copy, unless the name's first part there is a namespace portion, a folder of no
-        `__init__.py`, and another root on the path holds a regular package or a module of a part, which Python takes
+        `__init__.py`, and a root on every run's path holds a regular package or a module of a part, which Python takes
         in any order (`_regular`: beside ns/a.py, a script's `import ns.a` read ns/a.py where an installed
-        lib/ns/__init__.py holds a.py too)."""
+        lib/ns/__init__.py holds a.py too, and where it holds none, Python raises)."""
         own = self.exact[first + parts]
         mine = {own, *edited}
         if len(parts) > 1 and not self._regular_at(first + parts[:1]):
-            wider = self._regular(mine | self._held(importer, parts, edited), parts)
+            wider = self._regular(mine | self._held(importer, parts, edited), parts, every)
             return mine & wider if own in wider else wider
-        return self._regular(mine, parts)
+        return self._regular(mine, parts, every)
 
-    def _regular(self, found: set[str], parts: _Parts) -> set[str]:
-        """Of the files `found` a dotted name may be, those Python may import: at the first part where some root holds a
-        regular package or a module and another a namespace portion, a folder of no `__init__.py`, the former, in any
-        order on the path, as Python takes portions only where no root holds a regular one (0.4.1, against CPython
-        3.14: beside ns/a.py, with lib/ns/__init__.py and lib/ns/a.py on the path first or last, `import ns.a` is
-        lib's; it was ambiguous, or ns/a.py where the importer's own folder held it; 0 such imports in eight
-        repositories). Of several regular ones the first on the path wins, which is not known: they stay ambiguous. A
-        module among them stays for `_reached`, as Python imports it and raises ("'ns' is not a package"). Not where a
-        package on the way may extend its `__path__` or was not read (`_unsure`, or the regular copy itself): its
-        `__path__` may hold the portion's folder, as `pkgutil.extend_path` takes each folder of its name on the path."""
-        if len(found) < 2 or self._unsure(parts):
+    def _regular(self, found: set[str], parts: _Parts, every: list[_Parts]) -> set[str]:
+        """Of the files `found` a dotted name may be, those Python may import. At the first part where a root on every
+        run's path (`every`) holds a regular package or a module, Python takes it before any namespace portion of the
+        name, a folder of no `__init__.py`, in any order, as it takes portions only where no root holds a regular one,
+        so the files reached through a portion there are none. Against CPython 3.14, beside ns/a.py with lib on the
+        path first or last: `import ns.a` is lib/ns/a.py where lib/ns/__init__.py holds it (0.4.1: it was ambiguous),
+        and raises ModuleNotFoundError where lib/ns holds no a.py, or behind lib/ns.py (0.4.2: each read ns/a.py, a
+        wrong binding); none of either in the eight repositories the study read, the standard library or
+        site-packages. Where no root on every run's path holds one, a regular copy and a portion at two folders above
+        the importer are two runs' answers, `-m` from each, and both stay (0.4.1 read the regular one alone). Of several
+        regular ones the first on the path wins, which is not known: they stay ambiguous. A module among them stays for
+        `_reached`, as Python imports it and raises ("'ns' is not a package"). Not where a package on the way may
+        extend its `__path__` or was not read (`_unsure`, or a regular copy itself): its `__path__` may hold the
+        portion's folder, as `pkgutil.extend_path` takes each folder of its name on the path."""
+        if not found or len(parts) < 2 or self._unsure(parts):
             return found
         for depth in range(1, len(parts)):
-            at = {one: self._root(one, parts) + parts[:depth] for one in found}
+            name = parts[:depth]
+            at = {one: self._root(one, parts) + name for one in found}
             regular = {one for one, folder in at.items() if self._regular_at(folder)}
-            if regular:  # all regular asks no copy whether it is open: 100 copies, 1,500 imports, 0.17 s more
-                return found if regular == found or any(self._open(at[one]) for one in regular) else regular
+            if regular == found:  # every copy regular here asks no root: 100 copies, 1,500 imports, 0.17 s more
+                return found
+            held = [root + name for root in every if self._regular_at(root + name)]
+            if any(self._open(folder) for folder in (*held, *(at[one] for one in regular))):
+                return found
+            if held or regular:
+                return regular if held else found
         return found
 
     def _regular_at(self, folder: _Parts) -> bool:

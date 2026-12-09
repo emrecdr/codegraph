@@ -204,10 +204,11 @@ def collectable(test: str) -> bool:
 def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str], str, bool]]:
     """Every import that reaches a file, by ids: the files it names (the module, the file of the definition it takes,
     each file that may answer it), the packages it only runs on the way, the definition and whether it may go
-    another way."""
+    another way. One outside the repository names no file, and still runs the packages here on the way to it
+    (codegraph 0.4.1: `from pkg.fast._native import encode`, compiled, runs pkg's and pkg/fast's)."""
     for name, graph in sorted(workspace.graphs.items()):
         for one in graph.imports:
-            if one.status in ("local", "ambiguous"):
+            if one.status in ("local", "ambiguous") or one.packages:
                 named = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
                 symbol = f"{name}/{one.symbol}" if one.symbol else ""
                 yield (

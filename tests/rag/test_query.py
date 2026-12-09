@@ -194,6 +194,23 @@ def test_a_change_to_a_dependency_s_package_reaches_who_imports_a_module_in_it(t
     assert "service/service/orders.py" in {one.file for repo in found.repos for one in repo.files}
 
 
+def test_a_change_to_a_package_reaches_who_imports_a_module_in_it_the_tree_does_not_hold(tmp_path: Path) -> None:
+    """codegraph 0.4.1 (adk-review's proposal P1): `from pkg.fast._native import encode`, `_native` compiled, runs
+    pkg/__init__.py and pkg/fast/__init__.py on the way (CPython 3.14), so the import lists both though it names no
+    file; impact read only the imports that name a file, and a change to either package reached none of them."""
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/fast/__init__.py": "",
+        "app.py": "from pkg.fast._native import encode\n",
+        "tools/main.py": "import app\n",
+        "tests/test_fast.py": "import pkg.fast._native\n",
+    }
+    repo(tmp_path, "lib", files)
+    (found,) = impact(Workspace.open(tmp_path), {"lib": ["pkg/fast/__init__.py"]}).repos
+    assert {one.file for one in found.files} == {"lib/app.py", "lib/tools/main.py"}
+    assert found.tests == ("lib/tests/test_fast.py",)
+
+
 def test_the_test_named_for_a_changed_file_is_among_its_tests(tmp_path: Path) -> None:
     """The code review of 0.3.0: a changed file is no reached one, so its own `test_x.py` was left out."""
     repo(tmp_path, "lib", {"pkg/__init__.py": "", "pkg/x.py": "", "tests/test_x.py": "def test(): pass\n"})

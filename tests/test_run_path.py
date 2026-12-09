@@ -121,6 +121,40 @@ def test_a_regular_package_on_pytests_pythonpath_comes_before_the_tests_portion_
     assert _answers(g, "run.py") == [("local", "ns/a.py", ())]
 
 
+@pytest.mark.parametrize(
+    ("files", "named", "packages"),
+    [
+        ({"ns/a.py": "", "lib/ns/__init__.py": ""}, "ns.a", ("lib/ns/__init__.py",)),
+        ({"mod/b.py": "", "lib/mod.py": ""}, "mod.b", ()),
+    ],
+    ids=["a regular package lacking the module", "a module at another root"],
+)
+def test_a_namespace_portion_s_file_is_no_answer_where_a_regular_name_is_on_every_run_s_path(files, named, packages):
+    """CPython 3.14, lib on the path first or last: lib/ns/__init__.py runs and `import ns.a` raises
+    ModuleNotFoundError; lib/mod.py runs and `import mod.b` raises ("'mod' is not a package"); the top's portion is
+    never imported. Both read the portion's file, a wrong binding; now none, as an import behind a plain module is,
+    with the packages Python runs on the way. A script whose path holds the top alone still takes the portion's."""
+    g = build({**files, "run.py": f"import {named}\n"}, commit="c", installed=["lib"])
+    assert [(one.status, one.target, one.packages) for one in g.imports] == [("external", "", packages)]
+    tested = build(
+        {**files, "tests/test_n.py": f"import {named}\n", "run.py": f"import {named}\n"},
+        commit="c",
+        config={"pytest.ini": "[pytest]\npythonpath = . lib\n"},
+    )
+    assert _answers(tested, "tests/test_n.py") == [("external", "", ())]
+    assert _answers(tested, "run.py") == [("local", next(path for path in files if not path.startswith("lib/")), ())]
+
+
+def test_two_folders_above_the_file_stay_alternatives_whichever_holds_a_regular_package() -> None:
+    """Two folders above a script are each a run's start, never on one path: CPython 3.14, `-m c.run` from a/b imports
+    a/b/ns/x.py, `-m b.c.run` from a imports a/ns/x.py. 0.4.1's rule read a/ns/x.py alone, as if both were on the
+    path; it is ambiguous. Where a/ns holds no x.py, `-m c.run` from a/b still imports a/b/ns/x.py: at least that."""
+    g = graph({"a/ns/__init__.py": "", "a/ns/x.py": "", "a/b/ns/x.py": "", "a/b/c/run.py": "import ns.x\n"})
+    assert _answers(g, "a/b/c/run.py") == [("ambiguous", "", ("a/b/ns/x.py", "a/ns/x.py"))]
+    g = graph({"a/ns/__init__.py": "", "a/b/ns/x.py": "", "a/b/c/run.py": "import ns.x\n"})
+    assert _answers(g, "a/b/c/run.py") == [("local", "a/b/ns/x.py", ())]
+
+
 # (b) the roots the configuration declares
 
 

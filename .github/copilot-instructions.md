@@ -59,8 +59,9 @@ An absolute import resolves only from the folders a run of its file puts on its 
 those above it, the roots its configuration declares or an environment installs, its own `sys.path` edits before it,
 and for a test pytest's `pythonpath` and each conftest.py's folder and edits above it. A copy elsewhere in the tree is
 no answer, unless a copy of a package on the way may extend its `__path__` or was not read. A regular package or a
-module comes before another root's namespace portion (a folder of no `__init__.py`), in any order (0.4.1). With no
-`config`, a `src` layout's tests read their package as outside.
+module on every run's path comes before another root's namespace portion (a folder of no `__init__.py`), in any order
+(0.4.1), so a file only the portion holds past it is no answer, as Python raises (0.4.2); two folders above the file
+are each a run's start, never one path. With no `config`, a `src` layout's tests read their package as outside.
 
 model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Covers`, `Use`) inside `Graph`, whose
 queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `callers`,

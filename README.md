@@ -97,9 +97,12 @@ Resolution follows adk-review's measured rules: relative imports by the file's o
 parts of a path, only from an import root (never from inside a package), and only from a root a run of the file puts
 on its path: its own folder or one above it, a root its configuration declares or an environment installs, a folder
 its `sys.path` edits add (a copy elsewhere in the tree is no answer, unless a copy of a package on the way may extend
-its `__path__` or was not read, where every copy stays a candidate); a regular package or a module before another
-root's namespace portion of its name (a folder of no `__init__.py`), in any order on the path, as Python takes
-portions only where no root holds a regular one, several regular ones ambiguous; a standard-library name only on a
+its `__path__` or was not read, where every copy stays a candidate); a regular package or a module on every run's
+path (where the file starts, a root its configuration declares or an environment installs, a folder its edits add)
+before another root's namespace portion of its name (a folder of no `__init__.py`), in any order, as Python takes
+portions only where no root holds a regular one, so a file only a portion holds past it is no answer (Python raises),
+several regular ones ambiguous, as are a regular copy and a portion at two folders above the file, each a run's
+start; a standard-library name only on a
 file at the top; for library code in a package's own folder, a name whose first part is its own top package from that
 package's own copy, never another copy in the tree, unless a root above the own one holds the name, another root's copy
 of the top package may extend its `__path__` or was not read, or, for a module under the top, the own copy of a package
