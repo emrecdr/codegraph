@@ -32,7 +32,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 950 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 952 tests at 0.4.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
