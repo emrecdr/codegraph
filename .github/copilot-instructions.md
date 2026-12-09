@@ -195,7 +195,8 @@ by patching it under CPython.
   read here (overrides and a class call's `__init__` across repositories). A call no graph resolves (`self.writer.run()`
   among them) is never an edge nor a caller: counted in what an answer is at least of, and, named like the asked
   definition by codegraph's rule (`model._written_as`), listed apart as a `PossibleCall`; a use that reads it as a value
-  is listed apart from its callers (`Callers.values`), never a caller. `callees` reads the same uses down
+  is listed apart from its callers (`Callers.values`), never a caller; the read half of a call written past it
+  (`f.cache_clear()`) is none (`query._called_past`, review round 1 of 0.4.1). `callees` reads the same uses down
   (`calls.down`), a class call's `__init__` and a dispatching call's overrides among them; a folder's or a repository's
   collected tests read only with `tests`, a file or a definition asked by name always (`query._read`, review round 1
   of 0.4.1). `impact` given definitions

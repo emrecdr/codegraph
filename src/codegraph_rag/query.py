@@ -277,7 +277,7 @@ def callers(
     unknown = _unparsed(workspace, repos | consumers | {repo_of(one) for one in found})
     unknown += _ambiguous_uses(found.values())
     unknown += elsewhere(far, "files that do not reach it by imports", "an object passed in may call it there too")
-    values = _values(index, starts, leave, subject)
+    values = _values(workspace, starts, leave, subject)
     return Callers(
         subject.id, subject.kind, deep, tests, _nearest(found.values()), listed, tuple(unknown), values, max_depth
     )
@@ -365,22 +365,31 @@ def _nearest(found: Iterable[Affected]) -> tuple[Affected, ...]:
     return tuple(sorted(found, key=lambda one: (one.hops, one.definition, one.via)))
 
 
-def _values(index: UseIndex, ends: Iterable[str], leave: Collection[str], subject: Subject) -> tuple[UseStep, ...]:
+def _values(workspace: Workspace, ends: Iterable[str], leave: Collection[str], subject: Subject) -> tuple[UseStep, ...]:
     """Each use that reads one of `ends` as a value, from outside the subject and the files of `leave`: a function
     passed on (`pool.map(f, rows)`, a callback, a `key=`), kept in a registry or compared. It calls nothing there, so it
     is no caller, but it may run it later, where no graph follows; it is the graph's own evidence, resolved, unlike a
     possible caller. Measured on twelve repositories, 1,031 of 26,762 functions (3.9%) had no caller and such a read,
-    and their `callers` read "0 caller(s), 0 possible" (the audit of 0.4.0: `records._chunk`, passed to `pool.map`)."""
-    return tuple(
-        sorted(
-            {
-                as_step(ref, end)
-                for end in ends
-                for ref in index.into.get(end, ())
-                if ref.kind == "read" and ref.file not in leave and not subject.holds(ref.user)
-            }
-        )
-    )
+    and their `callers` read "0 caller(s), 0 possible" (the audit of 0.4.0: `records._chunk`, passed to `pool.map`).
+    The read half of a call written past it is none (`_called_past`)."""
+    reads = {
+        as_step(ref, end)
+        for end in ends
+        for ref in workspace.calls.into.get(end, ())
+        if ref.kind == "read" and ref.file not in leave and not subject.holds(ref.user)
+    }
+    return tuple(sorted(one for one in reads if not _called_past(workspace, one)))
+
+
+def _called_past(workspace: Workspace, read: UseStep) -> bool:
+    """Whether a read is the read half of a call or a decorator written past what it reads: codegraph makes two records
+    of `f.cache_clear()`, a read of `f` and the call, which no graph resolves or one outside does, by one user at one
+    line under one name, found in that user's own graph (review round 1 of 0.4.1: such a read was said read as a value,
+    not called, which it is not: it reads `f` to call what `f` holds)."""
+    repo, _, user = read.user.partition("/")
+    graph = workspace.graphs.get(repo)
+    calls = graph.callees(user) if graph is not None else ()
+    return any(one.line == read.line and one.name == read.name and one.kind in ("call", "decorator") for one in calls)
 
 
 def _users(index: UseIndex, subject: Subject, leave: frozenset[str]) -> list[str]:

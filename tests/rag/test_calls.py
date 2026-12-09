@@ -396,7 +396,7 @@ def test_a_call_through_an_attribute_or_a_module_s_object_is_a_possible_call_nev
     )
     singleton = callers(workspace, f"{AGENT_PY}::AGENT")
     assert singleton.callers == ()
-    assert [one.user for one in singleton.values] == [BY_SINGLETON]  # it reads the object, then calls its member
+    assert singleton.values == ()  # it reads the object to call its member: no value (review round 1 of 0.4.1)
     down = callees(workspace, BY_ATTRIBUTE)
     assert down.callees == ()
     said = (

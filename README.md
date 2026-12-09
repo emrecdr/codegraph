@@ -666,7 +666,7 @@ repositories that answer stay ambiguous), and the overrides and the `__init__` a
 that makes it a caller (`report.py::page, 2 call(s) away: report.py::summary <- line 9 (as summary)`, leading to a
 caller listed above it; the whole chain with `detailed` and in JSON), and apart, the code that reads it as a value
 without calling it (`pool.map(chunk, rows)`: a callback passed on, a `key=`, a registry), which may run it later where
-no graph follows.
+no graph follows; never the read half of a call written past it (`chunk.cache_clear()`), which calls what it holds.
 
 `callees` answers the other way: what a definition's code (or a file's, a folder's, a repository's) calls, directly or
 on down (`transitive`, `max_depth`), across repositories, a call of a class running its `__init__`, and a dispatching

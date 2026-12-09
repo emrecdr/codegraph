@@ -259,7 +259,8 @@ empty): a patch's target, checked by patching it under CPython.
   `self.writer.run()`, among them) is never an edge nor a caller: it is counted in what an answer is at least of, and,
   where its name as written ends in the asked definition's, listed apart as a `PossibleCall`, in the files the answer by
   file or by definition lists, the rest counted. A use that reads the asked definition as a value (a callback passed on,
-  a `key=`) is listed apart from its callers (`Callers.values`), never a caller. `callees` reads the same uses down
+  a `key=`) is listed apart from its callers (`Callers.values`), never a caller; the read half of a call written past
+  it (`f.cache_clear()`) is none (`query._called_past`, review round 1 of 0.4.1). `callees` reads the same uses down
   (`calls.down`), a class call's `__init__` and a dispatching call's overrides among them, each `through` what it
   reaches, its code's unresolved calls counted; a folder's or a repository's collected tests read only with `tests`, a
   file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). Which unresolved call is named

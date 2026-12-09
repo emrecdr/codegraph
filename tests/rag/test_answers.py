@@ -239,6 +239,24 @@ def test_a_definition_read_as_a_value_is_said_apart_from_its_callers(tmp_path: P
     assert "\n  r/pool.py::pooled: r/pool.py::chunk <- line 6 (reads chunk)" in text
 
 
+def test_the_read_half_of_a_call_written_past_a_definition_is_no_value(tmp_path: Path) -> None:
+    """Review round 1 of 0.4.1: `f.cache_clear()` is two records of one written expression, a read of `f` and a call no
+    graph resolves, and its read was said "read as a value, not called"; `Box.fromkeys()` so too, its call outside, past
+    a class whose base is `dict`. A read that passes `f` on stays a value, and so does one past it with no call."""
+    code = (
+        "import functools\n\n\n@functools.cache\ndef f():\n    return 1\n\n\nclass Box(dict):\n    pass\n\n\n"
+        "def reset():\n    f.cache_clear()\n    Box.fromkeys([1])\n\n\n"
+        "def pooled(pool):\n    return pool.map(f, [1]), f.cache_info\n"
+    )
+    repo(tmp_path, "r", {"m.py": code})
+    workspace = Workspace.open(tmp_path)
+    assert [(one.user, one.name) for one in callers(workspace, "r/m.py::f").values] == [
+        ("r/m.py::pooled", "f"),
+        ("r/m.py::pooled", "f.cache_info"),
+    ]
+    assert callers(workspace, "r/m.py::Box").values == ()
+
+
 @pytest.mark.parametrize(
     "args",
     [
