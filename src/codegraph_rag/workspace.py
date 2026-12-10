@@ -5,6 +5,8 @@ search indexes made (`search`), and each repository's documents linked to its co
 
 from __future__ import annotations
 
+import contextlib
+import copy
 import os
 import threading
 from collections import defaultdict
@@ -257,8 +259,11 @@ class Opener:
 
 @dataclass
 class _Open:
-    """One open, shared by the calls it answers: its workspace, or the error each of them raises (as
-    `concurrent.futures.Future` raises one error in each thread that waits)."""
+    """One open, shared by the calls it answers: its workspace, or its error, which each call that waited for it raises
+    a copy of, of its type and message, the error itself its `__cause__`: raised as one object in each thread, it took
+    every thread's frames into its one `__traceback__` (review round 3 of 0.4.1). The CLI and the MCP server tell a
+    `ValueError` by its type. An error its arguments cannot make again (`copy.copy` calls its type with them) is raised
+    as it is."""
 
     workspace: Workspace | None = None
     error: BaseException | None = None
@@ -267,7 +272,14 @@ class _Open:
     def answer(self) -> Workspace:
         if self.workspace is not None:
             return self.workspace
-        raise self.error or RuntimeError("the workspace was not opened")
+        if self.error is None:
+            raise RuntimeError("the workspace was not opened")
+        mine = self.error
+        with contextlib.suppress(Exception):  # where its type takes other arguments than those it keeps, as it is
+            mine = copy.copy(self.error)
+        if mine is self.error:
+            raise mine
+        raise mine from self.error
 
 
 def collectable(test: str) -> bool:

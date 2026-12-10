@@ -294,7 +294,9 @@ empty): a patch's target, checked by patching it under CPython.
 - **Asked on several threads at once**: each MCP tool runs on a worker thread, and Claude Code sends read-only tools in
   parallel. One open runs at a time (`workspace.Opener`): a call that comes while one runs waits, then shares one more
   open with every call that came meanwhile, given the newest workspace as `previous`, so an answer is never older than
-  the call and nothing is built twice; a question on an open workspace takes no lock. A lazy index of `Workspace`,
+  the call and nothing is built twice; a question on an open workspace takes no lock. An open that fails raises in
+  each call that waited for it a copy of its error, of its type and message, the error itself its cause (one object
+  raised in each thread took every thread's frames: review round 3 of 0.4.1). A lazy index of `Workspace`,
   `Clones` or `UseIndex` is a `Once` (`once.py`), made by one thread under a lock of its own, never a `cached_property`,
   which since Python 3.12 lets each thread make its own (the audit of 0.4.0: six first calls at once took 10.6-10.9 s
   and 1.3 GB on nine repositories, each opening the workspace; 3.6-3.8 s and 0.57 GB since, as one after another).

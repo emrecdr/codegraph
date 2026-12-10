@@ -222,12 +222,12 @@ by patching it under CPython.
   and the API a limit, a budget or a depth below 1 (`query.at_least_one`).
 - Asked on several threads at once (each MCP tool runs on a worker thread; Claude Code sends read-only tools in
   parallel): one open at a time (`workspace.Opener`), a call that comes meanwhile sharing the next one, given the
-  newest workspace as `previous`, so an answer is never older than the call and nothing is built twice; a lazy index
-  of `Workspace`, `Clones` or `UseIndex` is a `Once` (`once.py`), never a `cached_property`, which lets each thread
-  make its own (the audit of
-  0.4.0: six first calls at once, 10.6-10.9 s and 1.3 GB on nine repositories, now 3.6-3.8 s and 0.57 GB). Every tool
-  answers in text alone (`mcp_server._TextServer`, structured output off); a folder is taken as a string or any
-  path-like (`Workspace.open`, `Opener`).
+  newest workspace as `previous`, so an answer is never older than the call and nothing is built twice, an open's
+  error raised in each call that waited as a copy of its own, the error its cause (review round 3 of 0.4.1); a lazy
+  index of `Workspace`, `Clones` or `UseIndex` is a `Once` (`once.py`), never a `cached_property`, which lets each
+  thread make its own (the audit of 0.4.0: six first calls at once, 10.6-10.9 s and 1.3 GB on nine repositories, now
+  3.6-3.8 s and 0.57 GB). Every tool answers in text alone (`mcp_server._TextServer`, structured output off); a folder
+  is taken as a string or any path-like (`Workspace.open`, `Opener`).
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark

@@ -131,6 +131,49 @@ def test_an_open_that_fails_fails_each_call_it_answers_and_the_next_call_opens_a
     assert opener().seen == 0
 
 
+def test_each_call_an_open_that_fails_answers_raises_an_error_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 3 of 0.4.1 (its probe's sixth finding): the calls that shared one open raised its one error object,
+    each thread's frames piling into its one `__traceback__`. Each raises a copy now, of its type and message (the CLI
+    and the MCP server tell a `ValueError` by its type), the open's own error as its `__cause__`."""
+
+    def open_(_root: Path, **_: object) -> Read:
+        time.sleep(SLOW)
+        raise ValueError("codegraph-workspace.toml does not parse")
+
+    monkeypatch.setattr(Workspace, "open", open_)
+    opener = Opener(tmp_path)
+
+    def asked() -> ValueError:
+        try:
+            opener()
+        except ValueError as exc:
+            return exc
+        raise AssertionError("opened")
+
+    errors = together(asked)
+    assert len({id(one) for one in errors}) == THREADS
+    assert {(type(one), str(one)) for one in errors} == {(ValueError, "codegraph-workspace.toml does not parse")}
+    copies = [one for one in errors if one.__cause__ is not None]
+    assert copies  # the calls that waited for one open together
+    assert all(any(one.__cause__ is other for other in errors) for one in copies)
+
+
+class UnmadeError(Exception):
+    """An error its own arguments cannot make again: `copy.copy` calls it with its message alone."""
+
+    def __init__(self, what: str, why: str) -> None:
+        super().__init__(f"{what}: {why}")
+
+
+def test_an_open_s_error_that_cannot_be_copied_is_raised_as_it_is() -> None:
+    error = UnmadeError("codegraph-workspace.toml", "does not parse")
+    with pytest.raises(UnmadeError) as raised:
+        opening._Open(error=error).answer()
+    assert raised.value is error
+
+
 def test_an_opener_takes_a_folder_as_a_string(tmp_path: Path) -> None:
     assert Opener(str(editable(tmp_path)))().root == tmp_path.resolve()
 

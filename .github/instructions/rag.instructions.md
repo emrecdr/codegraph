@@ -77,7 +77,9 @@ applyTo: "src/codegraph_rag/**/*.py"
   never counted as left out for the budget (an outside report on 0.4.1: a method, then its class, gave lines 2-3
   twice); a method below the lines its class shows is still given.
 - The MCP server asks a workspace on several threads at once: it opens through `workspace.Opener`, one open at a time,
-  never `Workspace.open` alone, and a lazy index of `Workspace`, `Clones` or `UseIndex` is a `Once` (`once.py`), never
+  never `Workspace.open` alone, an open's error raised in each call that waited for it as a copy of its own, of its
+  type, the error its `__cause__` (review round 3 of 0.4.1: one object took every thread's frames into its
+  traceback), and a lazy index of `Workspace`, `Clones` or `UseIndex` is a `Once` (`once.py`), never
   a `cached_property`
   (which lets each thread make its own: the audit of 0.4.0 measured six first calls at once each building the
   workspace and its indexes); `tests/rag/test_concurrency.py` holds each with threads. Every tool is registered on
