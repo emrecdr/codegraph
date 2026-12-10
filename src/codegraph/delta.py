@@ -35,11 +35,12 @@ name where it has one and raises NameError where it lacks it (review round 1 of 
 under `from os.path import *` runs `os.path.join`); a use whose `lost` is a member of a class the change removes (gone
 at its head path too, where git moved its file) is left out, as a lead too: the object is still that class under a new
 name and its members run, and the class's own name, where it is read, is the break (amb #1204: `class Workspace` renamed
-alone listed 32 of the 45 false records, each `workspace.graphs` on a parameter declared `Workspace`); an annotation in
-a function's body, past its signature, is never broken, as CPython never evaluates a local variable's
-(`_After.unevaluated`, whose limit is a nested def's or class's, excused too); and a file the head lists unparsed is not
-known, so none of its definitions is removed and nothing that reached one broken, every answer "at least"
-(`head.unparsed()`)."""
+alone listed 32 of the 45 false records, each `workspace.graphs` on a parameter declared `Workspace`), but for one
+written through that name, `Workspace.make()` or `a.Workspace.make()`, which reads it and stays broken (`_on_object`,
+review round 2 of 0.4.1); an annotation in a function's body, past its signature, is never broken, as CPython never
+evaluates a local variable's (`_After.unevaluated`, whose limit is a nested def's or class's, excused too); and a file
+the head lists unparsed is not known, so none of its definitions is removed and nothing that reached one broken, every
+answer "at least" (`head.unparsed()`)."""
 
 from __future__ import annotations
 
@@ -105,8 +106,8 @@ def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> De
     told = {one.head for one in (*uses, *maybe_uses)}
     leads = {one for gone in removed for one in head.possible_callers(gone.id, tests=True)} | set(starred)
     leads -= told
-    classes = {one.id for one in removed if one.kind == "class" and not after.moved_here(one)}
-    uses = [one for one in uses if _owner(one.lost) not in classes]
+    gone = [one for one in removed if one.kind == "class" and not after.moved_here(one)]
+    uses = [one for one in uses if not _on_object(one, {cls.id: cls.qualname.rpartition(".")[2] for cls in gone})]
     return Delta(
         removed,
         added,
@@ -210,6 +211,17 @@ def _open(head: Graph) -> frozenset[str]:
                 found.add(path)
                 stack.append(path)
     return frozenset(found)
+
+
+def _on_object(one: BrokenUse, classes: Mapping[str, str]) -> bool:
+    """Whether a broken use reads a member of a class the change removes (`classes`, each class's name by its id, gone
+    at its head path too) on an object of it: `workspace.graphs`, `self.graphs`, whose object is still that class under
+    a new name, so its members run (amb #1204). One written through the class's own name, a part of its written name
+    before the last (`Workspace.make()`, `a.Workspace.make()`), reads that name, which binds nothing, and stays broken
+    (review round 2 of 0.4.1, CPython 3.14: NameError, AttributeError). An alias's, `W.make()` of
+    `from a import Workspace as W`, is left out, as its import is the break (ImportError)."""
+    name = classes.get(_owner(one.lost))
+    return name is not None and name not in one.head.name.split(".")[:-1]
 
 
 def _owner(lost: str) -> str:

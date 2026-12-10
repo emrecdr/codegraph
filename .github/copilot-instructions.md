@@ -104,9 +104,10 @@ it was looked up in, which binds its name no way); `ambiguous` apart; `possibly_
 `possible_callers` of each removed definition, and each use `unresolved` in a file where a star import that runs may
 bind any name (`delta._open`: from outside, from a file not read, or through a module such a star binds names in;
 review round 1 of 0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a
-class the change removes (gone at its head path too), whose own name, where read, is the break (amb #1204), nor an
-annotation in a function's body past its signature (`Symbol.head`), as CPython never evaluates a local variable's (a
-nested def's or class's there is excused too, a named limit).
+class the change removes (gone at its head path too), whose own name, where read, is the break (amb #1204), but one
+written through that name (`Workspace.make()`, review round 2 of 0.4.1), nor an annotation in a function's body past its
+signature (`Symbol.head`), as CPython never evaluates a local variable's (a nested def's or class's there is excused
+too, a named limit).
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see

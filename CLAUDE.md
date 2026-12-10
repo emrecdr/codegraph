@@ -121,11 +121,12 @@ looked up in, which binds its name no way (`_After._binds_not`: read, no definit
 the name); `ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each
 removed definition, and each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`:
 one from outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1). A
-head record reaching a definition still there is never broken, nor a use of a member of a class the change removes
-(gone at its head path too), whose own name, where read, is the break (amb #1204: a class renamed alone listed each
-member read on a parameter of it), nor an annotation in a function's body past its signature (`Symbol.head`), as
-CPython never evaluates a local variable's (`_After.unevaluated`; a nested def's or class's there is excused too, a
-named limit); and a file the head lists unparsed removes nothing.
+head record reaching a definition still there is never broken, nor a use of a member of a class the change removes (gone
+at its head path too), whose own name, where read, is the break (amb #1204: a class renamed alone listed each member
+read on a parameter of it), but one written through that name (`Workspace.make()`, `delta._on_object`, review round 2 of
+0.4.1), nor an annotation in a function's body past its signature (`Symbol.head`), as CPython never evaluates a local
+variable's (`_After.unevaluated`; a nested def's or class's there is excused too, a named limit); and a file the head
+lists unparsed removes nothing.
 
 ### Import resolution
 

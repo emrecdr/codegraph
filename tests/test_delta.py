@@ -343,6 +343,28 @@ def test_the_members_of_a_class_the_change_removes_are_not_broken_one_by_one() -
     ]
 
 
+THROUGH = {
+    "a.py": (
+        "class Workspace:\n    @staticmethod\n    def make():\n        pass\n\n\n"
+        "def f():\n    return Workspace.make()\n"
+    ),
+    "b.py": "import a\nfrom a import Workspace as W\n\n\ndef g():\n    return a.Workspace.make(), W.make()\n",
+}
+
+
+def test_a_member_written_through_the_removed_class_s_own_name_is_still_broken() -> None:
+    """Review round 2 of 0.4.1 (its probe's first finding): `Workspace.make()` and `a.Workspace.make()`, `Workspace`
+    renamed, were reported nowhere, as the members of a class the change removes were left out. Written through the
+    class's own name, the use reads that name, which binds nothing (CPython 3.14: NameError, AttributeError: module 'a'
+    has no attribute 'Workspace'). An alias's, `W.make()`, stays left out: its import breaks (ImportError)."""
+    delta = diff(*changed(THROUGH, {"a.py": THROUGH["a.py"].replace("class Workspace", "class Space")}))
+    assert [(one.head.path, one.head.name, one.lost) for one in delta.broken_uses] == [
+        ("a.py", "Workspace.make", "a.py::Workspace.make"),
+        ("b.py", "a.Workspace.make", "a.py::Workspace.make"),
+    ]
+    assert [(one.head.path, one.head.bound) for one in delta.broken_imports] == [("b.py", "W")]
+
+
 TYPED = {
     "ws.py": "class Workspace:\n    pass\n",
     "use.py": (

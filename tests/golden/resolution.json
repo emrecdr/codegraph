@@ -2764,6 +2764,46 @@
         "imports": [],
         "possibly": []
       }
+    },
+    {
+      "name": "a member written through the name of the class the change removes is broken, one read on an object of it never",
+      "from": "Review round 2 of 0.4.1, against CPython 3.14: the base's `a.f()`, `b.g()` and `c.h()` each return 1; at the head, `class Workspace` renamed `Space`, `a.f()` raises NameError: name 'Workspace' is not defined, `b.g()` AttributeError: module 'a' has no attribute 'Workspace', and `import c` ImportError: cannot import name 'Workspace' from 'a', the alias's break, its `W.make()` left out. It stands for codegraph src/codegraph_rag/workspace.py:241 at afa31db, `Workspace.open(self.root, previous=previous)` in `Opener`, written through the class's own name",
+      "files": {
+        "a.py": "class Workspace:\n    @classmethod\n    def make(cls):\n        return 1\n\n\ndef f():\n    return Workspace.make()\n",
+        "b.py": "import a\n\n\ndef g():\n    return a.Workspace.make()\n",
+        "c.py": "from a import Workspace as W\n\n\ndef h():\n    return W.make()\n"
+      },
+      "head": {
+        "a.py": "class Space:\n    @classmethod\n    def make(cls):\n        return 1\n\n\ndef f():\n    return Workspace.make()\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "a.py",
+            "f",
+            "Workspace.make",
+            "call",
+            "a.py::Workspace.make"
+          ],
+          [
+            "b.py",
+            "g",
+            "a.Workspace.make",
+            "call",
+            "a.py::Workspace.make"
+          ]
+        ],
+        "imports": [
+          [
+            "c.py",
+            "a",
+            "Workspace",
+            "W",
+            "a.py::Workspace"
+          ]
+        ],
+        "possibly": []
+      }
     }
   ]
 }
