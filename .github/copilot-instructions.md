@@ -108,7 +108,8 @@ stays broken, review round 2 of 0.4.1). A head record reaching a definition stil
 member of a class the change removes (gone at its head path too), whose own name, where read, is the break (amb #1204),
 but one written through that name (`Workspace.make()`, review round 2 of 0.4.1), nor an annotation in a function's body
 past its signature (`Symbol.head`), as CPython never evaluates a local variable's (a nested def's or class's there is
-excused too, a named limit).
+excused too, a named limit); and a file the head lists unparsed removes nothing, nor one the base lists so adds any, at
+its head path where git moved it (review round 2 of 0.4.1).
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see

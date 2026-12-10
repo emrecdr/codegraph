@@ -171,6 +171,18 @@ def test_a_use_whose_definition_moved_with_its_file_is_not_broken_and_a_module_m
     assert uses_of(diff(base, after, {"m.py": "n.py"})) == [("b.py", "run", "m.old", 4, 4, "m.py::old")]
 
 
+def test_a_file_git_moved_that_one_side_lists_unparsed_removes_and_adds_none_of_its_definitions() -> None:
+    """Review round 2 of 0.4.1 (its probe's fourth finding): a.py moved to c.py, which does not parse at the head, had
+    `a.py::f` removed, where the same edit without the move removes nothing: a file the head lists unparsed is not
+    known. Read at its head path, it removes none; and a file the base lists unparsed adds none at its head path."""
+    files = {"a.py": "def f():\n    pass\n", "b.py": "from a import f\n\n\ndef run():\n    f()\n"}
+    head = {"a.py": None, "c.py": "def f(:\n", "b.py": files["b.py"].replace("from a", "from c")}
+    delta = diff(*changed(files, head), {"a.py": "c.py"})
+    assert (delta.removed, delta.added, delta.broken_uses, delta.broken_imports) == ((), (), (), ())
+    delta = diff(*changed({**files, "a.py": "def f(:\n"}, {**head, "c.py": files["a.py"]}), {"a.py": "c.py"})
+    assert (delta.removed, delta.added) == ((), ())
+
+
 WRITER = (
     "class Writer:\n    def run(self):\n        pass\n\n\n"
     "class A:\n    def __init__(self):\n        self.writer = Writer()\n\n"

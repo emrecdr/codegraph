@@ -2834,6 +2834,29 @@
           ]
         ]
       }
+    },
+    {
+      "name": "a file git moved that the head lists unparsed removes none of its definitions, and nothing that reached one is broken or a lead",
+      "from": "Review round 2 of 0.4.1: a.py moved to c.py, whose `lazy import json` CPython 3.14 cannot parse, had `a.py::f` removed and the star's `f()` called possibly broken, where the same edit without the move removes nothing. Against CPython: the base's `b.run()` and `d.run()` return 1; at the head, CPython 3.14 raises SyntaxError at `import c` (the file listed unparsed, its own break), and CPython 3.15 runs both, returning 1, as `f` is still there. It stands for adk_review tui/tui/__main__.py:5 at 564a6d9, `from . import run`, whose module git moved from tui/adk_review_tui/__init__.py",
+      "files": {
+        "a.py": "def f():\n    return 1\n",
+        "b.py": "from a import *\n\n\ndef run():\n    return f()\n",
+        "d.py": "from a import f\n\n\ndef run():\n    return f()\n"
+      },
+      "head": {
+        "a.py": null,
+        "c.py": "lazy import json\n\n\ndef f():\n    return 1\n",
+        "b.py": "from c import *\n\n\ndef run():\n    return f()\n",
+        "d.py": "from c import f\n\n\ndef run():\n    return f()\n"
+      },
+      "moved": {
+        "a.py": "c.py"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "possibly": []
+      }
     }
   ]
 }

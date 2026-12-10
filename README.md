@@ -345,17 +345,17 @@ last. A call written past the definition it reaches (`self.writer.run()`, `a.f.c
 definition and a call resolved nowhere; where the change removes the definition, the head keeps the call alone, so the
 base's read pairs with the head's call written the same, by the same user, and its break is found. Never guessed: a head
 record that reaches a definition still there is not broken, as Python may run that one; a file the head lists unparsed
-is not known, so none of its definitions is removed. Measured: 10-15 ms for codegraph's own tree (0.4.0's 3b19aae
-against develop); a median of 13 ms over adk-review's history, about 20 ms for its largest change, 345 definitions
-removed. Over all 956 commits of codegraph's and adk-review's history, each with git's renames as `moved`, nothing
-broken, as each rename was finished in its commit: 2,384 uses and imports whose definition or module moved reached it at
-its new place (1,659 of them in the 31 files git moved, matched through the map alone), and 13 calls were possibly
-broken, none of the five checked by hand in fact (a method moved up to its base, a name another class or pathlib
-shares). Three renames made by hand in codegraph's tree without their callers (`Graph.lookup`, `words_of`, `syspath.py`
-moved) broke 18 uses and 8 imports, each of the five tried raising in CPython 3.14; two more of what code calls past
-(the attribute `_Uses.graph`, the field `Workspace.graphs`) broke 19 calls, found through that pairing alone. Not found:
-a plain read of a renamed attribute (`workspace.graphs[repo]`, 14 there), as the head keeps no record of a member no
-class holds.
+is not known, so none of its definitions is removed, nor one the base lists unparsed added, each at its head path where
+git moved it. Measured: 10-15 ms for codegraph's own tree (0.4.0's 3b19aae against develop); a median of 13 ms over
+adk-review's history, about 20 ms for its largest change, 345 definitions removed. Over all 956 commits of codegraph's
+and adk-review's history, each with git's renames as `moved`, nothing broken, as each rename was finished in its commit:
+2,384 uses and imports whose definition or module moved reached it at its new place (1,659 of them in the 31 files git
+moved, matched through the map alone), and 13 calls were possibly broken, none of the five checked by hand in fact (a
+method moved up to its base, a name another class or pathlib shares). Three renames made by hand in codegraph's tree
+without their callers (`Graph.lookup`, `words_of`, `syspath.py` moved) broke 18 uses and 8 imports, each of the five
+tried raising in CPython 3.14; two more of what code calls past (the attribute `_Uses.graph`, the field
+`Workspace.graphs`) broke 19 calls, found through that pairing alone. Not found: a plain read of a renamed attribute
+(`workspace.graphs[repo]`, 14 there), as the head keeps no record of a member no class holds.
 
 ### Keeping a graph: `store`
 

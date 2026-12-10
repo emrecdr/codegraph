@@ -42,7 +42,8 @@ records, each `workspace.graphs` on a parameter declared `Workspace`), but for o
 annotation in a function's body, past its signature, is never broken, as CPython never evaluates a local variable's
 (`_After.unevaluated`, whose limit is a nested def's or class's, excused too); and a file the head lists unparsed is not
 known, so none of its definitions is removed and nothing that reached one broken, every answer "at least"
-(`head.unparsed()`)."""
+(`head.unparsed()`), nor one the base lists unparsed added, each at its head path where git moved it (review round 2 of
+0.4.1)."""
 
 from __future__ import annotations
 
@@ -99,7 +100,7 @@ def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> De
     base's id or path. A definition moved is still removed and added, by id."""
     where = dict(moved or {})
     after = _After(head, where)
-    unread = {one.path for one in base.files if not one.parsed}
+    unread = {where.get(one.path, one.path) for one in base.files if not one.parsed}  # by head path, as `gone`
     removed = tuple(one for one in base.symbols if after.gone(one.id, definition=True))
     added = tuple(one for one in head.symbols if one.id not in base._kinds and one.path not in unread)
     pairs = chain(_paired(base.uses, head.uses, _use_key, where), _reads_called(base.uses, head.uses, where))
@@ -141,10 +142,12 @@ class _After:
 
     def gone(self, lost: str, *, definition: bool) -> bool:
         """Whether the head holds `lost` no more: a file it does not list; a definition it does not hold, in a file it
-        read or does not list (one it lists unparsed is not known)."""
+        read or does not list (one it lists unparsed is not known), at its head path where git moved it (review round 2
+        of 0.4.1: a.py moved to c.py, which does not parse, removed `a.py::f`)."""
         if not definition:
             return lost not in self.files
-        file = self.files.get(_file_of(lost))
+        path = _file_of(lost)
+        file = self.files.get(self.moved.get(path, path))
         return lost not in self.ids and (file is None or file.parsed)
 
     def nothing(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
