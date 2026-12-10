@@ -116,15 +116,17 @@ rename detection) says the file moved (amb #1182), and a base `read` whose key t
 call written the same (`_reads_called`: a call past a definition is a read and a call, and where the definition is gone
 the call stays alone); broken where the base reached `lost`, gone at the head, and the head reaches nothing in its
 place, `unresolved`, `external` for an import alone (a use outside is bound by an import of a module outside, which
-raises where it lacks the name, or is a member a base outside may define; amb #1204), or only the module `lost` was
-looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of it that runs at
-its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1, no folder of the name); `ambiguous`
-apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each removed definition, and
-each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`: one from outside, from a
-file not read, or through a module such a star binds names in; review round 1 of 0.4.1), its written name starting with
-the module's top name it lost (a star binds no attribute: `self.go()` stays broken, `_After.starred`, review round 2 of
-0.4.1); where the module `lost` was looked up in holds its own `__getattr__` (PEP 562), a name read from outside it,
-`from m import old` or `m.old()`, may be answered: such an import goes in `ambiguous` and such a use in
+raises where it lacks the name, or is a member a base outside may define; amb #1204; an import outside is none where its
+module is the standard library's, `import json` with a local json.py deleted, `delta._standard`, review round 3 of
+0.4.1, a named limit: an install of the same name may answer another, which diff does not read), or only the module
+`lost` was looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of it
+that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1, no folder of the name);
+`ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each removed
+definition, and each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`: one from
+outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1), its written
+name starting with the module's top name it lost (a star binds no attribute: `self.go()` stays broken, `_After.starred`,
+review round 2 of 0.4.1); where the module `lost` was looked up in holds its own `__getattr__` (PEP 562), a name read
+from outside it, `from m import old` or `m.old()`, may be answered: such an import goes in `ambiguous` and such a use in
 `possibly_broken`, a bare `old()` inside the module, which never asks it, still broken (`_After.asked`, review round 3
 of 0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a class the change
 removes (gone at its head path too) where a class at the head defines a member of that name or the removed class had a

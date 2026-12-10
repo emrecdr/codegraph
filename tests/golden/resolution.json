@@ -3006,6 +3006,34 @@
         "ambiguous": [],
         "possibly": []
       }
+    },
+    {
+      "name": "an import a deleted local copy answered that the standard library now answers is never broken, another outside still is",
+      "from": "Review round 3 of 0.4.1, against CPython 3.14: at the base, `import a` and `import b` run against the local json.py and six.py; at the head, both deleted, `import a` runs against the standard library's json (`a.json.__file__` is the library's own, json.py's at the base), and `import b` raises ModuleNotFoundError: No module named 'six'. An install of the same name would answer it, which diff does not read: the rule's named limit. It stands for codegraph src/codegraph/model.py:6 at 5db0644, `import json`, which a json.py beside it would answer, and its deletion leave running",
+      "files": {
+        "a.py": "import json\nfrom json import dumps\n",
+        "json.py": "def dumps():\n    pass\n",
+        "b.py": "from six import moves\n",
+        "six.py": "moves = 1\n"
+      },
+      "head": {
+        "json.py": null,
+        "six.py": null
+      },
+      "broken": {
+        "uses": [],
+        "imports": [
+          [
+            "b.py",
+            "six",
+            "moves",
+            "moves",
+            "six.py::moves"
+          ]
+        ],
+        "ambiguous": [],
+        "possibly": []
+      }
     }
   ]
 }

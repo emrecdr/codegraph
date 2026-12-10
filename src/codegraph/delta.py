@@ -25,39 +25,43 @@ looked up in (a definition's file, a module's package), which binds the name no 
 import or star import of it that runs at its top (none under `TYPE_CHECKING`, nor a function's: review round 3 of 0.4.1,
 CPython 3.14: ImportError), and for a package no folder of the name. Python then raises where the code runs it,
 AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under 3.14's deferred
-annotations, raises only where it is read). Never guessed: a head record that reaches a definition that still exists is
-not broken, as Python may run that one; nor is a use `external`, bound by an import of a module outside the repository,
-where that import raises if the module lacks the name, never the use (amb #1204: adk_spec replaced its own `PYTHON` with
-`from codegraph.extract import PYTHON`; CPython 3.14: `def cache` replaced by `from functools import cache` runs), or a
-member a base outside may define (`self.get` of a `dict` subclass whose `get` was renamed runs dict's); one whose base
-or head is `ambiguous`, where a candidate or the reach is gone, is listed apart; a use `unresolved` in a file where a
-star import that runs may bind any name (`_open`) is a lead, listed with `possibly_broken`, as Python runs that module's
-name where it has one and raises NameError where it lacks it (review round 1 of 0.4.1, CPython 3.14: `def join` removed
-under `from os.path import *` runs `os.path.join`), where its written name starts with the module's top name `lost` was
-bound by: a star binds no object's attribute, so `self.go()`, `go` renamed, stays broken (`_After.starred`, review round
-2 of 0.4.1); where the module `lost` was looked up in holds its own `__getattr__` (PEP 562), which Python asks for a
-name the module binds no way read from outside it (`from m import old`, `m.old()`, or `old()` bound by that import), an
-import there is listed apart and a use is a lead, as what it returns is not read, but one inside the module, a bare
-`old()`, which never asks it, stays broken (`_After.asked`, review round 3 of 0.4.1, CPython 3.14: NameError); a use
-whose `lost` is a member of a class the change removes (gone at its head path too, where git moved its file) is left out
-where a class at the head defines a member of that name, or the removed class had a base outside, which may: the object
-may be that class under a new name and its members run, and the class's own name, where it is read, is the break (amb
-#1204: `class Workspace` renamed alone listed 32 of the 45 false records, each `workspace.graphs` on a parameter
-declared `Workspace`); left out, it is a lead where `possible_callers` holds it, and where no class may hold the member
-it stays broken (review round 3 of 0.4.1, CPython 3.14: `Workspace` renamed and its `graphs` removed at once,
-AttributeError), as does one written through that name, `Workspace.make()` or `a.Workspace.make()`, which reads it
-(`_on_object`, review round 2 of 0.4.1); a function's annotation is never broken, in its body, as CPython never
-evaluates a local variable's, nor in its signature, a parameter's or a return's, which 3.14 defers
-(`_After.unevaluated`, review round 3 of 0.4.1, CPython 3.14: `def f(x: Missing)` is defined and called; a limit:
-`functools.singledispatch`'s `register` and a framework that reads a signature evaluate it, and are not followed), nor a
-module's own, `x: T = 1` at its top, which raises only where its `__annotations__` are read (review round 2 of 0.4.1,
-CPython 3.14), a class body's still broken, as pydantic evaluates those; and a file the head lists unparsed is not
-known, so none of its definitions is removed and nothing that reached one broken, every answer "at least"
-(`head.unparsed()`), nor one the base lists unparsed added, each at its head path where git moved it (review round 2 of
-0.4.1)."""
+annotations, raises only where it is read). An import whose head reaches outside the repository, where a local copy
+answered it, is broken but where its module is the standard library's, which answers it (review round 3 of 0.4.1,
+CPython 3.14: `import json`, a local json.py deleted, runs); a limit: an install of the same name may answer another,
+and diff does not read what is installed (`_After.nothing`). Never guessed: a head record that reaches a definition that
+still exists is not broken, as Python may run that one; nor is a use `external`, bound by an import of a module outside
+the repository, where that import raises if the module lacks the name, never the use (amb #1204: adk_spec replaced its
+own `PYTHON` with `from codegraph.extract import PYTHON`; CPython 3.14: `def cache` replaced by `from functools import
+cache` runs), or a member a base outside may define (`self.get` of a `dict` subclass whose `get` was renamed runs
+dict's); one whose base or head is `ambiguous`, where a candidate or the reach is gone, is listed apart; a use
+`unresolved` in a file where a star import that runs may bind any name (`_open`) is a lead, listed with
+`possibly_broken`, as Python runs that module's name where it has one and raises NameError where it lacks it (review
+round 1 of 0.4.1, CPython 3.14: `def join` removed under `from os.path import *` runs `os.path.join`), where its written
+name starts with the module's top name `lost` was bound by: a star binds no object's attribute, so `self.go()`, `go`
+renamed, stays broken (`_After.starred`, review round 2 of 0.4.1); where the module `lost` was looked up in holds its
+own `__getattr__` (PEP 562), which Python asks for a name the module binds no way read from outside it (`from m import
+old`, `m.old()`, or `old()` bound by that import), an import there is listed apart and a use is a lead, as what it
+returns is not read, but one inside the module, a bare `old()`, which never asks it, stays broken (`_After.asked`,
+review round 3 of 0.4.1, CPython 3.14: NameError); a use whose `lost` is a member of a class the change removes (gone at
+its head path too, where git moved its file) is left out where a class at the head defines a member of that name, or the
+removed class had a base outside, which may: the object may be that class under a new name and its members run, and the
+class's own name, where it is read, is the break (amb #1204: `class Workspace` renamed alone listed 32 of the 45 false
+records, each `workspace.graphs` on a parameter declared `Workspace`); left out, it is a lead where `possible_callers`
+holds it, and where no class may hold the member it stays broken (review round 3 of 0.4.1, CPython 3.14: `Workspace`
+renamed and its `graphs` removed at once, AttributeError), as does one written through that name, `Workspace.make()` or
+`a.Workspace.make()`, which reads it (`_on_object`, review round 2 of 0.4.1); a function's annotation is never broken,
+in its body, as CPython never evaluates a local variable's, nor in its signature, a parameter's or a return's, which
+3.14 defers (`_After.unevaluated`, review round 3 of 0.4.1, CPython 3.14: `def f(x: Missing)` is defined and called; a
+limit: `functools.singledispatch`'s `register` and a framework that reads a signature evaluate it, and are not
+followed), nor a module's own, `x: T = 1` at its top, which raises only where its `__annotations__` are read (review
+round 2 of 0.4.1, CPython 3.14), a class body's still broken, as pydantic evaluates those; and a file the head lists
+unparsed is not known, so none of its definitions is removed and nothing that reached one broken, every answer "at
+least" (`head.unparsed()`), nor one the base lists unparsed added, each at its head path where git moved it (review
+round 2 of 0.4.1)."""
 
 from __future__ import annotations
 
+import sys
 from collections import defaultdict
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
@@ -181,11 +185,16 @@ class _After:
         name, or is a member a base outside may define, the graph reading it so where a base of the object's class is
         outside (`link._Uses._object`: a renamed override of Django's `Model.save` leaves `self.save()` running the
         base's), and Python may run either (amb #1204); or only the module `lost` was looked up in, which binds its
-        name no way (`_binds_not`)."""
+        name no way (`_binds_not`). An import outside, where a local copy answered it, reaches nothing where no module
+        of the standard library answers it (`_standard`): the library's runs (review round 3 of 0.4.1, CPython 3.14:
+        `import json`, a local json.py deleted). A limit: an install of the same name may answer another (a vendored
+        copy deleted for the installed package), and diff does not read what is installed, so it is broken, as a local
+        module renamed or deleted that an importer still names raises ModuleNotFoundError where none is; and a name the
+        library's module lacks, or a module the platform does not build (`winreg`), raises and is missed."""
         if now.status == "unresolved":
             return True
         if now.status == "external":
-            return isinstance(now, Import)
+            return isinstance(now, Import) and not _standard(now)
         return now.status == "local" and not now.symbol and self._binds_not(now.target, lost, definition=definition)
 
     def verdict(self, now: Use | Import, lost: str, *, definition: bool) -> str:
@@ -258,6 +267,13 @@ class _After:
         unbound = file is not None and file.parsed and f"{module}::{name}" not in self.ids
         unbound = unbound and (module, name) not in self.binds and module not in self.stars
         return unbound and (PurePosixPath(module).name != "__init__.py" or _beside(module, name) not in self.folders)
+
+
+def _standard(one: Import) -> bool:
+    """Whether an import outside the repository names the standard library's module: its top name is one
+    (`sys.stdlib_module_names`, the same on every platform), and no package here is on its way, which would shadow it,
+    `email/__init__.py` making `email.custom` a submodule of that folder alone."""
+    return not one.packages and one.module.partition(".")[0] in sys.stdlib_module_names
 
 
 def _open(head: Graph) -> frozenset[str]:

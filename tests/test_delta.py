@@ -524,3 +524,25 @@ def test_a_member_no_class_at_the_head_defines_stays_broken_on_an_object_of_a_re
     }
     delta = diff(*changed(based, {"a.py": "class Space(dict):\n    pass\n"}))
     assert (delta.broken_uses, possibly_of(delta)) == ((), [("b.py", "f", "w.get")])
+
+
+def test_an_import_a_deleted_local_copy_answered_that_the_standard_library_now_answers_is_never_broken() -> None:
+    """Review round 3 of 0.4.1 (its probe's first finding): `import json` and `from json import dumps` beside a local
+    json.py, deleted, were broken, where CPython 3.14 runs both against the standard library. Any other import that
+    now reaches outside stays broken (ModuleNotFoundError where nothing installed answers it, a named limit), as does a
+    submodule of a package here named like the library's, which the package's folder alone holds, and a relative one."""
+    files = {"a.py": "import json\nfrom json import dumps\n", "json.py": "def dumps():\n    pass\n"}
+    delta = diff(*changed(files, {"json.py": None}))
+    assert (delta.broken_imports, delta.ambiguous) == ((), ())
+    files = {"a.py": "import six\nfrom six import moves\n", "six.py": "moves = 1\n"}
+    delta = diff(*changed(files, {"six.py": None}))
+    assert [(one.head.module, one.head.name, one.lost) for one in delta.broken_imports] == [
+        ("six", "", "six.py"),
+        ("six", "moves", "six.py::moves"),
+    ]
+    files = {"email/__init__.py": "", "email/custom.py": "X = 1\n", "a.py": "from email.custom import X\n"}
+    delta = diff(*changed(files, {"email/custom.py": None}))
+    assert [(one.head.module, one.lost) for one in delta.broken_imports] == [("email.custom", "email/custom.py::X")]
+    files = {"pkg/__init__.py": "", "pkg/old.py": "def f():\n    pass\n", "pkg/b.py": "from .old import f\n"}
+    delta = diff(*changed(files, {"pkg/old.py": None}))
+    assert [(one.head.module, one.lost) for one in delta.broken_imports] == [(".old", "pkg/old.py::f")]

@@ -99,24 +99,26 @@ uses and imports matched by what they are, lines ignored, a moved file at its he
 so (git's rename detection, amb #1182), a base read the head lacks paired with the head's call written the same (a call
 past a definition is a read and a call), broken where the base reached what the head holds no more and the head reaches
 nothing in its place (`unresolved`, `external` for an import alone, as a use outside is bound by an import of a module
-outside, which raises where it lacks the name, or is a member a base outside may define, amb #1204, or only the module
-it was looked up in, which binds its name no way, by no import or star that runs at its top, none under `TYPE_CHECKING`
-nor a function's, review round 3 of 0.4.1); `ambiguous` apart; `possibly_broken`, the head's `possible_callers` of each
-removed definition, and each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`:
-from outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1), its
-written name starting with the module's top name it lost (a star binds no attribute: `self.go()` stays broken, review
-round 2 of 0.4.1); where the module it lost was looked up in holds its own `__getattr__` (PEP 562), an import of the
-name from outside it goes in `ambiguous` and a use read so in `possibly_broken`, a bare name inside the module, which
-never asks it, still broken (`_After.asked`, review round 3 of 0.4.1). A head record reaching a definition still there
-is never broken, nor a use of a member of a class the change removes (gone at its head path too) where a class at the
-head defines a member of that name or the removed class had a base outside: its own name, where read, is the break (amb
-#1204), and the use is a lead where `possible_callers` holds it; where no class may hold the member, it stays broken
-(review round 3 of 0.4.1), as does one written through that name (`Workspace.make()`, review round 2 of 0.4.1), nor a
-function's annotation, in its body, as CPython never evaluates a local variable's, or in its signature, which 3.14
-defers (review round 3 of 0.4.1; a named limit: `functools.singledispatch`'s `register` and a framework that reads a
-signature evaluate it), nor a module's own variable's (`x: T = 1`), which raises only where the module's
-`__annotations__` are read, a class body's still broken (review round 2 of 0.4.1); and a file the head lists unparsed
-removes nothing, nor one the base lists so adds any, at its head path where git moved it (review round 2 of 0.4.1).
+outside, which raises where it lacks the name, or is a member a base outside may define, amb #1204, and an import
+outside whose module is the standard library's is none, review round 3 of 0.4.1, an install of the same name answering
+another not read: a named limit; or only the module it was looked up in, which binds its name no way, by no import or
+star that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1); `ambiguous` apart;
+`possibly_broken`, the head's `possible_callers` of each removed definition, and each use `unresolved` in a file where a
+star import that runs may bind any name (`delta._open`: from outside, from a file not read, or through a module such a
+star binds names in; review round 1 of 0.4.1), its written name starting with the module's top name it lost (a star
+binds no attribute: `self.go()` stays broken, review round 2 of 0.4.1); where the module it lost was looked up in holds
+its own `__getattr__` (PEP 562), an import of the name from outside it goes in `ambiguous` and a use read so in
+`possibly_broken`, a bare name inside the module, which never asks it, still broken (`_After.asked`, review round 3 of
+0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a class the change
+removes (gone at its head path too) where a class at the head defines a member of that name or the removed class had a
+base outside: its own name, where read, is the break (amb #1204), and the use is a lead where `possible_callers` holds
+it; where no class may hold the member, it stays broken (review round 3 of 0.4.1), as does one written through that name
+(`Workspace.make()`, review round 2 of 0.4.1), nor a function's annotation, in its body, as CPython never evaluates a
+local variable's, or in its signature, which 3.14 defers (review round 3 of 0.4.1; a named limit:
+`functools.singledispatch`'s `register` and a framework that reads a signature evaluate it), nor a module's own
+variable's (`x: T = 1`), which raises only where the module's `__annotations__` are read, a class body's still broken
+(review round 2 of 0.4.1); and a file the head lists unparsed removes nothing, nor one the base lists so adds any, at
+its head path where git moved it (review round 2 of 0.4.1).
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see
