@@ -257,6 +257,17 @@ def test_the_read_half_of_a_call_written_past_a_definition_is_no_value(tmp_path:
     assert callers(workspace, "r/m.py::Box").values == ()
 
 
+def test_a_value_passed_to_a_call_of_its_own_name_stays_a_value(tmp_path: Path) -> None:
+    """Review round 2 of 0.4.1 (its probe's eighth finding): in `f(f)` the read of `f` has the user, line and name of
+    the call, and was taken for the read half of a call written past `f`. Only a call no graph resolves, or one outside,
+    is written past what its read reaches; a call that reaches `f` is a call of it, and the read beside it a value."""
+    code = "def f(x=None):\n    return 1\n\n\ndef g():\n    return f(f)\n\n\ndef h():\n    f.cache_clear()\n"
+    repo(tmp_path, "r", {"m.py": code})
+    found = callers(Workspace.open(tmp_path), "r/m.py::f")
+    assert [one.definition for one in found.callers] == ["r/m.py::g"]
+    assert [(one.user, one.line, one.name) for one in found.values] == [("r/m.py::g", 6, "f")]
+
+
 @pytest.mark.parametrize(
     "args",
     [

@@ -205,12 +205,13 @@ by patching it under CPython.
   among them) is never an edge nor a caller: counted in what an answer is at least of, and, named like the asked
   definition by codegraph's rule (`model._written_as`), listed apart as a `PossibleCall`; a use that reads it as a value
   is listed apart from its callers (`Callers.values`), never a caller; the read half of a call written past it
-  (`f.cache_clear()`) is none (`query._called_past`, review round 1 of 0.4.1). `callees` reads the same uses down
-  (`calls.down`), a class call's `__init__` and a dispatching call's overrides among them; a folder's or a repository's
-  collected tests read only with `tests`, a file or a definition asked by name always (`query._read`, review round 1
-  of 0.4.1). `impact` given definitions
-  adds the answer by definition beside the answer by file, which stays as it was: narrower, and never in its place, as
-  replayed on history (`query._by_definition`).
+  (`f.cache_clear()`, its call resolved nowhere or outside) is none (`query._called_past`, review round 1 of 0.4.1), but
+  the read beside a call that reaches it, `f(f)`'s, in its graph or through the links, is a value (review round 2 of
+  0.4.1). `callees` reads the same uses down (`calls.down`), a class call's `__init__` and a dispatching call's
+  overrides among them; a folder's or a repository's collected tests read only with `tests`, a file or a definition
+  asked by name always (`query._read`, review round 1 of 0.4.1). `impact` given definitions adds the answer by
+  definition beside the answer by file, which stays as it was: narrower, and never in its place, as replayed on history
+  (`query._by_definition`).
 - Every answer says what it is at least of, first, after its counts (`render.py`). Each list of an answer in text is
   cut on its own (`render.Page`: `limit` lines from `offset`), the rest counted with how to ask for it, so no list
   pushes another out before `bounded`'s last cut; a chain is one step a line, nearest first, whole where `detailed`;

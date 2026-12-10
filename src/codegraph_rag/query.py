@@ -385,11 +385,24 @@ def _called_past(workspace: Workspace, read: UseStep) -> bool:
     """Whether a read is the read half of a call or a decorator written past what it reads: codegraph makes two records
     of `f.cache_clear()`, a read of `f` and the call, which no graph resolves or one outside does, by one user at one
     line under one name, found in that user's own graph (review round 1 of 0.4.1: such a read was said read as a value,
-    not called, which it is not: it reads `f` to call what `f` holds)."""
+    not called, which it is not: it reads `f` to call what `f` holds). Only a call `unresolved` or `external` is so,
+    and only where no link resolves it to what the read reaches: in `f(f)`, the call reaches `f`, in the user's graph
+    or, `f` another repository's, through the links, and the read beside it, of the same user, line and name, is a
+    value (review round 2 of 0.4.1)."""
     repo, _, user = read.user.partition("/")
     graph = workspace.graphs.get(repo)
     calls = graph.callees(user) if graph is not None else ()
-    return any(one.line == read.line and one.name == read.name and one.kind in ("call", "decorator") for one in calls)
+    written = (read.line, read.name)
+    if not any((one.line, one.name) == written and one.kind in _PAST and one.status in _NOWHERE for one in calls):
+        return False
+    reached = workspace.calls.into.get(read.used, ())
+    return not any((ref.user, ref.line, ref.name) == (read.user, *written) and ref.kind in _PAST for ref in reached)
+
+
+#: The kinds of use a read past a definition is written beside, and the statuses of one past it in its own graph: what
+#: `_called_past` reads.
+_PAST = frozenset({"call", "decorator"})
+_NOWHERE = frozenset({"unresolved", "external"})
 
 
 def _users(index: UseIndex, subject: Subject, leave: frozenset[str]) -> list[str]:

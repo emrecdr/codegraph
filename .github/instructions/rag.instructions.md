@@ -57,10 +57,11 @@ applyTo: "src/codegraph_rag/**/*.py"
   named like a definition is codegraph's rule (`model._written_as`, `_called_name`, the core's `possible_callers`),
   never a copy here; which files are looked in stays this package's. A use that reads the asked definition as a value is
   listed apart from its callers (`Callers.values`), never a caller, nor the read half of a call written past it
-  (`f.cache_clear()`, `query._called_past`, review round 1 of 0.4.1); `callees` reads the uses down (`calls.down`), a
-  dispatching call marked, a folder's or a repository's collected tests read only with `tests`, a file or a definition
-  asked by name always (`query._read`, review round 1 of 0.4.1). `impact`'s answer by file stays exactly as it was;
-  the answer by definition comes beside it.
+  (`f.cache_clear()`, its call resolved nowhere or outside, `query._called_past`, review round 1 of 0.4.1), though the
+  read beside a call that reaches it, `f(f)`'s, in its graph or through the links, is (review round 2 of 0.4.1);
+  `callees` reads the uses down (`calls.down`), a dispatching call marked, a folder's or a repository's collected tests
+  read only with `tests`, a file or a definition asked by name always (`query._read`, review round 1 of 0.4.1).
+  `impact`'s answer by file stays exactly as it was; the answer by definition comes beside it.
 - `impact_of_diff` maps each changed line of code (tokenized: a comment or a blank line outside a string is none) to
   the innermost definitions holding it, each line on its own side: the old text's from git's objects, the new text's
   from the graph (or git's objects, for a range). A file changed outside its definitions, or losing one, is followed

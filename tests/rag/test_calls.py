@@ -427,6 +427,23 @@ def test_a_call_on_another_repository_s_object_is_a_possible_call_of_the_method_
     assert found.callers == () and Workspace.open(tmp_path).uses == workspace.uses  # and from the links' cache
 
 
+def test_a_value_passed_to_a_call_of_its_own_name_in_another_repository_stays_a_value(tmp_path: Path) -> None:
+    """Review round 2 of 0.4.1, across repositories: `f(f)`, `f` shared's, is in the consumer's own graph a call and a
+    read outside; the links resolve both to `f`. The call is no call written past `f`, so the read beside it is a
+    value; `f.cache_clear()`'s read, whose call no graph resolves, is none."""
+    code = SHARED["src/shared/models.py"] + "\n\ndef f(x=None):\n    return 1\n"
+    repo(tmp_path, "shared", {**SHARED, "src/shared/models.py": code})
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    files["service/report.py"] = (
+        "from shared.models import f\n\n\ndef summary():\n    return f(f)\n\n\ndef reset():\n    f.cache_clear()\n"
+    )
+    repo(tmp_path, "service", files)
+    found = callers(Workspace.open(tmp_path), f"{MODELS}::f")
+    assert [one.definition for one in found.callers] == [f"{REPORT}::summary"]
+    assert [(one.user, one.line, one.name) for one in found.values] == [(f"{REPORT}::summary", 5, "f")]
+
+
 def test_possible_callers_inside_a_repository_are_codegraph_s_own(tmp_path: Path) -> None:
     """codegraph_rag keeps no copy of the rule (amb #1180): inside one repository, the calls it lists as possible
     callers of a definition are those its graph's `possible_callers` gives, a class's `__init__` called by the class's
