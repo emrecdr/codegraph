@@ -22,8 +22,8 @@ would have no counterpart (`_reads_called`).
 Broken: the base's record was `local` and reached `lost` (its definition, else its file); the head holds `lost` no more;
 and the head's reaches nothing in its place: `unresolved`; for an import, `external`; or only the module `lost` was
 looked up in (a definition's file, a module's package), which binds the name no way: a file read, with no definition,
-import or star import of it that runs at its top (none under `TYPE_CHECKING`, nor a function's: review round 3 of
-0.4.1, CPython 3.14: ImportError), and for a package no folder of the name. Python then raises where the code runs it,
+import or star import of it that runs at its top (none under `TYPE_CHECKING`, nor a function's: review round 3 of 0.4.1,
+CPython 3.14: ImportError), and for a package no folder of the name. Python then raises where the code runs it,
 AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under 3.14's deferred
 annotations, raises only where it is read). Never guessed: a head record that reaches a definition that still exists is
 not broken, as Python may run that one; nor is a use `external`, bound by an import of a module outside the repository,
@@ -35,12 +35,16 @@ star import that runs may bind any name (`_open`) is a lead, listed with `possib
 name where it has one and raises NameError where it lacks it (review round 1 of 0.4.1, CPython 3.14: `def join` removed
 under `from os.path import *` runs `os.path.join`), where its written name starts with the module's top name `lost` was
 bound by: a star binds no object's attribute, so `self.go()`, `go` renamed, stays broken (`_After.starred`, review round
-2 of 0.4.1); a use whose `lost` is a member of a class the change removes (gone at its head path too, where git moved
-its file) is left out, as a lead too: the object is still that class under a new name and its members run, and the
-class's own name, where it is read, is the break (amb #1204: `class Workspace` renamed alone listed 32 of the 45 false
-records, each `workspace.graphs` on a parameter declared `Workspace`), but for one written through that name,
-`Workspace.make()` or `a.Workspace.make()`, which reads it and stays broken (`_on_object`, review round 2 of 0.4.1); an
-annotation in a function's body, past its signature, is never broken, as CPython never evaluates a local variable's
+2 of 0.4.1); where the module `lost` was looked up in holds its own `__getattr__` (PEP 562), which Python asks for a
+name the module binds no way read from outside it (`from m import old`, `m.old()`, or `old()` bound by that import), an
+import there is listed apart and a use is a lead, as what it returns is not read, but one inside the module, a bare
+`old()`, which never asks it, stays broken (`_After.asked`, review round 3 of 0.4.1, CPython 3.14: NameError); a use
+whose `lost` is a member of a class the change removes (gone at its head path too, where git moved its file) is left
+out, as a lead too: the object is still that class under a new name and its members run, and the class's own name, where
+it is read, is the break (amb #1204: `class Workspace` renamed alone listed 32 of the 45 false records, each
+`workspace.graphs` on a parameter declared `Workspace`), but for one written through that name, `Workspace.make()` or
+`a.Workspace.make()`, which reads it and stays broken (`_on_object`, review round 2 of 0.4.1); an annotation in a
+function's body, past its signature, is never broken, as CPython never evaluates a local variable's
 (`_After.unevaluated`, whose limits are a nested def's or class's, excused too, and a one-line function's, on its
 signature's line, broken), nor a module's own, `x: T = 1` at its top, which raises only where its `__annotations__` are
 read (review round 2 of 0.4.1, CPython 3.14), a class body's still broken, as pydantic evaluates those; and a file the
@@ -84,9 +88,10 @@ class BrokenImport:
 class Delta:
     """`diff`'s answer, each tuple sorted: the definitions `removed` and `added`, by id (one moved is one of each);
     the uses and imports `broken`; those `ambiguous`, uses first, a candidate or the reach gone where Python's answer
-    turns on how the code runs, apart; and `possibly_broken`, the head's calls no graph resolves named like a removed
-    definition (`Graph.possible_callers`), and its uses that lost their definition where a star import may bind the
-    name in its place (`_open`), apart again: leads, never breaks."""
+    turns on how the code runs, and an import of a name a module's own `__getattr__` may answer, apart; and
+    `possibly_broken`, the head's calls no graph resolves named like a removed definition (`Graph.possible_callers`),
+    and its uses that lost their definition where a star import or a module's own `__getattr__` may bind the name in
+    its place (`_open`, `_After.asked`), apart again: leads, never breaks."""
 
     removed: tuple[Symbol, ...] = ()
     added: tuple[Symbol, ...] = ()
@@ -138,6 +143,12 @@ class _After:
         runs = [one for one in head.imports if not (one.lazy or one.type_checking)]
         self.binds = {(one.path, one.bound) for one in runs if one.name != "*"}
         self.stars = {one.path for one in runs if one.name == "*"}
+        #: Each name an import that may run binds to a module here it reaches no definition in, with that module.
+        self.through = {
+            (one.path, one.bound, one.target)
+            for one in head.imports
+            if one.status == "local" and not one.symbol and one.name != "*" and not one.type_checking
+        }
         self.open = _open(head)
         self.bodies = {one.id: one.head for one in head.symbols if one.kind in ("function", "method")}
         self.folders = {str(folder) for one in head.files for folder in PurePosixPath(one.path).parents}
@@ -169,6 +180,32 @@ class _After:
         if now.status == "external":
             return isinstance(now, Import)
         return now.status == "local" and not now.symbol and self._binds_not(now.target, lost, definition=definition)
+
+    def verdict(self, now: Use | Import, lost: str, *, definition: bool) -> str:
+        """Where the head's record goes, its base having reached `lost`, gone: nowhere (`""`) where it may reach
+        something in its place (`nothing`); else a lead (`"lead"`) where the name may be bound after all, by a module's
+        `__getattr__` (`asked`), or by a star import (`starred`), or, for an import asked of such a module, listed apart
+        (`"ambiguous"`); else `"broken"`."""
+        if not self.nothing(now, lost, definition=definition):
+            return ""
+        if self.asked(now, lost, definition=definition):
+            return "ambiguous" if isinstance(now, Import) else "lead"
+        return "lead" if self.starred(now, lost, definition=definition) else "broken"
+
+    def asked(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
+        """Whether the head's record, reaching nothing, reads its name from outside the module `lost` was looked up in,
+        at its head path, which holds its own `__getattr__` (PEP 562, the test `link._Uses._in_module` makes for a
+        patch's target): Python asks it for a name the module binds no way, read as the module's attribute, `from m
+        import old` or `m.old()`, the record reaching only the module, or through such an import, `old()`, the record
+        unresolved and its first written name one an import that may run binds to the module. What it returns is not
+        read, so the name may be bound. A name read inside the module never asks it, a bare `old()` (NameError), nor an
+        object's attribute, `self.go()` (AttributeError): broken (review round 3 of 0.4.1, CPython 3.14)."""
+        held = _looked_up_in(lost, definition=definition)
+        if held is None or f"{(module := self.moved.get(held[0], held[0]))}::__getattr__" not in self.ids:
+            return False
+        if now.status == "local":
+            return now.target == module
+        return isinstance(now, Use) and (now.path, now.name.partition(".")[0], module) in self.through
 
     def unevaluated(self, now: Use | Import) -> bool:
         """Whether the head's record is an annotation in a function's body, past the line its signature ends on
@@ -328,9 +365,10 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
     pairs: Iterator[tuple[R, R]], after: _After, make: Callable[[R, R, str], B]
 ) -> tuple[list[B], list[B], list[R]]:
     """The broken records among `pairs`, each head record once, the first pair's, and apart, the ambiguous: a base
-    `ambiguous` with a candidate gone, once a candidate; a base reaching `lost`, gone, whose head is `ambiguous`; and
-    the head's uses a star import may bind in place of `lost` (`_After.starred`), leads. An annotation Python never
-    evaluates is none of them (`_After.unevaluated`)."""
+    `ambiguous` with a candidate gone, once a candidate; a base reaching `lost`, gone, whose head is `ambiguous`, or an
+    import a module's `__getattr__` may answer; and the head's uses a star import or a module's `__getattr__` may bind
+    in place of `lost`, leads (`_After.verdict`). An annotation Python never evaluates is none of them
+    (`_After.unevaluated`)."""
     broken: list[B] = []
     ambiguous: list[B] = []
     leads: list[R] = []
@@ -347,10 +385,10 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
             continue
         if now.status == "ambiguous":
             ambiguous.append(make(was, now, lost))
-        elif now not in told and after.nothing(now, lost, definition=definition):
+        elif now not in told and (verdict := after.verdict(now, lost, definition=definition)):
             told.add(now)
-            if after.starred(now, lost, definition=definition):
+            if verdict == "lead":
                 leads.append(now)
             else:
-                broken.append(make(was, now, lost))
+                (broken if verdict == "broken" else ambiguous).append(make(was, now, lost))
     return broken, ambiguous, leads

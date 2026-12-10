@@ -120,18 +120,21 @@ raises where it lacks the name, or is a member a base outside may define; amb #1
 looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of it that runs at
 its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1, no folder of the name); `ambiguous`
 apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each removed definition, and
-each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`:
-one from outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1), its
-written name starting with the module's top name it lost (a star binds no attribute: `self.go()` stays broken,
-`_After.starred`, review round 2 of 0.4.1). A head record reaching a definition still there is never broken, nor a use
-of a member of a class the change removes (gone at its head path too), whose own name, where read, is the break (amb
-#1204: a class renamed alone listed each member read on a parameter of it), but one written through that name
-(`Workspace.make()`, `delta._on_object`, review round 2 of 0.4.1), nor an annotation in a function's body past its
-signature (`Symbol.head`), as CPython never evaluates a local variable's (`_After.unevaluated`; a nested def's or
-class's there is excused too, and a one-line function's, on its signature's line, broken, as `Symbol` holds no column:
-named limits, review round 2 of 0.4.1), nor a module's own variable's (`x: T = 1`), which raises only where the module's
-`__annotations__` are read, a class body's still broken (review round 2 of 0.4.1); and a file the head lists unparsed
-removes nothing, nor one the base lists so adds any, at its head path where git moved it (review round 2 of 0.4.1).
+each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`: one from outside, from a
+file not read, or through a module such a star binds names in; review round 1 of 0.4.1), its written name starting with
+the module's top name it lost (a star binds no attribute: `self.go()` stays broken, `_After.starred`, review round 2 of
+0.4.1); where the module `lost` was looked up in holds its own `__getattr__` (PEP 562), a name read from outside it,
+`from m import old` or `m.old()`, may be answered: such an import goes in `ambiguous` and such a use in
+`possibly_broken`, a bare `old()` inside the module, which never asks it, still broken (`_After.asked`, review round 3
+of 0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a class the change
+removes (gone at its head path too), whose own name, where read, is the break (amb #1204: a class renamed alone listed
+each member read on a parameter of it), but one written through that name (`Workspace.make()`, `delta._on_object`,
+review round 2 of 0.4.1), nor an annotation in a function's body past its signature (`Symbol.head`), as CPython never
+evaluates a local variable's (`_After.unevaluated`; a nested def's or class's there is excused too, and a one-line
+function's, on its signature's line, broken, as `Symbol` holds no column: named limits, review round 2 of 0.4.1), nor a
+module's own variable's (`x: T = 1`), which raises only where the module's `__annotations__` are read, a class body's
+still broken (review round 2 of 0.4.1); and a file the head lists unparsed removes nothing, nor one the base lists so
+adds any, at its head path where git moved it (review round 2 of 0.4.1).
 
 ### Import resolution
 

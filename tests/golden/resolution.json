@@ -2910,6 +2910,53 @@
         "imports": [],
         "possibly": []
       }
+    },
+    {
+      "name": "a name a module's own __getattr__ may answer, read from outside it, is a lead and its import ambiguous, one read inside it still broken",
+      "from": "Review round 3 of 0.4.1, against CPython 3.14: the base's `b.run()` returns (1, 1) and `m.main()` 1; at the head, `def old` renamed `new` and kept by a module `__getattr__` (PEP 562) that returns it, `b.run()` still returns (1, 1), as Python asks it for `old` at `from m import old` and `m.old`, and `m.main()` raises NameError: name 'old' is not defined, as a bare name inside the module never asks it. What `__getattr__` returns is not read, so the import is listed apart and each use read through it is a lead. It stands for CPython's Lib/calendar.py:46 in 3.14, `def __getattr__(name)`, which keeps `calendar.January` and `February` answering after their rename to `JANUARY` and `FEBRUARY`, and for adk_review's adk_review/__init__.py:14 at 63ce4e4, whose `__getattr__` answers `agent`",
+      "files": {
+        "m.py": "def old():\n    return 1\n\n\ndef main():\n    return old()\n",
+        "b.py": "from m import old\nimport m\n\n\ndef run():\n    return old(), m.old()\n"
+      },
+      "head": {
+        "m.py": "def new():\n    return 1\n\n\ndef main():\n    return old()\n\n\ndef __getattr__(name):\n    if name == 'old':\n        return new\n    raise AttributeError(name)\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "m.py",
+            "main",
+            "old",
+            "call",
+            "m.py::old"
+          ]
+        ],
+        "imports": [],
+        "ambiguous": [
+          [
+            "import",
+            "b.py",
+            "m",
+            "old",
+            "old",
+            "m.py::old"
+          ]
+        ],
+        "possibly": [
+          [
+            "b.py",
+            "run",
+            "m.old",
+            6
+          ],
+          [
+            "b.py",
+            "run",
+            "old",
+            6
+          ]
+        ]
+      }
     }
   ]
 }

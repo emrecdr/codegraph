@@ -328,13 +328,16 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   at its top: it raises only where the module's `__annotations__` are read (`typing.get_type_hints`); a class body's
   still is, as pydantic and others evaluate those.
 - `ambiguous`: such records whose base or head is ambiguous, a candidate or the reach gone, uses first: apart, never
-  broken, as which file a run takes turns on how the code runs.
+  broken, as which file a run takes turns on how the code runs; and an import of a name the module it lost holds no
+  more where that module's own `__getattr__` (PEP 562) may answer it, as what it returns is not read.
 - `possibly_broken`: the head's calls no graph resolves named like a removed definition (`possible_callers`), and each
   use that lost its definition in a file where a star import may bind any name (one from outside the repository, from
   a file not read, or through a module such a star binds names in): leads. `def join` removed under
   `from os.path import *` leaves `join()` running `os.path.join`, and a name the module lacks raises NameError. Only a
   name the star may bind is so, the first of the use's written name: a star binds no object's attribute, so `self.go()`,
-  `go` renamed, stays broken (AttributeError).
+  `go` renamed, stays broken (AttributeError). And each use read from outside a module whose own `__getattr__` may
+  answer the name it lost, `m.old()` or `old()` bound by `from m import old`, as `calendar.January` still answers after
+  its rename to `JANUARY`; a bare `old()` inside that module never asks it, and stays broken (NameError).
 
 ```python
 from codegraph import diff

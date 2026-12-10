@@ -466,3 +466,32 @@ def test_a_renamed_method_read_and_never_called_is_a_broken_use() -> None:
     assert uses_of(delta) == [("a.py", "C.run", "self.go", 6, 6, "a.py::C.go")]
     based = "from json import JSONDecoder\n\n\n" + files["a.py"].replace("class C:", "class C(JSONDecoder):")
     assert diff(*changed({"a.py": based}, {"a.py": based.replace("def go", "def went")})).broken_uses == ()
+
+
+SHIM = {
+    "m.py": (
+        "def old():\n    return 1\n\n\nclass C:\n    def go(self):\n        return 2\n\n    def run(self):\n"
+        "        return self.go()\n\n\ndef main():\n    return old()\n"
+    ),
+    "b.py": "from m import old\nimport m\n\n\ndef run():\n    return old(), m.old()\n",
+}
+
+
+def test_a_name_a_module_s_own_getattr_may_answer_is_a_lead_and_its_import_ambiguous() -> None:
+    """Review round 3 of 0.4.1 (its probe's second finding): `def old()` renamed `new`, kept working by a module
+    `__getattr__` (PEP 562) that returns it, made `from m import old`, `old()` and `m.old()` broken, where CPython 3.14
+    runs them: Python asks it for a name the module binds no way, read from outside it. What it returns is not read,
+    so the import is listed apart and each use is a lead. Inside the module a bare `old()` never asks it (NameError),
+    nor does `self.go()`, `go` renamed (AttributeError): both stay broken (CPython 3.14)."""
+    shim = "\n\ndef __getattr__(name):\n    if name == 'old':\n        return new\n    raise AttributeError(name)\n"
+    head = {"m.py": SHIM["m.py"].replace("def old", "def new").replace("def go", "def went") + shim}
+    delta = diff(*changed(SHIM, head))
+    assert [(one.head.path, one.head.name, one.lost) for one in delta.broken_uses] == [
+        ("m.py", "self.go", "m.py::C.go"),
+        ("m.py", "old", "m.py::old"),
+    ]
+    assert delta.broken_imports == ()
+    assert [(type(one).__name__, one.head.path, one.head.name, one.lost) for one in delta.ambiguous] == [
+        ("BrokenImport", "b.py", "old", "m.py::old")
+    ]
+    assert possibly_of(delta) == [("b.py", "run", "m.old"), ("b.py", "run", "old")]
