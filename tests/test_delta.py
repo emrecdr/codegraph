@@ -422,3 +422,20 @@ def test_a_local_variable_s_annotation_is_never_broken_and_a_signature_s_still_i
         ("signature", 16, "Workspace", "annotation"),
         ("signature", 17, "Workspace", "annotation"),
     ]
+
+
+def test_a_module_s_own_annotation_is_never_broken_and_a_class_body_s_still_is() -> None:
+    """Review round 2 of 0.4.1 (its probe's sixth finding): `x: T = 1` at a module's top, `T` renamed, was broken. Under
+    3.14's deferred annotations a module's own annotation raises only where `__annotations__` is read (CPython 3.14:
+    `x: Missing = 1` and a bare `w: Missing` run, and so does a dataclass's field `y: Missing = 2`). A class body's
+    still breaks, as pydantic and others evaluate those. The annotation's user is the variable it annotates."""
+    files = {
+        "ws.py": "class Workspace:\n    pass\n",
+        "top.py": (
+            "from ws import Workspace\n\nx: Workspace = 1\nw: Workspace\n\n\nclass Model:\n    y: Workspace = 2\n"
+        ),
+    }
+    broken = diff(*changed(files, {"ws.py": "class Space:\n    pass\n"})).broken_uses
+    assert [(one.head.user, one.head.line, one.head.name, one.head.kind) for one in broken] == [
+        ("Model.y", 8, "Workspace", "annotation")
+    ]

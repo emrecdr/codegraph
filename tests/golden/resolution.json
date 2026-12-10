@@ -2857,6 +2857,21 @@
         "imports": [],
         "possibly": []
       }
+    },
+    {
+      "name": "an annotation of a module's own variable is never broken, as Python evaluates it only where the module's annotations are read",
+      "from": "Review round 2 of 0.4.1, against CPython 3.14: the base's and the head's `nowhere()` both return ('unresolved', ''), `Reach` renamed `Reached`, as under 3.14's deferred annotations `NOWHERE: Reach = ...` and a bare `seen: Reach` at a module's top raise only where `__annotations__` is read (`typing.get_type_hints` raises NameError there); a dataclass's field so annotated runs too, a class body's annotation stays broken, as pydantic evaluates those. It stands for codegraph src/codegraph/link.py:1109 at afa31db, `_NOWHERE: _Reach = (\"unresolved\", \"\", \"\", (), False)`, `_Reach` a type alias of the module",
+      "files": {
+        "a.py": "Reach = tuple\n\nNOWHERE: Reach = (\"unresolved\", \"\")\nseen: Reach\n\n\ndef nowhere():\n    return NOWHERE\n"
+      },
+      "head": {
+        "a.py": "Reached = tuple\n\nNOWHERE: Reach = (\"unresolved\", \"\")\nseen: Reach\n\n\ndef nowhere():\n    return NOWHERE\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "possibly": []
+      }
     }
   ]
 }

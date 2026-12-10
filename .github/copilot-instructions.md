@@ -109,8 +109,9 @@ member of a class the change removes (gone at its head path too), whose own name
 but one written through that name (`Workspace.make()`, review round 2 of 0.4.1), nor an annotation in a function's body
 past its signature (`Symbol.head`), as CPython never evaluates a local variable's (a nested def's or class's there is
 excused too, and a one-line function's, on its signature's line, broken, as `Symbol` holds no column: named limits,
-review round 2 of 0.4.1); and a file the head lists unparsed removes nothing, nor one the base lists so adds any, at its
-head path where git moved it (review round 2 of 0.4.1).
+review round 2 of 0.4.1), nor a module's own variable's (`x: T = 1`), which raises only where the module's
+`__annotations__` are read, a class body's still broken (review round 2 of 0.4.1); and a file the head lists unparsed
+removes nothing, nor one the base lists so adds any, at its head path where git moved it (review round 2 of 0.4.1).
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see

@@ -41,9 +41,11 @@ records, each `workspace.graphs` on a parameter declared `Workspace`), but for o
 `Workspace.make()` or `a.Workspace.make()`, which reads it and stays broken (`_on_object`, review round 2 of 0.4.1); an
 annotation in a function's body, past its signature, is never broken, as CPython never evaluates a local variable's
 (`_After.unevaluated`, whose limits are a nested def's or class's, excused too, and a one-line function's, on its
-signature's line, broken); and a file the head lists unparsed is not known, so none of its definitions is removed and
-nothing that reached one broken, every answer "at least" (`head.unparsed()`), nor one the base lists unparsed added,
-each at its head path where git moved it (review round 2 of 0.4.1)."""
+signature's line, broken), nor a module's own, `x: T = 1` at its top, which raises only where its `__annotations__` are
+read (review round 2 of 0.4.1, CPython 3.14), a class body's still broken, as pydantic evaluates those; and a file the
+head lists unparsed is not known, so none of its definitions is removed and nothing that reached one broken, every
+answer "at least" (`head.unparsed()`), nor one the base lists unparsed added, each at its head path where git moved it
+(review round 2 of 0.4.1)."""
 
 from __future__ import annotations
 
@@ -171,8 +173,15 @@ class _After:
         raises only where read, so the rule may miss such a break, never add one. Another: a one-line function's body,
         on its signature's line (`def f(): y: T = 1`), is not past it, and its annotation, never evaluated, is broken
         where `T` is gone, as `Symbol` holds no column (review round 2 of 0.4.1): rare, and a column would change the
-        graph. It changes no graph record."""
-        return isinstance(now, Use) and now.kind == "annotation" and now.line > self.bodies.get(now.user_id, now.line)
+        graph. And a module's own annotation, `x: T = 1` or a bare `w: T` at its top (its user the variable, else the
+        module's code), which under 3.14's deferred annotations raises only where `__annotations__` is read (review
+        round 2 of 0.4.1, CPython 3.14: they run, as does a dataclass's field `y: T = 2`); a class body's is still
+        broken, as pydantic and others evaluate those. It changes no graph record."""
+        if not (isinstance(now, Use) and now.kind == "annotation"):
+            return False
+        if not now.user or ("." not in now.user and self.ids.get(now.user_id) == "variable"):
+            return True
+        return now.line > self.bodies.get(now.user_id, now.line)
 
     def starred(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
         """Whether the head's use, reaching nothing, is in a file where a star import may bind any name (`_open`), and
