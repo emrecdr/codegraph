@@ -260,6 +260,29 @@ def test_a_star_from_a_file_not_read_or_through_a_module_whose_star_may_bind_any
     assert (delta.broken_uses, possibly_of(delta)) == ((), [("pkg/app.py", "main", "foo")])
 
 
+STARRED = {
+    "a.py": (
+        "from os.path import *\n\n\nclass C:\n    def go(self):\n        pass\n\n    def run(self):\n"
+        "        return self.go()\n\n\nclass Box:\n    @staticmethod\n    def make():\n        pass\n\n\n"
+        "def main():\n    return Box.make()\n"
+    )
+}
+
+
+def test_a_star_binds_no_member_of_an_object_so_a_method_lost_under_it_stays_broken() -> None:
+    """Review round 2 of 0.4.1 (its probe's second finding): `self.go()`, `go` renamed under `from os.path import *`,
+    was a lead, though a star binds names at the module's top alone and never an object's attribute (CPython 3.14:
+    AttributeError, as without the star). `Box.make()`, `Box` renamed, stays a lead: its written name starts with the
+    module's top name the star may bind (NameError where `os.path` lacks `Box`)."""
+    head = {"a.py": STARRED["a.py"].replace("def go", "def went")}
+    delta = diff(*changed(STARRED, head))
+    assert [(one.head.name, one.lost) for one in delta.broken_uses] == [("self.go", "a.py::C.go")]
+    assert possibly_of(delta) == []
+    head = {"a.py": STARRED["a.py"].replace("class Box", "class Crate")}
+    delta = diff(*changed(STARRED, head))
+    assert (delta.broken_uses, possibly_of(delta)) == ((), [("a.py", "main", "Box.make")])
+
+
 def test_a_star_from_a_module_here_that_binds_no_such_name_or_one_that_never_runs_still_breaks() -> None:
     """Never picked the other way: a star from a module read here that binds no such name, or one under
     `TYPE_CHECKING`, which never runs, leaves the name bound no way, and Python raises NameError (CPython 3.14)."""

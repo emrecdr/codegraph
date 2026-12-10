@@ -2804,6 +2804,36 @@
         ],
         "possibly": []
       }
+    },
+    {
+      "name": "a star import binds no member of an object, so a method lost under it stays broken, and a name of the module's top it may bind is a lead",
+      "from": "Review round 2 of 0.4.1, against CPython 3.14: the base's `Map().run()` returns 1 and `main()` 2; at the head, `load` renamed `load_map` and `class Box` renamed `Crate`, `Map().run()` raises AttributeError: 'Map' object has no attribute 'load', as without the star, since `from os.path import *` binds names at the module's top alone, and `main()` raises NameError: name 'Box' is not defined, where `os.path` lacks `Box` and a star from another module may bind it: a lead. It stands for arjancodes-examples 2022/code_roast_tower_defense/after/TowerDefense.py:146 at 792ffaf, `self.loadMap(\"LeoMap\")` in `Map.__init__`, under `from tkinter import *`",
+      "files": {
+        "a.py": "from os.path import *\n\n\nclass Map:\n    def load(self):\n        return 1\n\n    def run(self):\n        return self.load()\n\n\nclass Box:\n    @staticmethod\n    def make():\n        return 2\n\n\ndef main():\n    return Box.make()\n"
+      },
+      "head": {
+        "a.py": "from os.path import *\n\n\nclass Map:\n    def load_map(self):\n        return 1\n\n    def run(self):\n        return self.load()\n\n\nclass Crate:\n    @staticmethod\n    def make():\n        return 2\n\n\ndef main():\n    return Box.make()\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "a.py",
+            "Map.run",
+            "self.load",
+            "call",
+            "a.py::Map.load"
+          ]
+        ],
+        "imports": [],
+        "possibly": [
+          [
+            "a.py",
+            "main",
+            "Box.make",
+            19
+          ]
+        ]
+      }
     }
   ]
 }

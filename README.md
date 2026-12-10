@@ -328,7 +328,9 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
 - `possibly_broken`: the head's calls no graph resolves named like a removed definition (`possible_callers`), and each
   use that lost its definition in a file where a star import may bind any name (one from outside the repository, from
   a file not read, or through a module such a star binds names in): leads. `def join` removed under
-  `from os.path import *` leaves `join()` running `os.path.join`, and a name the module lacks raises NameError.
+  `from os.path import *` leaves `join()` running `os.path.join`, and a name the module lacks raises NameError. Only a
+  name the star may bind is so, the first of the use's written name: a star binds no object's attribute, so `self.go()`,
+  `go` renamed, stays broken (AttributeError).
 
 ```python
 from codegraph import diff

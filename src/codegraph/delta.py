@@ -32,15 +32,17 @@ member a base outside may define (`self.get` of a `dict` subclass whose `get` wa
 or head is `ambiguous`, where a candidate or the reach is gone, is listed apart; a use `unresolved` in a file where a
 star import that runs may bind any name (`_open`) is a lead, listed with `possibly_broken`, as Python runs that module's
 name where it has one and raises NameError where it lacks it (review round 1 of 0.4.1, CPython 3.14: `def join` removed
-under `from os.path import *` runs `os.path.join`); a use whose `lost` is a member of a class the change removes (gone
-at its head path too, where git moved its file) is left out, as a lead too: the object is still that class under a new
-name and its members run, and the class's own name, where it is read, is the break (amb #1204: `class Workspace` renamed
-alone listed 32 of the 45 false records, each `workspace.graphs` on a parameter declared `Workspace`), but for one
-written through that name, `Workspace.make()` or `a.Workspace.make()`, which reads it and stays broken (`_on_object`,
-review round 2 of 0.4.1); an annotation in a function's body, past its signature, is never broken, as CPython never
-evaluates a local variable's (`_After.unevaluated`, whose limit is a nested def's or class's, excused too); and a file
-the head lists unparsed is not known, so none of its definitions is removed and nothing that reached one broken, every
-answer "at least" (`head.unparsed()`)."""
+under `from os.path import *` runs `os.path.join`), where its written name starts with the module's top name `lost` was
+bound by: a star binds no object's attribute, so `self.go()`, `go` renamed, stays broken (`_After.starred`, review round
+2 of 0.4.1); a use whose `lost` is a member of a class the change removes (gone at its head path too, where git moved
+its file) is left out, as a lead too: the object is still that class under a new name and its members run, and the
+class's own name, where it is read, is the break (amb #1204: `class Workspace` renamed alone listed 32 of the 45 false
+records, each `workspace.graphs` on a parameter declared `Workspace`), but for one written through that name,
+`Workspace.make()` or `a.Workspace.make()`, which reads it and stays broken (`_on_object`, review round 2 of 0.4.1); an
+annotation in a function's body, past its signature, is never broken, as CPython never evaluates a local variable's
+(`_After.unevaluated`, whose limit is a nested def's or class's, excused too); and a file the head lists unparsed is not
+known, so none of its definitions is removed and nothing that reached one broken, every answer "at least"
+(`head.unparsed()`)."""
 
 from __future__ import annotations
 
@@ -166,11 +168,17 @@ class _After:
         raises only where read, so the rule may miss such a break, never add one. It changes no graph record."""
         return isinstance(now, Use) and now.kind == "annotation" and now.line > self.bodies.get(now.user_id, now.line)
 
-    def starred(self, now: Use | Import) -> bool:
-        """Whether the head's use, reaching nothing, is in a file where a star import may bind any name (`_open`): its
-        name, looked up at the module's top, may be that module's, so a lead, never a break. An import's module is no
-        name a star binds."""
-        return isinstance(now, Use) and now.status == "unresolved" and now.path in self.open
+    def starred(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
+        """Whether the head's use, reaching nothing, is in a file where a star import may bind any name (`_open`), and
+        its written name starts with the name of the module's top `lost` was bound by, the first part of a definition's
+        qualified name (`join`, `Box.make`): looked up there, it may be that module's, so a lead, never a break. A star
+        binds names at the module's top alone, never an object's attribute: `self.go()`, `go` renamed, raises
+        AttributeError as it does without one, and stays broken (review round 2 of 0.4.1, CPython 3.14). A limit: a
+        class body's name, looked up in the class and then at the module's top, is broken where the star may bind it.
+        An import's module is no name a star binds."""
+        if not (isinstance(now, Use) and now.status == "unresolved" and now.path in self.open):
+            return False
+        return not definition or now.name.partition(".")[0] == lost.rpartition("::")[2].partition(".")[0]
 
     def _binds_not(self, module: str, lost: str, *, definition: bool) -> bool:
         """Whether `module` is the one `lost` was looked up in, its definition's file or, for a module, its package's
@@ -320,7 +328,7 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
             ambiguous.append(make(was, now, lost))
         elif now not in told and after.nothing(now, lost, definition=definition):
             told.add(now)
-            if after.starred(now):
+            if after.starred(now, lost, definition=definition):
                 leads.append(now)
             else:
                 broken.append(make(was, now, lost))
