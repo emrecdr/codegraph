@@ -60,7 +60,9 @@ applyTo: "src/codegraph/**/*.py"
 - McCabe complexity at most 10, line length 120. Python 3.14 syntax: `except A, B:` without parentheses is PEP 758.
 - Docstrings and comments say why, and cite the review, the message (`amb #NNN`) or the measurement behind a rule.
 - A change to what extraction or linking yields bumps `VERSION` in model.py and `version` in pyproject.toml, then
-  `uv lock`. A change to the JSON's shape bumps `SCHEMA`. adk-spec imports `extract.PYTHON`, `model.stem_of`,
-  `model.module_parts` and `words.words_of`: keep them as they are. `codegraph.__all__` never names a function after
+  `uv lock`. A change to the JSON's shape bumps `SCHEMA`. README's "The API adk-review and adk-spec rely on" names
+  each function, record and field the two read (adk-spec's `extract.PYTHON`, `model.stem_of`, `model.module_parts` and
+  `words.words_of` among them): a change of any of their shapes is told to both on the messageboard before it lands
+  (codegraph 0.5.0, amb #1214/#1215). `codegraph.__all__` never names a function after
   one of the package's modules (`extract`): bound in `__init__.py`, it hides the module, which codegraph_rag's
   `records.MAKERS` hashes; `build` is the one such name, kept as it was.

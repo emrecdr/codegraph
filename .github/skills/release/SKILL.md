@@ -38,6 +38,9 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    tests had finished). Watch it (`gh run watch <id> --exit-status`) until Windows, Ubuntu and macOS all pass,
    rerunning a macOS job cancelled for runner capacity (`gh run rerun <id> --failed`); then `git fetch origin`, check
    that `origin/main` is an ancestor of `develop`, `git push origin develop:main`, and fast-forward the local `main`.
+   Then tag it, an annotated tag on that commit, pushed once `main` holds it: `git tag -a vX.Y.Z -m "codegraph X.Y.Z"
+   <sha>`, `git push origin vX.Y.Z` (every release from 0.4.1 on: adk-review pins a commit and its tag, README's "The
+   API adk-review and adk-spec rely on").
 6. **Clean up** as the rule's step 7 says, once `main` holds the work: delete each merged feature branch, locally and on
    origin (`git push origin --delete <branch>`), with its worktree (`git worktree remove`), and the temporary files the
    work made; `git fetch --prune`. Then check the clean state (`git status`, `git stash list`, `git branch -a`,

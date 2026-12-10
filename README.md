@@ -400,6 +400,30 @@ unparsed, with why (for one that does not parse, its line and that its syntax ma
 `syntax error at line 2, or syntax newer than Python 3.14`); one whose path git would not list is never an import's
 target either.
 
+### The API adk-review and adk-spec rely on
+
+adk-review builds its review of a change on codegraph, pinned by commit and tag; adk-spec imports four of its helpers.
+These shapes hold from one release to the next:
+
+- `build(sources, *, commit, tests=looks_like_test, unread=None, extracted=None, config=None, installed=()) -> Graph`,
+  adk-review passing `commit`, `config` and `extracted`; `facts_of(path, text, tree) -> FileFacts`, and `FileFacts`,
+  opaque, handed back to `build` alone and kept by path, text and `VERSION`.
+- `diff(base, head, moved=None) -> Delta`, and `Delta`'s `broken_uses`, `broken_imports` and `ambiguous`: tuples of
+  `BrokenUse` and `BrokenImport`, each of `base` and `head` (the record at each side, a `Use` or an `Import`) and
+  `lost` (the definition's id or the file's path the base reached).
+- `Graph.callers(symbol, *, tests=False)` and `callees(user)`, each a tuple of `Use`; `used_by(target, *, tests=False,
+  transitive=False)` and `tests_for(path, *, transitive=False, candidates=False)`, each a tuple of ids or paths; and
+  `symbols`, the graph's tuple of `Symbol`.
+- The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch)`, with
+  `user_id`; `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy,
+  type_checking)`; `Symbol(path, qualname, kind, first, head, last)`, with `id`.
+- adk-spec's: `codegraph.extract.PYTHON` (`(".py", ".pyi")`), `codegraph.model.stem_of(path)`,
+  `codegraph.model.module_parts(path)` and `codegraph.words.words_of(text)`.
+
+A change to any of these shapes is told to adk-review and adk-spec on the messageboard before it lands. `SCHEMA` moves
+with the shape of a graph's JSON, and `VERSION` with what extraction or linking gives, as callers key their caches by
+it. From 0.4.1 on, each release is an annotated tag `vX.Y.Z` on `main`.
+
 ## Resolution rules
 
 ### Imports
