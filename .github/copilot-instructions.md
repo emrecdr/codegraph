@@ -133,19 +133,19 @@ by patching it under CPython.
   that is none so too (`make().run`, `job.items[].run`), and a string read only where it is a dotted name
   (`import_module("a.b")`, `getattr(x, "m")`, a patch's target: `mock.patch("a.b.c")`, `patch.object(x, "m")`).
 - Deterministic: the same code gives byte-identical `to_json()`, whatever the files' order or the hash seed.
-- Never guess: ambiguous imports list `candidates`, which `importers` and `tests_for` count only with
-  `candidates=True`, a "may" answer; a name bound two ways (a star after a definition among them), or
-  passed on differently, or by a file not read or a star from outside, is unknown, and is never a package's
-  submodule; unparsed files go in `unparsed()`, so every answer means "at least". Whether a name is bound two
-  ways is asked of the imports that run alone (`_runs`); where it leads is followed through all of them. A use is
-  never resolved by a name matched across files: what scopes, imports and `lookup` do not reach stays `unresolved`
-  (a call kept by its name as written); an object's member only where its class is declared, constructed, `self`,
-  `cls` or `super()`, never a call or a type past a class (`Model.model_validate()`'s result); a name bound once to
-  `import_module` of a literal is the module it names, read on as an import's binding (amb #1176). A call past a
-  function, a variable, a method or a class whose rest no class here defines reads it and calls what no graph resolves,
-  the signal taken where the walk stops with parts left, never by names compared. A patch is one only where its callee
-  is: `patch` bound by a helper here, a local `mock.py`, two imports that differ or beside a star that may bind it, and
-  `monkeypatch` or `mocker` a fixture here answers, patch nothing.
+- Never guess: ambiguous imports list `candidates`, which `importers` and `tests_for` count only with `candidates=True`,
+  a "may" answer; a name bound two ways (a star after a definition among them), or passed on differently, or by a file
+  not read or a star from outside, is unknown, and is never a package's submodule; unparsed files go in `unparsed()`, so
+  every answer means "at least". Whether a name is bound two ways is asked of the imports that run alone (`_runs`);
+  where it leads is followed through all of them. A use is never resolved by a name matched across files: what scopes,
+  imports and `lookup` do not reach stays `unresolved` (a call kept by its name as written, and a read of a member the
+  object's known class lacks, review round 2 of 0.4.1); an object's member only where its class is declared,
+  constructed, `self`, `cls` or `super()`, never a call or a type past a class (`Model.model_validate()`'s result); a
+  name bound once to `import_module` of a literal is the module it names, read on as an import's binding (amb #1176). A
+  call past a function, a variable, a method or a class whose rest no class here defines reads it and calls what no
+  graph resolves, the signal taken where the walk stops with parts left, never by names compared. A patch is one only
+  where its callee is: `patch` bound by a helper here, a local `mock.py`, two imports that differ or beside a star that
+  may bind it, and `monkeypatch` or `mocker` a fixture here answers, patch nothing.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks
   (extract.py, uses.py), a declared type and a callee unwound with loops, and a `sys.path` edit's folder one step at

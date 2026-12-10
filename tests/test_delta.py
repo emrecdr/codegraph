@@ -439,3 +439,14 @@ def test_a_module_s_own_annotation_is_never_broken_and_a_class_body_s_still_is()
     assert [(one.head.user, one.head.line, one.head.name, one.head.kind) for one in broken] == [
         ("Model.y", 8, "Workspace", "annotation")
     ]
+
+
+def test_a_renamed_method_read_and_never_called_is_a_broken_use() -> None:
+    """Review round 2 of 0.4.1 (its probe's third finding): `return self.go`, `go` renamed, gave nothing, as the head's
+    graph kept no record of a member read its class does not define (CPython 3.14: AttributeError). It keeps one now,
+    unresolved, and the base's read pairs with it; the same read where a base outside may define it is no break."""
+    files = {"a.py": "class C:\n    def go(self):\n        pass\n\n    def run(self):\n        return self.go\n"}
+    delta = diff(*changed(files, {"a.py": files["a.py"].replace("def go", "def went")}))
+    assert uses_of(delta) == [("a.py", "C.run", "self.go", 6, 6, "a.py::C.go")]
+    based = "from json import JSONDecoder\n\n\n" + files["a.py"].replace("class C:", "class C(JSONDecoder):")
+    assert diff(*changed({"a.py": based}, {"a.py": based.replace("def go", "def went")})).broken_uses == ()

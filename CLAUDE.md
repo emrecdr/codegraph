@@ -182,24 +182,25 @@ empty): a patch's target, checked by patching it under CPython.
   another root's namespace portion, as CPython takes it in any order, so a file only the portion holds past it is no
   answer; two regular ones still ambiguous, and two folders above the file each a run's start); a name bound two ways
   (two imports, or a definition and an import that runs, as a `try:`/`except ImportError:` fallback binds it, or a star
-  run after the definition that may pass it on), or passed on differently by two imports (two star imports, or an
-  import and a star), binds nothing, as which runs last is not followed; an unparsed or withheld file stops
-  re-export following, and a star from it, or from outside the repository, makes unknown any name it may pass on
-  (`link._UNKNOWN`), so `from pkg import mod` reads no submodule where such a package may bind `mod` itself. Files
-  that could not be read go in `unparsed()` with why, so every answer means "at least", never "none". Whether a
-  name is bound two ways is asked of the imports that run alone (`_runs`); where it leads is followed through all.
-  A use is never resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not
-  reach stays `unresolved` (a call of it kept, by its name as written), and a member of an object only where the
-  object's class is declared (a parameter's or a variable's annotation, `Optional` and `X | None` among them), made
-  by the class's constructor, `self`/`cls`, or `super()`; never through a call or a type that goes past a class
-  (`Model.model_validate()`'s result, `x: Model.Missing`), which is of no class here. A name bound once, by assignment,
-  to `import_module` of a literal, a function's local or at the module's top, is the module the string names, read on as
-  an import's binding (amb #1176; `__import__`, a relative name, a name bound twice or beside a star, as before). A call
-  past a function, a variable, a method or a class whose rest no class here defines reads it and calls what no graph
-  resolves, never it: a value's type is not followed. The signal is where the walk stops with parts left, never names
-  compared after: `self.compress.compress` goes past an attribute named as its method. A patch is one only where its
-  callee is: `patch` bound by a helper here, by a local `mock.py`, by two imports that differ or beside a star that may
-  bind it, and `monkeypatch` or `mocker` a fixture here answers, patch nothing.
+  run after the definition that may pass it on), or passed on differently by two imports (two star imports, or an import
+  and a star), binds nothing, as which runs last is not followed; an unparsed or withheld file stops re-export
+  following, and a star from it, or from outside the repository, makes unknown any name it may pass on
+  (`link._UNKNOWN`), so `from pkg import mod` reads no submodule where such a package may bind `mod` itself. Files that
+  could not be read go in `unparsed()` with why, so every answer means "at least", never "none". Whether a name is bound
+  two ways is asked of the imports that run alone (`_runs`); where it leads is followed through all. A use is never
+  resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not reach stays
+  `unresolved` (a call of it kept, by its name as written, and a read of a member the object's class here lacks, no base
+  outside: review round 2 of 0.4.1), and a member of an object only where the object's class is declared (a parameter's
+  or a variable's annotation, `Optional` and `X | None` among them), made by the class's constructor, `self`/`cls`, or
+  `super()`; never through a call or a type that goes past a class (`Model.model_validate()`'s result,
+  `x: Model.Missing`), which is of no class here. A name bound once, by assignment, to `import_module` of a literal, a
+  function's local or at the module's top, is the module the string names, read on as an import's binding (amb #1176;
+  `__import__`, a relative name, a name bound twice or beside a star, as before). A call past a function, a variable, a
+  method or a class whose rest no class here defines reads it and calls what no graph resolves, never it: a value's type
+  is not followed. The signal is where the walk stops with parts left, never names compared after:
+  `self.compress.compress` goes past an attribute named as its method. A patch is one only where its callee is: `patch`
+  bound by a helper here, by a local `mock.py`, by two imports that differ or beside a star that may bind it, and
+  `monkeypatch` or `mocker` a fixture here answers, patch nothing.
 - **Ranking belongs to the caller**: PageRank, word weights and hubs were removed by the owner's decision (8c26f0e).
   `matching` is a plain count of shared words.
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename

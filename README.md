@@ -357,8 +357,9 @@ moved, matched through the map alone), and 13 calls were possibly broken, none o
 method moved up to its base, a name another class or pathlib shares). Three renames made by hand in codegraph's tree
 without their callers (`Graph.lookup`, `words_of`, `syspath.py` moved) broke 18 uses and 8 imports, each of the five
 tried raising in CPython 3.14; two more of what code calls past (the attribute `_Uses.graph`, the field
-`Workspace.graphs`) broke 19 calls, found through that pairing alone. Not found: a plain read of a renamed attribute
-(`workspace.graphs[repo]`, 14 there), as the head keeps no record of a member no class holds.
+`Workspace.graphs`) broke 19 calls, found through that pairing alone. A plain read of a renamed attribute
+(`workspace.graphs[repo]`) was not found then, as the head kept no record of a member no class holds; it keeps one now
+(review round 2 of 0.4.1), and the field's rename at develop's afa31db breaks 13 such reads beside its 15 calls.
 
 ### Keeping a graph: `store`
 

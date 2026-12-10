@@ -309,9 +309,9 @@ def _reads_called(base: Sequence[Use], head: Sequence[Use], moved: Mapping[str, 
     """Each base `read` whose key (`_use_key`) the head holds no record of, with the head's call or decorator of the
     same path, user and name as written, in line order (`_paired`). The graph makes a read and a call of one expression
     written past the definition it reaches (`self.writer.run()`, `a.f.cache_clear()`: a read of `writer` or `f`, and the
-    call, resolved nowhere); where that definition is gone the read is no more, an object's member no class holds being
-    no use, or the call stops at the module, and the call stays. The pairing is exact: the two are written the same, by
-    the same user; a read the head still holds pairs with it alone."""
+    call, resolved nowhere); where that definition is gone the read is no more, the call on an object whose class lacks
+    the member making none, or the call stops at the module, and the call stays. The pairing is exact: the two are
+    written the same, by the same user; a read the head still holds pairs with it alone."""
     held = {_use_key(one, one.path) for one in head}
     reads = [one for one in base if one.kind == "read" and _use_key(one, moved.get(one.path, one.path)) not in held]
     calls = [one for one in head if one.kind in _CALLED]

@@ -1107,6 +1107,10 @@ _Place = tuple[str, str, tuple[str, ...]]
 #: reads the definition, and the rest reaches what the status says; `_Uses.of` makes its records, never this as one.
 _Reach = tuple[Status, str, str, tuple[str, ...], bool]
 _NOWHERE: _Reach = ("unresolved", "", "", (), False)
+#: The members every object holds, Python's own as a builtin's name is: a read of one its class here does not define,
+#: no base outside, `self.__class__` or `self.__dict__`, is no use, as it was (`_Uses._object`'s `read`: 534 of the
+#: 4,959 reads kept otherwise in the standard library, site-packages and five repositories, review round 2 of 0.4.1).
+_EVERY_OBJECT = frozenset(dir(object)) | {"__dict__", "__module__", "__weakref__"}
 _OUTSIDE: _Reach = ("external", "", "", (), False)
 
 
@@ -1130,7 +1134,9 @@ class _Uses:
     module binds, else its package's submodule of that name; where the module binds the part two ways, or not at
     all, or was not read, the use reaches the module's file. A member of an object is `lookup`'s on the object's
     class, its own or a base's, every one where a diamond gives several; where none is here, outside the repository
-    if a base is (`_outside`), else unresolved. A name bound once to `import_module` of a literal is the module the
+    if a base is (`_outside`), else unresolved, called or read (a read kept so since review round 2 of 0.4.1, so that a
+    renamed method read, `return self.go`, is found broken); a member read on an object of no class known here is no
+    use, as an untyped local's is. A name bound once to `import_module` of a literal is the module the
     string names, read on as an import's binding (`_loaded`, amb #1176). A class's base reaches what `Inherit` resolves
     it to, so the two never disagree. Each answer is kept by file and what it asks, as one function's name is used at
     every call of it.
@@ -1177,13 +1183,14 @@ class _Uses:
         base = self.bases.get(f"{path}::{raw.user}\0{raw.line}\0{raw.name}") if raw.kind == "base" else None
         if base:
             return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", base, (), False)]  # `Inherit`'s
-        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, bool(raw.patcher))
+        read = raw.kind == "read" and bool(raw.members) and not raw.patcher and raw.root != "super"
+        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, bool(raw.patcher), read)
         if (reached := self.done.get(key)) is None:
-            reached = self.done[key] = tuple(self._reach(path, raw))
+            reached = self.done[key] = tuple(self._reach(path, raw, read=read))
         if raw.kind == "base":
             reached = _as_inherited(base, reached)
-        elif raw.members and raw.kind != "call":  # an object's member no class here is known to hold, read: as an
-            reached = tuple(one for one in reached if one[0] != "unresolved" or _past(one))  # untyped local's, no use
+        elif raw.members and raw.kind != "call" and not read:  # an object's member no class here is known to hold,
+            reached = tuple(one for one in reached if one[0] != "unresolved" or _past(one))  # not called: no use
         head = (path, raw.user, raw.line, raw.name, raw.kind)
         rows = [(*head, *one) for one in reached if not _past(one)]
         if len(rows) < len(reached):
@@ -1203,7 +1210,8 @@ class _Uses:
             return rows
         return [one for one in rows if one[5] != "unresolved"]
 
-    def _reach(self, path: str, raw: RawUse) -> list[_Reach]:
+    def _reach(self, path: str, raw: RawUse, *, read: bool = False) -> list[_Reach]:
+        """What a use reaches; `read` for an object's member read, not called (`_object`)."""
         match raw.root:
             case "module" | "builtin":
                 place = self._top(path, raw.chain, builtin=raw.root == "builtin")
@@ -1225,7 +1233,7 @@ class _Uses:
             return []
         strict = bool(raw.patcher)
         if raw.members:
-            return self._object(place, raw.members, raw.dispatch, strict=strict)
+            return self._object(place, raw.members, raw.dispatch, strict=strict, read=read)
         # `cls()` in a class method: the class, or a subclass's, made
         return [(*one[:4], raw.dispatch and bool(one[2])) for one in self._walk(place, strict=strict)]
 
@@ -1370,7 +1378,13 @@ class _Uses:
         return (status, "", symbol, (), dispatch)
 
     def _object(
-        self, place: _Place | _Reach, members: tuple[str, ...], dispatch: bool, *, strict: bool = False
+        self,
+        place: _Place | _Reach,
+        members: tuple[str, ...],
+        dispatch: bool,
+        *,
+        strict: bool = False,
+        read: bool = False,
     ) -> list[_Reach]:
         """A member of an object of the class `place` names: `lookup`'s on that class, then read on; outside the
         repository where the class is, unresolved where it is no class here or defines no such member. A type whose
@@ -1379,15 +1393,27 @@ class _Uses:
         `lookup` finds. Read as `Model`'s object, `asked.files` reached `Model.files` (the fix of calls past a
         definition found it: 159 sites in the standard library, site-packages and 6 repositories; pydantic's factories
         most). With `strict`, a patch's target, a member the class here does not define is a stop at the class with
-        the member left (`_stop`), so that `of` keeps it apart from a member of an object of no class known, no use."""
+        the member left (`_stop`), so that `of` keeps it apart from a member of an object of no class known, no use.
+
+        With `read`, a member read, not called: one of an object of no class known here is no use, as an untyped
+        local's is, and one the class here does not define, no base outside, is unresolved, kept as a patch's strict
+        read is: a graph of the code after a change holds it, so a comparison with the graph before pairs it and finds a
+        renamed method read, `return self.go`, broken (review round 2 of 0.4.1, CPython 3.14: AttributeError); where a
+        base is outside, it is outside, as Python may find it there; a member every object holds (`_EVERY_OBJECT`), no
+        base outside, is no use, as it was."""
+        nowhere = [] if read else [_NOWHERE]
         classes = self._walk(place)
         if len(classes) != 1 or classes[0][0] != "local":
-            return [one if one[0] in ("external", "ambiguous") and not _past(one) else _NOWHERE for one in classes[:1]]
+            kept = [one for one in classes[:1] if one[0] in ("external", "ambiguous") and not _past(one)]
+            return kept or (nowhere if classes else [])
         cls = classes[0][2]
         if self.kinds.get(cls) != "class":
-            return [_NOWHERE]
+            return nowhere
         if not (found := self.graph.lookup(cls, members[0])):
-            return [self._stop(cls, False, past=True) if strict else self._outside(cls)]
+            if strict:
+                return [self._stop(cls, False, past=True)]
+            reached = self._outside(cls)
+            return [] if read and reached == _NOWHERE and members[0] in _EVERY_OBJECT else [reached]
         return [held for one in found for held in self._members(one, members[1:], dispatch)]
 
     def _super(self, path: str, chain: tuple[str, ...], members: tuple[str, ...]) -> list[_Reach]:

@@ -2872,6 +2872,44 @@
         "imports": [],
         "possibly": []
       }
+    },
+    {
+      "name": "a member read on an object of a class here that no longer defines it is broken, called or not",
+      "from": "Review round 2 of 0.4.1, against CPython 3.14: the base's `C().run()`, `b.use(C())` and `b.make()` each return {1}; at the head, the cached property `tests` renamed `test_paths`, each raises AttributeError: 'C' object has no attribute 'tests', through `self`, a declared type and a constructor's object alike. The head's graph keeps such a read, unresolved, where it kept none, so the base's had nothing to pair with. It stands for codegraph src/codegraph/model.py:282 at afa31db, `one.path not in self._tests`, a read of the cached property `Graph._tests`",
+      "files": {
+        "a.py": "from functools import cached_property\n\n\nclass C:\n    @cached_property\n    def tests(self):\n        return {1}\n\n    def run(self):\n        return self.tests\n",
+        "b.py": "from a import C\n\n\ndef use(c: C):\n    return c.tests\n\n\ndef make():\n    made = C()\n    return made.tests\n"
+      },
+      "head": {
+        "a.py": "from functools import cached_property\n\n\nclass C:\n    @cached_property\n    def test_paths(self):\n        return {1}\n\n    def run(self):\n        return self.tests\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "a.py",
+            "C.run",
+            "self.tests",
+            "read",
+            "a.py::C.tests"
+          ],
+          [
+            "b.py",
+            "make",
+            "made.tests",
+            "read",
+            "a.py::C.tests"
+          ],
+          [
+            "b.py",
+            "use",
+            "c.tests",
+            "read",
+            "a.py::C.tests"
+          ]
+        ],
+        "imports": [],
+        "possibly": []
+      }
     }
   ]
 }

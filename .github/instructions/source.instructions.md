@@ -27,7 +27,9 @@ applyTo: "src/codegraph/**/*.py"
   default, as adk-spec and adk-review read them: an ambiguous import counts for its candidates only with
   `candidates=True`.
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
-  `unresolved`, a call kept by its name as written. A call or a decorator whose name goes on past the definition it
+  `unresolved`, a call kept by its name as written, and a read of a member an object's known class (`self`/`cls`, a
+  declared type, a constructor's object) lacks, no base outside (`link._Uses._object`'s `read`, review round 2 of
+  0.4.1); an object of no class known, read, is no use. A call or a decorator whose name goes on past the definition it
   reaches (`f.cache_clear()`, `self.writer.run()`) is a `read` of it and the call, `unresolved` (`external` past a
   class with a base outside), never a call of it (`link._Uses._stop`): the signal is where the walk stops with parts
   left, never names compared after, as a renamed re-export or `self.compress.compress` breaks any comparison. An object
