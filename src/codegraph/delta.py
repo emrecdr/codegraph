@@ -43,14 +43,15 @@ whose `lost` is a member of a class the change removes (gone at its head path to
 out, as a lead too: the object is still that class under a new name and its members run, and the class's own name, where
 it is read, is the break (amb #1204: `class Workspace` renamed alone listed 32 of the 45 false records, each
 `workspace.graphs` on a parameter declared `Workspace`), but for one written through that name, `Workspace.make()` or
-`a.Workspace.make()`, which reads it and stays broken (`_on_object`, review round 2 of 0.4.1); an annotation in a
-function's body, past its signature, is never broken, as CPython never evaluates a local variable's
-(`_After.unevaluated`, whose limits are a nested def's or class's, excused too, and a one-line function's, on its
-signature's line, broken), nor a module's own, `x: T = 1` at its top, which raises only where its `__annotations__` are
-read (review round 2 of 0.4.1, CPython 3.14), a class body's still broken, as pydantic evaluates those; and a file the
-head lists unparsed is not known, so none of its definitions is removed and nothing that reached one broken, every
-answer "at least" (`head.unparsed()`), nor one the base lists unparsed added, each at its head path where git moved it
-(review round 2 of 0.4.1)."""
+`a.Workspace.make()`, which reads it and stays broken (`_on_object`, review round 2 of 0.4.1); a function's annotation
+is never broken, in its body, as CPython never evaluates a local variable's, nor in its signature, a parameter's or a
+return's, which 3.14 defers (`_After.unevaluated`, review round 3 of 0.4.1, CPython 3.14: `def f(x: Missing)` is defined
+and called; a limit: `functools.singledispatch`'s `register` and a framework that reads a signature evaluate it, and are
+not followed), nor a module's own, `x: T = 1` at its top, which raises only where its `__annotations__` are read (review
+round 2 of 0.4.1, CPython 3.14), a class body's still broken, as pydantic evaluates those; and a file the head lists
+unparsed is not known, so none of its definitions is removed and nothing that reached one broken, every answer "at
+least" (`head.unparsed()`), nor one the base lists unparsed added, each at its head path where git moved it (review
+round 2 of 0.4.1)."""
 
 from __future__ import annotations
 
@@ -150,7 +151,6 @@ class _After:
             if one.status == "local" and not one.symbol and one.name != "*" and not one.type_checking
         }
         self.open = _open(head)
-        self.bodies = {one.id: one.head for one in head.symbols if one.kind in ("function", "method")}
         self.folders = {str(folder) for one in head.files for folder in PurePosixPath(one.path).parents}
 
     def moved_here(self, symbol: Symbol) -> bool:
@@ -208,22 +208,21 @@ class _After:
         return isinstance(now, Use) and (now.path, now.name.partition(".")[0], module) in self.through
 
     def unevaluated(self, now: Use | Import) -> bool:
-        """Whether the head's record is an annotation in a function's body, past the line its signature ends on
-        (`Symbol.head`): a local variable's, `y: T = v` or a bare `z: T`, or an attribute's, `self.x: T = v`, which
-        CPython never evaluates (amb #1204, CPython 3.14). A limit: a nested def's signature or a nested class body's
-        annotation inside a function is past it too, and excused, though Python may read it; deferred under 3.14, it
-        raises only where read, so the rule may miss such a break, never add one. Another: a one-line function's body,
-        on its signature's line (`def f(): y: T = 1`), is not past it, and its annotation, never evaluated, is broken
-        where `T` is gone, as `Symbol` holds no column (review round 2 of 0.4.1): rare, and a column would change the
-        graph. And a module's own annotation, `x: T = 1` or a bare `w: T` at its top (its user the variable, else the
-        module's code), which under 3.14's deferred annotations raises only where `__annotations__` is read (review
-        round 2 of 0.4.1, CPython 3.14: they run, as does a dataclass's field `y: T = 2`); a class body's is still
-        broken, as pydantic and others evaluate those. It changes no graph record."""
+        """Whether the head's record is an annotation CPython 3.14 evaluates only where something reads it, never as the
+        code runs: a function's, its user the function, in its body, a local variable's `y: T = v`, a bare `z: T` or an
+        attribute's `self.x: T = v`, never evaluated (amb #1204), or in its signature, a parameter's or a return's,
+        deferred (review round 3 of 0.4.1, CPython 3.14: `def f(x: Missing) -> Missing` is defined and called), a nested
+        def's or class's inside it among them; and a module's own, `x: T = 1` or a bare `w: T` at its top, its user the
+        variable, else the module's code, read only by its `__annotations__` (review round 2 of 0.4.1, CPython 3.14:
+        they run, as does a dataclass's field `y: T = 2`). A class body's, its user a member of the class, is still
+        broken, as pydantic and others evaluate those as the class is made. A limit: what reads a signature as the code
+        runs, `functools.singledispatch`'s `register` (CPython 3.14: TypeError, an unresolved forward reference), a
+        framework that reads a handler's (FastAPI, pydantic's `validate_call`), is not followed, so such a break is
+        missed, never one added. It changes no graph record."""
         if not (isinstance(now, Use) and now.kind == "annotation"):
             return False
-        if not now.user or ("." not in now.user and self.ids.get(now.user_id) == "variable"):
-            return True
-        return now.line > self.bodies.get(now.user_id, now.line)
+        kind = self.ids.get(now.user_id)
+        return not now.user or kind in ("function", "method") or (kind == "variable" and "." not in now.user)
 
     def starred(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
         """Whether the head's use, reaching nothing, is in a file where a star import may bind any name (`_open`), and

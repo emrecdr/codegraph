@@ -140,7 +140,7 @@ def test_possibly_broken_leaves_out_a_call_already_broken() -> None:
 
 def test_a_delta_is_sorted_and_made_of_tuples() -> None:
     files = {**REPO, "b.py": "from repo import Repo\n\ndef f(r: Repo):\n    r.get()\n", "c.py": "import repo\n"}
-    head = {"repo.py": REPO["repo.py"].replace("get", "fetch").replace("class Repo", "class Store"), "c.py": None}
+    head = {"repo.py": REPO["repo.py"].replace("get", "fetch"), "c.py": None}
     delta = diff(*changed(files, head))
     for name in ("removed", "added", "broken_uses", "broken_imports", "possibly_broken"):
         held = getattr(delta, name)
@@ -378,15 +378,13 @@ def test_the_members_of_a_class_the_change_removes_are_not_broken_one_by_one() -
     """adk-review's measurement (amb #1204): `class Workspace` renamed in codegraph_rag's workspace.py, nothing else,
     made `diff` list each `workspace.graphs` on a parameter declared `Workspace`, 32 of its 45 false records: the object
     is still that class under a new name, and its members run. The break is the class's own name, where it is read:
-    the import and the annotation (CPython 3.14: ImportError at `from ws import Workspace`). A member removed from a
-    class that still exists stays broken (AttributeError)."""
+    the import (CPython 3.14: ImportError at `from ws import Workspace`), a parameter's annotation deferred and never
+    broken (review round 3 of 0.4.1). A member removed from a class that still exists stays broken (AttributeError)."""
     renamed = {"ws.py": SPACE["ws.py"].replace("class Workspace", "class Workspace_x")}
     delta = diff(*changed(SPACE, renamed))
     assert "ws.py::Workspace" in [one.id for one in delta.removed]
     assert [(one.head.name, one.lost) for one in delta.broken_imports] == [("Workspace", "ws.py::Workspace")]
-    assert [(one.head.name, one.head.kind, one.lost) for one in delta.broken_uses] == [
-        ("Workspace", "annotation", "ws.py::Workspace")
-    ]
+    assert delta.broken_uses == ()
     assert delta.possibly_broken == ()
     member = {"ws.py": SPACE["ws.py"].replace("def load", "def fetch")}
     assert [(one.head.name, one.lost) for one in diff(*changed(SPACE, member)).broken_uses] == [
@@ -421,22 +419,24 @@ TYPED = {
     "use.py": (
         "from ws import *\n\n\nclass Box:\n    def __init__(self):\n        self.x: Workspace = 1\n\n\n"
         "def local():\n    y: Workspace = 1\n    z: Workspace\n    return y\n\n\n"
-        "def signature(\n    a: Workspace,\n) -> Workspace:\n    return a\n"
+        "def signature(\n    a: Workspace,\n) -> Workspace:\n    return a\n\n\n"
+        "def one(): y: Workspace = 1\n\n\nclass Model:\n    w: Workspace = 2\n"
     ),
 }
 
 
-def test_a_local_variable_s_annotation_is_never_broken_and_a_signature_s_still_is() -> None:
+def test_a_function_s_annotation_in_its_body_or_its_signature_is_never_broken() -> None:
     """adk-review's measurement (amb #1204): under a planted rename of `Workspace`, `built: dict[...] = {}` at
     codegraph_rag/workspace.py:235 and `todo: deque[...] = deque(...)` at calls.py:284 were broken, where CPython never
     evaluates an annotation in a function's body: `y: Missing = 1`, a bare `z: Missing` and `self.x: Missing = 1` run
-    (CPython 3.14). A parameter's and a return's annotation still break: deferred under 3.14, pydantic and others read
-    them, so codegraph cannot tell they are never read."""
+    (CPython 3.14). Review round 3 of 0.4.1 (its probe's fourth finding): a parameter's and a return's were broken,
+    where 3.14 defers them, and `def f(x: Missing) -> Missing` is defined and called (CPython 3.14); a one-line
+    function's, on its signature's line, so too. Changed by design: this test held a signature's broken. A class body's
+    still is, as pydantic and others evaluate those when the class is made."""
     renamed = {"ws.py": "class Space:\n    pass\n"}
     broken = diff(*changed(TYPED, renamed)).broken_uses
     assert [(one.head.user, one.head.line, one.head.name, one.head.kind) for one in broken] == [
-        ("signature", 16, "Workspace", "annotation"),
-        ("signature", 17, "Workspace", "annotation"),
+        ("Model.w", 25, "Workspace", "annotation")
     ]
 
 

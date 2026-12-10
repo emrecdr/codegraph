@@ -2719,7 +2719,7 @@
     },
     {
       "name": "a class renamed alone breaks its own name, never each member read on an object of it",
-      "from": "adk-review's measurement (amb #1204), against CPython 3.14: the base's `index(Workspace())` runs; at the head, `class Workspace` renamed `Workspace_x` and nothing else, `from ws import Workspace` raises ImportError: cannot import name 'Workspace' from 'ws', and the renamed class's object still holds `graphs` and `load`, so a member read on it is no break of its own. It stands for codegraph src/codegraph_rag/calls.py:129 at 3b19aae, `workspace.graphs.items()` in `UseIndex.__init__(self, workspace: Workspace)`, one of the 32 member reads adk-review's planted rename of `Workspace` listed",
+      "from": "adk-review's measurement (amb #1204), against CPython 3.14: the base's `index(Workspace())` runs; at the head, `class Workspace` renamed `Workspace_x` and nothing else, `from ws import Workspace` raises ImportError: cannot import name 'Workspace' from 'ws', and the renamed class's object still holds `graphs` and `load`, so a member read on it is no break of its own. The parameter's annotation `workspace: Workspace` is no break either: 3.14 defers it, and with the import taken out, `index(Workspace_x())` is defined and called, the annotation's name bound nowhere (review round 3 of 0.4.1, CPython 3.14). It stands for codegraph src/codegraph_rag/calls.py:129 at 3b19aae, `workspace.graphs.items()` in `UseIndex.__init__(self, workspace: Workspace)`, one of the 32 member reads adk-review's planted rename of `Workspace` listed",
       "files": {
         "ws.py": "class Workspace:\n    def __init__(self):\n        self.graphs = {}\n\n    def load(self):\n        pass\n",
         "calls.py": "from ws import Workspace\n\n\ndef index(workspace: Workspace):\n    workspace.load()\n    return workspace.graphs.items()\n"
@@ -2728,15 +2728,7 @@
         "ws.py": "class Workspace_x:\n    def __init__(self):\n        self.graphs = {}\n\n    def load(self):\n        pass\n"
       },
       "broken": {
-        "uses": [
-          [
-            "calls.py",
-            "index",
-            "Workspace",
-            "annotation",
-            "ws.py::Workspace"
-          ]
-        ],
+        "uses": [],
         "imports": [
           [
             "calls.py",
@@ -2956,6 +2948,31 @@
             6
           ]
         ]
+      }
+    },
+    {
+      "name": "an annotation in a function's signature is never broken, as Python 3.14 defers it, a call in its body still is",
+      "from": "Review round 3 of 0.4.1, against CPython 3.14: the base's `b.f(1)` returns 1 and `b.g()` an `a.T`; at the head, `class T` renamed `U`, `b.f(1)` still returns 1, as 3.14 defers a parameter's and a return's annotation and nothing reads them, and `b.g()` raises AttributeError: module 'a' has no attribute 'T' at its call `a.T()`, its own parameter's annotation no break. It stands for codegraph src/codegraph/delta.py:98 at 5db0644, `def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> Delta`, whose annotations a rename of `Graph` alone left broken",
+      "files": {
+        "a.py": "class T:\n    pass\n",
+        "b.py": "import a\n\n\ndef f(x: a.T) -> a.T:\n    return x\n\n\ndef g(y: a.T = None):\n    return a.T()\n"
+      },
+      "head": {
+        "a.py": "class U:\n    pass\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "b.py",
+            "g",
+            "a.T",
+            "call",
+            "a.py::T"
+          ]
+        ],
+        "imports": [],
+        "ambiguous": [],
+        "possibly": []
       }
     }
   ]
