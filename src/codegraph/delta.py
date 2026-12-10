@@ -22,7 +22,8 @@ would have no counterpart (`_reads_called`).
 Broken: the base's record was `local` and reached `lost` (its definition, else its file); the head holds `lost` no more;
 and the head's reaches nothing in its place: `unresolved`; for an import, `external`; or only the module `lost` was
 looked up in (a definition's file, a module's package), which binds the name no way: a file read, with no definition,
-import or star import of it, and for a package no folder of the name. Python then raises where the code runs it,
+import or star import of it that runs at its top (none under `TYPE_CHECKING`, nor a function's: review round 3 of
+0.4.1, CPython 3.14: ImportError), and for a package no folder of the name. Python then raises where the code runs it,
 AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under 3.14's deferred
 annotations, raises only where it is read). Never guessed: a head record that reaches a definition that still exists is
 not broken, as Python may run that one; nor is a use `external`, bound by an import of a module outside the repository,
@@ -131,8 +132,12 @@ class _After:
         self.moved = moved
         self.ids = head._kinds
         self.files = {one.path: one for one in head.files}
-        self.binds = {(one.path, one.bound) for one in head.imports if one.name != "*"}
-        self.stars = {one.path for one in head.imports if one.name == "*"}
+        # Only an import that runs as the module is imported binds its name for an importer: never one under
+        # `TYPE_CHECKING`, nor a function's (review round 3 of 0.4.1, CPython 3.14: ImportError), as `_open` reads
+        # stars.
+        runs = [one for one in head.imports if not (one.lazy or one.type_checking)]
+        self.binds = {(one.path, one.bound) for one in runs if one.name != "*"}
+        self.stars = {one.path for one in runs if one.name == "*"}
         self.open = _open(head)
         self.bodies = {one.id: one.head for one in head.symbols if one.kind in ("function", "method")}
         self.folders = {str(folder) for one in head.files for folder in PurePosixPath(one.path).parents}
@@ -198,7 +203,8 @@ class _After:
     def _binds_not(self, module: str, lost: str, *, definition: bool) -> bool:
         """Whether `module` is the one `lost` was looked up in, its definition's file or, for a module, its package's
         `__init__.py`, at its head path where the change moved it, and binds its name no way: read, with no definition,
-        import or star import of it, and, for a package, no folder of the name, a namespace package that may answer.
+        import or star import of it that runs at its top (`binds`, `stars`), and, for a package, no folder of the name,
+        a namespace package that may answer.
         The graph reaches such a module where it binds the name two ways, not at all, or was not read (`link._Uses`):
         only "not at all" is a break."""
         held = _looked_up_in(lost, definition=definition)

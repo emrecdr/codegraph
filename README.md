@@ -315,7 +315,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   raises where the module lacks the name, never the use, `def cache` replaced by `from functools import cache`; or is a
   member a base outside may define, a renamed override of `dict.get` or Django's `Model.save` leaving `self.get()`
   running the base's); or only the module `lost` was in, which binds the name no way (read, with no definition, import
-  or star import of it). Python raises there: AttributeError, ImportError, NameError, or pytest's "fixture not found"
+  or star import of it that runs at its top: one under `if TYPE_CHECKING:` or in a function binds nothing for an
+  importer). Python raises there: AttributeError, ImportError, NameError, or pytest's "fixture not found"
   for each test requesting a renamed fixture. A use of a member of a class the change removes, gone at its head path
   too, is none: the class renamed, an object of it still holds its members, and the class's own name, where it is read
   (its import, a call, an annotation), is the break; a member written through that name, `Workspace.make()` or

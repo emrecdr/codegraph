@@ -100,7 +100,8 @@ so (git's rename detection, amb #1182), a base read the head lacks paired with t
 past a definition is a read and a call), broken where the base reached what the head holds no more and the head reaches
 nothing in its place (`unresolved`, `external` for an import alone, as a use outside is bound by an import of a module
 outside, which raises where it lacks the name, or is a member a base outside may define, amb #1204, or only the module
-it was looked up in, which binds its name no way); `ambiguous` apart; `possibly_broken`, the head's
+it was looked up in, which binds its name no way, by no import or star that runs at its top, none under `TYPE_CHECKING`
+nor a function's, review round 3 of 0.4.1); `ambiguous` apart; `possibly_broken`, the head's
 `possible_callers` of each removed definition, and each use `unresolved` in a file where a star import that runs may
 bind any name (`delta._open`: from outside, from a file not read, or through a module such a star binds names in; review
 round 1 of 0.4.1), its written name starting with the module's top name it lost (a star binds no attribute: `self.go()`

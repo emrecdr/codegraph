@@ -88,6 +88,22 @@ def test_a_module_that_may_still_bind_the_name_breaks_no_use_of_it() -> None:
     assert diff(*changed(files, {"m.py": "def old(:\n"})).removed == ()  # its definitions are not known: none removed
 
 
+def test_an_import_that_does_not_run_at_the_module_s_top_binds_no_name_in_place_of_one_removed() -> None:
+    """Review round 3 of 0.4.1 (its probe's fifth finding): m.py's `old` removed, an import of it under
+    `TYPE_CHECKING` or in a function, or a star under `TYPE_CHECKING`, was read as binding the name, so `from m import
+    old` was not broken. Neither runs as the module is imported (CPython 3.14: ImportError: cannot import name 'old'
+    from 'm'); one at the top that runs still may bind it."""
+    files = {"m.py": "def old():\n    pass\n", "b.py": "from m import old\n"}
+    checking = "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n"
+    function = "def f():\n    from x import old\n"
+    for module in (checking + "    from x import old\n", function, checking + "    from x import *\n"):
+        delta = diff(*changed(files, {"m.py": module}))
+        assert [(one.head.path, one.head.name, one.lost) for one in delta.broken_imports] == [
+            ("b.py", "old", "m.py::old")
+        ], module
+    assert diff(*changed(files, {"m.py": "from x import old\n"})).broken_imports == ()
+
+
 def test_a_deleted_module_breaks_an_import_of_it_from_its_package_unless_a_folder_of_its_name_may_answer() -> None:
     """`from pkg import mod`, pkg/mod.py deleted: the head reaches pkg/__init__.py alone, which binds `mod` no way, so
     Python raises ImportError (checked with CPython 3.14). A folder pkg/mod/ left, a namespace package, may answer."""

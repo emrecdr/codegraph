@@ -117,9 +117,10 @@ call written the same (`_reads_called`: a call past a definition is a read and a
 the call stays alone); broken where the base reached `lost`, gone at the head, and the head reaches nothing in its
 place, `unresolved`, `external` for an import alone (a use outside is bound by an import of a module outside, which
 raises where it lacks the name, or is a member a base outside may define; amb #1204), or only the module `lost` was
-looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of it, no folder of
-the name); `ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each
-removed definition, and each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`:
+looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of it that runs at
+its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1, no folder of the name); `ambiguous`
+apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each removed definition, and
+each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`:
 one from outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1), its
 written name starting with the module's top name it lost (a star binds no attribute: `self.go()` stays broken,
 `_After.starred`, review round 2 of 0.4.1). A head record reaching a definition still there is never broken, nor a use
