@@ -40,6 +40,20 @@ _QUIET = re.escape(_PARSED_AS)
 _NEWER = f", or syntax newer than Python {sys.version_info.major}.{sys.version_info.minor}"
 #: A line's end as Python's tokenizer reads it: CRLF, as git checks files out on Windows, a lone CR, or LF.
 _LINE_END = re.compile(r"\r\n|\r|\n")
+#: The first line Databricks writes in a notebook kept as a `.py` source file, and the line that opens a cell of one
+#: kept in Jupytext's or VS Code's percent format: adk-review's `core/text.py` (`DATABRICKS_MARK`, `PERCENT_CELL`),
+#: whose notebook rule `_parsed` follows.
+NOTEBOOK = "# Databricks notebook source"
+_CELL = "# %%"
+#: What opens a line IPython runs and Python cannot: a magic, `%pip` or `%run`, and a shell command, `!ls`
+#: (adk-review's `IPYTHON_OPENERS`).
+_IPYTHON = ("%", "!")
+#: How many characters the parses of one notebook may take in all, its first among them: each line set aside parses
+#: the whole text again, so a file of thousands of such lines costs the square of its length (1,000 of them in a
+#: notebook of 2,000 lines took 1.6 s). About a second of parsing, measured at 7.7 M characters a second on 3.14; past
+#: it the notebook is unparsed, with why, where adk-review, which sets no bound, parses it (codegraph 0.5.0).
+_ASIDE_CHARS = 8_000_000
+_TOO_MANY = "not parsed: a notebook with more lines IPython runs than are set aside"
 
 
 @dataclass(frozen=True, slots=True)
@@ -128,8 +142,9 @@ def _tree(path: str, text: str) -> tuple[ast.Module | None, str]:
 
 
 def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
-    """What `extract` gives for a file it parses, from the tree a caller parsed already: `text` as `extract` parses it,
-    a byte-order mark taken off, and `tree` its parse (`ast.parse(text)`). A caller that reads more of the same tree
+    """What `extract` gives for a file it parses, from the tree a caller parsed already: `text` as `extract` reads it,
+    a byte-order mark taken off, and `tree` its parse (`ast.parse(text)`; a notebook's with each line IPython runs set
+    aside, as `_parsed` gives it and adk-review's own parse does). A caller that reads more of the same tree
     parses each file once: codegraph_rag's words, which, with a walk of statements alone for the docstrings, took 20
     repositories' graphs and words from 18.7-19.5 s of CPU to 11.9-12.7 s (measured for 0.4.0); adk-review's own
     resolver, which parses each file too (amb #1179-#1181). Kept as `extract`'s are, by path, text and `VERSION`."""
@@ -179,19 +194,63 @@ def _by_definitions[T: (RawUse, RawRequest)](made: list[T], symbols: dict[str, S
 
 def _parsed(text: str) -> tuple[ast.Module | None, str]:
     """The file's tree, or why there is none, in the library's own words: the parser's message may hold a character
-    of the file. The parser's warnings are silenced for these parses alone, the filter put first at each parse: one
-    installed once is not among a caller's own where warnings are kept per context, as `-X context_aware_warnings`,
-    a free-threaded 3.14's default, keeps them (the code review of v0.2: a file with an invalid escape read as
-    unparsed). It costs 0.4 µs a parse, measured, and takes the warnings module's lock."""
+    of the file. Every parse of a file's text, codegraph's and codegraph_rag's (its records, words, copies), is this
+    one, so they never differ.
+
+    In a notebook (`_notebook`), each line the parser refuses that opens as IPython's, a magic or a shell command,
+    is set aside and the text parsed again, one such line at a time, each line keeping its number: adk-review's rule
+    (`core/blast.py`'s `parse`, `core/text.py`'s `set_aside`), so the two read a notebook alike (codegraph 0.5.0,
+    adk-review's code map, amb #1214/#1215: one `%pip` line left a Databricks notebook unparsed, every definition in it
+    lost). A `%` or a `!=` that continues an expression, and a line in a string, parse, so they are never set aside;
+    a file that is no notebook, or whose error is Python's own, is unparsed, at the line Python stops, and so is one
+    whose lines set aside would cost more parsing than `_ASIDE_CHARS`."""
+    tree, why, line = _parse(text)
+    if tree is None and line and _notebook(rows := _LINE_END.split(text)):
+        spent = len(text)
+        while tree is None and 0 < line <= len(rows) and rows[line - 1].lstrip().startswith(_IPYTHON):
+            if (spent := spent + len(text)) > _ASIDE_CHARS:
+                return None, _TOO_MANY
+            _set_aside(rows, line)
+            tree, why, line = _parse("\n".join(rows))
+    return tree, why
+
+
+def _parse(text: str) -> tuple[ast.Module | None, str, int]:
+    """One parse: the tree, or why there is none and the line the parser stopped at (0 where it names none). The
+    parser's warnings are silenced for these parses alone, the filter put first at each parse: one installed once is
+    not among a caller's own where warnings are kept per context, as `-X context_aware_warnings`, a free-threaded
+    3.14's default, keeps them (the code review of v0.2: a file with an invalid escape read as unparsed). It costs
+    0.4 µs a parse, measured, and takes the warnings module's lock."""
     warnings.filterwarnings("ignore", category=SyntaxWarning, module=_QUIET)
     try:
-        return ast.parse(text, filename=_PARSED_AS), ""
+        return ast.parse(text, filename=_PARSED_AS), "", 0
     except SyntaxError as exc:
-        return None, f"syntax error at line {exc.lineno}{_NEWER}"
+        return None, f"syntax error at line {exc.lineno}{_NEWER}", exc.lineno or 0
     except RecursionError, MemoryError:  # checked on 3.14.10: a 200,000-term expression
-        return None, "too deeply nested to parse"
+        return None, "too deeply nested to parse", 0
     except ValueError:
-        return None, "not parsed: the parser refused the text"
+        return None, "not parsed: the parser refused the text", 0
+
+
+def _notebook(rows: list[str]) -> bool:
+    """Whether a file of these lines is a notebook IPython runs, kept as Python source, as adk-review's
+    `core/text.py` tells one: a Databricks notebook, its first line the mark (a byte-order mark and blanks around it
+    aside; Databricks reads it on the first line alone, so a comment above it makes the file a plain module), or one
+    with a `# %%` cell, Jupytext's and VS Code's percent format."""
+    return rows[0].lstrip("﻿").strip() == NOTEBOOK or any(row.startswith(_CELL) for row in rows)
+
+
+def _set_aside(rows: list[str], number: int) -> None:
+    """The IPython line `number` set aside, in place, as adk-review's `core/text.py` `set_aside` sets it aside: at the
+    margin a comment, inside a block `pass` at its indentation, so the block still holds a statement; and each line it
+    continues onto with a closing backslash blank, so every line keeps its number. What it held is never read: a
+    comment and `pass` are no fact."""
+    row = rows[number - 1]
+    at = len(row) - len(row.lstrip())
+    rows[number - 1] = f"{row[:at]}pass" if at else f"#{row[1:]}"
+    while row.rstrip().endswith("\\") and number < len(rows):
+        row, rows[number] = rows[number], ""
+        number += 1
 
 
 @dataclass

@@ -9,7 +9,7 @@ import pytest
 from conftest import graph
 
 from codegraph import build
-from codegraph.extract import extract, facts_of
+from codegraph.extract import _parsed, extract, facts_of
 
 SOURCE = '''\
 """A module docstring that must never reach the graph."""
@@ -323,3 +323,83 @@ def test_a_caller_keeps_each_file_s_facts_by_its_path_and_text_through_the_publi
         "pkg/other.py::Engine",
         "pkg/other.py::Engine.run",
     ]
+
+
+#: A Databricks notebook kept as a `.py` source file: its first line the mark, IPython's magics and shell commands as
+#: lines of their own (at the margin, in a block, one continued with a backslash), a `# MAGIC` comment, and a `%` and a
+#: `!=` that continue an expression, which Python parses.
+NOTEBOOK = (
+    "# Databricks notebook source\n"  # 1
+    "%pip install requests \\\n"  # 2
+    "    pandas\n"  # 3
+    "\n"  # 4
+    "# COMMAND ----------\n"  # 5
+    "%run ./other\n"  # 6
+    "# MAGIC %md A cell of Markdown\n"  # 7
+    "!ls -la\n"  # 8
+    "import os\n"  # 9
+    "LIMIT = 7\n"  # 10
+    "\n"  # 11
+    "def total(rows):\n"  # 12
+    "    !echo counting\n"  # 13
+    "    return (len(rows)\n"  # 14
+    "        % LIMIT)\n"  # 15
+    "\n"  # 16
+    "\n"  # 17
+    "class Report:\n"  # 18
+    "    def run(self, rows):\n"  # 19
+    "        %time total(rows)\n"  # 20
+    "        return (total(rows)\n"  # 21
+    "            != os.sep)\n"  # 22
+)
+
+
+def test_a_databricks_notebook_s_ipython_lines_are_set_aside_and_its_definitions_read_on_their_lines() -> None:
+    """codegraph 0.5.0, adk-review's code map (amb #1214/#1215): a Databricks notebook's `%pip`, `%run` or `!ls` line,
+    which IPython runs and Python refuses, left the whole file unparsed ("syntax error at line 2") and lost every
+    definition. Each line the parser refuses that opens with `%` or `!` is set aside, as adk-review's `core/blast.py`
+    `parse` sets it aside, every line keeping its number; a `%` or a `!=` that continues an expression parses, so it
+    stays, and what it reads is read."""
+    facts = extract("jobs/etl.py", NOTEBOOK)
+    assert facts.file.parsed, facts.file.why
+    lines = {one.qualname: (one.first, one.head, one.last) for one in facts.symbols}
+    assert lines == {"LIMIT": (10, 10, 10), "total": (12, 12, 15), "Report": (18, 18, 22), "Report.run": (19, 19, 22)}
+    g = build({"jobs/etl.py": NOTEBOOK}, commit="c")
+    used = {(one.user, one.line, one.name) for one in g.uses}
+    assert {("total", 15, "LIMIT"), ("Report.run", 21, "total"), ("Report.run", 22, "os.sep")} <= used
+    assert not any(one.line in (2, 3, 6, 8, 13, 20) for one in g.uses), "a line set aside uses nothing"
+    assert [(one.line, one.module) for one in g.imports] == [(9, "os")]
+
+
+@pytest.mark.parametrize(
+    ("text", "line"),
+    [
+        ("x = 1\n%pip install requests\n", 2),  # no mark at all
+        ("import os\n# Databricks notebook source\n%pip install requests\n", 3),  # the mark below the first line
+        ("# Databricks notebook source\n%pip install requests\ndef (:\n", 3),  # an error of Python's own after it
+        ("# Databricks notebook source\ndef f():\n%sql select 1\n", 3),  # a block left with no statement
+    ],
+)
+def test_a_file_that_is_no_notebook_or_whose_error_is_python_s_own_stays_unparsed(text: str, line: int) -> None:
+    """Never guessed: a file is read as a notebook only by its first line, Databricks' mark (or a `# %%` cell, as
+    adk-review reads one), and only a line the parser refuses that opens as IPython's is set aside; any other error
+    leaves the file unparsed, at the line Python stops."""
+    facts = extract("m.py", text)
+    assert not facts.file.parsed
+    assert facts.file.why.startswith(f"syntax error at line {line},")
+
+
+def test_a_percent_format_notebook_s_ipython_lines_are_set_aside_as_adk_review_reads_them() -> None:
+    """adk-review's notebook (`core/text.py`'s `notebook`) is a Databricks one or one with a `# %%` cell, Jupytext's
+    and VS Code's percent format, whose cells IPython runs: read alike, so the two tools never differ on a file."""
+    text = "# %%\nimport os\n!pip install requests\n\n\n# %%\ndef here():\n    return os.getcwd()\n"
+    facts = extract("cells.py", text)
+    assert facts.file.parsed and [(one.qualname, one.first) for one in facts.symbols] == [("here", 7)]
+
+
+def test_a_notebook_s_facts_from_its_parse_are_extract_s() -> None:
+    """`facts_of` takes the tree a caller parsed (codegraph_rag's records, adk-review's own parse), the notebook's text
+    as given: the same facts as `extract`, whose parse sets the IPython lines aside."""
+    tree = _parsed(NOTEBOOK)[0]
+    assert tree is not None
+    assert facts_of("jobs/etl.py", NOTEBOOK, tree) == extract("jobs/etl.py", NOTEBOOK)

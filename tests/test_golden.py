@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from codegraph import Graph, Import, Use, build, diff
+from codegraph.extract import extract
 
 CASES = json.loads((Path(__file__).parent / "golden" / "resolution.json").read_text(encoding="utf-8"))["cases"]
 
@@ -251,3 +252,19 @@ def test_a_chain_of_packages_1000_deep_finds_its_own_top_once() -> None:
     started = time.perf_counter()
     build(files, commit="c")
     assert time.perf_counter() - started < 5.0
+
+
+def test_a_notebook_of_thousands_of_ipython_lines_is_unparsed_in_time() -> None:
+    """Each line set aside parses the whole notebook again, so one of thousands of such lines costs the square of its
+    length (1,000 in 2,000 lines took 1.6 s): past `_ASIDE_CHARS` of parsing it is unparsed, with why, never read for
+    longer; one of a few hundred is read."""
+    lines = "".join(f"!echo {at}\nx{at} = {at}\n" for at in range(3_000))
+    started = time.perf_counter()
+    facts = extract("nb.py", f"# Databricks notebook source\n{lines}")
+    assert time.perf_counter() - started < 5.0
+    assert (
+        not facts.file.parsed
+        and facts.file.why == "not parsed: a notebook with more lines IPython runs than are set aside"
+    )
+    few = "".join(f"!echo {at}\nx{at} = {at}\n" for at in range(200))
+    assert len(extract("nb.py", f"# Databricks notebook source\n{few}").symbols) == 200

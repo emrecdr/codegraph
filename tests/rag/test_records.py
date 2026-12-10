@@ -27,7 +27,8 @@ from codegraph_rag.records import made, read, record, words_of, written
 
 #: Texts that try each way a file is read: a docstring at each depth and in each kind of block, a byte-order mark (one,
 #: which extract takes off, and two), CRLF, a file that does not parse, one too deeply nested to, another language, an
-#: invalid escape (a warning the parse silences), a package that extends its path, and attributes set on `self`.
+#: invalid escape (a warning the parse silences), a package that extends its path, attributes set on `self`, and
+#: notebooks whose IPython lines the parse sets aside (Databricks', one with a byte-order mark, a percent-format one).
 EDGE = {
     "a.py": '"""Mod doc."""\nclass A:\n    """A doc."""\n    def f(self):\n        """f doc."""\n        self.x = 1\n',
     "bom.py": "\ufeffdef g():\n    'doc'\n",
@@ -47,6 +48,12 @@ EDGE = {
         "with x:\n    class W:\n        'with doc'\n        def m(self):\n            'method doc'\n"
     ),
     "tests/test_a.py": "from a import A\n\n\ndef test_a():\n    '''Checks A.'''\n",
+    "jobs/etl.py": (
+        "# Databricks notebook source\n%pip install requests\n# COMMAND ----------\n%run ./other\n!ls\n"
+        "def total(rows):\n    '''Counts.'''\n    !echo counting\n    return len(rows)\n"
+    ),
+    "jobs/bom.py": "\ufeff# Databricks notebook source\n%pip install requests\ndef g():\n    'doc'\n",
+    "cells.py": "# %%\n!pip install requests\n\n# %%\ndef here():\n    '''Here.'''\n",
 }
 UNREAD = {"secret.py": "withheld by the workspace manifest"}
 
@@ -68,6 +75,17 @@ def test_a_record_holds_what_build_and_words_of_repo_give_and_reads_back_the_sam
         assert again.to_json() == graph.to_json()
     # The words in the same order too, word by word: a fresh record's JSON is the same bytes.
     assert words_of_repo_bytes(words_of("r", fresh, graph)) == words
+
+
+def test_a_notebook_s_record_holds_its_definitions_as_build_gives_them() -> None:
+    """codegraph 0.5.0 (amb #1214/#1215): a record parses its file itself, then takes `facts_of` the tree; a notebook's
+    IPython lines are set aside by the parse `extract` makes too (`extract._parsed`), so the record holds what `build`
+    gives, the definitions read, where both left the notebook unparsed before."""
+    for path, names in (("jobs/etl.py", ["total"]), ("jobs/bom.py", ["g"]), ("cells.py", ["here"])):
+        one = record(path, EDGE[path])
+        assert one.facts.file.parsed and one.facts == extract(path, EDGE[path]), path
+        assert [symbol.qualname for symbol in one.facts.symbols] == names
+        assert one.words is not None
 
 
 #: A file whose uses are bound every way a use records (`uses.Root`): the module's names, a builtin's where a star

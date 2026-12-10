@@ -47,6 +47,13 @@ applyTo: "src/codegraph/**/*.py"
   (`_Uses._let_be`, review round 1 of 0.4.1, pytest 9.2).
 - codegraph_rag imports some private helpers from here, one rule for both packages (`extract._parsed` and `_blocks`,
   `link._packages_of`, `model._private`, `store._write` among them): a rename moves its imports too.
+- Every parse of a file's text is `extract._parsed`, codegraph_rag's too (records, words, copies): in a notebook kept
+  as Python source (first line `# Databricks notebook source`, or a `# %%` cell, adk-review's `core/text.py`), each line
+  the parser refuses that opens with `%` or `!` is set aside (`_set_aside`: a comment at the margin, `pass` in a block,
+  the lines it continues with a backslash blank) and the text parsed again, adk-review's `core/blast.py` rule exactly
+  (codegraph 0.5.0, amb #1214/#1215); never a line the parser accepts, nor any line of another file; past
+  `_ASIDE_CHARS` of parsing the notebook is unparsed (a guard adk-review lacks). A new reader of a file's code parses it
+  there too.
 - No source text in the graph: identifiers, paths and 1-based lines only. A message (`File.why`) is in the library's
   own words, never the parser's, which may quote the file: a syntax error says its line and that the syntax may be
   newer than the running Python's (`extract._NEWER`), with no parentheses, as codegraph_rag puts a why in its own. A

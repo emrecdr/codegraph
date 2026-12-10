@@ -53,7 +53,13 @@ path:
    is every step after the parse, for a caller that parsed already (codegraph_rag); `build`'s `extracted` takes facts a
    caller kept as they are. A new fact goes in `facts_of`. `facts_of` and `FileFacts` are public (adk-review, amb
    #1179-#1181), a `FileFacts` opaque, handed back to `build` alone; `extract` stays in its module, as exported it would
-   hide `codegraph.extract`, which codegraph_rag's records hash.
+   hide `codegraph.extract`, which codegraph_rag's records hash. Every parse of a file's text, codegraph's and
+   codegraph_rag's, is `extract._parsed`: in a notebook kept as Python source (first line `# Databricks notebook
+   source`, or a `# %%` cell, as adk-review's `core/text.py` tells one), each line the parser refuses that opens with
+   `%` or `!` is set aside (a comment at the margin, `pass` in a block, every line keeping its number) and the text
+   parsed again, adk-review's `core/blast.py` rule exactly (codegraph 0.5.0, amb #1214/#1215); a `%` or `!=` that
+   continues an expression, and a line in a string, parse and stay; past `_ASIDE_CHARS` of parsing (about a second) it
+   is unparsed. Limits: `files = !ls` and a `%%` cell magic's body leave a notebook unparsed, as in adk-review.
 2. `link(facts, commit, tests, roots)` (link.py): resolves each import to a file (and the packages on the way, to a
    module outside too where its leading parts are packages here) and, through re-exports, to a definition; resolves
    bases; derives `Covers`; resolves each use through the same machinery and `Graph.lookup` (`_Uses`). `roots` are
@@ -180,7 +186,8 @@ by patching it under CPython.
   pin's rev, folder or group, a distribution's name and a path git's diff names are printed escaped
   (`model.escaped`). Printed raw, a file named `a\nfake_finding.py` forged a line of an answer (an outside report on
   0.4.1), and one not UTF-8 stopped the MCP server (probed).
-- A file is parsed once, and only where its text changed (`records.py`): one record of facts and words per file, kept in
+- A file is parsed once, and only where its text changed (`records.py`), by codegraph's own parse (`extract._parsed`, a
+  notebook's IPython lines set aside as `build` sets them, 0.5.0): one record of facts and words per file, kept in
   `rag.<repo>.files.json` by path and text hash under `VERSION`, Python's version and the hash of `records.MAKERS`'
   source (a module the record's code imports goes there), checked field by field at each read; a repository is always
   linked whole; its graph and words, and a consumer's links, under the labels, `VERSION` and a hash of the code that

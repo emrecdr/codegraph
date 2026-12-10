@@ -3034,6 +3034,40 @@
         "ambiguous": [],
         "possibly": []
       }
+    },
+    {
+      "name": "a Databricks notebook's lines IPython runs are set aside, and its imports and definitions read",
+      "from": "codegraph 0.5.0, adk-review's code map (amb #1214/#1215), against CPython 3.14: load.py as given raises SyntaxError at line 2, `%pip install requests`, where report.py imports it, and codegraph 0.4.1 listed it unparsed, every definition in it lost; with each line the parser refuses that opens with `%` or `!` set aside as adk-review's core/blast.py `parse` sets it aside (at the margin a comment, in a block `pass`, every line keeping its number), report.py runs: `daily` is `load.daily`, `load.total` is `pkg.repo.total`, and it prints 2. It stands for adk_review tests/test_rules.py:3027 at 63ce4e4, a notebook whose `%pip` line hid `from pkg.repo import total` and the call of it the change broke",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/repo.py": "def total(n, rate=1):\n    return n * rate\n",
+        "load.py": "# Databricks notebook source\n%pip install requests\nfrom pkg.repo import total\n\n# COMMAND ----------\n%run ./other\n!ls\n\n\ndef daily(rows):\n    !echo counting\n    return total(len(rows))\n",
+        "report.py": "from load import daily\n\nprint(daily([1, 2]))\n"
+      },
+      "importers": {
+        "pkg/repo.py": [
+          "load.py"
+        ],
+        "load.py": [
+          "report.py"
+        ]
+      },
+      "symbols": {
+        "load.py": [
+          "pkg/repo.py::total"
+        ],
+        "report.py": [
+          "load.py::daily"
+        ]
+      },
+      "callers": {
+        "pkg/repo.py::total": [
+          "load.py::daily"
+        ],
+        "load.py::daily": [
+          "report.py"
+        ]
+      }
     }
   ]
 }

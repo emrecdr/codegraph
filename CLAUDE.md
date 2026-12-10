@@ -64,7 +64,16 @@ uv run ruff check . && uv run ruff format --check . \
    tree), and `build(..., extracted={path: facts})` takes facts a caller kept as they are: a new fact goes in
    `facts_of`, so both get it. `facts_of` and `FileFacts` are public (`codegraph.__all__`, for adk-review's graphs of a
    commit and its parent, amb #1179-#1181): a `FileFacts` is opaque, handed back to `build` alone. `extract` stays in
-   its module: exported, the function would hide `codegraph.extract`, which codegraph_rag's records hash.
+   its module: exported, the function would hide `codegraph.extract`, which codegraph_rag's records hash. Every parse
+   of a file's text, codegraph's and codegraph_rag's (records, words, copies, `symbols_of`), is `extract._parsed`: in a
+   notebook kept as Python source (its first line `# Databricks notebook source`, or a `# %%` cell, as adk-review's
+   `core/text.py` tells one), each line the parser refuses that opens with `%` or `!` (`%pip`, `%run`, `!ls`) is set
+   aside and the text parsed again, a comment at the margin, `pass` in a block, every line keeping its number,
+   adk-review's `core/blast.py` rule exactly (codegraph 0.5.0, adk-review's code map, amb #1214/#1215: one `%pip` line
+   lost a notebook's every definition); a `%` or `!=` that continues an expression, and a line in a string, parse and
+   stay; past `_ASIDE_CHARS` of parsing (about a second) the notebook is unparsed, where adk-review sets no bound.
+   Limits, named: IPython's assignment from a magic or a shell (`files = !ls`) and a `%%` cell magic's body are refused
+   lines that open otherwise, so such a notebook stays unparsed, as in adk-review.
 2. **`link(facts, commit, tests, roots)`** in link.py: joins the files. It applies the caller's `tests` rule, resolves
    each import to a file (and the packages on the way, to a module outside too where its leading parts are packages
    here) and, through re-exports (up to `PASSED_ON` modules), to a definition, resolves class bases, and derives
@@ -315,7 +324,8 @@ empty): a patch's target, checked by patching it under CPython.
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions.
 - **A file is parsed once, and only where its text changed** (`records.py`, 0.4.0): one parse gives a record, its
-  facts (`facts_of`), its words and each definition's. `rag.<repo>.files.json` keeps each by path with a hash of its
+  facts (`facts_of`), its words and each definition's; it is codegraph's own (`extract._parsed`), so a notebook's
+  record holds what `build` gives (0.5.0). `rag.<repo>.files.json` keeps each by path with a hash of its
   text, under `VERSION`, Python's version and a hash of the source of `records.MAKERS`, the modules that make a record
   (a module the record's code imports goes there: test_records checks); each record is checked field by field at each
   read, and one that does not read so is made again. A repository is always linked whole, from every file's record.

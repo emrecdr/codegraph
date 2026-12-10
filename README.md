@@ -259,7 +259,7 @@ A caller that builds several graphs of mostly the same files, as a commit's and 
 linked again. A `FileFacts` is opaque: it is handed back to `build` alone, kept by the file's path, its text and
 `VERSION`, never by the text alone, as each definition's id holds its path. One that parses a file for its own reasons
 too gets the same facts from its tree, `codegraph.facts_of(path, text, tree)` (the text with a byte-order mark taken
-off, as `extract` parses it).
+off, as `extract` reads it, and its parse; a notebook's with the lines IPython runs set aside, as below).
 
 ```python
 from codegraph import VERSION, build
@@ -399,6 +399,15 @@ Python reads them. A file of another language, one that does not parse, or one w
 unparsed, with why (for one that does not parse, its line and that its syntax may be newer than the running Python's:
 `syntax error at line 2, or syntax newer than Python 3.14`); one whose path git would not list is never an import's
 target either.
+
+A notebook kept as a `.py` file, Databricks' (its first line `# Databricks notebook source`) or one with a `# %%` cell
+(Jupytext's and VS Code's percent format), holds lines IPython runs and Python refuses: a magic, `%pip install x` or
+`%run ./other`, or a shell command, `!ls`. Each such line the parser refuses is set aside (a comment at the margin,
+`pass` in a block, a line it continues with a backslash blank), and the file is read with every line at its number, as
+adk-review reads it. A `%` or a `!=` that continues an expression, and a line in a string, parse, and stay. A notebook
+whose error is Python's own, or one with IPython's assignment from a shell (`files = !ls`) or a `%%` cell magic's body
+written out, stays unparsed, at the line Python stops; so does one of thousands of such lines, past about a second of
+parsing. Any other file is read as it is.
 
 ### The API adk-review and adk-spec rely on
 

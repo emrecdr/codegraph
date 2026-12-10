@@ -30,8 +30,10 @@ applyTo: "src/codegraph_rag/**/*.py"
   pin's rev, folder and group, a distribution's name) and a path git's diff names are escaped (`model.escaped`).
   Printed raw, a newline forged a line of an answer (an outside report on 0.4.1), and a name not UTF-8 stopped the
   MCP server: its stdio writer cannot write a lone surrogate (probed).
-- A file's record (`records.py`) is its facts and words from one parse, kept by path and text hash under `VERSION`,
-  Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in `MAKERS`. The
+- A file's record (`records.py`) is its facts and words from one parse, codegraph's own (`extract._parsed`, as every
+  parse here: a notebook's IPython lines set aside as `build` sets them, 0.5.0), kept by path and text hash under
+  `VERSION`, Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in
+  `MAKERS`. The
   graph, the words and a consumer's links are kept under the labels, `VERSION` and a hash of the code that makes each
   (`cache.MADE_BY`, checked by test_query like `MAKERS`): a module that code imports goes there.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: a golden case of
