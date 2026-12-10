@@ -40,10 +40,10 @@ class's own name, where it is read, is the break (amb #1204: `class Workspace` r
 records, each `workspace.graphs` on a parameter declared `Workspace`), but for one written through that name,
 `Workspace.make()` or `a.Workspace.make()`, which reads it and stays broken (`_on_object`, review round 2 of 0.4.1); an
 annotation in a function's body, past its signature, is never broken, as CPython never evaluates a local variable's
-(`_After.unevaluated`, whose limit is a nested def's or class's, excused too); and a file the head lists unparsed is not
-known, so none of its definitions is removed and nothing that reached one broken, every answer "at least"
-(`head.unparsed()`), nor one the base lists unparsed added, each at its head path where git moved it (review round 2 of
-0.4.1)."""
+(`_After.unevaluated`, whose limits are a nested def's or class's, excused too, and a one-line function's, on its
+signature's line, broken); and a file the head lists unparsed is not known, so none of its definitions is removed and
+nothing that reached one broken, every answer "at least" (`head.unparsed()`), nor one the base lists unparsed added,
+each at its head path where git moved it (review round 2 of 0.4.1)."""
 
 from __future__ import annotations
 
@@ -168,7 +168,10 @@ class _After:
         (`Symbol.head`): a local variable's, `y: T = v` or a bare `z: T`, or an attribute's, `self.x: T = v`, which
         CPython never evaluates (amb #1204, CPython 3.14). A limit: a nested def's signature or a nested class body's
         annotation inside a function is past it too, and excused, though Python may read it; deferred under 3.14, it
-        raises only where read, so the rule may miss such a break, never add one. It changes no graph record."""
+        raises only where read, so the rule may miss such a break, never add one. Another: a one-line function's body,
+        on its signature's line (`def f(): y: T = 1`), is not past it, and its annotation, never evaluated, is broken
+        where `T` is gone, as `Symbol` holds no column (review round 2 of 0.4.1): rare, and a column would change the
+        graph. It changes no graph record."""
         return isinstance(now, Use) and now.kind == "annotation" and now.line > self.bodies.get(now.user_id, now.line)
 
     def starred(self, now: Use | Import, lost: str, *, definition: bool) -> bool:

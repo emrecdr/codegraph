@@ -322,7 +322,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   `a.Workspace.make()`, reads it, and stays broken (NameError, AttributeError). Nor is an annotation in a function's
   body, past its signature: CPython never evaluates a local variable's (`y: T = v`, `z: T`, `self.x: T = v`); one a
   nested def or class there holds is excused too, though Python may read it, so such a break may be missed, never one
-  added.
+  added; and a one-line function's, on its signature's line (`def f(): y: T = 1`), is not past it, and is broken where
+  `T` is gone, as a definition's record holds no column.
 - `ambiguous`: such records whose base or head is ambiguous, a candidate or the reach gone, uses first: apart, never
   broken, as which file a run takes turns on how the code runs.
 - `possibly_broken`: the head's calls no graph resolves named like a removed definition (`possible_callers`), and each

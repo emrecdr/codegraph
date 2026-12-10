@@ -127,8 +127,10 @@ of a member of a class the change removes (gone at its head path too), whose own
 #1204: a class renamed alone listed each member read on a parameter of it), but one written through that name
 (`Workspace.make()`, `delta._on_object`, review round 2 of 0.4.1), nor an annotation in a function's body past its
 signature (`Symbol.head`), as CPython never evaluates a local variable's (`_After.unevaluated`; a nested def's or
-class's there is excused too, a named limit); and a file the head lists unparsed removes nothing, nor one the base lists
-so adds any, at its head path where git moved it (review round 2 of 0.4.1).
+class's there is excused too, and a one-line function's, on its signature's line, broken, as `Symbol` holds no column:
+named limits, review round 2 of 0.4.1); and a file the head lists unparsed removes nothing, nor one the base lists so
+adds any, at its head path where git moved it (review round 2 of 0.4.1).
+
 ### Import resolution
 
 The rules are in link.py's module docstring, ported from adk-review's `core/blast.py`. Since 0.4.0 an absolute import
