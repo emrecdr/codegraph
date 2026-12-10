@@ -108,8 +108,10 @@ written name starting with the module's top name it lost (a star binds no attrib
 round 2 of 0.4.1); where the module it lost was looked up in holds its own `__getattr__` (PEP 562), an import of the
 name from outside it goes in `ambiguous` and a use read so in `possibly_broken`, a bare name inside the module, which
 never asks it, still broken (`_After.asked`, review round 3 of 0.4.1). A head record reaching a definition still there
-is never broken, nor a use of a member of a class the change removes (gone at its head path too), whose own name, where
-read, is the break (amb #1204), but one written through that name (`Workspace.make()`, review round 2 of 0.4.1), nor a
+is never broken, nor a use of a member of a class the change removes (gone at its head path too) where a class at the
+head defines a member of that name or the removed class had a base outside: its own name, where read, is the break (amb
+#1204), and the use is a lead where `possible_callers` holds it; where no class may hold the member, it stays broken
+(review round 3 of 0.4.1), as does one written through that name (`Workspace.make()`, review round 2 of 0.4.1), nor a
 function's annotation, in its body, as CPython never evaluates a local variable's, or in its signature, which 3.14
 defers (review round 3 of 0.4.1; a named limit: `functools.singledispatch`'s `register` and a framework that reads a
 signature evaluate it), nor a module's own variable's (`x: T = 1`), which raises only where the module's

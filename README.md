@@ -317,16 +317,19 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   running the base's); or only the module `lost` was in, which binds the name no way (read, with no definition, import
   or star import of it that runs at its top: one under `if TYPE_CHECKING:` or in a function binds nothing for an
   importer). Python raises there: AttributeError, ImportError, NameError, or pytest's "fixture not found" for each test
-  requesting a renamed fixture. A use of a member of a class the change removes, gone at its head path too, is none: the
-  class renamed, an object of it still holds its members, and the class's own name, where it is read (its import, a
-  call, a class body's annotation), is the break; a member written through that name, `Workspace.make()` or
-  `a.Workspace.make()`, reads it, and stays broken (NameError, AttributeError). Nor is a function's annotation: in its
-  body CPython never evaluates a local variable's (`y: T = v`, `z: T`, `self.x: T = v`), and in its signature 3.14
-  defers a parameter's and a return's, `def f(x: T) -> T` defined and called with `T` gone; what reads a signature as
-  the code runs, `functools.singledispatch`'s `register` or a framework's handler, evaluates it, and is not followed, so
-  such a break may be missed, never one added. Nor is a module's own variable's, `x: T = 1` or a bare `w: T` at its top:
-  it raises only where the module's `__annotations__` are read (`typing.get_type_hints`); a class body's still is, as
-  pydantic and others evaluate those.
+  requesting a renamed fixture. A use of a member of a class the change removes, gone at its head path too, is none
+  where a class at the head defines a member of that name, or the removed class had a base outside, which may: the class
+  renamed, an object of it still holds its members, and the class's own name, where it is read (its import, a call, a
+  class body's annotation), is the break; such a use is a lead where `possible_callers` holds it. Where no class may
+  hold the member, the use stays broken: `Workspace` renamed and its `graphs` removed at once leaves `w.graphs()`
+  raising AttributeError. So does a member written through the class's name, `Workspace.make()` or `a.Workspace.make()`,
+  which reads it (NameError, AttributeError). Nor is a function's annotation: in its body CPython never evaluates a
+  local variable's (`y: T = v`, `z: T`, `self.x: T = v`), and in its signature 3.14 defers a parameter's and a return's,
+  `def f(x: T) -> T` defined and called with `T` gone; what reads a signature as the code runs,
+  `functools.singledispatch`'s `register` or a framework's handler, evaluates it, and is not followed, so such a break
+  may be missed, never one added. Nor is a module's own variable's, `x: T = 1` or a bare `w: T` at its top: it raises
+  only where the module's `__annotations__` are read (`typing.get_type_hints`); a class body's still is, as pydantic and
+  others evaluate those.
 - `ambiguous`: such records whose base or head is ambiguous, a candidate or the reach gone, uses first: apart, never
   broken, as which file a run takes turns on how the code runs; and an import of a name the module it lost holds no
   more where that module's own `__getattr__` (PEP 562) may answer it, as what it returns is not read.

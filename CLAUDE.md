@@ -127,14 +127,17 @@ the module's top name it lost (a star binds no attribute: `self.go()` stays brok
 `from m import old` or `m.old()`, may be answered: such an import goes in `ambiguous` and such a use in
 `possibly_broken`, a bare `old()` inside the module, which never asks it, still broken (`_After.asked`, review round 3
 of 0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a class the change
-removes (gone at its head path too), whose own name, where read, is the break (amb #1204: a class renamed alone listed
-each member read on a parameter of it), but one written through that name (`Workspace.make()`, `delta._on_object`,
-review round 2 of 0.4.1), nor a function's annotation, in its body, as CPython never evaluates a local variable's, or in
-its signature, a parameter's or a return's, which 3.14 defers (`_After.unevaluated`, review round 3 of 0.4.1; a named
-limit: `functools.singledispatch`'s `register` and a framework that reads a signature evaluate it), nor a module's own
-variable's (`x: T = 1`), which raises only where the module's `__annotations__` are read, a class body's still broken
-(review round 2 of 0.4.1); and a file the head lists unparsed removes nothing, nor one the base lists so adds any, at
-its head path where git moved it (review round 2 of 0.4.1).
+removes (gone at its head path too) where a class at the head defines a member of that name or the removed class had a
+base outside, as the object may be the class renamed: its own name, where read, is the break (amb #1204: a class renamed
+alone listed each member read on a parameter of it), and the use left out is a lead where `possible_callers` holds it;
+where no class may hold the member it stays broken (review round 3 of 0.4.1: renamed and the member removed at once), as
+does one written through that name (`Workspace.make()`, `delta._on_object`, review round 2 of 0.4.1), nor a function's
+annotation, in its body, as CPython never evaluates a local variable's, or in its signature, a parameter's or a
+return's, which 3.14 defers (`_After.unevaluated`, review round 3 of 0.4.1; a named limit: `functools.singledispatch`'s
+`register` and a framework that reads a signature evaluate it), nor a module's own variable's (`x: T = 1`), which raises
+only where the module's `__annotations__` are read, a class body's still broken (review round 2 of 0.4.1); and a file
+the head lists unparsed removes nothing, nor one the base lists so adds any, at its head path where git moved it (review
+round 2 of 0.4.1).
 
 ### Import resolution
 

@@ -379,13 +379,14 @@ def test_the_members_of_a_class_the_change_removes_are_not_broken_one_by_one() -
     made `diff` list each `workspace.graphs` on a parameter declared `Workspace`, 32 of its 45 false records: the object
     is still that class under a new name, and its members run. The break is the class's own name, where it is read:
     the import (CPython 3.14: ImportError at `from ws import Workspace`), a parameter's annotation deferred and never
-    broken (review round 3 of 0.4.1). A member removed from a class that still exists stays broken (AttributeError)."""
+    broken (review round 3 of 0.4.1). The call left out, `workspace.load()`, is a lead, as `possible_callers` holds it
+    (review round 3 of 0.4.1). A member removed from a class that still exists stays broken (AttributeError)."""
     renamed = {"ws.py": SPACE["ws.py"].replace("class Workspace", "class Workspace_x")}
     delta = diff(*changed(SPACE, renamed))
     assert "ws.py::Workspace" in [one.id for one in delta.removed]
     assert [(one.head.name, one.lost) for one in delta.broken_imports] == [("Workspace", "ws.py::Workspace")]
     assert delta.broken_uses == ()
-    assert delta.possibly_broken == ()
+    assert possibly_of(delta) == [("calls.py", "index", "workspace.load")]
     member = {"ws.py": SPACE["ws.py"].replace("def load", "def fetch")}
     assert [(one.head.name, one.lost) for one in diff(*changed(SPACE, member)).broken_uses] == [
         ("workspace.load", "ws.py::Workspace.load")
@@ -495,3 +496,31 @@ def test_a_name_a_module_s_own_getattr_may_answer_is_a_lead_and_its_import_ambig
         ("BrokenImport", "b.py", "old", "m.py::old")
     ]
     assert possibly_of(delta) == [("b.py", "run", "m.old"), ("b.py", "run", "old")]
+
+
+WORKSPACE = {
+    "a.py": "class Workspace:\n    def graphs(self):\n        return 1\n",
+    "b.py": "import a\n\n\ndef f(w: a.Workspace):\n    return w.graphs()\n",
+}
+
+
+def test_a_member_no_class_at_the_head_defines_stays_broken_on_an_object_of_a_removed_class() -> None:
+    """Review round 3 of 0.4.1 (its probe's third finding): `class Workspace` renamed `Space` and its `graphs` removed,
+    `w.graphs()` on a parameter declared `a.Workspace` was reported nowhere: left out as a member of a removed class,
+    and kept out of the leads, though the head's `possible_callers` held it. Left out only where a class at the head
+    defines a member of that name, or the removed class had a base outside, which may define it (the object may be of
+    the class under a new name), it falls back to the leads; else it stays broken (CPython 3.14: AttributeError:
+    'Space' object has no attribute 'graphs'; renamed alone, 1; under `dict`, `w.get('k')` runs dict's)."""
+    delta = diff(*changed(WORKSPACE, {"a.py": "class Space:\n    def other(self):\n        return 1\n"}))
+    assert [(one.head.path, one.head.name, one.lost) for one in delta.broken_uses] == [
+        ("b.py", "w.graphs", "a.py::Workspace.graphs")
+    ]
+    assert possibly_of(delta) == []
+    delta = diff(*changed(WORKSPACE, {"a.py": WORKSPACE["a.py"].replace("class Workspace", "class Space")}))
+    assert (delta.broken_uses, possibly_of(delta)) == ((), [("b.py", "f", "w.graphs")])
+    based = {
+        "a.py": "class Workspace(dict):\n    def get(self, key):\n        return 1\n",
+        "b.py": "import a\n\n\ndef f(w: a.Workspace):\n    return w.get('k')\n",
+    }
+    delta = diff(*changed(based, {"a.py": "class Space(dict):\n    pass\n"}))
+    assert (delta.broken_uses, possibly_of(delta)) == ((), [("b.py", "f", "w.get")])

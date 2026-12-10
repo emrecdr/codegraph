@@ -2719,7 +2719,7 @@
     },
     {
       "name": "a class renamed alone breaks its own name, never each member read on an object of it",
-      "from": "adk-review's measurement (amb #1204), against CPython 3.14: the base's `index(Workspace())` runs; at the head, `class Workspace` renamed `Workspace_x` and nothing else, `from ws import Workspace` raises ImportError: cannot import name 'Workspace' from 'ws', and the renamed class's object still holds `graphs` and `load`, so a member read on it is no break of its own. The parameter's annotation `workspace: Workspace` is no break either: 3.14 defers it, and with the import taken out, `index(Workspace_x())` is defined and called, the annotation's name bound nowhere (review round 3 of 0.4.1, CPython 3.14). It stands for codegraph src/codegraph_rag/calls.py:129 at 3b19aae, `workspace.graphs.items()` in `UseIndex.__init__(self, workspace: Workspace)`, one of the 32 member reads adk-review's planted rename of `Workspace` listed",
+      "from": "adk-review's measurement (amb #1204), against CPython 3.14: the base's `index(Workspace())` runs; at the head, `class Workspace` renamed `Workspace_x` and nothing else, `from ws import Workspace` raises ImportError: cannot import name 'Workspace' from 'ws', and the renamed class's object still holds `graphs` and `load`, so a member read on it is no break of its own. The parameter's annotation `workspace: Workspace` is no break either: 3.14 defers it, and with the import taken out, `index(Workspace_x())` is defined and called, the annotation's name bound nowhere (review round 3 of 0.4.1, CPython 3.14). `workspace.load()`, left out as a member of the removed class that `Workspace_x` still defines, is a lead, as the head's `possible_callers` of `Workspace.load` holds it (review round 3 of 0.4.1). It stands for codegraph src/codegraph_rag/calls.py:129 at 3b19aae, `workspace.graphs.items()` in `UseIndex.__init__(self, workspace: Workspace)`, one of the 32 member reads adk-review's planted rename of `Workspace` listed",
       "files": {
         "ws.py": "class Workspace:\n    def __init__(self):\n        self.graphs = {}\n\n    def load(self):\n        pass\n",
         "calls.py": "from ws import Workspace\n\n\ndef index(workspace: Workspace):\n    workspace.load()\n    return workspace.graphs.items()\n"
@@ -2738,7 +2738,14 @@
             "ws.py::Workspace"
           ]
         ],
-        "possibly": []
+        "possibly": [
+          [
+            "calls.py",
+            "index",
+            "workspace.load",
+            5
+          ]
+        ]
       }
     },
     {
@@ -2968,6 +2975,31 @@
             "a.T",
             "call",
             "a.py::T"
+          ]
+        ],
+        "imports": [],
+        "ambiguous": [],
+        "possibly": []
+      }
+    },
+    {
+      "name": "a member no class at the head defines, read on an object of a class the change removes, is broken",
+      "from": "Review round 3 of 0.4.1, against CPython 3.14: the base's `b.f(a.Workspace())` returns 1; at the head, `class Workspace` renamed `Space` and its `graphs` removed at once, `b.f(a.Space())` raises AttributeError: 'Space' object has no attribute 'graphs', as no class there defines `graphs`; the parameter's annotation is deferred, no break. A member read on an object of a removed class is left out only where a class at the head defines it, or the removed class had a base outside, which may. It stands for codegraph src/codegraph_rag/query.py:654 at 3b19aae, `workspace.history(repo)` in `_changed_with(workspace: Workspace, ...)`, broken where `Workspace` is renamed and its `history` dropped in one change",
+      "files": {
+        "a.py": "class Workspace:\n    def graphs(self):\n        return 1\n",
+        "b.py": "import a\n\n\ndef f(w: a.Workspace):\n    return w.graphs()\n"
+      },
+      "head": {
+        "a.py": "class Space:\n    def other(self):\n        return 1\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "b.py",
+            "f",
+            "w.graphs",
+            "call",
+            "a.py::Workspace.graphs"
           ]
         ],
         "imports": [],
