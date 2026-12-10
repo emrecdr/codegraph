@@ -289,7 +289,8 @@ class Callers:
     outward, nearest first, directly or, where `transitive`, on through its callers (`max_depth` calls away at most,
     where given), the tests among them where `tests`; `possible`, the calls no graph resolves that are named like it,
     which may call it, apart; what the answer is at least of; and, apart again, `values`: each use that reads it as a
-    value, a step of the subject's, which calls nothing there but may run it later."""
+    value, a step of the subject's, which calls nothing there but may run it later, or a patch's target, which replaces
+    it, as no record marks a patch (review round 2 of 0.4.1)."""
 
     subject: str
     kind: str

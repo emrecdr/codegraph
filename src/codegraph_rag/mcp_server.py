@@ -192,7 +192,7 @@ def build_server(root: Path) -> MCPServer:
     @server.tool(
         description="Who calls a definition (or a file's, a folder's, a repository's definitions), across "
         "repositories, nearest first, each caller with the call that makes it one: directly, or on through the "
-        "callers' callers; apart, the code that reads it as a value (a callback passed on), which calls nothing there. "
+        "callers' callers; apart, the code that reads it, not called (passed on, kept, compared or patched). "
         "At least: the calls no graph resolves that are named like it are listed apart as possible callers, never as "
         "callers, those in files that do not reach it by imports counted.",
         annotations=READS,

@@ -234,9 +234,30 @@ def test_a_definition_read_as_a_value_is_said_apart_from_its_callers(tmp_path: P
     text = render.callers(found)
     assert text.startswith(
         "Who calls r/pool.py::chunk, a definition (directly, tests left out): 0 caller(s), 0 possible, "
-        "1 read as a value"
+        "1 read, not called"
     )
     assert "\n  r/pool.py::pooled: r/pool.py::chunk <- line 6 (reads chunk)" in text
+
+
+def test_a_patch_s_target_is_said_read_and_patched_never_that_it_may_run_later(tmp_path: Path) -> None:
+    """Review round 2 of 0.4.1 (its probe's seventh finding): a fixture's `mock.patch('pkg.mod.f')` was listed under
+    "read as a value, not called (passed on, kept or compared: it may run later)", where a patch replaces `f`. No record
+    marks a patch, so the label says each way a value is read, a patch among them."""
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/mod.py": "def f():\n    return 1\n",
+        "tests/conftest.py": (
+            "from unittest import mock\n\nimport pytest\n\n\n@pytest.fixture\ndef fx():\n"
+            "    with mock.patch('pkg.mod.f'):\n        yield\n"
+        ),
+    }
+    repo(tmp_path, "r", files)
+    found = callers(Workspace.open(tmp_path), "r/pkg/mod.py::f", tests=True)
+    assert [one.user for one in found.values] == ["r/tests/conftest.py::fx"]
+    text = render.callers(found)
+    assert "0 caller(s), 0 possible, 1 read, not called" in text
+    assert "\nread, not called (passed on, kept, compared or patched):\n  r/tests/conftest.py::fx: " in text
+    assert "may run later" not in text
 
 
 def test_the_read_half_of_a_call_written_past_a_definition_is_no_value(tmp_path: Path) -> None:

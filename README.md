@@ -75,7 +75,7 @@ Who calls `link`, and who calls those, nearest first, each with the call that ma
 
 ```console
 $ codegraph-rag callers codegraph/src/codegraph/link.py::link --transitive
-Who calls codegraph/src/codegraph/link.py::link, a definition (…): 14 caller(s), 0 possible, 0 read as a value
+Who calls codegraph/src/codegraph/link.py::link, a definition (…): 14 caller(s), 0 possible, 0 read, not called
 
 callers, nearest first:
   codegraph/src/codegraph/build.py::build, 1 call(s) away: codegraph/src/codegraph/link.py::link <- line 55 (as link)

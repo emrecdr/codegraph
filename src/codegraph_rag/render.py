@@ -69,8 +69,10 @@ PAGE = Page()
 _REACHES = (CHANGED, *_SOONEST)
 #: The label of the tests to run, said for every repository before any long list: the answer by file's.
 TESTS_TO_RUN = "Tests to run (by file: each test that reaches a changed file, by its imports or by its name)"
-#: The label of the uses that read a definition asked of as a value: no call, so never callers.
-VALUES = "read as a value, not called (passed on, kept or compared: it may run later, where no graph follows)"
+#: The label of the uses that read a definition asked of as a value: no call, so never callers. A patch's target is
+#: one (`mock.patch("a.b.f")`), and no record marks a patch, so the label names each way, never that it may run later
+#: (review round 2 of 0.4.1: a patch replaces it).
+VALUES = "read, not called (passed on, kept, compared or patched)"
 #: The room an answer's text has: `LIMIT` less room for the line that says what was left out.
 _ROOM = LIMIT - 200
 #: The room a definition cut to fit an answer keeps for the line that says how much of it was cut, and its fence.
@@ -234,13 +236,14 @@ def _by_definition(repo: RepoImpact, page: Page) -> list[str]:
 
 
 def callers(found: Callers, page: Page = PAGE) -> str:
-    """Who calls the subject: the counts and what the answer is at least of first; each caller after, nearest first,
-    a line each with the call that makes it one (its chain whole where detailed); the uses that read it as a value,
-    which call nothing, and the possible callers last, each under its own label; each list cut on its own (`Page`)."""
+    """Who calls the subject: the counts and what the answer is at least of first; each caller after, nearest first, a
+    line each with the call that makes it one (its chain whole where detailed); the uses that read it, not called
+    (passed on, kept, compared or patched), and the possible callers last, each under its own label; each list cut on
+    its own (`Page`)."""
     scope = _scope(found.transitive, found.max_depth, "and who calls them", found.tests)
     lines = [
         f"Who calls {found.subject}, a {found.kind} ({scope}): {len(found.callers)} caller(s), "
-        f"{len(found.possible)} possible, {len(found.values)} read as a value"
+        f"{len(found.possible)} possible, {len(found.values)} read, not called"
     ]
     lines += _at_least(found.unknown, "follow", page)
     called = [f"  {one.definition}, {one.hops} call(s) away: {_uses(one, page)}" for one in found.callers]
