@@ -775,3 +775,77 @@ def test_possible_callers_reach_a_file_that_holds_a_caller_though_it_imports_non
     )
     assert [one.user_id for one in g.callers("sub.py::Sub.step")] == ["run.py::go"]
     assert [(one.path, one.name) for one in g.possible_callers("sub.py::Sub.step")] == [("run.py", "x.step")]
+
+
+#: A repository's interface, a source override of it, and test files, each test's parameter a fixture here: one defining
+#: a fake beside its own test, one holding a fake the others take, a contract test that reaches no fake, and the ways a
+#: fake may reach a call (a helper imported, a fixture requested, a test passing it into the code that calls it).
+FAKES = {
+    "repo.py": "class Repo:\n    def add(self):\n        pass\n\n    def store(self):\n        self.add()\n",
+    "sql.py": "from repo import Repo\n\n\nclass SqlRepo(Repo):\n    def add(self):\n        pass\n",
+    "svc.py": "from repo import Repo\n\n\ndef save(r: Repo):\n    r.add()\n",
+    "tests/test_r.py": (
+        "import pytest\nfrom repo import Repo\n\n\nclass FakeRepo(Repo):\n    def add(self):\n        pass\n\n\n"
+        "@pytest.fixture\ndef repo():\n    return FakeRepo()\n\n\ndef test_own(repo: Repo):\n    repo.add()\n"
+    ),
+    "tests/fakes.py": "from repo import Repo\n\n\nclass Fake(Repo):\n    def add(self):\n        pass\n",
+    "tests/helpers.py": "from fakes import Fake\n\n\ndef made():\n    return Fake()\n",
+    "tests/test_contract.py": (
+        "import pytest\nfrom repo import Repo\nfrom sql import SqlRepo\n\n\n@pytest.fixture\ndef repo():\n"
+        "    return SqlRepo()\n\n\ndef test_x(repo: Repo):\n    repo.add()\n"
+    ),
+    "tests/test_helped.py": (
+        "import helpers\nfrom repo import Repo\n\n\ndef test_h():\n    r: Repo = helpers.made()\n    r.add()\n"
+    ),
+    "tests/conftest.py": (
+        "import pytest\nfrom fakes import Fake\n\n\n@pytest.fixture\ndef faked():\n    return Fake()\n"
+    ),
+    "tests/test_fixture.py": "from repo import Repo\n\n\ndef test_f(faked: Repo):\n    faked.add()\n",
+    "tests/test_svc.py": "from fakes import Fake\nfrom svc import save\n\n\ndef test_s():\n    save(Fake())\n",
+}
+
+
+def test_a_test_file_s_override_is_no_dispatch_target_of_a_call_that_cannot_reach_it() -> None:
+    """codegraph 0.5.0, adk-review's code map (amb #1214/#1215): adk-review's one wrong caller of 40 sampled was a
+    contract test's `repo.add(...)` linked to another test file's `FakeRepo.add` (task-service 57d8b00950,
+    tests/contract/test_task_repository_interface.py:50), as a dispatching call ran every override wherever it was.
+    A test file's override runs only where its object can come: a file that reaches both the call's file and the
+    override's, by imports and fixture requests (the call's own, the fake's own, or a test handing one to the other).
+    A source file's override is untouched."""
+    g = graph(FAKES)
+    fake = "tests/test_r.py::FakeRepo.add"
+    assert {one.user_id for one in g.callers(fake, tests=True)} == {"tests/test_r.py::test_own", "repo.py::Repo.store"}
+    assert "tests/test_contract.py::test_x" not in {one.user_id for one in g.uses_of(fake, tests=True)}
+    assert "tests/test_contract.py::test_x" not in g.used_by(fake, tests=True)
+    assert "tests/test_contract.py::test_x" in {one.user_id for one in g.callers("sql.py::SqlRepo.add", tests=True)}
+
+
+def test_a_fake_reached_through_a_helper_a_fixture_or_a_test_handing_it_on_still_runs() -> None:
+    """The same rule keeps every way a fake may come: the call's file imports a helper that imports it (on through
+    each file), requests a fixture whose file reaches it, or the fake's file, or a test, reaches the call's code and
+    may hand the fake to it (`save(Fake())`, `Repo.store`'s `self.add()` on a fake's object)."""
+    g = graph(FAKES)
+    callers = {one.user_id for one in g.callers("tests/fakes.py::Fake.add", tests=True)}
+    assert callers == {
+        "repo.py::Repo.store",
+        "svc.py::save",
+        "tests/test_fixture.py::test_f",
+        "tests/test_helped.py::test_h",
+    }
+
+
+def test_a_test_file_s_override_is_kept_where_the_call_s_ways_are_unknown() -> None:
+    """Never guessed: where the call's file reaches a file not parsed, or requests a fixture no fixture here answers (a
+    plugin's, or one `pytest_plugins` names, which are not followed), what it may be handed is unknown, and every
+    override stays a target."""
+    files = {
+        **FAKES,
+        "tests/test_contract.py": FAKES["tests/test_contract.py"].replace(
+            "import pytest\n", "import pytest\nimport broken\n"
+        ),
+        "tests/broken.py": "def (:\n",
+        "tests/test_plugin.py": "from repo import Repo\n\n\ndef test_p(plugged: Repo):\n    plugged.add()\n",
+    }
+    g = graph(files)
+    callers = {one.user_id for one in g.callers("tests/test_r.py::FakeRepo.add", tests=True)}
+    assert {"tests/test_contract.py::test_x", "tests/test_plugin.py::test_p"} <= callers

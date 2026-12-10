@@ -237,7 +237,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   `call`, `read`, `base`, `decorator`, `annotation`, `import` (a module a string names) or `fixture` (a pytest fixture
   a test or a fixture requests); `status` as an import's, `local` reaching `symbol` (the deepest definition the name
   reaches) or `target` (a file reached as a module), `candidates` where `ambiguous`; `dispatch` where it is a member of
-  an object a subclass may make, so each of `overrides(symbol)` may run instead. A call or a decorator whose name goes
+  an object a subclass may make, so each of `overrides(symbol)` may run instead (one in a test file where a way leads
+  its object to the use, as `callers` reads it). A call or a decorator whose name goes
   on past the definition it reaches (`f.cache_clear()`, `self.writer.run()`) is two records: a `read` of it, and the
   call, `unresolved` (`external` past a class with a base outside). A patch's target is a `read` by the name as
   written (`mock.patch("app.db.save")`, `patch.object(Repo, "save")`, `monkeypatch.setattr(Repo, "save", fake)`),
@@ -513,7 +514,15 @@ the definition's callers, nor a call of a class's `__init__`. A call of what can
 member, a local bound otherwise, a callee that is no name) is kept, `unresolved`, by its name as written, so `callees`
 is "at least"; a builtin's call, a literal's method (`", ".join`) and a local's own value are no use, as they reach no
 code here. Calling a class runs its `__init__` and `__new__`, which `callers` reads; a call that dispatches may run each
-override (`self.step()` in a base, a subclass's `step`). `possible_callers` lists apart, as leads, never callers, the
+override (`self.step()` in a base, a subclass's `step`), one in a test file only where its object may come: where a
+file reaches both the call's file and the test file, by imports (a module a string imports among them) and fixture
+requests, on through each, each file reaching itself. So a fake runs for a call in its own file, one that imports it or
+requests a fixture that does, the base's own code its test subclasses (`self.unknown_decl()` in `_markupbase`, a test's
+`EventCollector`), and code a test hands it to (`save(Fake())`); never for a contract test no way joins to another
+test file's fake (task-service's `repo.add(...)`, adk-review's one wrong caller of 40 sampled). Where the call's side or
+the fake's reaches a file not parsed or a fixture request no fixture here answers (a plugin's, one `pytest_plugins`
+names), it may be handed anything, and every override stays. On the standard library, 68,382 of 88,794 such dispatches
+go, 2,635 of library code's 2,640 stay. `possible_callers` lists apart, as leads, never callers, the
 calls resolved nowhere whose name as written ends in the definition's (the class's for its `__init__` or `__new__`), in
 its own file, each file that reaches it by imports (on through each, an import taking another definition of its file
 alone not counted) and each file holding one of its callers: `def load(r): r.get_user()` in a file that imports `Repo`.

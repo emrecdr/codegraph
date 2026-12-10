@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 976 tests at 0.4.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 991 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -86,7 +86,10 @@ queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `
 (`_written_as`), in the files that reach its file by imports or hold a caller; codegraph_rag reads the same rule. A
 `Use` is a name a definition's code uses (`user` its qualified name, empty for the module's own code), with what it
 reaches as an import's `status` says: `symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override
-may run instead. A call or a decorator whose name goes on past the definition it reaches (`f.cache_clear()`,
+may run instead; an override in a test file only where a way leads its object to the use (`model._Ways`: one file
+reaches both files, by imports, a string's import and fixture requests; an unparsed file or an unresolved fixture
+request on either side keeps it; codegraph 0.5.0, amb #1214/#1215: a contract test's `repo.add()` ran another test
+file's `FakeRepo.add`). A call or a decorator whose name goes on past the definition it reaches (`f.cache_clear()`,
 `self.writer.run()`) is a `read` of it and the call as written, `unresolved` (`external` past a class with a base
 outside), never a call of it. A patch's target is a `read` of what it names, by the name as written:
 `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", v)` and `monkeypatch.delattr("a.b.c")` by
@@ -217,18 +220,19 @@ by patching it under CPython.
   repositories that answer stay ambiguous; a call its own graph found outside that the build resolves nowhere (past what
   it reaches there) replaces the consumer's as that unresolved call. Inside a repository, who may run or use a
   definition is what `uses_of` gives, each record saying how, never a reading of this package's; only what crosses is
-  read here (overrides and a class call's `__init__` across repositories). A call no graph resolves (`self.writer.run()`
-  among them) is never an edge nor a caller: counted in what an answer is at least of, and, named like the asked
-  definition by codegraph's rule (`model._written_as`), listed apart as a `PossibleCall`; a use that reads it as a value
-  (a patch's target among them, which no record marks: "read, not called (passed on, kept, compared or patched)", review
-  round 2 of 0.4.1) is listed apart from its callers (`Callers.values`), never a caller; the read half of a call written
-  past it (`f.cache_clear()`, its call resolved nowhere or outside) is none (`query._called_past`, review round 1 of
-  0.4.1), but the read beside a call that reaches it, `f(f)`'s, in its graph or through the links, is a value (review
-  round 2 of 0.4.1). `callees` reads the same uses down (`calls.down`), a class call's `__init__` and a dispatching
-  call's overrides among them; a folder's or a repository's collected tests read only with `tests`, a file or a
-  definition asked by name always (`query._read`, review round 1 of 0.4.1). `impact` given definitions adds the answer
-  by definition beside the answer by file, which stays as it was: narrower, and never in its place, as replayed on
-  history (`query._by_definition`).
+  read here (overrides and a class call's `__init__` across repositories, an override in a test file only where
+  codegraph's `model._Ways` meets, read through the links: `calls._ways`, 0.5.0). A call no graph resolves
+  (`self.writer.run()` among them) is never an edge nor a caller: counted in what an answer is at least of, and, named
+  like the asked definition by codegraph's rule (`model._written_as`), listed apart as a `PossibleCall`; a use that
+  reads it as a value (a patch's target among them, which no record marks: "read, not called (passed on, kept, compared
+  or patched)", review round 2 of 0.4.1) is listed apart from its callers (`Callers.values`), never a caller; the read
+  half of a call written past it (`f.cache_clear()`, its call resolved nowhere or outside) is none
+  (`query._called_past`, review round 1 of 0.4.1), but the read beside a call that reaches it, `f(f)`'s, in its graph or
+  through the links, is a value (review round 2 of 0.4.1). `callees` reads the same uses down (`calls.down`), a class
+  call's `__init__` and a dispatching call's overrides among them; a folder's or a repository's collected tests read
+  only with `tests`, a file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). `impact`
+  given definitions adds the answer by definition beside the answer by file, which stays as it was: narrower, and never
+  in its place, as replayed on history (`query._by_definition`).
 - Every answer says what it is at least of, first, after its counts (`render.py`). Each list of an answer in text is
   cut on its own (`render.Page`: `limit` lines from `offset`), the rest counted with how to ask for it, so no list
   pushes another out before `bounded`'s last cut; a chain is one step a line, nearest first, whole where `detailed`;

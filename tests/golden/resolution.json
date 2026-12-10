@@ -3068,6 +3068,27 @@
           "report.py"
         ]
       }
+    },
+    {
+      "name": "a test file's override runs only for a call some file leads its object to",
+      "from": "codegraph 0.5.0, adk-review's code map (amb #1214/#1215), against CPython 3.14 and pytest 9.2: a run of both test files, with a profile of every `add` called, shows `create` running `FakeRepository.add` and `test_add` running `SqlRepository.add` alone (its `repo` its own module's fixture, by `--fixtures-per-test`): no file imports or requests a way from the contract test to test_service.py, so its `repo.add` never runs the fake, which 0.4.1 listed among the fake's callers. A source file's override stays every dispatching call's target: `create(SqlRepository(), 'a')` runs it. It stands for task-service 57d8b00950, tests/contract/test_task_repository_interface.py:50, `repo.add(...)`, which adk-review found linked to app/services/tasks/tests/test_task_service.py's `FakeRepo.add`, its one wrong caller of 40 sampled",
+      "files": {
+        "app/__init__.py": "",
+        "app/interfaces.py": "class TaskRepository:\n    def add(self, title):\n        raise NotImplementedError\n",
+        "app/repository.py": "from app.interfaces import TaskRepository\n\n\nclass SqlRepository(TaskRepository):\n    def add(self, title):\n        return title\n",
+        "app/tests/__init__.py": "",
+        "app/tests/test_service.py": "from app.interfaces import TaskRepository\n\n\nclass FakeRepository(TaskRepository):\n    def add(self, title):\n        return title.upper()\n\n\ndef create(repo: TaskRepository, title):\n    return repo.add(title)\n\n\ndef test_create():\n    assert create(FakeRepository(), \"a\") == \"A\"\n",
+        "tests/contract/test_repository.py": "import pytest\n\nfrom app.interfaces import TaskRepository\nfrom app.repository import SqlRepository\n\n\n@pytest.fixture\ndef repo():\n    return SqlRepository()\n\n\ndef test_add(repo: TaskRepository):\n    assert repo.add(\"a\") == \"a\"\n"
+      },
+      "callers": {
+        "app/tests/test_service.py::FakeRepository.add": [
+          "app/tests/test_service.py::create"
+        ],
+        "app/repository.py::SqlRepository.add": [
+          "app/tests/test_service.py::create",
+          "tests/contract/test_repository.py::test_add"
+        ]
+      }
     }
   ]
 }

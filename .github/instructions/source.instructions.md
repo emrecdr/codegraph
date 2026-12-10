@@ -26,6 +26,11 @@ applyTo: "src/codegraph/**/*.py"
   (`_on_the_way`), each checked against CPython 3.14. `Graph.importers` and `tests_for` keep binding semantics by
   default, as adk-spec and adk-review read them: an ambiguous import counts for its candidates only with
   `candidates=True`.
+- A dispatching use may run each override (`Graph._runs`), one in a test file only where a way leads its object to the
+  use (`_Ways.meet`, `Graph._may_run`; codegraph 0.5.0, amb #1214/#1215): one file reaches both, by imports as
+  `_reaching` reads them, a module a string imports and the file of each fixture requested; an unparsed file or an
+  unresolved fixture request on either side keeps it. codegraph_rag builds the same `_Ways` across repositories: a new
+  way goes in `_Ways.add`, for both.
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
   `unresolved`, a call kept by its name as written, and a read of a member an object's known class (`self`/`cls`, a
   declared type, a constructor's object) lacks, no base outside (`link._Uses._object`'s `read`, review round 2 of

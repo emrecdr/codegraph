@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (976 tests at 0.4.1)
+uv run pytest -q                                       # whole suite, 35-45 s (991 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -87,37 +87,41 @@ uv run ruff check . && uv run ruff format --check . \
    member.
 
 model.py holds the result: frozen, sorted dataclasses inside `Graph`, whose lookups build their indexes once, lazily,
-with `cached_property`. A `Use` is a name a definition's code uses (a call, a read, a base, a decorator, an
-annotation, a module a string imports), by `path` and `user` (the definition's qualified name, empty for the module's
-own code, `user_id` its path), with what it reaches as an import's `status` gives it: `symbol` (the deepest
-definition reached) or `target` (a file), `candidates` where ambiguous, `dispatch` where an override may run instead
-(`overrides`). A call or a decorator whose name goes on past the definition it reaches (`f.cache_clear()`,
-`self.writer.run()`, `@app.get("/")`) is two records: a `read` of that definition, and the call as written,
-`unresolved`, or `external` past a class with a base outside (`link._Uses._stop`); never a call of the definition
-(an outside report on 0.4.1). A patch's target is a `read` of what it names, by the name as written:
+with `cached_property`. A `Use` is a name a definition's code uses (a call, a read, a base, a decorator, an annotation,
+a module a string imports), by `path` and `user` (the definition's qualified name, empty for the module's own code,
+`user_id` its path), with what it reaches as an import's `status` gives it: `symbol` (the deepest definition reached) or
+`target` (a file), `candidates` where ambiguous, `dispatch` where an override may run instead (`overrides`); an override
+in a test file (the caller's `tests` rule) only where a way leads its object to the use (`model._Ways`,
+`Graph._may_run`: one file reaches both the use's file and the override's, by imports, a string's import and fixture
+requests; either side reaching an unparsed file or an unresolved fixture request keeps it), so a contract test's
+`repo.add()` runs no other test file's `FakeRepo.add` (codegraph 0.5.0, adk-review's code map, amb #1214/#1215: its one
+wrong caller of 40 sampled; on the standard library 68,382 of 88,794 such dispatches go, 2,635 of library code's 2,640
+stay, a test's subclass its base's code runs). A call or a decorator whose name goes on past the definition it reaches
+(`f.cache_clear()`, `self.writer.run()`, `@app.get("/")`) is two records: a `read` of that definition, and the call as
+written, `unresolved`, or `external` past a class with a base outside (`link._Uses._stop`); never a call of the
+definition (an outside report on 0.4.1). A patch's target is a `read` of what it names, by the name as written:
 `mock.patch("a.b.c")`'s and `mocker.patch("a.b.c")`'s string, `monkeypatch.setattr("a.b.c", v)`'s and
 `monkeypatch.delattr("a.b.c")`'s, read as `mock.patch` reads it (its longest module an absolute import from the file,
 then names and members), and the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", v)` and
-`monkeypatch.delattr(x, "m")` name, read as any member is; only where `unittest.mock` or the `mock` package
-binds the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`
-(`link._Uses._patches`); a target a module binds no way, or a class here does not define, kept, `unresolved`, as
-patching it raises AttributeError and a comparison of two graphs looks for it (adk-review, amb #1180, #1187; the
-owner's approval of 2026-12-09), but no use where the patch says `create=True` or `raising=False` (any value but the
-default's literal) and only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1).
-A `fixture` use is a pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule checked with
-its `--fixtures-per-test` (link.py's `_Fixtures`, from uses.py's `pytest_facts`); an autouse fixture is one use by
-each test module's own code in its scope, or by a test class, standing for every test in it.
-`callers`, `callees`, `overrides` and `used_by` answer the owner's questions: who calls this, what does it call, what
-is it connected to, what does a change affect, `used_by` with `tests` walking through a conftest.py fixture to the
-tests that request it; `uses_of` gives the records `used_by` reads, each saying how. `possible_callers` (adk-review,
-amb #1180) gives, apart, the calls resolved nowhere whose written name ends in the definition's (`_written_as`, the
-class's for its `__init__`), in the files that reach its file by imports or hold a caller (`_near`): leads, never in
-`callers`, `used_by` or `uses_of`; codegraph_rag reads the same rule (`_written_as`, `_called_name`) and keeps its own
-scope across repositories. words.py splits identifiers on
-case and underscores for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools
-look (`save`, `load`, `path_of`, each taking the folder as a string or any path-like; agreed with adk-review, amb
-#721-#725): a folder that ignores itself, written whole or not at all, never through a link, read only from a regular
-file, up to a cap and only as this version wrote it, every failure a `StoreError`.
+`monkeypatch.delattr(x, "m")` name, read as any member is; only where `unittest.mock` or the `mock` package binds the
+callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker` (`link._Uses._patches`);
+a target a module binds no way, or a class here does not define, kept, `unresolved`, as patching it raises
+AttributeError and a comparison of two graphs looks for it (adk-review, amb #1180, #1187; the owner's approval of
+2026-12-09), but no use where the patch says `create=True` or `raising=False` (any value but the default's literal) and
+only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1). A `fixture` use is a
+pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule checked with its
+`--fixtures-per-test` (link.py's `_Fixtures`, from uses.py's `pytest_facts`); an autouse fixture is one use by each test
+module's own code in its scope, or by a test class, standing for every test in it. `callers`, `callees`, `overrides` and
+`used_by` answer the owner's questions: who calls this, what does it call, what is it connected to, what does a change
+affect, `used_by` with `tests` walking through a conftest.py fixture to the tests that request it; `uses_of` gives the
+records `used_by` reads, each saying how. `possible_callers` (adk-review, amb #1180) gives, apart, the calls resolved
+nowhere whose written name ends in the definition's (`_written_as`, the class's for its `__init__`), in the files that
+reach its file by imports or hold a caller (`_near`): leads, never in `callers`, `used_by` or `uses_of`; codegraph_rag
+reads the same rule (`_written_as`, `_called_name`) and keeps its own scope across repositories. words.py splits
+identifiers on case and underscores for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`,
+where both tools look (`save`, `load`, `path_of`, each taking the folder as a string or any path-like; agreed with
+adk-review, amb #721-#725): a folder that ignores itself, written whole or not at all, never through a link, read only
+from a regular file, up to a cap and only as this version wrote it, every failure a `StoreError`.
 
 delta.py compares two graphs of one repository, before and after a change (`diff(base, head) -> Delta`, adk-review's
 review of a change, amb #1179-#1181): pure, no text or I/O; `Delta` is no part of a stored graph, so `SCHEMA` holds.
@@ -286,22 +290,23 @@ empty): a patch's target, checked by patching it under CPython.
   unresolved call, a possible call of the method there. Inside a repository, who may run or use a definition is what its
   graph's `uses_of` gives, each record saying how, never a reading of this package's (a kind the core adds flows in as
   it is); only what crosses is read here: a dispatching use's overrides and a class call's `__init__`, by `lookup` and
-  `overrides` over the links' bases too. A call no graph resolves (an attribute's or a module object's method,
-  `self.writer.run()`, among them) is never an edge nor a caller: it is counted in what an answer is at least of, and,
-  where its name as written ends in the asked definition's, listed apart as a `PossibleCall`, in the files the answer by
-  file or by definition lists, the rest counted. A use that reads the asked definition as a value (a callback passed on,
-  a `key=`, a patch's target, which no record marks: "read, not called (passed on, kept, compared or patched)", review
-  round 2 of 0.4.1) is listed apart from its callers (`Callers.values`), never a caller; the read half of a call written
-  past it (`f.cache_clear()`, its call resolved nowhere or outside) is none (`query._called_past`, review round 1 of
-  0.4.1), but the read beside a call that reaches it, `f(f)`'s, in its graph or through the links, is a value (review
-  round 2 of 0.4.1). `callees` reads the same uses down (`calls.down`), a class call's `__init__` and a dispatching
-  call's overrides among them, each `through` what it reaches, its code's unresolved calls counted; a folder's or a
-  repository's collected tests read only with `tests`, a file or a definition asked by name always (`query._read`,
-  review round 1 of 0.4.1). Which unresolved call is named like a definition is codegraph's rule (`model._written_as`,
-  `_called_name`, `Graph.possible_callers`'), never a copy here; which files are looked in is this package's. `impact`
-  given definitions adds, beside the answer by file (kept as it was), the definitions that may run or use them,
-  transitively and across repositories, with each chain, and the tests that reach them: narrower than the answer by
-  file, and never in its place, as replayed on history (`query._by_definition`).
+  `overrides` over the links' bases too, an override in a test file only where codegraph's rule (`model._Ways`) meets,
+  read across repositories through the links (`calls._ways`, 0.5.0). A call no graph resolves (an attribute's or a
+  module object's method, `self.writer.run()`, among them) is never an edge nor a caller: it is counted in what an
+  answer is at least of, and, where its name as written ends in the asked definition's, listed apart as a
+  `PossibleCall`, in the files the answer by file or by definition lists, the rest counted. A use that reads the asked
+  definition as a value (a callback passed on, a `key=`, a patch's target, which no record marks: "read, not called
+  (passed on, kept, compared or patched)", review round 2 of 0.4.1) is listed apart from its callers (`Callers.values`),
+  never a caller; the read half of a call written past it (`f.cache_clear()`, its call resolved nowhere or outside) is
+  none (`query._called_past`, review round 1 of 0.4.1), but the read beside a call that reaches it, `f(f)`'s, in its
+  graph or through the links, is a value (review round 2 of 0.4.1). `callees` reads the same uses down (`calls.down`), a
+  class call's `__init__` and a dispatching call's overrides among them, each `through` what it reaches, its code's
+  unresolved calls counted; a folder's or a repository's collected tests read only with `tests`, a file or a definition
+  asked by name always (`query._read`, review round 1 of 0.4.1). Which unresolved call is named like a definition is
+  codegraph's rule (`model._written_as`, `_called_name`, `Graph.possible_callers`'), never a copy here; which files are
+  looked in is this package's. `impact` given definitions adds, beside the answer by file (kept as it was), the
+  definitions that may run or use them, transitively and across repositories, with each chain, and the tests that reach
+  them: narrower than the answer by file, and never in its place, as replayed on history (`query._by_definition`).
 - **Every answer says what it is at least of, first** (`render.py`), after its counts. Each list of an answer in text
   is cut on its own (`render.Page`: `limit` lines from `offset`, `LINES` unless asked), the rest counted with how to
   ask for it, so no list pushes another out before `bounded`'s last cut at `LIMIT`; a chain is one step a line, nearest

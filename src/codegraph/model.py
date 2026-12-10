@@ -274,8 +274,9 @@ class Graph:
         """The call sites that may run `symbol`, a function's, a method's or a class's id: each call or decorator
         reaching it, and each request of it as a pytest fixture, which pytest runs for the test or fixture asking;
         each of a class whose `__init__` or `__new__` it is, as `lookup` gives them; and each that dispatches
-        (`self.m`, a declared type's object) to a member it overrides, which may run instead. Tests left apart unless
-        `tests`. A call whose name goes on past `symbol`, `f.cache_clear()`, is none: it reads `symbol` (`used_by`), and
+        (`self.m`, a declared type's object) to a member it overrides, which may run instead, `symbol` in a test file
+        only from a file a way leads its object to (`_Ways`, 0.5.0). Tests left apart unless `tests`. A call whose name
+        goes on past `symbol`, `f.cache_clear()`, is none: it reads `symbol` (`used_by`), and
         calls what no graph resolves. "At least": a call resolved nowhere may be one too (`callees` lists those)."""
         # A use with no symbol is among `_uses_into`'s by the file it reaches, never a call of a definition.
         calls = (one for one in self._uses_into.get(symbol, ()) if one.symbol and one.kind in _CALLS)
@@ -408,13 +409,31 @@ class Graph:
 
     def _runs(self, one: Use) -> set[str]:
         """What a use reaching a definition may run or read: the definition, each override where it dispatches, and a
-        class's `__init__` and `__new__` where it calls the class."""
+        class's `__init__` and `__new__` where it calls the class. An override in a test file only where the use's
+        file and it may meet (`_Ways`): a test's fake is no dispatch target of a call no way leads it to."""
         found = {one.symbol}
         if one.kind == "call" and self._kinds.get(one.symbol) == "class":
             found |= {made for name in _MAKERS for made in self.lookup(one.symbol, name)}
         if one.dispatch:
-            found |= {other for held in tuple(found) for other in self.overrides(held)}
+            found |= {
+                other for held in tuple(found) for other in self.overrides(held) if self._may_run(one.path, other)
+            }
         return found
+
+    def _may_run(self, path: str, override: str) -> bool:
+        """Whether an override may run for a dispatching use in `path`: one in a source file always, as before; one in
+        a test file, as the caller's `tests` rule tells it, where the two files may meet (`_Ways.meet`)."""
+        home = _file_of(override)
+        return home not in self._tests or self._ways.meet(path, home)
+
+    @cached_property
+    def _ways(self) -> _Ways:
+        """The files' ways, for `_may_run`: each import's, as `_reaching` reads them, and each use's (`_Ways.add`)."""
+        ways = _Ways({file: [importer for importer, _taken in held] for file, held in self._reaching.items()})
+        ways.unknown(one.path for one in self.files if not one.parsed)
+        for one in self.uses:
+            ways.add(one)
+        return ways
 
     def _near(self, symbol: str) -> set[str]:
         """The files whose code may hold a call of `symbol` no graph resolves, as codegraph_rag scopes them (its
@@ -560,6 +579,75 @@ class Graph:
             (symbol, set(words_of(symbol.qualname)) | set(words_of(" ".join(module_parts(symbol.path)[-1:]))))
             for symbol in self.symbols
         ]
+
+
+class _Ways:
+    """Where a test file's object may come, for its override to run at a dispatching call (codegraph 0.5.0,
+    adk-review's code map, amb #1214/#1215: its one wrong caller of 40 sampled, task-service 57d8b00950's
+    tests/contract/test_task_repository_interface.py:50 `repo.add(...)`, ran another test file's `FakeRepo.add`, as a
+    dispatching call ran every override in the repository). A test's class is made only by code that reaches its file,
+    and handed only to code that such code reaches, so an override in a test file may run for a call where one file
+    reaches both the call's file and the override's, each file reaching itself (`meet`): the call's own (the fake made
+    or taken there, by a helper or a fixture), the fake's (a test's subclass whose base's code calls the method), or
+    another (a test handing a helper's fake to the code that calls it). A file reaches each file its imports name,
+    take a definition from, may be or run as a package on the way (`Graph._reaching`, codegraph_rag's
+    `workspace._imports`), a module a string imports, and the file of each fixture its requests reach, on through each.
+    Never guessed: a file not parsed, or a fixture request no fixture here answers (a plugin's, or one `pytest_plugins`
+    names, neither followed), may lead anywhere, so where either side reaches one the override stays. Measured on the
+    standard library: of 88,794 dispatches to a test file's override, 68,382 are dropped, 68,377 of a test's call
+    (`self.assertEqual` in IDLE's tests to `test_patma`'s `PerfPatma.assertEqual`) and 5 of library code's, each to a
+    class below the method's that the caller's object is not (`mailbox`'s `self.get()` to `test_xmlrpc`'s
+    `FailingMessageClass.get`); 2,635 of library code's 2,640 stay, a test's subclass its base's code runs
+    (`_markupbase`'s `self.unknown_decl()`, `test_htmlparser`'s `EventCollector`). Limits, named:
+    `request.getfixturevalue` and an import a configuration not given puts on the path are not read, and an unparsed
+    file no file reaches is no way: Python runs none that does not parse. One rule for codegraph and codegraph_rag,
+    which reads it across repositories."""
+
+    def __init__(self, importers: Mapping[str, Iterable[str]]) -> None:
+        #: Each file, and the files that reach it in one step.
+        self._back: dict[str, set[str]] = {file: set(held) for file, held in importers.items()}
+        self._lost: set[str] = set()
+        self._up: dict[str, frozenset[str]] = {}
+        self._blind: frozenset[str] | None = None
+
+    def unknown(self, files: Iterable[str]) -> None:
+        """Files whose ways are unknown: not parsed, so what they import is not read."""
+        self._lost.update(files)
+
+    def add(self, one: Use, prefix: str = "") -> None:
+        """A use's way, beside its file's imports, its paths under `prefix`: the file of the fixture a request
+        reaches, and a module a string imports; a fixture request no fixture here answers makes its file's ways
+        unknown."""
+        if one.kind == "fixture" and not one.symbol:
+            self._lost.add(f"{prefix}{one.path}")
+        elif one.kind == "fixture" or (one.kind == "import" and one.status in ("local", "ambiguous")):
+            for file in {one.target, _file_of(one.symbol), *one.candidates} - {"", one.path}:
+                self._back.setdefault(f"{prefix}{file}", set()).add(f"{prefix}{one.path}")
+
+    def meet(self, call: str, home: str) -> bool:
+        """Whether one file reaches both `call` and `home`, or either is reached from one whose ways are unknown."""
+        if call == home:
+            return True
+        if self._blind is None:
+            self._blind = self._upward(self._lost)
+        mine, theirs = self._from(call), self._from(home)
+        return not (mine.isdisjoint(theirs) and mine.isdisjoint(self._blind) and theirs.isdisjoint(self._blind))
+
+    def _from(self, path: str) -> frozenset[str]:
+        """The files that reach `path`, itself among them; kept by file."""
+        if (held := self._up.get(path)) is None:
+            held = self._up[path] = self._upward({path})
+        return held
+
+    def _upward(self, starts: Iterable[str]) -> frozenset[str]:
+        found = set(starts)
+        todo = list(found)
+        while todo:
+            for importer in self._back.get(todo.pop(), ()):
+                if importer not in found:
+                    found.add(importer)
+                    todo.append(importer)
+        return frozenset(found)
 
 
 _GENERATOR = f"codegraph {VERSION}"

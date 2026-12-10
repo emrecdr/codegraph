@@ -142,6 +142,34 @@ def test_an_override_s_callers_are_the_calls_that_dispatch_to_what_it_overrides(
     ]
 
 
+def test_a_test_file_s_override_in_another_repository_runs_only_where_a_way_leads_to_the_call(tmp_path: Path) -> None:
+    """codegraph 0.5.0, adk-review's code map (amb #1214/#1215): codegraph's rule for a test file's override
+    (`codegraph.model._Ways`), read across repositories. service's `summary(order: Order)` dispatches to shared's
+    `Order.total`: a fake in a test no way joins to `summary` is no target of it, one in a test that hands its fake to
+    `summary` is; and shared's own `self.total()` may run either, as each test reaches shared's module."""
+    models = SHARED["src/shared/models.py"] + "\n    def describe(self):\n        return self.total()\n"
+    repo(tmp_path, "shared", {**SHARED, "src/shared/models.py": models})
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    files["service/report.py"] = "from shared import Order\n\n\ndef summary(order: Order):\n    return order.total()\n"
+    files["tests/test_fakes.py"] = (
+        "from shared import Order\n\n\nclass Fake(Order):\n    def total(self):\n        return 0\n"
+    )
+    files["tests/test_summary.py"] = (
+        "from service.report import summary\nfrom shared import Order\n\n\nclass Cheap(Order):\n"
+        "    def total(self):\n        return 1\n\n\ndef test_summary():\n    summary(Cheap())\n"
+    )
+    repo(tmp_path, "service", files)
+    index = Workspace.open(tmp_path).calls
+
+    def called(end: str) -> set[str]:
+        return {ref.user for ref in index.into.get(end, ()) if ref.kind == "call"}
+
+    describe = "shared/src/shared/models.py::Order.describe"
+    assert called("service/tests/test_fakes.py::Fake.total") == {describe}
+    assert called("service/tests/test_summary.py::Cheap.total") == {describe, "service/service/report.py::summary"}
+
+
 def test_calls_that_resolve_to_nothing_are_counted_never_shown(tmp_path: Path) -> None:
     """codegraph keeps a call it cannot resolve by its name as written, so `callees` is "at least": such a call is said
     in what the answer is at least of, never an edge; one named like the subject may call it."""

@@ -9,11 +9,12 @@ each user's code uses directly, and, for each definition or file, every use that
 What a use may run is codegraph's own reading (`Graph.callers`, `Graph.used_by`), taken across repositories: a call of
 a class runs its `__init__` and `__new__`, wherever `lookup`'s walk up its bases finds them, another repository's too;
 a dispatching use (`self.m()`, a declared type's member) may run each override of what it reaches, in a subclass of
-another repository too. Never guessed: a use two files answer reaches each, `ambiguous`; a call no graph resolves is
-kept apart (`unresolved`), by its name as written, as "at least", never as a caller nor as a callee: a call whose name
-goes on past the definition it reaches (`self.writer.run()`, `AGENT.run()`) among them, which codegraph reads as a read
-of that definition beside such a call, never a call of it. `walk` follows the uses up, to who calls; `down` follows the
-calls down, to what is called (`callees`), each step a `UseStep`."""
+another repository too, one in a test file only where a way leads its object to the use (codegraph 0.5.0, its
+`_Ways`, read across repositories through the links). Never guessed: a use two files answer reaches each,
+`ambiguous`; a call no graph resolves is kept apart (`unresolved`), by its name as written, as "at least", never as a
+caller nor as a callee: a call whose name goes on past the definition it reaches (`self.writer.run()`, `AGENT.run()`)
+among them, which codegraph reads as a read of that definition beside such a call, never a call of it. `walk` follows
+the uses up, to who calls; `down` follows the calls down, to what is called (`callees`), each step a `UseStep`."""
 
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ from codegraph.model import _MAKERS as MAKERS  # the methods a call of a class r
 from codegraph.model import (
     _called_name,  # the last part of a call's name, by which `possible_callers` matches it
     _private,  # a name Python mangles by its class: codegraph's `lookup` and `overrides`' rule
+    _Ways,  # where a test file's override may run: codegraph's `_runs`' rule
     _written_as,  # the names a call of a definition is written with: `possible_callers`' rule
 )
 
@@ -146,7 +148,10 @@ class UseIndex:
         self.out: dict[str, list[Ref]] = defaultdict(list)
         self.into: dict[str, list[Ref]] = defaultdict(list)
         self.unresolved: list[Ref] = []
-        self._runs_of: dict[tuple[str, bool, bool], list[str]] = {}
+        self._runs_of: dict[tuple[str, bool, bool], list[tuple[str, bool]]] = {}
+        self._tests = workspace.tests
+        #: The uses that may run a test file's override in another repository, each kept once the ways are read.
+        self._waiting: list[Ref] = []
         crossed: set[tuple[str, str, int, str, str]] = {
             (one.path, one.user, one.line, one.name, one.kind) for one in workspace.uses
         }
@@ -154,6 +159,16 @@ class UseIndex:
             self._repo(repo, graph, crossed)
         for one in workspace.uses:
             self._use(one, "", "")
+        if self._waiting:
+            self._settle(_ways(workspace, crossed))
+
+    def _settle(self, ways: _Ways) -> None:
+        """Each use waiting on a test file's override in another repository, kept where a way leads the override's
+        object to it (`_Ways.meet`), as codegraph's own graph keeps one inside a repository."""
+        for ref in self._waiting:
+            if ways.meet(ref.file, file_of(ref.end)):
+                self.into[ref.end].append(ref)
+        self._waiting.clear()
 
     def _repo(self, repo: str, graph: Graph, crossed: set[tuple[str, str, int, str, str]]) -> None:
         """A repository's own uses (each the links replace left out), and who may run or use each of its definitions
@@ -180,11 +195,13 @@ class UseIndex:
     def _use(self, one: Use, prefix: str, own: str) -> None:
         """A use's ends: what it reaches directly (`_direct`), in `into` too where no graph's `uses_of` answers it (a
         use the links keep, `own` empty); and what it may run besides, but in the repository `own`, its graph's to
-        answer."""
+        answer: an override in a test file once the workspace's ways say one leads its object to the use."""
         reached = self._direct(one, prefix, into=not own)
-        for end in self._runs(reached[0], one.kind == "call", one.dispatch) if one.symbol else ():
-            if not (own and end.startswith(own)):
-                self.into[end].append(Ref(*self._at(one, prefix), end, reached[0], one.dispatch))
+        for end, overriding in self._runs(reached[0], one.kind == "call", one.dispatch) if one.symbol else ():
+            if own and end.startswith(own):
+                continue
+            ref = Ref(*self._at(one, prefix), end, reached[0], one.dispatch)
+            (self._waiting if overriding and file_of(end) in self._tests else self.into[end]).append(ref)
 
     def _direct(self, one: Use, prefix: str, *, into: bool = True) -> list[str]:
         """What a use reaches directly, by workspace ids, kept in `out` (and in `into` where `into`); a call no graph
@@ -207,17 +224,17 @@ class UseIndex:
         """A use's user, file, line, name and kind, by workspace ids."""
         return f"{prefix}{one.user_id}", f"{prefix}{one.path}", one.line, one.name, one.kind
 
-    def _runs(self, symbol: str, call: bool, dispatch: bool) -> list[str]:
-        """What a use reaching `symbol` may run besides it, as codegraph's `_runs` reads it, across repositories: a
-        class's `__init__` and `__new__` where it calls the class, and each override where it dispatches."""
+    def _runs(self, symbol: str, call: bool, dispatch: bool) -> list[tuple[str, bool]]:
+        """What a use reaching `symbol` may run besides it, as codegraph's `_runs` reads it, across repositories, each
+        with whether it runs only as an override: a class's `__init__` and `__new__` where it calls the class, and each
+        override where it dispatches."""
         key = (symbol, call, dispatch)
         if key not in self._runs_of:
-            found = {symbol}
+            made = {symbol}
             if call and self.kinds.get(symbol) == "class":
-                found |= {made for name in MAKERS for made in self.lookup(symbol, name)}
-            if dispatch:
-                found |= {other for held in tuple(found) for other in self.overrides(held)}
-            self._runs_of[key] = sorted(found - {symbol})
+                made |= {one for name in MAKERS for one in self.lookup(symbol, name)}
+            over = {other for held in made for other in self.overrides(held)} - made if dispatch else set()
+            self._runs_of[key] = sorted([(end, False) for end in made - {symbol}] + [(end, True) for end in over])
         return self._runs_of[key]
 
     def lookup(self, cls: str, name: str) -> list[str]:
@@ -288,6 +305,22 @@ class UseIndex:
         for one in self.unresolved:
             found[_called_name(one.name)].append(one)
         return found
+
+
+def _ways(workspace: Workspace, crossed: set[tuple[str, str, int, str, str]]) -> _Ways:
+    """The workspace's ways, by codegraph's rule (`codegraph.model._Ways`): each import's, inside a repository and
+    through the links (`Workspace.back`), each use's, every repository's own but those the links replace and the
+    links', and the files no graph parsed."""
+    ways = _Ways({file: [hop.file for hop in hops] for file, hops in workspace.back.items()})
+    for repo, graph in sorted(workspace.graphs.items()):
+        prefix = f"{repo}/"
+        ways.unknown(f"{prefix}{one.path}" for one in graph.files if not one.parsed)
+        for one in graph.uses:
+            if (f"{prefix}{one.path}", one.user, one.line, one.name, one.kind) not in crossed:
+                ways.add(one, prefix)
+    for one in workspace.uses:
+        ways.add(one)
+    return ways
 
 
 def walk(

@@ -53,18 +53,20 @@ applyTo: "src/codegraph_rag/**/*.py"
   never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged). Only what crosses
   repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own graph found the use
   outside or nowhere, and a call it found outside that the build resolves nowhere, as that unresolved call), overrides
-  and a class call's `__init__` across repositories. A call no graph resolves (the core reads an attribute's or a module
-  object's method, `self.writer.run()`, as a read of it and such a call) is counted in an answer's "at least" and, named
-  like the asked definition, listed apart as a `PossibleCall`; never an edge, never a caller nor a callee. Which call is
-  named like a definition is codegraph's rule (`model._written_as`, `_called_name`, the core's `possible_callers`),
-  never a copy here; which files are looked in stays this package's. A use that reads the asked definition as a value (a
-  patch's target among them, which no record marks, so said "read, not called (passed on, kept, compared or patched)",
-  review round 2 of 0.4.1) is listed apart from its callers (`Callers.values`), never a caller, nor the read half of a
-  call written past it (`f.cache_clear()`, its call resolved nowhere or outside, `query._called_past`, review round 1 of
-  0.4.1), though the read beside a call that reaches it, `f(f)`'s, in its graph or through the links, is (review round 2
-  of 0.4.1); `callees` reads the uses down (`calls.down`), a dispatching call marked, a folder's or a repository's
-  collected tests read only with `tests`, a file or a definition asked by name always (`query._read`, review round 1 of
-  0.4.1). `impact`'s answer by file stays exactly as it was; the answer by definition comes beside it.
+  and a class call's `__init__` across repositories, an override in a test file only where codegraph's `model._Ways`
+  meets, built here from the workspace's imports and uses (`calls._ways`, 0.5.0): its rule, never a copy. A call no
+  graph resolves (the core reads an attribute's or a module object's method, `self.writer.run()`, as a read of it and
+  such a call) is counted in an answer's "at least" and, named like the asked definition, listed apart as a
+  `PossibleCall`; never an edge, never a caller nor a callee. Which call is named like a definition is codegraph's rule
+  (`model._written_as`, `_called_name`, the core's `possible_callers`), never a copy here; which files are looked in
+  stays this package's. A use that reads the asked definition as a value (a patch's target among them, which no record
+  marks, so said "read, not called (passed on, kept, compared or patched)", review round 2 of 0.4.1) is listed apart
+  from its callers (`Callers.values`), never a caller, nor the read half of a call written past it (`f.cache_clear()`,
+  its call resolved nowhere or outside, `query._called_past`, review round 1 of 0.4.1), though the read beside a call
+  that reaches it, `f(f)`'s, in its graph or through the links, is (review round 2 of 0.4.1); `callees` reads the uses
+  down (`calls.down`), a dispatching call marked, a folder's or a repository's collected tests read only with `tests`, a
+  file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). `impact`'s answer by file stays
+  exactly as it was; the answer by definition comes beside it.
 - `impact_of_diff` maps each changed line of code (tokenized: a comment or a blank line outside a string is none) to
   the innermost definitions holding it, each line on its own side: the old text's from git's objects, the new text's
   from the graph (or git's objects, for a range). A file changed outside its definitions, or losing one, is followed
