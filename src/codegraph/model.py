@@ -311,7 +311,24 @@ class Graph:
 
     def overrides(self, symbol: str) -> tuple[str, ...]:
         """The definitions of a member, by a method's id, in the classes below its own that define it again: what a
-        call dispatching to it may run instead. A private `__x` is the class's own alone, as Python mangles it."""
+        call dispatching to it may run instead. A private `__x` is the class's own alone, as Python mangles it. Found
+        once a method (`_overridden`)."""
+        if (held := self._overridden.get(symbol)) is None:
+            held = self._overridden[symbol] = self._overrides(symbol)
+        return held
+
+    @cached_property
+    def _overridden(self) -> dict[str, tuple[str, ...]]:
+        """Each method asked of `overrides`, and its overrides, kept as found: `_uses_into` asks for every dispatching
+        use, and the walk down from a method's class went again for each (codegraph 0.5.0, item 2, amb #1214/#1215:
+        the standard library's first `callers` took 92 s, 159,354 walks of 321 million steps, `self.assertEqual` below
+        `unittest.TestCase`'s thousands of subclasses; 0.45 s once a method, 15,220 methods kept, and `callers`,
+        `uses_of` and `used_by` the same for each of its 89,136 definitions and files). Filled as asked, a method's
+        overrides fixed by the graph, so two threads that find one find the same."""
+        return {}
+
+    def _overrides(self, symbol: str) -> tuple[str, ...]:
+        """`overrides`' walk: down from the method's class, each class below it once."""
         path, _, qualname = symbol.rpartition("::")
         owner, _, name = qualname.rpartition(".")
         if not owner or _private(name):

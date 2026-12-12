@@ -244,6 +244,24 @@ def test_fixtures_requested_under_a_chain_of_conftest_files_resolve_in_time() ->
     }
 
 
+def test_many_dispatching_calls_to_a_method_of_a_class_with_many_subclasses_index_in_time() -> None:
+    """codegraph 0.5.0, item 2 (amb #1214/#1215): the first `callers` of the standard library took 92 s, as each
+    dispatching call walked every class below its method's again for the overrides it may run (159,354 walks, 321
+    million steps, `self.assertEqual` below `unittest.TestCase`); 20,000 `self.m()` calls on a class with 3,000
+    subclasses took 11.5 s. Each method's overrides are found once a graph now."""
+    body = "".join("        self.m()\n" for _ in range(20_000))
+    subclasses = "".join(f"class S{i}(Base):\n    pass\n" for i in range(3_000))
+    files = {
+        "base.py": f"class Base:\n    def m(self):\n        pass\n\n    def run(self):\n{body}",
+        "subs.py": f"from base import Base\n{subclasses}class Last(Base):\n    def m(self):\n        pass\n",
+    }
+    g = build(files, commit="c")
+    started = time.perf_counter()
+    found = g.callers("subs.py::Last.m")
+    assert time.perf_counter() - started < 5.0
+    assert len(found) == 20_000 and all(one.dispatch and one.symbol == "base.py::Base.m" for one in found)
+
+
 def test_a_chain_of_packages_1000_deep_finds_its_own_top_once() -> None:
     """The simplify pass of 0.3.2: each import walked its importer's chain of packages up to the top, and 3,000 imports
     at the bottom of a chain 1,000 deep took 5.9 s; each package's top is found once now (0.28 s, measured)."""
