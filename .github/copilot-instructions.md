@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 992 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1011 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -130,6 +130,21 @@ local variable's, or in its signature, which 3.14 defers (review round 3 of 0.4.
 variable's (`x: T = 1`), which raises only where the module's `__annotations__` are read, a class body's still broken
 (review round 2 of 0.4.1); and a file the head lists unparsed removes nothing, nor one the base lists so adds any, at
 its head path where git moved it (review round 2 of 0.4.1).
+
+reach.py's `impact(base, head, changed, *, depth, budget, moved, tests) -> Impact` says what a change reaches, from
+the same two graphs and the lines the change changes on each side (`Changed(base, head)`, `(first, last)` pairs by the
+file's head path): adk-review's code map (codegraph 0.5.0, item 2, amb #1214/#1215), pure, outside the stored graph.
+`changed`, each line's innermost definition on its own side (`innermost`), a line outside every definition its file's
+module code; the core holds no text, so a comment or a blank line reads as code, never less: a caller with the text
+gives the lines of code alone (`code_lines`). `users`, breadth first from each changed definition and each inside one
+(`within`: a class's methods, an attribute a changed method sets) through `uses_of`, to `depth`, a head-side
+definition's read on the head and a base-side one's on the base, one both find listed once, the head's, a changed one
+never, source before tests (tests only with `tests`), nearest first, the first `budget`; `tests`, those that hold a
+changed definition, hold a user the walk through the tests finds, or reach a changed file (`tests_for`), by head path;
+and what it is at least of: `unresolved` per step (the `possible_callers` of what the step before reached, but in code
+listed already), `cut` per depth, `unparsed`. A file's importers run its module code and are no users
+(`Graph.importers`). codegraph_rag's `impact_of_diff` reads its mapping and walk from here (`code_lines`, `innermost`,
+`within`, `ref_of`, `walk`, and the records `Ref` and `UseStep`): one rule, never a copy.
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see

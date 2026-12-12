@@ -370,6 +370,50 @@ tried raising in CPython 3.14; two more of what code calls past (the attribute `
 (`workspace.graphs[repo]`) was not found then, as the head kept no record of a member no class holds; it keeps one now
 (review round 2 of 0.4.1), and the field's rename at develop's afa31db breaks 13 such reads beside its 15 calls.
 
+### What a change reaches: `impact`
+
+`impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False)` reads what a change reaches from the same
+two graphs `diff` takes and the lines the change changes: two graphs and line numbers in, no text, no git. `changed`
+maps each changed file, by its head path (a deleted file by its base path), to `Changed(base, head)`: on each side, its
+changed lines as `(first, last)` pairs, 1-based and inclusive, as a diff's hunks give them (`git diff -U0`), none for
+an added file's base or a deleted file's head; `moved` is `diff`'s, so a moved file's base lines are read where it was.
+Its `Impact` holds sorted tuples:
+
+- `changed`: `Touched(side, id)`, the innermost definition holding each changed line, read on its side's own graph (a
+  method, never its class, but where the line is the class's own; an attribute a method sets beside the method), or
+  the file's path for a line outside every definition, its module's own code. A file that does not parse knows no
+  definition, so its lines are its module's code; a file of another language changes no code. The core holds no text
+  and cannot tell a comment or a blank line from code: inside a definition such a line changes it, and outside every
+  one it is the module's code, an answer of more, never less. A caller that holds the text gives the lines of code
+  alone, `codegraph.reach.code_lines(text)`, as codegraph_rag does.
+- `users`: `User(side, definition, hops, via)`, each definition (a file's path for its module's code) that may run or
+  use a changed one, as `uses_of` reads it, to `depth` uses away, once, by its shortest chain `via`, a tuple of
+  `UseStep(user, line, used, name, kind, through, dispatch, ambiguous)` from the changed definition outward; the source
+  code's first, then the tests' (with `tests` alone), each nearest first, the first `budget`. The walk starts from each
+  changed definition and each inside it (a class's methods; an attribute a changed method sets). A head-side
+  definition's users are read on the head and a base-side one's on the base, so a removed definition's users are the
+  base's; a user both sides find is listed once, the head's, and a changed definition is never a user. A file's
+  importers run its module's code too, which `Graph.importers` gives; they are no users.
+- `tests`: the tests that reach a changed definition, by their head paths: each holding one, each holding a user the
+  walk through the tests finds (a conftest.py fixture and the tests requesting it among them), and each that imports,
+  names or takes from a changed file (`tests_for`); a test the change deletes is none.
+- What it is at least of: `unresolved`, at each step from the first, the calls no graph resolves that may run what the
+  step before reached (`possible_callers`), but those in code listed already; `cut`, at each depth from the first, the
+  users the budget left out; and `unparsed`, the files not parsed on a side read.
+
+```python
+from codegraph import Changed, impact
+
+found = impact(base, head, {"svc.py": Changed(base=((12, 14),), head=((12, 15),))}, moved={"old.py": "svc.py"})
+for one in found.users:
+    print(one.side, one.definition, one.hops, " <- ".join(f"{step.user}:{step.line}" for step in one.via))
+```
+
+Measured over the last 50 commits of codegraph and adk-review, each against its first parent with git's renames and the
+lines of code alone: at depth 2 without tests, a median of 4 and 8.5 users a commit, 33 and 25 at the 90th percentile,
+51 and 111 at most, none cut (by calls alone, 2 and 7, 14 and 16, 22 and 41); `impact` took a median of 0.5 and 0.9 ms,
+the first on a pair of graphs, which builds their indexes, 13 and 35 ms, and building both graphs 0.19 and 0.57 s.
+
 ### Keeping a graph: `store`
 
 The graph may be kept where every tool looks for it, `.codegraph/graph.json` under the project, a folder that
@@ -421,6 +465,10 @@ These shapes hold from one release to the next:
 - `diff(base, head, moved=None) -> Delta`, and `Delta`'s `broken_uses`, `broken_imports` and `ambiguous`: tuples of
   `BrokenUse` and `BrokenImport`, each of `base` and `head` (the record at each side, a `Use` or an `Import`) and
   `lost` (the definition's id or the file's path the base reached).
+- `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False) -> Impact`, `changed` mapping a path to
+  `Changed(base, head)`, each a tuple of `(first, last)`; and `Impact`'s `changed` (`Touched(side, id)`), `users`
+  (`User(side, definition, hops, via)`, `via` a tuple of `UseStep(user, line, used, name, kind, through, dispatch,
+  ambiguous)`), `tests`, `unresolved`, `cut` and `unparsed`; `codegraph.reach.code_lines(text)`.
 - `Graph.callers(symbol, *, tests=False)` and `callees(user)`, each a tuple of `Use`; `used_by(target, *, tests=False,
   transitive=False)` and `tests_for(path, *, transitive=False, candidates=False)`, each a tuple of ids or paths; and
   `symbols`, the graph's tuple of `Symbol`.

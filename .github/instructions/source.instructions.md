@@ -68,6 +68,13 @@ applyTo: "src/codegraph/**/*.py"
 - Never guess. Where Python's answer depends on what runs first, or two answers stand, the answer is unknown (`""`,
   `link._UNKNOWN`, `ambiguous` with `candidates`), never one picked. `diff` (delta.py) calls a record broken only where
   Python raises, each rule a golden case run in CPython at both sides; what may not raise is `ambiguous` or a lead.
+- `impact` (reach.py, codegraph 0.5.0, item 2, amb #1214/#1215) holds no text: a changed line is mapped to the
+  innermost definition holding it on its own side's graph, a line outside every one to its file, so a comment or a
+  blank line reads as code (more, never less); `code_lines` is the rule for a caller with the text. Users are read
+  through `uses_of` on each side's own graph, a removed definition's on the base, one both sides find once (the
+  head's), a changed definition never. codegraph_rag reads the mapping and the walk from here (`code_lines`,
+  `innermost`, `within`, `ref_of`, `walk`, `Ref`, `UseStep`): a change to one changes both, and codegraph_rag's answers
+  stay byte-identical unless the change means them to move.
 - Deterministic: every record tuple sorted; no set's order reaches the output.
 - McCabe complexity at most 10, line length 120. Python 3.14 syntax: `except A, B:` without parentheses is PEP 758.
 - Docstrings and comments say why, and cite the review, the message (`amb #NNN`) or the measurement behind a rule.

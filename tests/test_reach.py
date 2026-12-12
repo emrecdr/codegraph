@@ -1,0 +1,204 @@
+"""What a change reaches, read from two graphs of a repository and the lines the change changes on each side
+(`codegraph.impact`): the definitions those lines are in, who may run or use them to a depth, the tests that reach
+them, and what the answer is at least of. adk-review's code map (codegraph 0.5.0, item 2, amb #1214/#1215)."""
+
+from __future__ import annotations
+
+import pytest
+from conftest import graph
+
+from codegraph import Changed, Impact, Touched, User, UseStep, impact
+from codegraph.reach import code_lines, innermost
+
+LIB = {
+    "lib.py": "def f():\n    return 1\n\n\ndef g():\n    return f()\n\n\ndef h():\n    return g()\n",
+    "app.py": "from lib import h\n\n\ndef run():\n    return h()\n",
+    "tests/test_lib.py": "from lib import f\n\n\ndef test_f():\n    assert f() == 1\n",
+}
+#: `f`'s body changed: its line 2 on both sides.
+F_CHANGED = {"lib.py": Changed(base=((2, 2),), head=((2, 2),))}
+G_FROM_F = UseStep("lib.py::g", 6, "lib.py::f", "f", "call")
+H_FROM_G = UseStep("lib.py::h", 10, "lib.py::g", "g", "call")
+
+
+def changed(files: dict[str, str], head: dict[str, str | None]):
+    """The graphs of `files` and of the same files after `head`, a file's text by its path, None for one deleted."""
+    after = {**files, **{path: text for path, text in head.items() if text is not None}}
+    return graph(files), graph({path: text for path, text in after.items() if head.get(path, "") is not None})
+
+
+def test_a_changed_line_is_in_the_innermost_definition_on_its_own_side_and_outside_every_one_in_the_file() -> None:
+    """codegraph_rag's mapping (`impact_of_diff`), in the core: a method, never its class, but where the line is the
+    class's own; an attribute a method sets beside the method; a line outside every definition is the module's own
+    code, its file. Each side read on its own graph."""
+    text = 'import os\n\n\nclass C:\n    """Doc."""\n\n    def m(self):\n        self.x = 1\n        return os.sep\n'
+    base, head = changed({"c.py": text}, {"c.py": text.replace("return os.sep", "return os.name")})
+    found = impact(base, head, {"c.py": Changed(base=((1, 1), (5, 5)), head=((8, 9),))})
+    assert found.changed == (
+        Touched("base", "c.py"),
+        Touched("base", "c.py::C"),
+        Touched("head", "c.py::C.m"),
+        Touched("head", "c.py::C.x"),
+    )
+
+
+def test_users_come_nearest_first_each_with_its_chain_to_the_depth_asked() -> None:
+    """Who may run or use a changed definition, as the graph's `uses_of` reads it, each once by its shortest chain from
+    the changed definition outward; at `depth` uses away at most. A user both sides find is listed once, the head's,
+    as the code runs after the change."""
+    base, head = changed(LIB, {"lib.py": LIB["lib.py"].replace("return 1", "return 2")})
+    found = impact(base, head, F_CHANGED)
+    assert found == Impact(
+        changed=(Touched("base", "lib.py::f"), Touched("head", "lib.py::f")),
+        users=(User("head", "lib.py::g", 1, (G_FROM_F,)), User("head", "lib.py::h", 2, (G_FROM_F, H_FROM_G))),
+        tests=("tests/test_lib.py",),
+        unresolved=(0, 0),
+        cut=(0, 0),
+    )
+    deeper = impact(base, head, F_CHANGED, depth=3)
+    assert [(one.definition, one.hops) for one in deeper.users][-1] == ("app.py::run", 3)
+    assert len(deeper.users[-1].via) == 3  # each use on the way
+    assert impact(base, head, F_CHANGED, depth=1).users == (User("head", "lib.py::g", 1, (G_FROM_F,)),)
+
+
+def test_a_removed_definition_and_its_users_are_read_on_the_base() -> None:
+    """A definition the change removes is on the base side alone, and so are its users: the head holds neither the
+    definition nor the use that reached it (`keep()` now calls a name bound nowhere)."""
+    files = {"lib.py": "def old():\n    return 1\n\n\ndef keep():\n    return old()\n"}
+    base, head = changed(files, {"lib.py": "def keep():\n    return old()\n"})
+    found = impact(base, head, {"lib.py": Changed(base=((1, 2),))})
+    assert found.changed == (Touched("base", "lib.py::old"),)
+    step = UseStep("lib.py::keep", 6, "lib.py::old", "old", "call")
+    assert found.users == (User("base", "lib.py::keep", 1, (step,)),)
+
+
+def test_tests_are_users_only_where_asked_and_listed_apart_always_source_first() -> None:
+    """A test is a user only with `tests`, after the source code's users; the tests that reach a changed definition,
+    by a use (through a fixture or a helper too) or an import (`tests_for`), are listed apart either way."""
+    base, head = changed(LIB, {"lib.py": LIB["lib.py"].replace("return 1", "return 2")})
+    left = impact(base, head, F_CHANGED)
+    assert all(not one.definition.startswith("tests/") for one in left.users)
+    assert left.tests == ("tests/test_lib.py",)
+    found = impact(base, head, F_CHANGED, tests=True)
+    assert [(one.definition, one.hops) for one in found.users] == [
+        ("lib.py::g", 1),
+        ("lib.py::h", 2),
+        ("tests/test_lib.py::test_f", 1),
+    ]
+    assert found.tests == ("tests/test_lib.py",)
+
+
+def test_a_test_reached_through_a_fixture_is_listed_and_one_that_imports_the_file_alone_too() -> None:
+    """A conftest.py fixture that calls the changed definition takes it to each test requesting it (`used_by` with
+    tests, walked through test files); a test that imports the changed file is one too (`tests_for`)."""
+    files = {
+        "lib.py": "def f():\n    return 1\n",
+        "tests/conftest.py": "import pytest\nfrom lib import f\n\n\n@pytest.fixture\ndef value():\n    return f()\n",
+        "tests/test_a.py": "def test_a(value):\n    assert value\n",
+        "tests/test_b.py": "import lib\n\n\ndef test_b():\n    assert lib\n",
+    }
+    base, head = changed(files, {"lib.py": "def f():\n    return 2\n"})
+    found = impact(base, head, {"lib.py": Changed(base=((2, 2),), head=((2, 2),))})
+    assert found.users == ()
+    assert found.tests == ("tests/conftest.py", "tests/test_a.py", "tests/test_b.py")
+
+
+def test_the_budget_keeps_the_nearest_users_and_counts_by_depth_those_it_leaves_out() -> None:
+    lib = "def f():\n    return 1\n" + "".join(f"\n\ndef g{i}():\n    return f()\n" for i in (1, 2, 3))
+    app = "from lib import g1, g2, g3\n" + "".join(f"\n\ndef k{i}():\n    return g{i}()\n" for i in (1, 2, 3))
+    base, head = changed({"lib.py": lib, "app.py": app}, {"lib.py": lib.replace("return 1", "return 2")})
+    found = impact(base, head, {"lib.py": Changed(base=((2, 2),), head=((2, 2),))}, budget=4)
+    assert [one.definition for one in found.users] == ["lib.py::g1", "lib.py::g2", "lib.py::g3", "app.py::k1"]
+    assert found.cut == (0, 2)
+
+
+def test_a_changed_definition_is_never_listed_as_a_user_of_another() -> None:
+    after = LIB["lib.py"].replace("return 1", "return 2").replace("return f()", "return f() + 1")
+    base, head = changed(LIB, {"lib.py": after})
+    found = impact(base, head, {"lib.py": Changed(base=((2, 2), (6, 6)), head=((2, 2), (6, 6)))})
+    assert [(one.definition, one.hops) for one in found.users] == [("lib.py::h", 1), ("app.py::run", 2)]
+
+
+def test_a_class_s_definitions_inside_a_changed_one_are_walked_from_too() -> None:
+    """As codegraph_rag's answer by definition walks it: an attribute a changed method sets is read by code that
+    reads what the method stores (`c.ready`), though nothing calls the method."""
+    lib = "class C:\n    def set(self):\n        self.ready = True\n        return 1\n"
+    files = {"lib.py": lib, "read.py": "from lib import C\n\n\ndef read(c: C):\n    return c.ready\n"}
+    base, head = changed(files, {"lib.py": lib.replace("return 1", "return 2")})
+    found = impact(base, head, {"lib.py": Changed(base=((4, 4),), head=((4, 4),))})
+    assert found.changed == (Touched("base", "lib.py::C.set"), Touched("head", "lib.py::C.set"))
+    assert [(one.definition, one.via[0].used) for one in found.users] == [("read.py::read", "lib.py::C.ready")]
+
+
+def test_a_moved_file_is_read_at_its_base_path_on_the_base_side() -> None:
+    """`changed` names a file by its head path; `moved` (git's renames, base path to head path) says where its base
+    side is. Without it, the base side of a moved file is no file the base holds, and is not read."""
+    files = {"old.py": "def f():\n    return 1\n", "app.py": "from old import f\n\n\ndef run():\n    return f()\n"}
+    head_files = {"old.py": None, "new.py": "def f():\n    return 2\n", "app.py": files["app.py"].replace("old", "new")}
+    base, head = changed(files, head_files)
+    given = {"new.py": Changed(base=((2, 2),), head=((2, 2),))}
+    assert impact(base, head, given).changed == (Touched("head", "new.py::f"),)
+    found = impact(base, head, given, moved={"old.py": "new.py"})
+    assert found.changed == (Touched("base", "old.py::f"), Touched("head", "new.py::f"))
+    assert [(one.side, one.definition) for one in found.users] == [("head", "app.py::run")]
+
+
+def test_calls_no_graph_resolves_named_like_what_a_step_reached_are_counted_at_the_next() -> None:
+    """The "at least" of each step: the calls no graph resolves that may run what the step before reached, as
+    `possible_callers` finds them (named like it, in a file that reaches it); never one in a user's code listed
+    already."""
+    lib = "def f():\n    return 1\n\n\ndef g():\n    return f()\n"
+    app = "import lib\n\n\ndef run(thing):\n    return thing.f()\n\n\ndef page(other):\n    return other.g()\n"
+    base, head = changed({"lib.py": lib, "app.py": app}, {"lib.py": lib.replace("return 1", "return 2")})
+    found = impact(base, head, {"lib.py": Changed(base=((2, 2),), head=((2, 2),))})
+    assert [one.definition for one in found.users] == ["lib.py::g"]
+    assert found.unresolved == (1, 1)
+
+
+def test_a_line_in_a_file_that_does_not_parse_stands_for_the_file_and_every_unparsed_file_is_counted() -> None:
+    """No definition of a file that does not parse is known, so its changed line is its module's code; each file not
+    parsed on a side read may hold a use, so the answer is at least of them, each counted once."""
+    files = {"lib.py": "def f():\n    return 1\n", "broken.py": "def (:\n"}
+    base, head = changed(files, {"lib.py": "def f(:\n    return 2\n"})
+    found = impact(base, head, {"lib.py": Changed(base=((2, 2),), head=((1, 2),))})
+    assert found.changed == (Touched("base", "lib.py::f"), Touched("head", "lib.py"))
+    assert found.unparsed == 2
+
+
+def test_a_file_of_another_language_changes_no_code() -> None:
+    files = {"lib.py": "def f():\n    return 1\n", "README.md": "# lib\n"}
+    base, head = changed(files, {"README.md": "# lib, again\n"})
+    assert impact(base, head, {"README.md": Changed(base=((1, 1),), head=((1, 1),))}).changed == ()
+
+
+def test_the_answer_is_the_same_whatever_order_the_change_is_given_in() -> None:
+    base, head = changed(LIB, {"lib.py": LIB["lib.py"].replace("return 1", "return 2")})
+    given = {"app.py": Changed(base=((5, 5),), head=((5, 5),)), **F_CHANGED}
+    assert impact(base, head, given, tests=True) == impact(base, head, dict(reversed(given.items())), tests=True)
+
+
+@pytest.mark.parametrize(
+    ("depth", "budget", "ranges"),
+    [(0, 200, ((2, 2),)), (2, 0, ((2, 2),)), (2, 200, ((3, 2),)), (2, 200, ((0, 1),))],
+)
+def test_a_depth_or_a_budget_below_one_or_a_range_out_of_order_is_refused(
+    depth: int, budget: int, ranges: tuple[tuple[int, int], ...]
+) -> None:
+    base, head = changed(LIB, {})
+    with pytest.raises(ValueError, match=r"1 or more|from 1 and in order"):
+        impact(base, head, {"lib.py": Changed(head=ranges)}, depth=depth, budget=budget)
+
+
+def test_the_lines_of_code_leave_out_comments_and_blank_lines_outside_a_string() -> None:
+    """What the core cannot tell without the text: a caller that holds it drops the lines no code is on first, as
+    codegraph_rag's `impact_of_diff` does. A comment on the first two lines may be a `#!` or the file's encoding, and
+    counts; a blank line in a docstring is the string's."""
+    text = '#!/usr/bin/env python\n# coding: utf-8\n"""Doc.\n\nMore."""\n\n# a comment\nx = 1  # trailing\n\n'
+    assert code_lines(text) == frozenset({1, 2, 3, 4, 5, 8})
+
+
+def test_the_innermost_definitions_holding_lines_and_the_lines_none_holds() -> None:
+    g = graph({"c.py": "class C:\n    y = 0\n\n    def m(self):\n        self.x = 1\n\n\nz = 2\n"})
+    names, outside = innermost(g.symbols, [2, 3, 5, 7, 8])
+    assert names == {"C.y", "C", "C.m", "C.x", "z"}
+    assert outside == [7]

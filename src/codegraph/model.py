@@ -579,6 +579,15 @@ class Graph:
         return covered
 
     @cached_property
+    def _by_path(self) -> dict[str, list[Symbol]]:
+        """Each file's definitions, in order: what `reach.impact` maps a changed line to, and finds the definitions
+        inside a changed one by (codegraph 0.5.0, item 2, amb #1214/#1215)."""
+        held: dict[str, list[Symbol]] = {}
+        for one in self.symbols:
+            held.setdefault(one.path, []).append(one)
+        return held
+
+    @cached_property
     def _by_last(self) -> dict[str, list[Symbol]]:
         """Each definition by the last part of its qualified name, which any name `definition` takes for it ends in."""
         held: dict[str, list[Symbol]] = {}
