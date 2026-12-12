@@ -27,9 +27,7 @@ change only with their agreement."""
 from __future__ import annotations
 
 import ast
-import io
 import re
-import tokenize
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -40,6 +38,7 @@ from codegraph.config import NAMES
 from codegraph.extract import PYTHON, _parsed, symbols_of
 from codegraph.link import _first_package, _packages_of, _trie  # how link reads roots: one rule for both packages
 from codegraph.model import _EVERY_CLASS, _private, module_parts
+from codegraph.reach import code_lines, innermost, within  # impact_of_diff's mapping: the core's rule
 
 from . import discover, search
 from .calls import (
@@ -497,20 +496,15 @@ def _by_definition(
 
 
 def _inside(workspace: Workspace, named: set[str]) -> set[str]:
-    """`named`, and each definition whose lines lie inside one of them: a class's methods, as an import of the class
-    takes them (`_takes`); and an attribute a changed method sets on its object first (`self.x = ...`, which codegraph
-    keeps as the class's, at that line), whose readers read what the method stores."""
+    """`named`, and each definition whose lines lie inside one of them, by codegraph's rule (`codegraph.reach.within`,
+    codegraph 0.5.0, item 2, amb #1214/#1215): a class's methods, as an import of the class takes them (`_takes`); and
+    an attribute a changed method sets on its object first (`self.x = ...`, which codegraph keeps as the class's, at
+    that line), whose readers read what the method stores."""
     found = set(named)
     for one in named:
-        held = _symbol(workspace, one)
-        if held is None:
-            continue
-        repo = repo_of(one)
-        found |= {
-            f"{repo}/{other.id}"
-            for other in workspace.graphs[repo].symbols
-            if other.path == held.path and held.first <= other.first and other.last <= held.last
-        }
+        if one in workspace.definitions:
+            repo, _, local = one.partition("/")
+            found |= {f"{repo}/{held}" for held in within(workspace.graphs[repo], (local,))}
     return found
 
 
@@ -1557,18 +1551,6 @@ TYPE = "its type changed (a file, a link): every line counts"
 UNREAD = "its text on one side of the change does not parse: its definitions there are not known"
 #: A change as git's status letter says it.
 _CHANGE = {"A": "added", "C": "copied", "D": "deleted", "R": "renamed", "T": "type changed"}
-#: The tokens that are no code: a changed line holding only these changes nothing that runs.
-_NO_CODE = frozenset(
-    {
-        tokenize.COMMENT,
-        tokenize.NL,
-        tokenize.NEWLINE,
-        tokenize.INDENT,
-        tokenize.DEDENT,
-        tokenize.ENCODING,
-        tokenize.ENDMARKER,
-    }
-)
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -1681,14 +1663,14 @@ def _mapped(
         new = _side(change.path, texts.get(change.now)) if change.added else ((), frozenset())
     else:  # the working tree's, as the graph was built from it
         symbols = tuple(one for one in workspace.graphs[repo].symbols if one.path == change.path)
-        new = (symbols, _code_lines(workspace.texts[repo][change.path]))
+        new = (symbols, code_lines(workspace.texts[repo][change.path]))
     if old is None or new is None:
         return ChangedFile(file, "modified", whole=UNREAD)
     removed = [line for line in change.removed if line in old[1]]
     added = [line for line in change.added if line in new[1]]
     if not removed and not added:
         return ChangedFile(file, "modified", left=COMMENTS)
-    (gone, outside_old), (touched, outside) = _innermost(old[0], removed), _innermost(new[0], added)
+    (gone, outside_old), (touched, outside) = innermost(old[0], removed), innermost(new[0], added)
     definitions = tuple(sorted(f"{file}::{name}" for name in gone | touched))
     lost = [one for one in definitions if one not in workspace.definitions]
     whole = ""
@@ -1706,34 +1688,4 @@ def _side(path: str, text: str | None) -> tuple[tuple[Symbol, ...], frozenset[in
     parse."""
     if text is None or (symbols := symbols_of(path, text)) is None:
         return None
-    return symbols, _code_lines(text)
-
-
-def _code_lines(text: str) -> frozenset[int]:
-    """The lines of `text` holding code, numbered as git numbers them (at each `\\n`): every line of a string among
-    them (a blank line in a docstring is the string's), never a comment or a blank line outside one, but a comment on
-    the first two, which may be a script's `#!` or the file's encoding. Every line where it does not tokenize."""
-    text = text.removeprefix("﻿")
-    try:
-        tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
-    except tokenize.TokenError, SyntaxError:
-        return frozenset(range(1, text.count("\n") + 2))
-    found: set[int] = set()
-    for token in tokens:
-        if token.type not in _NO_CODE or (token.type == tokenize.COMMENT and token.start[0] <= 2):
-            found.update(range(token.start[0], token.end[0] + 1))
-    return frozenset(found)
-
-
-def _innermost(symbols: Sequence[Symbol], lines: Iterable[int]) -> tuple[set[str], list[int]]:
-    """The innermost definitions holding each line, by qualified name: a method, never its class, but where the line is
-    the class's own (its signature, a decorator, a statement of its body between methods); an attribute a method sets
-    on its object beside the method, as neither holds the other. And the lines none holds: the module's own code."""
-    found: set[str] = set()
-    outside: list[int] = []
-    for line in lines:
-        holding = [one.qualname for one in symbols if one.first <= line <= one.last]
-        if not holding:
-            outside.append(line)
-        found |= {name for name in holding if not any(other.startswith(f"{name}.") for other in holding)}
-    return found, outside
+    return symbols, code_lines(text)

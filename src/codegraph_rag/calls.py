@@ -14,14 +14,16 @@ another repository too, one in a test file only where a way leads its object to 
 `ambiguous`; a call no graph resolves is kept apart (`unresolved`), by its name as written, as "at least", never as a
 caller nor as a callee: a call whose name goes on past the definition it reaches (`self.writer.run()`, `AGENT.run()`)
 among them, which codegraph reads as a read of that definition beside such a call, never a call of it. `walk` follows
-the uses up, to who calls; `down` follows the calls down, to what is called (`callees`), each step a `UseStep`."""
+the uses up, to who calls, by codegraph's own walk (`codegraph.reach.walk`, its `impact`'s, as `Ref` and `UseStep` are
+its records: codegraph 0.5.0, item 2, amb #1214/#1215); `down` follows the calls down, to what is called (`callees`),
+each step a `UseStep`."""
 
 from __future__ import annotations
 
 from collections import defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 from codegraph import Graph, Use
 from codegraph.model import _CALLS as CALLS  # the kinds of use that run what they reach: codegraph's `callers`' own
@@ -32,6 +34,8 @@ from codegraph.model import (
     _Ways,  # where a test file's override may run: codegraph's `_runs`' rule
     _written_as,  # the names a call of a definition is written with: `possible_callers`' rule
 )
+from codegraph.reach import Ref, UseStep, as_step, ref_of  # a use as a step, and the walk: one rule for both
+from codegraph.reach import walk as walked
 
 from .model import Finding, file_of, name_of, repo_of
 from .once import Once
@@ -64,40 +68,6 @@ def how(kind: str, name: str, end: str, through: str, dispatch: bool) -> str:
             return f"{text}, reaching {name_of(through)}, which it overrides"
         text += f", calling the class {name_of(through)}"
     return text + (f", {DISPATCH}" if dispatch else "")
-
-
-class Ref(NamedTuple):
-    """One use, by workspace ids: `user`, the using definition (a file's id for its module's own code), in `file`, at
-    `line`, written `name`, of `kind`; `end`, what it reaches, a definition or a file; `through`, the definition the
-    use reaches where `end` runs only by it (an override of it, or its class's `__init__`); `dispatch` where an
-    override may run instead; `ambiguous` where `end` is one of several files that answer."""
-
-    user: str
-    file: str
-    line: int
-    name: str
-    kind: str
-    end: str
-    through: str = ""
-    dispatch: bool = False
-    ambiguous: bool = False
-
-
-@dataclass(frozen=True, slots=True, order=True)
-class UseStep:
-    """One use on the way: `user`'s code (a definition, or a file's module code) uses `used` at `line` of its file,
-    written `name`, of `kind`; `through`, the definition the use reaches where it runs `used` only so (an override of
-    it, a class whose `__init__` it is); `dispatch` where an override may run instead; `ambiguous` where `used` is
-    one of several files that answer."""
-
-    user: str
-    line: int
-    used: str
-    name: str
-    kind: str
-    through: str = ""
-    dispatch: bool = False
-    ambiguous: bool = False
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -178,17 +148,7 @@ class UseIndex:
             if (f"{prefix}{one.path}", one.user, one.line, one.name, one.kind) not in crossed:
                 self._use(one, prefix, prefix)
         for end in [*(one.id for one in graph.symbols), *sorted({one.path for one in graph.files})]:
-            refs = [
-                Ref(
-                    *self._at(one, prefix),
-                    f"{prefix}{end}",
-                    "" if not one.symbol or one.symbol == end else f"{prefix}{one.symbol}",
-                    one.dispatch,
-                    one.status == "ambiguous",
-                )
-                for one in graph.uses_of(end, tests=True)
-                if one.user_id != end
-            ]
+            refs = [ref_of(one, end, prefix) for one in graph.uses_of(end, tests=True) if one.user_id != end]
             if refs:
                 self.into[f"{prefix}{end}"] += refs
 
@@ -332,28 +292,14 @@ def walk(
     inside: Callable[[str], bool] = lambda _one: False,
     max_depth: int | None = None,
 ) -> dict[str, Affected]:
-    """Breadth first from `starts`, through the uses that may run or use each (`kinds` alone where given): each user
-    reached once, by its shortest chain. A user in a file of `leave` (the tests, where they are left out) is neither
-    listed nor walked through; a test file not left out is walked through, as a helper or a fixture there takes the
-    code for the tests that call it (as `query._reached` walks a test file); a user `inside` the subject is never
-    listed nor walked through. With `max_depth`, those at most that many uses away (breadth first, so each is at its
-    shortest chain's length), the direct users alone at 1."""
-    found: dict[str, Affected] = {}
-    seen = set(starts)
-    todo: deque[tuple[str, tuple[UseStep, ...]]] = deque((one, ()) for one in sorted(seen))
-    while todo:
-        here, via = todo.popleft()
-        for ref in sorted(index.into.get(here, ())):
-            if ref.user in seen or (kinds is not None and ref.kind not in kinds) or inside(ref.user):
-                continue
-            if ref.file in leave:
-                continue
-            seen.add(ref.user)
-            chain = (*via, as_step(ref, here))
-            found[ref.user] = Affected(ref.user, len(chain), chain)
-            if max_depth is None or len(chain) < max_depth:
-                todo.append((ref.user, chain))
-    return found
+    """Breadth first from `starts`, through the uses that may run or use each, across repositories: codegraph's walk
+    (`codegraph.reach.walk`, its rule for `kinds`, `leave`, `inside` and `max_depth`), read on the workspace's uses
+    (`UseIndex.into`), each user reached once, by its shortest chain, as an `Affected`. One walk for codegraph's
+    `impact` and for this package's `callers` and answer by definition (codegraph 0.5.0, item 2, amb #1214/#1215)."""
+    found = walked(
+        lambda here: index.into.get(here, ()), starts, kinds=kinds, leave=leave, inside=inside, max_depth=max_depth
+    )
+    return {user: Affected(user, len(via), via) for user, via in found.items()}
 
 
 def down(
@@ -383,11 +329,6 @@ def down(
             if ref.end in index.kinds and (max_depth is None or len(chain) < max_depth):
                 todo.append((ref.end, chain))
     return found
-
-
-def as_step(ref: Ref, used: str) -> UseStep:
-    """A use on the way: `ref`'s user uses `used`."""
-    return UseStep(ref.user, ref.line, used, ref.name, ref.kind, ref.through, ref.dispatch, ref.ambiguous)
 
 
 def names_of(index: UseIndex, definitions: Iterable[str]) -> dict[str, list[str]]:

@@ -808,7 +808,8 @@ the change, and never replaces the answer by file.
 of being told it: by default the uncommitted work against HEAD, staged or not, untracked files as added; given a
 revision, the work against it; given `A..B`, the commits after A up to B, whose end is the change's commit, so each git
 pin says whether it holds the change. Each changed line of code (a comment or a blank line outside a string is none) is
-mapped to the innermost definition holding it, on its own side of the change: the old text's read from git's objects,
+mapped to the innermost definition holding it, by the rule codegraph's `impact` reads (`codegraph.reach`, whose walk
+`callers` and the answer by definition read too), on its own side of the change: the old text's read from git's objects,
 so a definition the change removes is seen. Those definitions give the answer by definition and narrow their file's
 importers, as `symbols` do. A file is followed whole where a changed line lies outside every definition (code that runs
 at import, a module's docstring among it, as `__doc__` is read at run time), a definition it held is gone, or it is

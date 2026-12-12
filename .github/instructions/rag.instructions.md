@@ -68,7 +68,9 @@ applyTo: "src/codegraph_rag/**/*.py"
   file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). `impact`'s answer by file stays
   exactly as it was; the answer by definition comes beside it.
 - `impact_of_diff` maps each changed line of code (tokenized: a comment or a blank line outside a string is none) to
-  the innermost definitions holding it, each line on its own side: the old text's from git's objects, the new text's
+  the innermost definitions holding it, by codegraph's rule (`codegraph.reach.code_lines` and `innermost`, which
+  codegraph's `impact` reads; the walk, `calls.walk`, is `reach.walk`, and `Ref` and `UseStep` are its records: never a
+  copy here, `tests/rag/test_boundaries.py`), each line on its own side: the old text's from git's objects, the new text's
   from the graph (or git's objects, for a range). A file changed outside its definitions, or losing one, is followed
   whole; an added, renamed, binary or unparsed one too; a deleted one, one of another language, or one changing no line
   of code (comments, blank lines, its mode) is said, never followed. Then it calls `impact` unchanged, with a range's

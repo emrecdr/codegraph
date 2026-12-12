@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1011 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1012 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -247,7 +247,9 @@ by patching it under CPython.
   call's `__init__` and a dispatching call's overrides among them; a folder's or a repository's collected tests read
   only with `tests`, a file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). `impact`
   given definitions adds the answer by definition beside the answer by file, which stays as it was: narrower, and never
-  in its place, as replayed on history (`query._by_definition`).
+  in its place, as replayed on history (`query._by_definition`). The walk (`calls.walk`), the records it makes (`Ref`,
+  `UseStep`) and `impact_of_diff`'s mapping (`code_lines`, `innermost`, `within`) are codegraph's (`codegraph.reach`,
+  which its `impact` reads), never a copy (`tests/rag/test_boundaries.py`; codegraph 0.5.0, item 2).
 - Every answer says what it is at least of, first, after its counts (`render.py`). Each list of an answer in text is
   cut on its own (`render.Page`: `limit` lines from `offset`), the rest counted with how to ask for it, so no list
   pushes another out before `bounded`'s last cut; a chain is one step a line, nearest first, whole where `detailed`;

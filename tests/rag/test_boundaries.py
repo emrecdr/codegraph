@@ -48,3 +48,26 @@ def test_no_repository_of_the_owner_s_is_named_in_either_package() -> None:
 
 def _docstring(node: ast.Constant) -> bool:
     return "\n" in node.value or len(node.value) > 60
+
+
+def test_codegraph_rag_reads_impact_s_mapping_walk_and_steps_from_codegraph_keeping_no_copy() -> None:
+    """codegraph 0.5.0, item 2 (amb #1214/#1215): codegraph's `impact` and this package's `impact_of_diff`, `callers`
+    and answer by definition map a changed line and walk the uses by one rule, codegraph's (`codegraph.reach`); a copy
+    here would drift from the core's (their answers were byte-identical when the rule moved)."""
+    from codegraph import reach
+    from codegraph_rag import calls, query
+
+    assert (calls.Ref, calls.UseStep, calls.as_step, calls.walked) == (
+        reach.Ref,
+        reach.UseStep,
+        reach.as_step,
+        reach.walk,
+    )
+    assert (query.code_lines, query.innermost) == (reach.code_lines, reach.innermost)
+    names = {
+        node.name
+        for module in ("calls.py", "query.py")
+        for node in ast.walk(ast.parse((SRC / "codegraph_rag" / module).read_text(encoding="utf-8")))
+        if isinstance(node, ast.FunctionDef | ast.ClassDef)
+    }
+    assert not names & {"Ref", "UseStep", "as_step", "_code_lines", "_innermost"}
