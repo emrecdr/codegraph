@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import re
 import sys
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Container, Iterable, Iterator, Mapping
 from dataclasses import dataclass, fields
 from functools import cache, cached_property
 from itertools import chain, pairwise
@@ -336,10 +336,7 @@ class Graph:
         # those that reach the file, none a call of a definition.
         if symbol not in self._kinds:
             return ()
-        getter = symbol in self._getters
-        calls = (
-            one for one in self._uses_into.get(symbol, ()) if one.kind in _CALLS or (getter and one.kind == "read")
-        )
+        calls = (one for one in self._uses_into.get(symbol, ()) if _run_kind(one, symbol, self._getters) in _CALLS)
         return tuple(sorted(one for one in calls if tests or one.path not in self._tests))
 
     def possible_callers(self, symbol: str, *, tests: bool = False) -> tuple[Use, ...]:
@@ -372,10 +369,8 @@ class Graph:
         is listed that `callers` holds (a class naming `P` as its base is reached by dispatch). A class itself marked
         `protocol` runs none. Tests left apart unless `tests`. In `Use`'s order. amb #1247, #1249 (codegraph 0.5.0,
         part B2). "At least": a member a base outside defines, which `lookup` does not read, meets nothing here."""
-        path = _file_of(symbol)
-        owner, _, name = symbol[len(path) + 2 :].rpartition(".")
-        cls = f"{path}::{owner}"
-        if not owner or self._kinds.get(cls) != "class" or cls in self._protocols:
+        cls, name = _owner(symbol), symbol.rpartition(".")[2]
+        if self._kinds.get(cls) != "class" or cls in self._protocols:
             return ()
         found = {
             one
@@ -417,7 +412,7 @@ class Graph:
         its name as written, so that the answer is "at least". One that dispatches may also run each of `overrides` of
         what it reaches. A `read` of a method marked `property` or `cached_property` is one too: it runs the getter."""
         held = self._by_user.get(user, ())
-        return tuple(one for one in held if one.kind in _CALLS or (one.kind == "read" and one.symbol in self._getters))
+        return tuple(one for one in held if _run_kind(one, one.symbol, self._getters) in _CALLS)
 
     def overrides(self, symbol: str) -> tuple[str, ...]:
         """The definitions of a member, by a method's id, in the classes below its own that define it again: what a
@@ -650,11 +645,14 @@ class Graph:
         """Each class marked `protocol`, and the members it declares, as `typing` reads them: each name its body or a
         protocol base's defines or annotates, a method's attribute none, `typing`'s own names left out."""
         marked = [one.id for one in self.symbols if one.kind == "class" and "protocol" in one.marks]
-        own: dict[str, set[str]] = {one: set() for one in marked}
-        for one in self.symbols:
-            owner = f"{one.path}::{one.qualname.rpartition('.')[0]}"
-            if owner in own and self._in_body(one):
-                own[owner].add(one.qualname.rpartition(".")[2])
+        own = {
+            one: {
+                member.qualname.rpartition(".")[2]
+                for member in self._class_members.get(one, ())
+                if self._in_body(member)
+            }
+            for one in marked
+        }
         found: dict[str, frozenset[str]] = {}
         for protocol in marked:
             names: set[str] = set()
@@ -673,8 +671,8 @@ class Graph:
         """Each name, and the classes marked `protocol` that define it themselves, for `protocol_callers`."""
         held: dict[str, list[str]] = {}
         for protocol in self._protocols:
-            for one in self._by_path.get(_file_of(protocol), ()):
-                if f"{one.path}::{one.qualname.rpartition('.')[0]}" == protocol and one.kind != "variable":
+            for one in self._class_members.get(protocol, ()):
+                if one.kind != "variable":
                     held.setdefault(one.qualname.rpartition(".")[2], []).append(protocol)
         return held
 
@@ -731,6 +729,22 @@ class Graph:
     def _kinds(self) -> dict[str, str]:
         """Each definition's id, and its kind."""
         return {one.id: one.kind for one in self.symbols}
+
+    @cached_property
+    def _class_members(self) -> dict[str, list[Symbol]]:
+        """Each class, by its id, and the definitions it holds itself, in order: a method, a variable of its body or one
+        a method sets on its object, a nested class. The protocols' members and delta's renamed classes and abstract
+        members read it."""
+        held: dict[str, list[Symbol]] = {}
+        for one in self.symbols:
+            if self._kinds.get(owner := _owner(one.id)) == "class":
+                held.setdefault(owner, []).append(one)
+        return held
+
+    @cached_property
+    def _by_id(self) -> dict[str, Symbol]:
+        """Each definition by its id: delta's fits, reach's fields and codegraph_rag's documents read one."""
+        return {one.id: one for one in self.symbols}
 
     @cached_property
     def _bases(self) -> dict[str, list[tuple[str, str]]]:
@@ -1240,6 +1254,22 @@ def _takes(taken: str, symbol: str) -> bool:
     """Whether an import taking the definition `taken` takes `symbol`: it, one holding it (an import binds a class,
     never its method) or one inside it, as codegraph_rag's narrowed impact reads an import (`query._takes`)."""
     return taken == symbol or symbol.startswith(f"{taken}.") or taken.startswith(f"{symbol}.")
+
+
+def _run_kind(one: Use, end: str, getters: Container[str]) -> str:
+    """The kind of use by which `one` runs or uses `end`, a definition it reaches: a `read` of a method marked
+    `property` or `cached_property` (`getters`, `Graph._getters`) is a call, as reading it runs the getter (CPython
+    3.14; codegraph 0.5.0, part B2), any other its own. `callers` and `callees`, the walk's steps (`reach.ref_of`) and
+    codegraph_rag's read it so, each of the definition it asks of."""
+    return "call" if one.kind == "read" and end in getters else one.kind
+
+
+def _owner(identifier: str) -> str:
+    """The class whose member a definition is, by their ids, as its qualified name says: empty for a module's own
+    definition, or a file."""
+    path, _, qualname = identifier.rpartition("::")
+    owner = qualname.rpartition(".")[0]
+    return f"{path}::{owner}" if path and owner else ""
 
 
 def _file_of(identifier: str) -> str:

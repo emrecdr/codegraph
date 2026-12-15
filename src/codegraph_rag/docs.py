@@ -200,7 +200,7 @@ class _Resolver:
 
     def __init__(self, graph: Graph) -> None:
         self.graph = graph
-        self.symbols = {one.id: one for one in graph.symbols}
+        self.symbols = graph._by_id
         self.files = frozenset(one.path for one in graph.files if one.path.endswith(".py"))
         self.by_name: dict[str, list[str]] = defaultdict(list)  # each file by its name, for a path's end
         self.by_module: dict[str, list[str]] = defaultdict(list)  # each file by its dotted names of two parts or more

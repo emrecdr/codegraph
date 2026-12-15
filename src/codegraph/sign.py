@@ -53,7 +53,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
-from .model import _EVERY_CLASS, _MAKER_MARKS, _STDLIB, Symbol, _spelled
+from .model import _EVERY_CLASS, _MAKER_MARKS, _STDLIB, Symbol, _owner, _spelled
 from .uses import BUILTIN, _blocks, _chain, _expression, _last
 
 if TYPE_CHECKING:
@@ -506,7 +506,7 @@ class Signs:
         its methods otherwise (`_metaclassed`)."""
         if not self._settled(one.path, one.qualname):
             return False
-        owner = f"{one.path}::{one.qualname.rpartition('.')[0]}"
+        owner = _owner(one.id)
         if self.kinds.get(owner) == "class" and (any(map(_mangled, one.params)) or self._metaclassed(owner)):
             return False
         return all(origin in _KEEPERS or self._wraps(origin) for origin in origins)

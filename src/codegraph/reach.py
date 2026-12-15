@@ -48,12 +48,12 @@ from __future__ import annotations
 import io
 import tokenize
 from collections import Counter, deque
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from typing import Literal, NamedTuple, get_args
 
 from .extract import PYTHON
-from .model import _MAKER_MARKS, _MAKERS, Graph, Symbol, Use, UseKind, _file_of, _written_as
+from .model import _MAKER_MARKS, _MAKERS, Graph, Symbol, Use, UseKind, _file_of, _owner, _run_kind, _written_as
 
 Side = Literal["base", "head"]
 #: Lines `first` to `last` of a file, 1-based and inclusive, as a diff's hunk gives them.
@@ -184,26 +184,27 @@ def impact(
         raise ValueError(f"no use is of the kind {', '.join(sorted(unknown))}")
     ahead = dict(moved or {})
     back = {new: old for old, new in ahead.items()}
-    heads, bases = _Read(head, "head"), _Read(base, "base")
+    heads, bases = _Read(head, "head", {}), _Read(base, "base", ahead)
     touched: set[Touched] = set()
     for path, (before, after) in changed.items():
         touched |= heads.touched(path, after) | bases.touched(back.get(path, path), before)
     heads.starts = within(head, (one.id for one in touched if one.side == "head"))
     bases.starts = within(base, (one.id for one in touched if one.side == "base"))
-    heads.walked(depth, tests, kinds, {bases.moved(one, ahead) for one in bases.starts})
+    heads.walked(depth, tests, kinds, set(map(bases.at_head, bases.starts)))
     bases.walked(depth, tests, kinds, {heads.moved(one, back) for one in heads.starts})
-    users = _users(heads, bases, ahead)
+    users = _users(heads, bases)
     kept = users[:budget]
     cut = Counter(one.hops for one in users[budget:])
+    at_head = {(heads if one.side == "head" else bases).at_head(one.id) for one in touched}
     return Impact(
         tuple(sorted(touched)),
         tuple(kept),
-        _tested(heads, bases, ahead),
-        _unresolved(heads, bases, ahead, kept, depth, tests),
+        _tested(heads, bases),
+        _unresolved(heads, bases, kept, depth, tests),
         tuple(cut[hops] for hops in range(1, depth + 1)),
-        len(heads.unparsed() | {ahead.get(path, path) for path in bases.unparsed()}),
-        _overridden(heads, bases, touched, ahead, tests),
-        _created(heads, bases, touched, ahead, tests),
+        len(heads.unparsed() | set(map(bases.at_head, bases.unparsed()))),
+        _overridden(heads, bases, touched, at_head, tests),
+        _created(heads, bases, touched, at_head, tests),
     )
 
 
@@ -211,9 +212,11 @@ class _Read:
     """One side of the change, read on its graph: the definitions its changed lines are in and those inside them
     (`starts`), the changed ones of the other side at its paths (`others`), never users, and its walk."""
 
-    def __init__(self, graph: Graph, side: Side) -> None:
+    def __init__(self, graph: Graph, side: Side, ahead: Mapping[str, str]) -> None:
         self.graph = graph
         self.side: Side = side
+        #: Each file the change moved, from its path on this side to its head path: none on the head's.
+        self.ahead = ahead
         self.files = {one.path: one for one in graph.files}
         self.starts: set[str] = set()
         self.others: set[str] = set()
@@ -241,8 +244,7 @@ class _Read:
         graph = self.graph
 
         def into(here: str) -> list[Ref]:
-            getter = here in graph._getters
-            return [ref_of(one, here, getter=getter) for one in graph.uses_of(here, tests=True)]
+            return [ref_of(one, here, getters=graph._getters) for one in graph.uses_of(here, tests=True)]
 
         leave = frozenset() if tests else graph._tests
         self.found = walk(
@@ -259,6 +261,10 @@ class _Read:
         """`identifier` with its path mapped to the other side's where the change moved its file."""
         path = self.path_of(identifier)
         return f"{mapping.get(path, path)}{identifier[len(path) :]}"
+
+    def at_head(self, identifier: str) -> str:
+        """`identifier` at its head path (`moved`), by which a user or a test both sides find is listed once."""
+        return self.moved(identifier, self.ahead)
 
     def test(self, identifier: str) -> bool:
         return self.path_of(identifier) in self.graph._tests
@@ -297,75 +303,68 @@ class _Read:
         return found
 
 
-def _users(heads: _Read, bases: _Read, ahead: Mapping[str, str]) -> list[User]:
+def _users(heads: _Read, bases: _Read) -> list[User]:
     """Both sides' users, one found on both the head's: the source code's first, then the tests', each nearest first,
     then by id."""
     found = [User("head", user, len(via), via) for user, via in heads.found.items()]
     found += [
-        User("base", user, len(via), via)
-        for user, via in bases.found.items()
-        if bases.moved(user, ahead) not in heads.found
+        User("base", user, len(via), via) for user, via in bases.found.items() if bases.at_head(user) not in heads.found
     ]
     reads = {"head": heads, "base": bases}
     return sorted(found, key=lambda one: (reads[one.side].test(one.definition), one.hops, one.definition, one.side))
 
 
 def _overridden(
-    heads: _Read, bases: _Read, touched: Collection[Touched], ahead: Mapping[str, str], tests: bool
+    heads: _Read, bases: _Read, touched: Collection[Touched], changed: Set[str], tests: bool
 ) -> tuple[Override, ...]:
     """Each override of a method a changed line is in, as its side's `Graph.overrides` gives it: what a call
     dispatching to the changed method may run instead, so a review sees whether each still agrees (adk-review, amb
     #1247, #1249). Only the definitions the lines are in, never those `within` adds: a class's decorator changed would
     list each override of each of its methods. One the change changes too is none, one in a test file only where
     `tests`, and one both sides find, by its ids at their head paths, is listed once, the head's, as `users` lists a
-    user; source before tests."""
-    reads = {"head": (heads, {}), "base": (bases, ahead)}
-    changed = {reads[one.side][0].moved(one.id, reads[one.side][1]) for one in touched}
+    user; source before tests. `changed`, the definitions the lines are in, at their head paths (`_Read.at_head`)."""
+    reads = {"head": heads, "base": bases}
     found: dict[tuple[str, str], Override] = {}
     for one in sorted(touched, key=lambda one: one.side != "head"):
-        read, mapping = reads[one.side]
+        read = reads[one.side]
         if read.graph._kinds.get(one.id) != "method":
             continue
         for other in read.graph.overrides(one.id):
-            key = (read.moved(one.id, mapping), read.moved(other, mapping))
+            key = (read.at_head(one.id), read.at_head(other))
             if key[1] not in changed and key not in found and (tests or not read.test(other)):
                 found[key] = Override(one.side, one.id, other)
-    return tuple(sorted(found.values(), key=lambda one: (reads[one.side][0].test(one.override), one)))
+    return tuple(sorted(found.values(), key=lambda one: (reads[one.side].test(one.override), one)))
 
 
 def _created(
-    heads: _Read, bases: _Read, touched: Collection[Touched], ahead: Mapping[str, str], tests: bool
+    heads: _Read, bases: _Read, touched: Collection[Touched], changed: Set[str], tests: bool
 ) -> tuple[User, ...]:
     """Who creates each class whose field a changed line is in (`_maker_of`): each definition holding a call of the
     class or of a subclass that takes the field (`_taking`), at one step, its `via` that call, the first by line where
     it holds several (adk-review, amb #1234 rank 4, #1247, #1249: a field made required breaks `Outcome('t')`). Only
     the definitions the lines are in, as for `overrides`, so the class is not made changed and the field's readers stay
     its users; one the change changes too is none, one in a test file only where `tests`, one both sides find listed
-    once, the head's; source before tests, listed whole, as a creation that may break is never cut."""
-    reads = {"head": (heads, {}), "base": (bases, ahead)}
-    changed = {reads[one.side][0].moved(one.id, reads[one.side][1]) for one in touched}
+    once, the head's; source before tests, listed whole, as a creation that may break is never cut. `changed`, as
+    `_overridden` reads it."""
+    reads = {"head": heads, "base": bases}
     found: dict[str, User] = {}
     for one in sorted(touched, key=lambda one: (one.side != "head", one.id)):
-        read, mapping = reads[one.side]
+        read = reads[one.side]
         for call, made in read.creations(one.id):
-            key = read.moved(call.user_id, mapping)
+            key = read.at_head(call.user_id)
             if key in changed or (not tests and read.test(call.user_id)):
                 continue
             creator = User(one.side, call.user_id, 1, (as_step(ref_of(call, made), made),))
             if key not in found or (found[key].side == creator.side and creator.via < found[key].via):
                 found[key] = creator
-    return tuple(sorted(found.values(), key=lambda one: (reads[one.side][0].test(one.definition), one)))
+    return tuple(sorted(found.values(), key=lambda one: (reads[one.side].test(one.definition), one)))
 
 
 def _maker_of(graph: Graph, field: str) -> str:
     """The class `field` is a field of, by its id: a variable in the body of a class Python makes the `__init__` of,
     from its fields, and whose parameters sign.py reads (`Symbol.signed`), never an attribute a method of it sets;
     empty for any other definition, a file's path among them."""
-    path = _file_of(field)
-    qualname = field[len(path) + 2 :]
-    owner = qualname.rpartition(".")[0]
-    held = {one.qualname: one for one in graph._by_path.get(path, ()) if one.qualname in (owner, qualname)}
-    cls, variable = held.get(owner), held.get(qualname)
+    cls, variable = graph._by_id.get(_owner(field)), graph._by_id.get(field)
     if cls is None or variable is None or variable.kind != "variable" or cls.kind != "class":
         return ""
     return cls.id if cls.signed and _MAKER_MARKS.intersection(cls.marks) and graph._in_body(variable) else ""
@@ -389,24 +388,21 @@ def _taking(graph: Graph, cls: str, name: str) -> list[str]:
 
 def _passes_on(graph: Graph, cls: str, name: str) -> bool:
     """Whether a call of the class `cls`, below a class maker's, passes the field `name` to a made `__init__`."""
-    symbol = next((one for one in graph._by_path.get(_file_of(cls), ()) if one.id == cls), None)
-    if symbol is None:
+    if (symbol := graph._by_id.get(cls)) is None:
         return False
     if _MAKER_MARKS.intersection(symbol.marks):
         return symbol.signed and name in {one.lstrip("*").rstrip("=") for one in symbol.params}
     return all(f"{cls}.{own}" not in graph._kinds for own in _MAKERS)
 
 
-def _tested(heads: _Read, bases: _Read, ahead: Mapping[str, str]) -> tuple[str, ...]:
+def _tested(heads: _Read, bases: _Read) -> tuple[str, ...]:
     """The tests that reach the change on either side, by their head paths: a base-side one where the head still holds
     it, as a test the change deletes is none to run."""
-    found = heads.tests() | {ahead.get(path, path) for path in bases.tests()}
+    found = heads.tests() | set(map(bases.at_head, bases.tests()))
     return tuple(sorted(path for path in found if path in heads.files))
 
 
-def _unresolved(
-    heads: _Read, bases: _Read, ahead: Mapping[str, str], kept: Sequence[User], depth: int, tests: bool
-) -> tuple[int, ...]:
+def _unresolved(heads: _Read, bases: _Read, kept: Sequence[User], depth: int, tests: bool) -> tuple[int, ...]:
     """At each step from the first, the calls no graph resolves that may run what the step before reached: the
     changed definitions for the first, then the users listed that many uses away. A definition both sides walk is
     asked of once, at the head, as a user both find is listed once: asked of each side, one call counted twice."""
@@ -415,7 +411,7 @@ def _unresolved(
         if step == 1:
             reached = {
                 "head": heads.starts,
-                "base": {one for one in bases.starts if bases.moved(one, ahead) not in heads.starts},
+                "base": {one for one in bases.starts if bases.at_head(one) not in heads.starts},
             }
         else:
             reached = {
@@ -493,25 +489,25 @@ def within(graph: Graph, ids: Iterable[str]) -> set[str]:
     codegraph_rag's rule (`query._inside`), moved here (codegraph 0.5.0, item 2, amb #1214/#1215)."""
     found = set(ids)
     for one in list(found):
-        symbols = graph._by_path.get(_file_of(one), ())
-        if (held := next((symbol for symbol in symbols if symbol.id == one), None)) is not None:
+        if (held := graph._by_id.get(one)) is not None:
+            symbols = graph._by_path[held.path]
             found |= {other.id for other in symbols if held.first <= other.first and other.last <= held.last}
     return found
 
 
-def ref_of(one: Use, end: str, prefix: str = "", *, getter: bool = False) -> Ref:
+def ref_of(one: Use, end: str, prefix: str = "", *, getters: Container[str] = frozenset()) -> Ref:
     """A use that `Graph.uses_of(end)` gives, as a step into `end`: `through` the definition it reaches where that is
     not `end` (an override `end` is, a class whose `__init__` `end` is), and ambiguous where it is one of several
-    files that answer; each id behind `prefix` (codegraph_rag's `UseIndex`, which reads it so). With `getter`, `end`
-    a method marked `property` or `cached_property` (`Graph._getters`), a read of it is a call: it runs the getter, as
-    `Graph.callers` lists it (codegraph 0.5.0, part B2)."""
+    files that answer; each id behind `prefix` (codegraph_rag's `UseIndex`, which reads it so). Where `end` is one of
+    `getters` (`Graph._getters`), a read of it is a call: it runs the getter, as `Graph.callers` lists it
+    (`model._run_kind`; codegraph 0.5.0, part B2)."""
     through = "" if not one.symbol or one.symbol == end else f"{prefix}{one.symbol}"
     return Ref(
         f"{prefix}{one.user_id}",
         f"{prefix}{one.path}",
         one.line,
         one.name,
-        "call" if getter and one.kind == "read" else one.kind,
+        _run_kind(one, end, getters),
         f"{prefix}{end}",
         through,
         one.dispatch,

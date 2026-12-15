@@ -31,6 +31,7 @@ from codegraph.model import _MAKERS as MAKERS  # the methods a call of a class r
 from codegraph.model import (
     _called_name,  # the last part of a call's name, by which `possible_callers` matches it
     _private,  # a name Python mangles by its class: codegraph's `lookup` and `overrides`' rule
+    _run_kind,  # a read of a getter is a call: `callers`' rule
     _Ways,  # where a test file's override may run: codegraph's `_runs`' rule
     _written_as,  # the names a call of a definition is written with: `possible_callers`' rule
 )
@@ -151,9 +152,10 @@ class UseIndex:
             if (f"{prefix}{one.path}", one.user, one.line, one.name, one.kind) not in crossed:
                 self._use(one, prefix, prefix)
         for end in [*(one.id for one in graph.symbols), *sorted({one.path for one in graph.files})]:
-            getter = end in graph._getters
             refs = [
-                ref_of(one, end, prefix, getter=getter) for one in graph.uses_of(end, tests=True) if one.user_id != end
+                ref_of(one, end, prefix, getters=graph._getters)
+                for one in graph.uses_of(end, tests=True)
+                if one.user_id != end
             ]
             if refs:
                 self.into[f"{prefix}{end}"] += refs
@@ -190,8 +192,7 @@ class UseIndex:
 
     def _at(self, one: Use, prefix: str, end: str = "") -> tuple[str, str, int, str, str]:
         """A use's user, file, line, name and kind, by workspace ids: a read of a getter `end` a call (`getters`)."""
-        kind = "call" if one.kind == "read" and end in self.getters else one.kind
-        return f"{prefix}{one.user_id}", f"{prefix}{one.path}", one.line, one.name, kind
+        return f"{prefix}{one.user_id}", f"{prefix}{one.path}", one.line, one.name, _run_kind(one, end, self.getters)
 
     def _runs(self, symbol: str, call: bool, dispatch: bool) -> list[tuple[str, bool]]:
         """What a use reaching `symbol` may run besides it, as codegraph's `_runs` reads it, across repositories, each

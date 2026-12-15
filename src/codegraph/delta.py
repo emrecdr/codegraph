@@ -82,7 +82,7 @@ from functools import cache
 from itertools import chain
 from pathlib import PurePosixPath
 
-from .model import _EVERY_CLASS, _MAKER_MARKS, _STDLIB, LOCALS, Graph, Import, Symbol, Use, _file_of
+from .model import _EVERY_CLASS, _MAKER_MARKS, _STDLIB, LOCALS, Graph, Import, Symbol, Use, _file_of, _owner
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -393,19 +393,7 @@ def _on_object(one: BrokenUse, classes: Mapping[str, tuple[str, bool]], members:
 def _members(head: Graph) -> frozenset[str]:
     """The names of the members the classes of `head` define, each its own: a method, a variable of its body or one a
     method sets on its object, a nested class. A member a base defines is the base's own, so among these too."""
-    kinds = head._kinds
-    return frozenset(
-        one.qualname.rpartition(".")[2]
-        for one in head.symbols
-        if kinds.get(f"{one.path}::{one.qualname.rpartition('.')[0]}") == "class"
-    )
-
-
-def _owner(lost: str) -> str:
-    """The class whose member `lost` is, by its id: empty for a module's own definition, or a file."""
-    path, _, qualname = lost.rpartition("::")
-    owner = qualname.rpartition(".")[0]
-    return f"{path}::{owner}" if path and owner else ""
+    return frozenset(one.qualname.rpartition(".")[2] for held in head._class_members.values() for one in held)
 
 
 def _looked_up_in(lost: str, *, definition: bool) -> tuple[str, str] | None:
@@ -642,9 +630,8 @@ class _Fits:
 
     def __init__(self, graph: Graph) -> None:
         self.graph = graph
-        self.symbols = {one.id: one for one in graph.symbols}
+        self.symbols = graph._by_id
         self.kinds = graph._kinds
-        self.members: dict[str, list[str]] | None = None
         #: Each call site's records: a diamond's member (`lookup`'s several), a `super()` member found on two bases,
         #: is one record a definition, each of one call.
         self.calls: dict[Hashable, list[Use]] = defaultdict(list)
@@ -944,12 +931,7 @@ class _Fits:
 
     def _members_of(self, cls: str) -> list[str]:
         """The names a class defines itself, by its id."""
-        if self.members is None:
-            self.members = defaultdict(list)
-            for one in self.graph.symbols:
-                if self.kinds.get(owner := _owner(one.id)) == "class":
-                    self.members[owner].append(one.qualname.rpartition(".")[2])
-        return self.members.get(cls, [])
+        return [one.qualname.rpartition(".")[2] for one in self.graph._class_members.get(cls, ())]
 
     def _marked_abstract(self, definition: str) -> bool:
         """Whether a definition is abstract as Python reads it: marked so (`abc.abstractmethod`, by its file's
