@@ -208,6 +208,7 @@ graph.callers("pkg/core.py::Engine.run")  # the call sites that may run it (test
 graph.callees("pkg/core.py::Engine.run")  # every call site in its code, resolved or not (a module's code by its path)
 graph.possible_callers("pkg/core.py::Engine.run")  # calls resolved nowhere, named like it, near it: leads (tests=True)
 graph.overrides("pkg/core.py::Engine.run")  # the subclasses' definitions a dispatching call may run instead
+graph.off_path()  # imports outside that a file here would answer, were its folder on the path: leads
 graph.used_by("pkg/core.py::Engine", transitive=True)  # the definitions whose code uses it, and theirs (tests=True)
 graph.uses_of("pkg/core.py::Engine")  # the Use records behind used_by, each saying how (tests=True)
 graph.unparsed()  # what every answer is "at least" of
@@ -294,7 +295,15 @@ reaches every file of that project, never another's, but in a uv workspace (a ro
 `[tool.uv.workspace]`, its `members` less its `exclude`), whose installed members' roots reach every member's files and
 the root's: uv installs a member that is
 packaged, or that a workspace project requires, though it declares no build system. Left out, a `src` layout's tests
-read their package as outside.
+read their package as outside, and `graph.off_path()` says apart which files would answer each such import, were their
+folder on the path: `OffPath(path, line, module, files)`, the import by its path, line and module as written, and each
+parsed `.py` file whose path ends in the module's parts (`<folder>/pkg/mod.py` or `<folder>/pkg/mod/__init__.py` for
+`pkg.mod`, any folder, the top too), the import's status kept `external`. A lead, as `possible_callers` are, never kept
+in the graph; never a relative import, one through a package here on its path (a compiled `pkg._native`, which a copy
+elsewhere answers only as a regular package put first), nor one of the standard library's names, as link reads them
+(`tools/json.py` is noise for `import json`). Each file is read as if its folder alone were added, so one CPython passes
+over there is listed too: a module beside a package of its name (a run takes the package), or below a folder a module
+of its name stands in for (`a/b.py` beside `a.py`).
 `installed=["dep/src"]` puts folders on every file's path, as an environment installs a dependency built in the same
 tree. A file's own `sys.path.insert` or `.append`, built from `__file__`, reaches the imports written after it, each
 step taken as CPython takes it (`os.path.dirname` and `.parent` drop the last part as written, a literal `..` among
@@ -482,6 +491,8 @@ These shapes hold from one release to the next:
 - `Graph.callers(symbol, *, tests=False)` and `callees(user)`, each a tuple of `Use`; `used_by(target, *, tests=False,
   transitive=False)` and `tests_for(path, *, transitive=False, candidates=False)`, each a tuple of ids or paths; and
   `symbols`, the graph's tuple of `Symbol`.
+- `Graph.off_path() -> tuple[OffPath, ...]`, each `OffPath(path, line, module, files)`: an import outside, by its path,
+  line and module as written, and `files`, sorted, the files here that would answer it, were their folder on the path.
 - The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch)`, with
   `user_id`; `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy,
   type_checking)`; `Symbol(path, qualname, kind, first, head, last)`, with `id`.

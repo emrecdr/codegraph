@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from conftest import graph
 
-from codegraph import Graph, Use, build
+from codegraph import Graph, OffPath, Use, build, looks_like_test
 
 
 def sites(g: Graph, user: str, *kinds: str) -> list[tuple]:
@@ -775,6 +775,75 @@ def test_possible_callers_reach_a_file_that_holds_a_caller_though_it_imports_non
     )
     assert [one.user_id for one in g.callers("sub.py::Sub.step")] == ["run.py::go"]
     assert [(one.path, one.name) for one in g.possible_callers("sub.py::Sub.step")] == [("run.py", "x.step")]
+
+
+#: A src layout with no configuration: no run of the test puts `src` on its path, so its imports read as outside.
+SRC = {
+    "src/pkg/__init__.py": "",
+    "src/pkg/mod.py": "def total():\n    return 1\n",
+    "tests/test_mod.py": "from pkg.mod import total\nfrom pkg import mod\nimport pkg.mod\n",
+}
+#: What makes `src` an install root: a packaged project's.
+PACKAGED = {"pyproject.toml": '[build-system]\nrequires = ["hatchling"]\nbuild-backend = "hatchling.build"\n'}
+
+
+def test_an_import_outside_that_a_file_here_would_answer_off_the_path_is_a_lead_its_status_kept() -> None:
+    """adk-review (amb #1237 item 8, #1247, yes in #1249; the owner's approval of 2026-12-15): with no configuration,
+    `src/pkg/mod.py` is on no test's path, so `from pkg.mod import total` is `external`, and stays so; `off_path` says
+    apart which files would answer it, were their folder on the path, a package by its `__init__.py`. Each import once,
+    by its path, line and module as written; derived from the records, never kept in the graph's JSON."""
+    g = graph(SRC)
+    assert {one.status for one in g.imports} == {"external"}
+    assert g.off_path() == (
+        OffPath("tests/test_mod.py", 1, "pkg.mod", ("src/pkg/mod.py",)),
+        OffPath("tests/test_mod.py", 2, "pkg", ("src/pkg/__init__.py",)),
+        OffPath("tests/test_mod.py", 3, "pkg.mod", ("src/pkg/mod.py",)),
+    )
+    assert Graph.from_json(g.to_json()).off_path() == g.off_path()
+
+
+def test_every_file_that_would_answer_is_listed_but_one_not_parsed_and_a_stub() -> None:
+    """Each file that would answer, a package's `__init__.py` too; never one not parsed (a syntax error, a withheld
+    file), nor a stub, `.pyi`, which no run imports. An import of two names from one module is one lead."""
+    files = {
+        "src/pkg/mod.py": "def total():\n    return 1\n",
+        "vendor/pkg/mod/__init__.py": "",
+        "build/lib/pkg/mod.py": "def total():\n    return 2\n",
+        "old/pkg/mod.py": "def (:\n",
+        "kept/pkg/mod.py": "",
+        "stubs/pkg/mod.pyi": "def total() -> int: ...\n",
+        "tests/test_mod.py": "from pkg.mod import total, total as again\n",
+    }
+    g = build(files, commit="abc123", tests=looks_like_test, unread={"kept/pkg/mod.py": "holds a key"})
+    answers = ("build/lib/pkg/mod.py", "src/pkg/mod.py", "vendor/pkg/mod/__init__.py")
+    assert g.off_path() == (OffPath("tests/test_mod.py", 1, "pkg.mod", answers),)
+
+
+def test_a_resolved_import_a_relative_one_the_standard_library_s_and_one_through_a_package_here_are_no_leads() -> None:
+    """An import a file here answers is no lead, nor a relative one, never outside; nor one whose top name is the
+    standard library's, as link reads it (delta's `_standard`): for `import json`, `tools/json.py` is noise. Nor one
+    through a package here on its path (a compiled `fast._native`): a copy elsewhere answers it only as a regular
+    package put first on the path, never as a namespace copy (CPython 3.14)."""
+    files = {
+        **SRC,
+        **PACKAGED,
+        "tools/json.py": "",
+        "tools/email/mime.py": "",
+        "app/__init__.py": "",
+        "app/fast/__init__.py": "",
+        "app/run.py": "import json\nfrom email.mime import text\nfrom .gone import total\nimport app.fast._native\n",
+        "build/app/fast/_native.py": "",
+        "lib.py": "",
+        "main.py": "import lib\n",
+    }
+    g = build(files, commit="abc123", tests=looks_like_test, config=PACKAGED)
+    statuses = {(one.path, one.line): (one.status, bool(one.packages)) for one in g.imports}
+    assert statuses[("tests/test_mod.py", 1)] == ("local", True)
+    assert statuses[("main.py", 1)] == ("local", False)
+    assert statuses[("app/run.py", 1)] == statuses[("app/run.py", 2)] == ("external", False)
+    assert statuses[("app/run.py", 3)] == ("unresolved", False)
+    assert statuses[("app/run.py", 4)] == ("external", True)
+    assert g.off_path() == ()
 
 
 #: A repository's interface, a source override of it, and test files, each test's parameter a fixture here: one defining

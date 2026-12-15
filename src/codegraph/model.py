@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, fields
 from functools import cache, cached_property
@@ -133,6 +134,18 @@ class Use:
     def user_id(self) -> str:
         """The using definition's id, or the module's path for its own code."""
         return f"{self.path}::{self.user}" if self.user else self.path
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class OffPath:
+    """An import outside the repository, at `path`'s `line`, that a file here would answer, were its folder on the
+    path: `module` as written, `files` each one that would, sorted. A lead `Graph.off_path` gives, never a record of a
+    graph."""
+
+    path: str
+    line: int
+    module: str
+    files: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -299,6 +312,34 @@ class Graph:
             for name in names
             for one in self._unresolved_calls.get(name, ())
             if one.path in near and (tests or one.path not in self._tests)
+        }
+        return tuple(sorted(found))
+
+    def off_path(self) -> tuple[OffPath, ...]:
+        """Each import outside the repository that a file here would answer, were that file's folder on the path: one
+        whose path ends in the module's parts, `<folder>/a/b.py` or `<folder>/a/b/__init__.py` for `a.b`, the folder
+        any, the repository's top among them. With no configuration, `src/pkg/mod.py` is on no test's path, so `from
+        pkg.mod import total` is `external`, and stays so: nothing tells whether a run puts `src` on its path, and
+        this says only that a file here would answer (adk-review, amb #1237 item 8, #1247, yes in #1249; the owner's
+        approval of 2026-12-15). Leads, as `possible_callers` are, never kept in the graph. Never a relative import,
+        which is never outside (its module as written, `._x`, names no folder either); never a module whose top name is
+        the standard library's, which link reads as the library's but where a file at the top stands in, as delta's
+        `_standard` does: a copy elsewhere answers only from a folder put before the library (`PYTHONPATH`, a script's
+        own), never one an install puts after it (CPython 3.14), and `import json` means the library's, so
+        `tools/json.py` is noise; nor one through a package here on its path (`packages`, a compiled `pkg._native`),
+        which a copy elsewhere answers only as a regular package put before it on the path (CPython 3.14: a namespace
+        copy never, and a run's order is not followed); never a file not parsed. Each import once, by its path, line
+        and module as written (`from m import a, b` is one), sorted. A named limit: each file is read as if its folder
+        alone were added, so one CPython would pass over at that folder is listed too, a module beside a package of its
+        name (`a/b.py` beside `a/b/__init__.py`, which a run takes) or below a folder a module of its name stands in for
+        (`a/b.py` beside `a.py`, which makes `a` no package)."""
+        found = {
+            OffPath(one.path, one.line, one.module, files)
+            for one in self.imports
+            if one.status == "external"
+            and not one.packages
+            and one.module.partition(".")[0] not in sys.stdlib_module_names
+            and (files := self._answering.get(tuple(one.module.split("."))))
         }
         return tuple(sorted(found))
 
@@ -493,6 +534,20 @@ class Graph:
             if one.status == "unresolved" and one.kind in _CALLS:
                 held.setdefault(_called_name(one.name), []).append(one)
         return held
+
+    @cached_property
+    def _answering(self) -> dict[tuple[str, ...], tuple[str, ...]]:
+        """Each module's parts, and the files parsed here that would answer it, were the folder before those parts on
+        the path, for `off_path`: each `.py` file under each tail of its module's parts, `src/pkg/mod.py` under
+        `(pkg, mod)` and `(mod)` (and `(src, pkg, mod)`), a package by its `__init__.py` under its folder's. Built once,
+        a few keys a file, so a question is one lookup an import. A stub, `.pyi`, answers no run, and is none."""
+        held: dict[tuple[str, ...], list[str]] = {}
+        for one in self.files:
+            if one.parsed and one.path.endswith(".py"):
+                parts = module_parts(one.path)
+                for start in range(len(parts)):
+                    held.setdefault(parts[start:], []).append(one.path)
+        return {parts: tuple(sorted(paths)) for parts, paths in held.items()}
 
     @cached_property
     def _below(self) -> dict[str, list[str]]:

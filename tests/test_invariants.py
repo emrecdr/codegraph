@@ -19,6 +19,7 @@ from codegraph import Delta, Graph, build, diff, looks_like_test
 from codegraph.config import declared
 from codegraph.extract import extract, facts_of
 from codegraph.link import link
+from codegraph.model import module_parts
 
 FOLDERS = ("", "pkg/", "pkg/sub/", "app/", "src/pkg/", "tests/", "lib/")
 MODULES = ("core", "util", "base", "types", "test_core", "__init__")
@@ -106,6 +107,13 @@ def _holds(files: dict[str, str], seed: int) -> None:
     leads = [(one, symbol.qualname) for symbol in g.symbols for one in g.possible_callers(symbol.id, tests=True)]
     named = all(one.name.endswith(qualname.rpartition(".")[2]) for one, qualname in leads)
     assert named and all(one.status == "unresolved" for one, _qualname in leads), seed
+    parsed = {one.path for one in g.files if one.parsed}
+    outside = {(one.path, one.line, one.module) for one in g.imports if one.status == "external" and not one.packages}
+    off = [(one, tuple(one.module.split("."))) for one in g.off_path()]
+    assert all((one.path, one.line, one.module) in outside for one, _parts in off), seed
+    assert all(parts[0] not in sys.stdlib_module_names for _one, parts in off), seed
+    assert all(set(one.files) <= parsed for one, _parts in off), seed
+    assert all(module_parts(path)[-len(parts) :] == parts for one, parts in off for path in one.files), seed
     facts = [extract(path, text) for path, text in files.items()]
     assert [facts_of(path, text, ast.parse(text)) for path, text in files.items()] == facts, seed
     held = dict(zip(files, facts, strict=True))
@@ -129,9 +137,10 @@ def _holds(files: dict[str, str], seed: int) -> None:
 @pytest.mark.parametrize("first", range(0, SEEDS, 25))
 def test_a_tree_made_at_random_holds_what_every_graph_holds(first: int) -> None:
     """It reads back whole; each id an import or a base names is a definition's; no class is its own base; an import
-    is ambiguous exactly where two files or more answer it; each local import makes an importer; the facts' order
-    changes nothing, with pytest's `pythonpath` read for the files a session imports too; nor does a file of another
-    language or at a path git never lists."""
+    is ambiguous exactly where two files or more answer it; each local import makes an importer; each off-path lead is
+    an import outside, through no package here and of no standard library name, and each file it lists is parsed and
+    ends in the module's parts; the facts' order changes nothing, with pytest's `pythonpath` read for the files a
+    session imports too; nor does a file of another language or at a path git never lists."""
     for seed in range(first, first + 25):
         _holds(tree(seed), seed)
 
