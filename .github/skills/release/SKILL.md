@@ -16,7 +16,7 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    ```
 
    `uv.lock` records the version: without `uv lock`, CI's `uv sync --locked` fails. `--all-extras` keeps the `mcp`
-   extra, which the type check of `codegraph_rag/mcp_server.py` and `tests/rag/test_mcp.py` need.
+   extra, which the type check of `codegraph_rag/mcp_server.py` needs, and `tests/rag/test_mcp.py` to run.
 2. **Gate.** Run `.github/skills/validate-change` in full.
 3. **Commit** on a feature branch cut from `develop`, never straight on `main` (a fix that cannot wait branches from
    `main`, with the owner's word, and `develop` then takes it in). The subject starts `codegraph:` (or `ci:` for
