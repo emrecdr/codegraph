@@ -282,6 +282,10 @@ class _Read:
     def test(self, identifier: str) -> bool:
         return self.path_of(identifier) in self.graph._tests
 
+    def runs(self, method: str, override: str) -> bool:
+        """Whether a call dispatching to `method` may run `override` on this side (`dispatched`, over `uses_of`)."""
+        return dispatched((ref_of(one, override) for one in self.graph.uses_of(override, tests=True)), method)
+
     def tests(self) -> set[str]:
         """The test files that reach a changed definition on this side: each holding one, each holding a user the walk
         through the tests finds, and each that imports, names or takes from a changed one's file (`tests_for`)."""
@@ -334,8 +338,9 @@ def _overridden(
     dispatching to the changed method may run instead, so a review sees whether each still agrees (adk-review, amb
     #1247, #1249). Only the definitions the lines are in, never those `within` adds: a class's decorator changed would
     list each override of each of its methods. One the change changes too is none, one in a test file only where
-    `tests`, and one both sides find, by its ids at their head paths, is listed once, the head's, as `users` lists a
-    user; source before tests. `changed`, the definitions the lines are in, at their head paths (`_Read.at_head`)."""
+    `tests` and a call dispatching to the method may run it (`dispatched`, the rule codegraph_rag reads too), and one
+    both sides find, by its ids at their head paths, is listed once, the head's, as `users` lists a user; source before
+    tests. `changed`, the definitions the lines are in, at their head paths (`_Read.at_head`)."""
     reads = {"head": heads, "base": bases}
     found: dict[tuple[str, str], Override] = {}
     for one in sorted(touched, key=lambda one: one.side != "head"):
@@ -344,8 +349,9 @@ def _overridden(
             continue
         for other in read.graph.overrides(one.id):
             key = (read.at_head(one.id), read.at_head(other))
-            if key[1] not in changed and key not in found and (tests or not read.test(other)):
-                found[key] = Override(one.side, one.id, other)
+            if key[1] in changed or key in found or (read.test(other) and not (tests and read.runs(one.id, other))):
+                continue
+            found[key] = Override(one.side, one.id, other)
     return tuple(sorted(found.values(), key=lambda one: (reads[one.side].test(one.override), one)))
 
 
@@ -546,6 +552,15 @@ def ref_of(one: Use, end: str, prefix: str = "", *, getters: Container[str] = fr
         one.dispatch,
         one.status == "ambiguous",
     )
+
+
+def dispatched(refs: Iterable[Ref], method: str) -> bool:
+    """Whether a call dispatching to `method` may run the override `refs` go into: one of them reaches `method` and
+    dispatches (`Ref.through`). The uses into an override in a test file are kept only where codegraph's `_Ways` lead
+    its object to the call, one file reaching both the call's file and the fake's (`Graph._may_run`; codegraph_rag's
+    `UseIndex` across repositories), so this is the rule by which `impact` lists a test file's override, and
+    codegraph_rag's too: one rule, never a copy (review round 1 of 0.5.0: core listed one whatever the ways)."""
+    return any(ref.dispatch and ref.through == method for ref in refs)
 
 
 def as_step(ref: Ref, used: str) -> UseStep:

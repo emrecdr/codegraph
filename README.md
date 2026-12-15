@@ -519,8 +519,10 @@ Its `Impact` holds sorted tuples:
 - `overrides`: `Override(side, changed, override)`, each override of a method a changed line is in, as its side's
   `Graph.overrides` gives it: what a call dispatching to the changed method may run instead, so a review sees whether
   each still agrees. Only the methods the changed lines are in, never those inside a changed class (its decorator
-  changed lists none); one the change changes too is none, one in a test file only with `tests`, and one both sides
-  find is listed once, the head's; source before tests.
+  changed lists none); one the change changes too is none, one in a test file only with `tests` and where a call
+  dispatching to the method may run it, one file reaching both the call's file and the fake's (`reach.dispatched`,
+  codegraph_rag's rule too, as `callers` reads the ways), and one both sides find is listed once, the head's; source
+  before tests.
 - `creators`: `User(side, definition, 1, via)`, for each changed field of a signed dataclass, NamedTuple or pydantic
   model (a variable in its body that `changed` holds, never an attribute a method sets), each definition holding a
   call that creates the class, its `via` that call: a field is a parameter of the `__init__` Python makes, so adding a

@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1417 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1418 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -226,7 +226,8 @@ hold a changed definition, hold a user the walk through the tests finds, or reac
 path; and what it is at least of: `unresolved` per step (the `possible_callers` of what the step before reached, but in
 code listed already), `cut` per depth, `unparsed`; and apart, `overrides` (`Override(side, changed, override)`), each
 override of a method a changed line is in, as `Graph.overrides` gives it, never of what `within` adds (a class's
-decorator changed lists none), a changed one never, tests only with `tests`, one both sides find the head's:
+decorator changed lists none), a changed one never, tests only with `tests` and where a dispatching call may run one
+(`dispatched`, codegraph_rag's too), one both sides find the head's:
 adk-review's ask (amb #1247, #1249). And `creators` (each a `User` at one step): for each changed field of a signed
 dataclass, NamedTuple or pydantic model, each definition holding a call creating the class or a subclass that takes the
 field (`_maker_of`, `_taking`), its `via` that call, the class not made changed (amb #1234 rank 4, #1247). A file's

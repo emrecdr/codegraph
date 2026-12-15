@@ -239,13 +239,18 @@ def test_kinds_keep_the_steps_past_the_first_to_those_uses_and_the_tests_to_ever
         impact(g, g, change, kinds={"calls"})
 
 
-#: `Base.run` and two overrides of it, one in a test file; `Base.run`'s body is line 3, `Fast.run`'s line 8.
+#: `Base.run` and two overrides of it, one in a test file that hands its fake to app.py's `go`, whose call dispatches
+#: to the method; `Base.run`'s body is line 3, `Fast.run`'s line 8.
 RUNS = {
     "lib.py": (
         "class Base:\n    def run(self):\n        return 1\n\n\n"
         "class Fast(Base):\n    def run(self):\n        return 2\n"
     ),
-    "tests/test_lib.py": "from lib import Base\n\n\nclass Fake(Base):\n    def run(self):\n        return 3\n",
+    "app.py": "from lib import Base\n\n\ndef go(b: Base):\n    return b.run()\n",
+    "tests/test_lib.py": (
+        "from app import go\nfrom lib import Base\n\n\nclass Fake(Base):\n    def run(self):\n        return 3\n\n\n"
+        "def test_go():\n    assert go(Fake())\n"
+    ),
 }
 FAST = Override("head", "lib.py::Base.run", "lib.py::Fast.run")
 FAKE = Override("head", "lib.py::Base.run", "tests/test_lib.py::Fake.run")
@@ -484,3 +489,21 @@ def test_a_definition_creating_two_classes_whose_fields_changed_is_listed_with_e
         creation("app.py::u", 5, "lib.py::A", "A"),
         creation("app.py::u", 5, "lib.py::B", "B"),
     )
+
+
+def test_a_test_file_s_override_is_listed_only_where_a_dispatching_call_may_run_it() -> None:
+    """Review round 1 of 0.5.0 (finding 5): one rule for `impact` and codegraph_rag's, `dispatched`, as `callers` and
+    `uses_of` read codegraph's `_Ways`: an override in a test file is listed, with `tests`, only where a call
+    dispatching to the changed method may run it, one file reaching both the call's file and the fake's. `Fake`,
+    handed to app.py's `go` by its own test, is; `Stub`, whose file reaches lib.py alone, never app.py, and which no
+    file reaching app.py reaches, is not, as `go(b)` is never given one: codegraph_rag listed it so, core both."""
+    files = {
+        **RUNS,
+        "tests/test_stub.py": (
+            "from lib import Base\n\n\nclass Stub(Base):\n    def run(self):\n        return 4\n\n\n"
+            "def test_stub():\n    assert Stub().run()\n"
+        ),
+    }
+    base, head = changed(files, {"lib.py": files["lib.py"].replace("return 1", "return 10")})
+    found = impact(base, head, {"lib.py": Changed(((3, 3),), ((3, 3),))}, tests=True)
+    assert found.overrides == (FAST, FAKE)

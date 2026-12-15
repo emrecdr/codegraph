@@ -38,7 +38,7 @@ from codegraph.config import NAMES
 from codegraph.extract import PYTHON, _parsed, symbols_of
 from codegraph.link import _first_package, _packages_of, _trie  # how link reads roots: one rule for both packages
 from codegraph.model import _EVERY_CLASS, _private, module_parts
-from codegraph.reach import code_lines, innermost, within  # impact_of_diff's mapping: the core's rule
+from codegraph.reach import code_lines, dispatched, innermost, within  # the core's rules: the mapping, the overrides
 
 from . import discover, search
 from .calls import (
@@ -541,8 +541,9 @@ def _overridden(workspace: Workspace, named: Collection[str]) -> list[Override]:
 
 def _dispatched(index: UseIndex, changed: str, override: str) -> bool:
     """Whether a call dispatching to `changed` may run `override`, as `UseIndex.into` keeps it: an override in a test
-    file only where codegraph's `_Ways` say one file reaches both the call's file and the override's."""
-    return any(ref.dispatch and ref.through == changed for ref in index.into.get(override, ()))
+    file only where codegraph's `_Ways` say one file reaches both the call's file and the override's. codegraph's own
+    rule (`reach.dispatched`), which its `impact` reads too (review round 1 of 0.5.0)."""
+    return dispatched(index.into.get(override, ()), changed)
 
 
 def _inside(workspace: Workspace, named: set[str]) -> set[str]:
