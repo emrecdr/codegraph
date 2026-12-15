@@ -16,7 +16,7 @@ pytest.importorskip("mcp")
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, InputRequiredResult
 
-from codegraph_rag import discover
+from codegraph_rag import cli, discover, query
 from codegraph_rag.mcp_server import build_server
 
 
@@ -277,3 +277,23 @@ def test_every_tool_answers_in_text_alone(tmp_path: Path) -> None:
     assert [tool.name for tool in tools if tool.output_schema is not None] == []
     assert getattr(answer, "structured_content", None) is None
     assert text_of(answer).startswith("2 repositories in")
+
+
+def test_the_groups_connections_takes_are_an_enum_of_query_s_names(tmp_path: Path) -> None:
+    """The principal audit of 2026-12-15, validated: the schema said `{"items": {"type": "string"}}`, the names in the
+    description alone, so an agent learned them only from the error a wrong one gave. The enum is `query.GROUP_NAMES`,
+    the one place the names are kept, which the command's `--group` takes as its choices too."""
+    server = build_server(editable(tmp_path))
+
+    async def asked() -> list:
+        return await server.list_tools()
+
+    (tool,) = [one for one in asyncio.run(asked()) if one.name == "connections"]
+    items = tool.input_schema["properties"]["groups"]["anyOf"][0]["items"]
+    assert items == {"enum": list(query.GROUP_NAMES), "type": "string"}
+    wrong = server.call_tool("connections", {"id": "shared", "groups": ["nope"]})
+    with pytest.raises(Exception, match="no group 'nope': the groups are imports, imported by"):
+        asyncio.run(wrong)
+    with pytest.raises(SystemExit) as refused:
+        cli._parser().parse_args(["connections", "shared", "--group", "nope"])
+    assert refused.value.code == cli.USAGE

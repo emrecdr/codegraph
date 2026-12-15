@@ -804,7 +804,8 @@ what imports it (each with the definition the import takes, through re-exports t
 and subclasses, what a method overrides and where it is overridden, what it calls and uses and who calls and uses it
 (the tests apart, as for imports), and a repository's pins; a definition's calls are its own code's, and a folder or a
 repository adds up its files', leaving out the edges inside it; an id that names none of these exactly is refused with
-what it may be. It answers the groups asked for alone with `groups` (`--group`).
+what it may be. It answers the groups asked for alone with `groups` (`--group`), each one of the names
+`query.GROUP_NAMES` holds, which the command takes as its choices and the MCP tool's schema as an enum.
 
 ### Search: `find` and `context`
 

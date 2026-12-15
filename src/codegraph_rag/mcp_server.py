@@ -25,7 +25,7 @@ from typing import Annotated, Any
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import Icon, ToolAnnotations
-from pydantic import Field
+from pydantic import Field, WithJsonSchema
 
 from . import clones, query, render
 from .cli import (
@@ -61,6 +61,12 @@ Offset = Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)]
 Detailed = Annotated[bool, Field(description=DETAILED)]
 MaxDepth = Annotated[int | None, Field(description=MAX_DEPTH, ge=1, le=DEPTH_MOST)]
 Id = Annotated[str, Field(description="repo/path::Name, repo/path, a folder as repo/path, or a repository")]
+#: A group of `connections`, an enum in the schema made from the one tuple of names `query` keeps: as a string, the
+#: names were in the description alone, and an agent learned them from the error a wrong one gave (the principal audit
+#: of 2026-12-15, validated). A `Literal` made from the tuple is no type a checker reads (pyrefly: `invalid-literal`),
+#: so the schema is given, and a name not there is still `query`'s to refuse, naming them; the command's `--group`
+#: takes the same tuple as its choices.
+GroupName = Annotated[str, WithJsonSchema({"type": "string", "enum": list(query.GROUP_NAMES)})]
 INSTRUCTIONS = """\
 Code search and change impact across the Python repositories of one workspace, from a deterministic code graph:
 find_code and code_context find the code a question names (BM25 over names, comments and docstrings, one step along
@@ -181,7 +187,7 @@ def build_server(root: Path) -> MCPServer:
     def connections(
         id: Annotated[str, Field(description="repo/path, repo/path::Name, a folder as repo/path, or a repository")],
         groups: Annotated[
-            list[str] | None, Field(description=f"The groups to answer, of: {', '.join(query.GROUP_NAMES)}")
+            list[GroupName] | None, Field(description="The groups to answer; every group where none is named")
         ] = None,
         limit: Lines = render.LINES,
         offset: Offset = 0,

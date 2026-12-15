@@ -278,7 +278,8 @@ by patching it under CPython.
   offset passes its end, so every page says them (`render._kept`); a chain is one step a line, nearest first, whole
   where `detailed`; `impact` gives the changed repository first, then the soonest reached, and every repository's tests
   to run before any long list; JSON holds every record. The command line refuses what the MCP schema refuses, exit 2
-  (`cli._between`), and the API a limit, a budget or a depth below 1 (`query.at_least_one`).
+  (`cli._between`; a group one of `query.GROUP_NAMES`, `--group`'s choices and the schema's enum), and the API a limit,
+  a budget or a depth below 1 (`query.at_least_one`).
 - Asked on several threads at once (each MCP tool runs on a worker thread; Claude Code sends read-only tools in
   parallel): one open at a time (`workspace.Opener`), a call that comes meanwhile sharing the next one, given the
   newest workspace as `previous`, so an answer is never older than the call and nothing is built twice, an open's

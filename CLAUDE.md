@@ -380,7 +380,8 @@ empty): a patch's target, checked by patching it under CPython.
   changed repository first, then the soonest reached, and every repository's tests to run before any long list; JSON
   holds every record whole (the audit of 0.4.0: cut at its end, `duplicate_groups` lost its not-parsed files and
   `impact` a repository's tests to run). The command line refuses what the MCP schema refuses, exit 2 (`cli._between`,
-  its bounds shared), and the API a limit, a budget or a depth below 1 (`query.at_least_one`).
+  its bounds shared; a group of `connections` one of `query.GROUP_NAMES`, `--group`'s choices and the schema's enum),
+  and the API a limit, a budget or a depth below 1 (`query.at_least_one`).
 - **Asked on several threads at once**: each MCP tool runs on a worker thread, and Claude Code sends read-only tools in
   parallel. One open runs at a time (`workspace.Opener`): a call that comes while one runs waits, then shares one more
   open with every call that came meanwhile, given the newest workspace as `previous`, so an answer is never older than

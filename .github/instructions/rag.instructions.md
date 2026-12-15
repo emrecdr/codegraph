@@ -102,7 +102,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   so no list pushes another out, the at-least list on every page (`render._kept`); a chain one step a line, nearest
   first, whole where `detailed`; in `impact`, every repository's tests to run before any long list. A new option goes in
   the command line and the MCP tool alike, with the same bounds (`cli._between`; a `Field` with `ge`/`le`), refused with
-  exit 2 on the command line. An MCP tool never takes a folder: the workspace is the one the server was started for.
+  exit 2 on the command line; a choice among names is one tuple both read (`query.GROUP_NAMES`: `--group`'s choices, the
+  MCP schema's enum). An MCP tool never takes a folder: the workspace is the one the server was started for.
 - Deterministic: every record tuple sorted, BM25 summed in the words' sorted order, ties broken by id.
 - Copies (`clones.py`) are leads with scores, never links; its cache holds hashes, sizes, the names a body uses and
   shapes (a code for each node's type, `clones._CODES`), per file by the hash of its text, as the records are, never
