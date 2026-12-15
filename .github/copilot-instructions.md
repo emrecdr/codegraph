@@ -239,18 +239,20 @@ by patching it under CPython.
   prefix), every file of codegraph's configuration names (`config.NAMES`) git lists, at any depth, passed as `config`
   and held in its label, so an edit to one builds it again; what crosses repositories comes from one more build of a
   consumer with its dependencies' library files, their package roots `installed` on its path.
-- Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a test
-  crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it; a requirement
-  names a repository by its distribution's name now or, pinned by git, by one it had: the repository that holds the
-  commit and whose pyproject.toml declared that name there, as git says (`workspace._former`; 0.4.1's rename to
-  `codegraph-ast` dropped adk-spec's pin), never by a folder's name or a remote's URL, and none where two did, said; an
-  id that names nothing exactly is refused with what it may be, never taken; a document's code span, or link to a
+- Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a
+  repository's imports read as outside that a file of its own would answer (`Graph.off_path`), but those a link follows,
+  are one `off_path` finding a repository, a lead every answer that follows imports is at least of (`query.FOLLOWED`),
+  never a link; a test crosses by import, never by name; a change reaches a git pin only once the pin's commit holds it;
+  a requirement names a repository by its distribution's name now or, pinned by git, by one it had: the repository that
+  holds the commit and whose pyproject.toml declared that name there, as git says (`workspace._former`; 0.4.1's rename
+  to `codegraph-ast` dropped adk-spec's pin), never by a folder's name or a remote's URL, and none where two did, said;
+  an id that names nothing exactly is refused with what it may be, never taken; a document's code span, or link to a
   Python file, links to its own repository's code only where it names exactly one definition or file, with Graphify's
   guards for prose words (`docs.py`). What is read from text or from history is listed apart, never among the graph's
   files or tests: the tests naming a changed module in a string (`RepoImpact.mentioned`), the documents naming the
-  changed code (`docs`) and the files that usually change with it (`changed_with`). Of the shortest chains of
-  imports, `path` takes the one with the fewest ambiguous steps (an outside report on 0.4.1: it took one through an
-  import two files answer over a clear one as short).
+  changed code (`docs`) and the files that usually change with it (`changed_with`). Of the shortest chains of imports,
+  `path` takes the one with the fewest ambiguous steps (an outside report on 0.4.1: it took one through an import two
+  files answer over a clear one as short).
 - Calls and uses across repositories (`calls.py`): a consumer's use its own graph found outside or resolved nowhere,
   that its build with its dependencies resolves into another repository, is kept as codegraph's `Use` under workspace
   ids, in `rag.<consumer>.links.json` beside the links, read back field by field; its own graph's answer stands, and two

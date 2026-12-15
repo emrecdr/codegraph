@@ -60,7 +60,7 @@ from .calls import (
 )
 from .link import dependencies
 from .manifest import LOCKED
-from .model import Finding, Pin, file_of, name_of, outer_of, repo_of
+from .model import Finding, FindingKind, Pin, file_of, name_of, outer_of, repo_of
 from .workspace import Hop, Workspace
 
 #: When a change reaches a consumer; `CHANGED`, the repository the change is made in.
@@ -273,7 +273,7 @@ def callers(
     listed = tuple(one for one in listed if not subject.holds(one.user))
     far = [one for one in far if one.file not in leave and not subject.holds(one.user)]
     repos, consumers = _repos_of(workspace, subject)
-    unknown = _unparsed(workspace, repos | consumers | {repo_of(one) for one in found})
+    unknown = _unparsed(workspace, repos | consumers | {repo_of(one) for one in found}, FOLLOWED)
     unknown += _ambiguous_uses(found.values())
     unknown += elsewhere(far, "files that do not reach it by imports", "an object passed in may call it there too")
     values = _values(workspace, starts, leave, subject)
@@ -332,7 +332,7 @@ def callees(
     walked = {one for one, held in found.items() if one in index.kinds and (depth is None or held.hops < depth)}
     repos = {repo_of(one) for one in subject.files} | {repo_of(one) for one in found}
     unresolved = _unresolved_down(index, subject, walked, leave)
-    unknown = _unparsed(workspace, repos) + _ambiguous_uses(found.values()) + unresolved
+    unknown = _unparsed(workspace, repos, FOLLOWED) + _ambiguous_uses(found.values()) + unresolved
     return Callees(subject.id, subject.kind, deep, tests, _nearest(found.values()), tuple(unknown), max_depth)
 
 
@@ -539,16 +539,25 @@ def _ambiguous_uses(found: Iterable[Affected]) -> list[Finding]:
     ]
 
 
-def _unparsed(workspace: Workspace, repos: Iterable[str]) -> list[Finding]:
+def _unparsed(
+    workspace: Workspace, repos: Iterable[str], kinds: Collection[FindingKind] = ("unparsed",)
+) -> list[Finding]:
     """The files not parsed in each of `repos`, one finding a repository, and those never read as an answer cannot
-    print their names, as `discover` said them (`discover._printable`): what an answer is "at least" of."""
+    print their names, as `discover` said them (`discover._printable`): what an answer is "at least" of; with `kinds`,
+    the workspace's other findings of those kinds by repository too (`FOLLOWED`)."""
     found = []
     for repo in sorted(repos):
         if unparsed := workspace.graphs[repo].unparsed():
             detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
             found.append(Finding("unparsed", repo, 0, detail))
-        found += [one for one in workspace.findings if one.kind == "unparsed" and one.where == repo]
+        found += [one for one in workspace.findings if one.kind in kinds and one.where == repo]
     return found
+
+
+#: What each repository leaves an answer that follows imports or uses at least of, beside its files not parsed: its
+#: imports read as outside that a file of its own would answer (`workspace._off_path`), a lead. Copies follow no
+#: import, and say the files not parsed alone.
+FOLLOWED: tuple[FindingKind, ...] = ("unparsed", "off_path")
 
 
 def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | None:
@@ -1036,7 +1045,7 @@ def _unknown(
     """What the answer is "at least" of, as findings: the files not parsed in each repository it holds, those
     `_mentioned_alone` adds too, as a test there that does not parse may name a changed module (review round 2 of
     0.3.3)."""
-    found = _unparsed(workspace, answered)
+    found = _unparsed(workspace, answered, FOLLOWED)
     steps = {step for reached in by_repo.values() for one in reached for step in one.via if step.ambiguous}
     found += [
         Finding("ambiguous", step.source, step.line, f"may import {step.target}, one of several answers")
@@ -1485,7 +1494,7 @@ def _unknown_of(workspace: Workspace, subject: Subject, groups: Iterable[Group])
             for one in workspace.graphs[repo].unparsed()
             if one.path == path
         ]
-    found += _unparsed(workspace, repos | consumers | reached)
+    found += _unparsed(workspace, repos | consumers | reached, FOLLOWED)
     steps = {
         ((one.here, one.line, one.other) if out else (one.other, one.line, one.here), "import" if imported else "use")
         for out, one, imported in edges

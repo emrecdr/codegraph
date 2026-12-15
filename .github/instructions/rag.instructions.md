@@ -42,15 +42,18 @@ applyTo: "src/codegraph_rag/**/*.py"
   codegraph's answers otherwise (link.py's docstring). Only `link.consumer_links` builds under prefixes, and keeps only
   what crosses repositories.
 - Never guess: two repositories that answer an import stay `ambiguous`; an undeclared import is a `Finding`, never a
-  `Link`; a test crosses by import (`via == "imports"`), never by its name; a git pin holds a change only where git
-  says its commit holds it. A requirement names a repository by its distribution's name now (`manifest.py`) or, pinned
-  by git, by one it had: the repository that holds the commit and whose pyproject.toml declared that name there, as
-  git says (`workspace._former`, `discover.pyprojects`: 0.4.1's rename to `codegraph-ast` dropped adk-spec's pin);
-  never by a folder's name or a remote's URL, which a local clone or an ssh remote does not share; two that did are
-  neither, a `duplicate` finding. A document's code span or link to a Python file counts only where it names exactly one
-  definition or file, with Graphify's guards for prose words. An answer says what it is "at least" of. What history
-  says (`RepoImpact.changed_with`) is listed apart, never among the graph's files or tests. Of the shortest chains of
-  imports, `path` takes the one with the fewest ambiguous steps, then the first found (`query._chains`).
+  `Link`; an import read as outside that a file of the repository would answer (`Graph.off_path`) is a lead, one
+  `off_path` finding a repository (`workspace._off_path`) that each answer following imports or uses is at least of
+  (`query.FOLLOWED`; copies follow none), never a link; a test crosses by import (`via == "imports"`), never by its
+  name; a git pin holds a change only where git says its commit holds it. A requirement names a repository by its
+  distribution's name now (`manifest.py`) or, pinned by git, by one it had: the repository that holds the commit and
+  whose pyproject.toml declared that name there, as git says (`workspace._former`, `discover.pyprojects`: 0.4.1's rename
+  to `codegraph-ast` dropped adk-spec's pin); never by a folder's name or a remote's URL, which a local clone or an ssh
+  remote does not share; two that did are neither, a `duplicate` finding. A document's code span or link to a Python
+  file counts only where it names exactly one definition or file, with Graphify's guards for prose words. An answer says
+  what it is "at least" of. What history says (`RepoImpact.changed_with`) is listed apart, never among the graph's files
+  or tests. Of the shortest chains of imports, `path` takes the one with the fewest ambiguous steps, then the first
+  found (`query._chains`).
 - Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `uses_of` gives, each record saying how;
   never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged). Only what crosses
   repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own graph found the use

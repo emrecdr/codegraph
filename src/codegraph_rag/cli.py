@@ -235,7 +235,9 @@ def _parser() -> argparse.ArgumentParser:
     )
     context.add_argument("--tests", action="store_true", help=TESTS)
     commands.add_parser(
-        "findings", help="what could not be followed: undeclared imports, skipped copies, oversized caches"
+        "findings",
+        help="what could not be followed: undeclared imports, skipped copies, oversized caches, imports read as "
+        "outside that a file here would answer",
     )
     _clone_commands(commands)
     return parser

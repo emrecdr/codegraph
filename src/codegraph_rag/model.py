@@ -24,8 +24,11 @@ LinkKind = Literal["imports", "inherits", "covers"]
 #: `unparsed`, files an answer could not read, a repository's files whose names it cannot print among them (never read,
 #: one finding a repository, which every answer about it is at least of); `ambiguous`, a step that may go to one of
 #: several files; `cache`, a repository's cache past what a reader takes, so built again at every open
-#: (`cache.past_cap`).
-FindingKind = Literal["undeclared", "unresolved", "duplicate", "worktree", "skipped", "unparsed", "ambiguous", "cache"]
+#: (`cache.past_cap`); `off_path`, a repository's imports read as outside that a file of its own would answer, were its
+#: folder on the path (codegraph's `Graph.off_path`), one finding a repository: a lead, never a link.
+FindingKind = Literal[
+    "undeclared", "unresolved", "duplicate", "worktree", "skipped", "unparsed", "ambiguous", "cache", "off_path"
+]
 #: What an answer cannot print as it is, in a name or a string a repository gives. A control character, C0, DEL or C1:
 #: it forged a line a model reads or sent a terminal escape sequence (an outside report on 0.4.1: git listed
 #: `a\nfake_finding.py`, and an answer's second line read `fake_finding.py (syntax error ...)`). The line and paragraph

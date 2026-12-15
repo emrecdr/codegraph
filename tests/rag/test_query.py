@@ -12,9 +12,24 @@ from pathlib import Path
 import pytest
 from rag_helpers import SHARED, commit, editable, git, made_of, repo, service, write
 
-from codegraph_rag import Step, Workspace, cache, context, dependents, find, impact, link, path
+from codegraph_rag import (
+    Step,
+    Workspace,
+    cache,
+    callees,
+    callers,
+    connections,
+    context,
+    dependents,
+    find,
+    impact,
+    link,
+    path,
+    render,
+)
 from codegraph_rag import workspace as workspace_module
 from codegraph_rag.cache import folder_of
+from codegraph_rag.model import Finding
 
 
 def opened(tmp_path: Path) -> Workspace:
@@ -146,6 +161,56 @@ def test_an_answer_says_what_it_is_at_least_of(tmp_path: Path) -> None:
     assert [(one.kind, one.where) for one in unknown] == [("unparsed", "shared"), ("undeclared", "loose/run.py")]
     assert "1 file(s) not parsed, e.g. src/shared/broken.py" in unknown[0].detail
     assert dependents(workspace, "shared")[1] == (unknown[1],)
+
+
+#: A src layout with no configuration: no run puts `src` on the test's path, so its import is read as outside.
+UNCONFIGURED = {
+    "src/pkg/__init__.py": "",
+    "src/pkg/mod.py": "def total():\n    return 1\n",
+    "tests/test_totals.py": "from pkg.mod import total\n\n\ndef test_total():\n    assert total() == 1\n",
+}
+OFF_PATH = Finding(
+    "off_path",
+    "alpha",
+    0,
+    "1 import(s) read as outside that a file here would answer were its folder on the path, e.g. "
+    "tests/test_totals.py:1 pkg.mod -> src/pkg/mod.py",
+)
+
+
+def test_an_import_read_as_outside_that_a_file_here_would_answer_is_a_lead_every_answer_is_at_least_of(
+    tmp_path: Path,
+) -> None:
+    """The principal audit of 2026-12-15, validated: `impact` of `src/pkg/mod.py` answered "0 test(s)" with nothing
+    in "At least", and `findings` "every import of a workspace repository was followed", where codegraph's
+    `Graph.off_path` said `tests/test_totals.py` would import it, were `src` on its path. A lead, never a link: the
+    test stays out of the tests to run."""
+    repo(tmp_path, "alpha", UNCONFIGURED)
+    workspace = Workspace.open(tmp_path)
+    assert [one for one in workspace.findings if one.kind == "off_path"] == [OFF_PATH]
+    found = impact(workspace, {"alpha": ["src/pkg/mod.py"]})
+    assert OFF_PATH in found.unknown and found.repos[0].tests == ()
+    assert "At least: what this answer could not follow\n- alpha: 1 import(s) read as outside" in render.impact(found)
+    assert OFF_PATH in callers(workspace, "alpha/src/pkg/mod.py::total", tests=True).unknown
+    assert OFF_PATH in callees(workspace, "alpha/tests/test_totals.py").unknown
+    assert OFF_PATH in connections(workspace, "alpha/src/pkg/mod.py").unknown
+    assert f"- off_path: alpha: {OFF_PATH.detail}" in render.findings(workspace)
+
+
+def test_no_lead_is_said_where_configuration_puts_the_folder_on_the_path_or_a_link_follows_the_import(
+    tmp_path: Path,
+) -> None:
+    """pytest's `pythonpath` puts `src` on the test's path, so the import is followed and no lead is left; and an import
+    a link follows into another repository is followed, though a file of the consumer's own would answer it too."""
+    repo(tmp_path, "alpha", {**UNCONFIGURED, "pytest.ini": "[pytest]\npythonpath = src\n"})
+    editable(tmp_path)
+    write(tmp_path / "service", {"vendor/shared/models.py": "class Order:\n    pass\n"})
+    git(tmp_path / "service", "add", "-A")
+    git(tmp_path / "service", "commit", "-q", "-m", "a copy")
+    workspace = Workspace.open(tmp_path)
+    assert workspace.graphs["service"].off_path()  # the copy would answer `import shared.models` from vendor/
+    assert [one for one in workspace.findings if one.kind == "off_path"] == []
+    assert impact(workspace, {"alpha": ["src/pkg/mod.py"]}).repos[0].tests == ("alpha/tests/test_totals.py",)
 
 
 def test_a_definition_is_named_in_its_repository_and_a_repository_not_there_is_refused(tmp_path: Path) -> None:

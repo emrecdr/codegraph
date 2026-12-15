@@ -762,7 +762,10 @@ Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`. A consumer's pin says when 
 `editable`, a uv workspace member) at once; a git commit once the commit holds it, else on its next pin bump; a version
 from an index on a release. What crosses repositories is found by codegraph's own resolution, never guessed: an import
 two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency on is a
-finding, never a link. Every answer says what it is "at least" of, first, after its counts. Each list of an answer in
+finding, never a link. A repository's imports read as outside that a file of its own would answer, were its folder on
+the path (`graph.off_path()`), but one a link follows into another repository, are one `off_path` finding a repository:
+a lead to configure (pytest's `pythonpath`, a packaged project), never a link, which every answer that follows imports
+or uses is at least of. Every answer says what it is "at least" of, first, after its counts. Each list of an answer in
 text shows its first 30 lines and counts the rest, paged with `limit` and `offset` (`--limit`, `--offset`), so a long
 list never pushes out the next, and what the answer is at least of shows on every page; JSON holds every record whole.
 

@@ -150,8 +150,9 @@ def build_server(root: Path) -> MCPServer:
         " Given changed definitions, also the definitions that may run or use them, with each chain and their"
         " tests, and the calls no graph resolves named like them, as possible callers: what runs the change, "
         "never the tests to run, which are the answer by file's (it holds 0.09-0.16 more of them, replayed on"
-        " history). The answer is at least of the files not parsed, the imports that may go another way, and "
-        "the calls no graph resolves elsewhere, counted.",
+        " history). The answer is at least of the files not parsed, the imports that may go another way, the "
+        "imports read as outside that a file here would answer (a lead to configure), and the calls no graph "
+        "resolves elsewhere, counted.",
         annotations=READS,
     )
     def impact(
