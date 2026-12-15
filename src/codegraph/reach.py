@@ -30,7 +30,14 @@ records: `Graph.importers` gives them, and they are no users here.
 
 Apart, the overrides of each changed method (`Graph.overrides`), which a call dispatching to it may run instead: a
 review asks whether each still agrees with it (adk-review, amb #1247, #1249). Of the methods the changed lines are in
-alone, never of those `within` adds, read and listed once as the users are.
+alone, never of those `within` adds, read and listed once as the users are. And the creators of each class whose
+field the change changes (`creators`): a field of a signed dataclass, NamedTuple or pydantic model is a parameter of
+the `__init__` Python makes for it, so each call that creates the class, or a subclass taking that `__init__`, may
+break (adk-review, amb #1234 rank 4, #1247, #1249: `Outcome('t')` raises TypeError once a field is required); the
+class is not made changed, so its other users are not swept in, and the field's readers stay its users.
+
+A read of a method marked `property` or `cached_property` runs its getter, so in the walk it is a call (`ref_of`'s
+`getter`), as `Graph.callers` lists it: with `kinds={"call"}` the walk goes on through it.
 
 Never guessed, and so at least: at each step, the calls no graph resolves that may run what the step before reached
 (`Graph.possible_callers`: named like it, in code that reaches it), but those in code listed already; the users the
@@ -136,7 +143,10 @@ class Impact:
     `tests`, the tests that reach them, each by its head path; and what it is at least of: `unresolved`, at each step
     from the first, the calls no graph resolves that may run what the step before reached; `cut`, at each depth from
     the first, the users the budget left out; `unparsed`, the files not parsed on a side read. And apart, `overrides`:
-    each override of a changed method, which a call dispatching to it may run instead, source before tests."""
+    each override of a changed method, which a call dispatching to it may run instead, source before tests; and
+    `creators`: for each changed field of a signed dataclass, NamedTuple or pydantic model, each definition holding a
+    call that creates the class, or a subclass that takes the field, at one step, its `via` that call, source before
+    tests, listed whole."""
 
     changed: tuple[Touched, ...] = ()
     users: tuple[User, ...] = ()
@@ -145,6 +155,7 @@ class Impact:
     cut: tuple[int, ...] = ()
     unparsed: int = 0
     overrides: tuple[Override, ...] = ()
+    creators: tuple[User, ...] = ()
 
 
 def impact(
@@ -192,6 +203,7 @@ def impact(
         tuple(cut[hops] for hops in range(1, depth + 1)),
         len(heads.unparsed() | {ahead.get(path, path) for path in bases.unparsed()}),
         _overridden(heads, bases, touched, ahead, tests),
+        _created(heads, bases, touched, ahead, tests),
     )
 
 
@@ -229,7 +241,8 @@ class _Read:
         graph = self.graph
 
         def into(here: str) -> list[Ref]:
-            return [ref_of(one, here) for one in graph.uses_of(here, tests=True)]
+            getter = here in graph._getters
+            return [ref_of(one, here, getter=getter) for one in graph.uses_of(here, tests=True)]
 
         leave = frozenset() if tests else graph._tests
         self.found = walk(
@@ -256,6 +269,15 @@ class _Read:
         changed = {self.path_of(one) for one in self.starts}
         found = {path for path in changed | set(map(self.path_of, self.reaching)) if path in self.graph._tests}
         return found.union(*(self.graph.tests_for(path) for path in changed))
+
+    def creations(self, field: str) -> list[tuple[Use, str]]:
+        """Each call creating the class a changed field is of, or a subclass taking the field, with the class it
+        creates (`_maker_of`, `_taking`): the calls `callers` gives of each, tests among them."""
+        graph = self.graph
+        if not (cls := _maker_of(graph, field)):
+            return []
+        name = field.rpartition(".")[2]
+        return [(one, made) for made in _taking(graph, cls, name) for one in graph.callers(made, tests=True)]
 
     def unparsed(self) -> set[str]:
         """The files not parsed here, where this side was read at all."""
@@ -309,6 +331,75 @@ def _overridden(
             if key[1] not in changed and key not in found and (tests or not read.test(other)):
                 found[key] = Override(one.side, one.id, other)
     return tuple(sorted(found.values(), key=lambda one: (reads[one.side][0].test(one.override), one)))
+
+
+def _created(
+    heads: _Read, bases: _Read, touched: Collection[Touched], ahead: Mapping[str, str], tests: bool
+) -> tuple[User, ...]:
+    """Who creates each class whose field a changed line is in (`_maker_of`): each definition holding a call of the
+    class or of a subclass that takes the field (`_taking`), at one step, its `via` that call, the first by line where
+    it holds several (adk-review, amb #1234 rank 4, #1247, #1249: a field made required breaks `Outcome('t')`). Only
+    the definitions the lines are in, as for `overrides`, so the class is not made changed and the field's readers stay
+    its users; one the change changes too is none, one in a test file only where `tests`, one both sides find listed
+    once, the head's; source before tests, listed whole, as a creation that may break is never cut."""
+    reads = {"head": (heads, {}), "base": (bases, ahead)}
+    changed = {reads[one.side][0].moved(one.id, reads[one.side][1]) for one in touched}
+    found: dict[str, User] = {}
+    for one in sorted(touched, key=lambda one: (one.side != "head", one.id)):
+        read, mapping = reads[one.side]
+        for call, made in read.creations(one.id):
+            key = read.moved(call.user_id, mapping)
+            if key in changed or (not tests and read.test(call.user_id)):
+                continue
+            creator = User(one.side, call.user_id, 1, (as_step(ref_of(call, made), made),))
+            if key not in found or (found[key].side == creator.side and creator.via < found[key].via):
+                found[key] = creator
+    return tuple(sorted(found.values(), key=lambda one: (reads[one.side][0].test(one.definition), one)))
+
+
+#: The marks of a class whose `__init__` Python makes from its fields, so that a call creating it passes each field
+#: (sign.py: `dataclasses.dataclass`, a `typing.NamedTuple` base, a pydantic model).
+_MADE = frozenset({"dataclass", "namedtuple", "pydantic"})
+
+
+def _maker_of(graph: Graph, field: str) -> str:
+    """The class `field` is a field of, by its id: a variable in the body of a class Python makes the `__init__` of,
+    from its fields, and whose parameters sign.py reads (`Symbol.signed`), never an attribute a method of it sets;
+    empty for any other definition, a file's path among them."""
+    path = _file_of(field)
+    qualname = field[len(path) + 2 :]
+    owner = qualname.rpartition(".")[0]
+    held = {one.qualname: one for one in graph._by_path.get(path, ()) if one.qualname in (owner, qualname)}
+    cls, variable = held.get(owner), held.get(qualname)
+    if cls is None or variable is None or variable.kind != "variable" or cls.kind != "class":
+        return ""
+    return cls.id if cls.signed and _MADE.intersection(cls.marks) and graph._in_body(variable) else ""
+
+
+def _taking(graph: Graph, cls: str, name: str) -> list[str]:
+    """`cls` and each class below it here whose creation passes the field `name` to the `__init__` Python makes, on
+    through each such class: one that makes no `__init__` of its own (no `__init__` or `__new__` of its own and no
+    class maker's mark: it takes its base's), or one a class maker signs whose parameters hold the field (a dataclass
+    below takes its bases' fields first). A class below that defines its own `__init__`, or that no rule signs, is
+    none: it creates the class by its own code, which a call of it does not show."""
+    found = [cls]
+    todo = [cls]
+    while todo:
+        for below in graph._below.get(todo.pop(), ()):
+            if below not in found and _passes_on(graph, below, name):
+                found.append(below)
+                todo.append(below)
+    return found
+
+
+def _passes_on(graph: Graph, cls: str, name: str) -> bool:
+    """Whether a call of the class `cls`, below a class maker's, passes the field `name` to a made `__init__`."""
+    symbol = next((one for one in graph._by_path.get(_file_of(cls), ()) if one.id == cls), None)
+    if symbol is None:
+        return False
+    if _MADE.intersection(symbol.marks):
+        return symbol.signed and name in {one.lstrip("*").rstrip("=") for one in symbol.params}
+    return all(f"{cls}.{own}" not in graph._kinds for own in ("__init__", "__new__"))
 
 
 def _tested(heads: _Read, bases: _Read, ahead: Mapping[str, str]) -> tuple[str, ...]:
@@ -413,17 +504,19 @@ def within(graph: Graph, ids: Iterable[str]) -> set[str]:
     return found
 
 
-def ref_of(one: Use, end: str, prefix: str = "") -> Ref:
+def ref_of(one: Use, end: str, prefix: str = "", *, getter: bool = False) -> Ref:
     """A use that `Graph.uses_of(end)` gives, as a step into `end`: `through` the definition it reaches where that is
     not `end` (an override `end` is, a class whose `__init__` `end` is), and ambiguous where it is one of several
-    files that answer; each id behind `prefix` (codegraph_rag's `UseIndex`, which reads it so)."""
+    files that answer; each id behind `prefix` (codegraph_rag's `UseIndex`, which reads it so). With `getter`, `end`
+    a method marked `property` or `cached_property` (`Graph._getters`), a read of it is a call: it runs the getter, as
+    `Graph.callers` lists it (codegraph 0.5.0, part B2)."""
     through = "" if not one.symbol or one.symbol == end else f"{prefix}{one.symbol}"
     return Ref(
         f"{prefix}{one.user_id}",
         f"{prefix}{one.path}",
         one.line,
         one.name,
-        one.kind,
+        "call" if getter and one.kind == "read" else one.kind,
         f"{prefix}{end}",
         through,
         one.dispatch,

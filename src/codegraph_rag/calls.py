@@ -107,6 +107,9 @@ class UseIndex:
 
     def __init__(self, workspace: Workspace) -> None:
         self.kinds = {f"{repo}/{one.id}": one.kind for repo, graph in workspace.graphs.items() for one in graph.symbols}
+        #: The methods marked `property` or `cached_property`, by workspace ids: a read of one runs its getter, a call
+        #: in the walk, as codegraph's `callers` reads it (`Graph._getters`, codegraph 0.5.0, part B2).
+        self.getters = {f"{repo}/{one}" for repo, graph in workspace.graphs.items() for one in graph._getters}
         self.bases: dict[str, list[str]] = defaultdict(list)
         for repo, graph in sorted(workspace.graphs.items()):
             for one in graph.inherits:
@@ -148,7 +151,10 @@ class UseIndex:
             if (f"{prefix}{one.path}", one.user, one.line, one.name, one.kind) not in crossed:
                 self._use(one, prefix, prefix)
         for end in [*(one.id for one in graph.symbols), *sorted({one.path for one in graph.files})]:
-            refs = [ref_of(one, end, prefix) for one in graph.uses_of(end, tests=True) if one.user_id != end]
+            getter = end in graph._getters
+            refs = [
+                ref_of(one, end, prefix, getter=getter) for one in graph.uses_of(end, tests=True) if one.user_id != end
+            ]
             if refs:
                 self.into[f"{prefix}{end}"] += refs
 
@@ -163,7 +169,7 @@ class UseIndex:
             for end, overriding in self._runs(start, one.kind == "call", one.dispatch):
                 if own and end.startswith(own):
                     continue
-                ref = Ref(*self._at(one, prefix), end, start, one.dispatch)
+                ref = Ref(*self._at(one, prefix, end), end, start, one.dispatch)
                 (self._waiting if overriding and file_of(end) in self._tests else self.into[end]).append(ref)
 
     def _direct(self, one: Use, prefix: str, *, into: bool = True) -> list[str]:
@@ -176,16 +182,16 @@ class UseIndex:
         ambiguous = one.status == "ambiguous"
         ends = (one.symbol,) if one.symbol else tuple(end for end in (one.target, *one.candidates) if end)
         for end in ends:
-            ref = Ref(*self._at(one, prefix), f"{prefix}{end}", "", one.dispatch, ambiguous)
+            ref = Ref(*self._at(one, prefix, f"{prefix}{end}"), f"{prefix}{end}", "", one.dispatch, ambiguous)
             self.out[ref.file].append(ref)
             if into:
                 self.into[ref.end].append(ref)
         return [f"{prefix}{end}" for end in ends]
 
-    @staticmethod
-    def _at(one: Use, prefix: str) -> tuple[str, str, int, str, str]:
-        """A use's user, file, line, name and kind, by workspace ids."""
-        return f"{prefix}{one.user_id}", f"{prefix}{one.path}", one.line, one.name, one.kind
+    def _at(self, one: Use, prefix: str, end: str = "") -> tuple[str, str, int, str, str]:
+        """A use's user, file, line, name and kind, by workspace ids: a read of a getter `end` a call (`getters`)."""
+        kind = "call" if one.kind == "read" and end in self.getters else one.kind
+        return f"{prefix}{one.user_id}", f"{prefix}{one.path}", one.line, one.name, kind
 
     def _runs(self, symbol: str, call: bool, dispatch: bool) -> list[tuple[str, bool]]:
         """What a use reaching `symbol` may run besides it, as codegraph's `_runs` reads it, across repositories, each

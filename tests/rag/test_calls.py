@@ -571,3 +571,21 @@ def test_a_class_made_in_a_function_is_asked_by_its_id_as_cpython_names_it(tmp_p
         (BOUNDED, "judge/judge/config.py::_bounded", 9, "reads Bounded")
     ]
     assert "locals" not in workspace.words["judge"].definitions[BOUNDED]
+
+
+def test_a_read_of_a_property_is_a_caller_of_its_getter_never_a_value(tmp_path: Path) -> None:
+    """amb #1247, #1249 (codegraph 0.5.0, part B2): reading `c.size` runs the property's getter, so codegraph_rag's
+    `callers`, which reads codegraph's walk, lists the reader as a caller, as codegraph's own `callers` does, never as
+    a value read."""
+    files = {
+        "pyproject.toml": '[project]\nname = "solo"\nversion = "1.0"\n',
+        "solo/__init__.py": "",
+        "solo/lib.py": "class C:\n    @property\n    def size(self):\n        return 1\n",
+        "solo/app.py": "from solo.lib import C\n\n\ndef read(c: C):\n    return c.size\n",
+    }
+    repo(tmp_path, "solo", files)
+    answer = callers(Workspace.open(tmp_path), "solo/solo/lib.py::C.size")
+    assert [(one.definition, [step.kind for step in one.via]) for one in answer.callers] == [
+        ("solo/solo/app.py::read", ["call"])
+    ]
+    assert answer.values == ()

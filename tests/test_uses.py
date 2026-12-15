@@ -1049,3 +1049,71 @@ def test_a_fixture_request_and_a_string_s_import_end_on_their_line() -> None:
     }
     held = {(one.name, one.kind): (one.line, one.last) for one in graph(files).uses if one.path == "test_m.py"}
     assert held[("db", "fixture")] == (2, 2) and held[("json", "import")] == (3, 4)
+
+
+#: A property with a setter, a cached_property, a plain method, and a subclass's property over the base's.
+PROPERTIES = {
+    "lib.py": (
+        "from functools import cached_property\n\n\nclass C:\n    @property\n    def size(self):\n        return 1\n\n"
+        "    @size.setter\n    def size(self, value):\n        pass\n\n    @cached_property\n    def total(self):\n"
+        "        return 2\n\n    def plain(self):\n        return self.size\n\n\n"
+        "class D(C):\n    @property\n    def size(self):\n        return 3\n"
+    ),
+    "app.py": (
+        "from lib import C\n\n\ndef read(c: C):\n    return c.size + c.total\n\n\n"
+        "def write(c: C):\n    c.size = 3\n\n\ndef passed(c: C):\n    return c.plain\n"
+    ),
+}
+
+
+def test_a_read_of_a_property_or_a_cached_property_is_a_call_of_its_getter() -> None:
+    """amb #1247, #1249 (codegraph 0.5.0, part B2): reading `c.size` runs the getter of a property or a
+    cached_property (CPython 3.14), so each `read` reaching one is among its `callers`, as a call is, an override's
+    by dispatch too, and the getter among the reader's `callees`; the record stays a `read`. A plain method read is
+    a value, never a call; a setter's write is no use (a limit named in the guide)."""
+    g = graph(PROPERTIES)
+    assert sorted(one.user_id for one in g.callers("lib.py::C.size")) == ["app.py::read", "lib.py::C.plain"]
+    assert sorted(one.user_id for one in g.callers("lib.py::D.size")) == ["app.py::read", "lib.py::C.plain"]
+    assert [one.user_id for one in g.callers("lib.py::C.total")] == ["app.py::read"]
+    assert {one.kind for one in g.callers("lib.py::C.size")} == {"read"}
+    assert g.callers("lib.py::C.plain") == ()
+    assert {one.symbol for one in g.callees("app.py::read")} == {"lib.py::C.size", "lib.py::C.total"}
+    assert not [one for one in g.uses if one.user == "write" and one.symbol == "lib.py::C.size"]
+
+
+#: A protocol of a method and an annotated attribute; a class that has both, one that lacks the attribute, one that
+#: names the protocol as its base, and calls through the protocol, one in a test.
+PROTOCOLS = {
+    "shapes.py": (
+        "from typing import Protocol\n\n\nclass Sized(Protocol):\n    name: str\n\n    def size(self) -> int: ...\n\n\n"
+        "class Box:\n    def __init__(self):\n        self.name = 'box'\n\n    def size(self):\n        return 1\n\n\n"
+        "class Partial:\n    def size(self):\n        return 2\n\n\n"
+        "class Nominal(Sized):\n    name = 'n'\n\n    def size(self):\n        return 3\n\n\n"
+        "class Named(Protocol):\n    name: str\n\n    def size(self) -> int: ...\n"
+    ),
+    "app.py": "from shapes import Sized\n\n\ndef measure(s: Sized):\n    return s.size()\n",
+    "tests/test_app.py": "from shapes import Sized\n\n\ndef test_m(s: Sized):\n    assert s.size()\n",
+}
+
+
+def test_protocol_callers_are_the_calls_through_a_protocol_a_class_meets_by_its_members_leads_never_callers() -> None:
+    """amb #1247, #1249 (part B2): a call through a `typing.Protocol`'s method runs the method of whatever object it is
+    given, so where a class defines, by `lookup`, every member the protocol declares, its methods and its annotated
+    attributes, each call reaching the protocol's method may run the class's: leads, never callers, as nothing says the
+    object is of that class (CPython 3.14 runs `Box.size` for `measure(Box())`). One that lacks a member meets it not;
+    one that names the protocol as its base is reached by dispatch already, a caller; a protocol meeting another runs
+    nothing of its own. Tests apart unless asked."""
+    g = graph(PROTOCOLS)
+    leads = g.protocol_callers("shapes.py::Box.size")
+    assert [(one.path, one.user, one.line, one.name) for one in leads] == [("app.py", "measure", 5, "s.size")]
+    assert [one.path for one in g.protocol_callers("shapes.py::Box.size", tests=True)] == [
+        "app.py",
+        "tests/test_app.py",
+    ]
+    assert g.callers("shapes.py::Box.size") == ()
+    assert g.protocol_callers("shapes.py::Partial.size") == ()
+    assert [one.user_id for one in g.callers("shapes.py::Nominal.size")] == ["app.py::measure"]
+    assert g.protocol_callers("shapes.py::Nominal.size") == ()
+    assert g.protocol_callers("shapes.py::Sized.size") == ()
+    assert g.protocol_callers("shapes.py::Named.size") == ()
+    assert g.protocol_callers("shapes.py::Box.__init__") == ()

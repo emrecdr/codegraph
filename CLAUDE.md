@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1343 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1351 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -135,7 +135,12 @@ reads the same rule (`_written_as`, `_called_name`) and keeps its own scope acro
 amb #1237 item 8, #1247) gives, apart too, each import `external` that a parsed `.py` file here would answer were its
 folder on the path (`OffPath`: `<folder>/a/b.py` or `<folder>/a/b/__init__.py` for `a.b`, one lookup in `_answering`,
 each file's module tails, none CPython passes over at its folder: `_answers_from`), its status kept, never one through a
-package here or of a standard library name: a lead, never stored. words.py splits identifiers on case and underscores
+package here or of a standard library name: a lead, never stored. A `read` of a method marked `property` or
+`cached_property` runs its getter, so it is among `callers` and the reader's `callees`, and a call in the walk
+(`ref_of`'s `getter`, codegraph_rag's too), the record still a `read` (a read through the class itself, which runs none,
+and a setter's write, named limits; part B2, amb #1247). `protocol_callers` gives, apart, the calls reaching a
+`typing.Protocol`'s method where the asked method's class defines, by `lookup`, every member the protocol declares
+(`_protocols`, typing's own names out): leads, never callers. words.py splits identifiers on case and underscores
 for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`,
 `path_of`, each taking the folder as a string or any path-like; agreed with adk-review, amb #721-#725): a folder that
 ignores itself, written whole or not at all, never through a link, read only from a regular file, up to a cap and only
@@ -225,7 +230,10 @@ path; and what it is at least of: `unresolved` per step (the `possible_callers` 
 code listed already), `cut` per depth, `unparsed`; and apart, `overrides` (`Override(side, changed, override)`), each
 override of a method a changed line is in, as `Graph.overrides` gives it, never of what `within` adds (a class's
 decorator changed lists none), a changed one never, tests only with `tests`, one both sides find the head's:
-adk-review's ask (amb #1247, #1249). A file's importers run its module code and are no users (`Graph.importers`).
+adk-review's ask (amb #1247, #1249). And `creators` (each a `User` at one step): for each changed field of a signed
+dataclass, NamedTuple or pydantic model, each definition holding a call creating the class or a subclass that takes the
+field (`_maker_of`, `_taking`), its `via` that call, the class not made changed (amb #1234 rank 4, #1247). A file's
+importers run its module code and are no users (`Graph.importers`).
 codegraph_rag's `impact_of_diff` reads its mapping and walk from here (`code_lines`, `innermost`, `within`, `ref_of`,
 `walk`, and the records `Ref` and `UseStep`): one rule, never a copy.
 

@@ -316,13 +316,21 @@ class Graph:
         (`self.m`, a declared type's object) to a member it overrides, which may run instead, `symbol` in a test file
         only from a file a way leads its object to (`_Ways`, 0.5.0). Tests left apart unless `tests`. A call whose name
         goes on past `symbol`, `f.cache_clear()`, is none: it reads `symbol` (`used_by`), and
-        calls what no graph resolves. "At least": a call resolved nowhere may be one too (`callees` lists those)."""
+        calls what no graph resolves. "At least": a call resolved nowhere may be one too (`callees` lists those). Of a
+        method marked `property` or `cached_property`, each `read` reaching it too, as reading it runs its getter
+        (CPython 3.14; codegraph 0.5.0, part B2, amb #1247, #1249), the record still a `read`. Limits, named: a
+        setter's write is no use, and a read through the class itself (`C.size`, `patch.object(C, "size")`), which
+        gives the property and runs nothing, is listed too, as no record tells it (6 of the standard library's 1,353
+        such reads, all in its tests; none in codegraph, adk-spec, adk-review or site-packages)."""
         # Under a definition's id, `_uses_into` holds the uses that reach it as one: by their symbol, as what it may
         # run, or among their candidates (an object of one of several classes, codegraph 0.5.0); under a file's path,
         # those that reach the file, none a call of a definition.
         if symbol not in self._kinds:
             return ()
-        calls = (one for one in self._uses_into.get(symbol, ()) if one.kind in _CALLS)
+        getter = symbol in self._getters
+        calls = (
+            one for one in self._uses_into.get(symbol, ()) if one.kind in _CALLS or (getter and one.kind == "read")
+        )
         return tuple(sorted(one for one in calls if tests or one.path not in self._tests))
 
     def possible_callers(self, symbol: str, *, tests: bool = False) -> tuple[Use, ...]:
@@ -344,6 +352,29 @@ class Graph:
             if one.path in near and (tests or one.path not in self._tests)
         }
         return tuple(sorted(found))
+
+    def protocol_callers(self, symbol: str, *, tests: bool = False) -> tuple[Use, ...]:
+        """The calls that may run the method `symbol` through a protocol its class meets: each reaching `P.m`, `P` a
+        class marked `protocol` (`typing.Protocol`) that defines `m`, `symbol`'s name, where `symbol`'s class defines,
+        by `lookup`, every member `P` declares, as `typing` reads them: each name its body or its protocol bases'
+        defines or annotates, but `typing`'s own (`_PROTOCOL_SPECIAL`), never an attribute a method of it sets. A call
+        through `P` runs the method of whatever object it is given (CPython 3.14: `measure(Box())` runs `Box.size`),
+        so it may run `symbol`; nothing says the object is of that class, so these are leads, never callers, and none
+        is listed that `callers` holds (a class naming `P` as its base is reached by dispatch). A class itself marked
+        `protocol` runs none. Tests left apart unless `tests`. In `Use`'s order. amb #1247, #1249 (codegraph 0.5.0,
+        part B2). "At least": a member a base outside defines, which `lookup` does not read, meets nothing here."""
+        path = _file_of(symbol)
+        owner, _, name = symbol[len(path) + 2 :].rpartition(".")
+        cls = f"{path}::{owner}"
+        if not owner or self._kinds.get(cls) != "class" or cls in self._protocols:
+            return ()
+        found = {
+            one
+            for protocol in self._declaring.get(name, ())
+            if all(self.lookup(cls, member) for member in self._protocols[protocol])
+            for one in self.callers(f"{protocol}.{name}", tests=tests)
+        }
+        return tuple(sorted(found - set(self.callers(symbol, tests=True))))
 
     def off_path(self) -> tuple[OffPath, ...]:
         """Each import outside the repository that a file here would answer, were that file's folder on the path: one
@@ -375,8 +406,9 @@ class Graph:
         """Every call site in the code of `user`, a definition's id or a file's path for its module's own code (a
         decorator applied there and a pytest fixture requested there among them): resolved or not, an unresolved one by
         its name as written, so that the answer is "at least". One that dispatches may also run each of `overrides` of
-        what it reaches."""
-        return tuple(one for one in self._by_user.get(user, ()) if one.kind in _CALLS)
+        what it reaches. A `read` of a method marked `property` or `cached_property` is one too: it runs the getter."""
+        held = self._by_user.get(user, ())
+        return tuple(one for one in held if one.kind in _CALLS or (one.kind == "read" and one.symbol in self._getters))
 
     def overrides(self, symbol: str) -> tuple[str, ...]:
         """The definitions of a member, by a method's id, in the classes below its own that define it again: what a
@@ -585,6 +617,58 @@ class Graph:
                 for start in range(_answers_from(one.path, parts, listed), len(parts)):
                     held.setdefault(parts[start:], []).append(one.path)
         return {parts: tuple(sorted(paths)) for parts, paths in held.items()}
+
+    @cached_property
+    def _getters(self) -> frozenset[str]:
+        """The methods marked `property` or `cached_property`, whose read runs them: `callers`' getters, the walk's."""
+        return frozenset(one.id for one in self.symbols if _GETTERS.intersection(one.marks))
+
+    @cached_property
+    def _protocols(self) -> dict[str, frozenset[str]]:
+        """Each class marked `protocol`, and the members it declares, as `typing` reads them: each name its body or a
+        protocol base's defines or annotates, a method's attribute none, `typing`'s own names left out."""
+        marked = [one.id for one in self.symbols if one.kind == "class" and "protocol" in one.marks]
+        own: dict[str, set[str]] = {one: set() for one in marked}
+        for one in self.symbols:
+            owner = f"{one.path}::{one.qualname.rpartition('.')[0]}"
+            if owner in own and self._in_body(one):
+                own[owner].add(one.qualname.rpartition(".")[2])
+        found: dict[str, frozenset[str]] = {}
+        for protocol in marked:
+            names: set[str] = set()
+            seen: set[str] = set()
+            todo = [protocol]
+            while todo:
+                if (here := todo.pop()) not in seen and here in own:
+                    seen.add(here)
+                    names |= own[here]
+                    todo += [target for target, _written in self._bases.get(here, ()) if target]
+            found[protocol] = frozenset(name for name in names if not _protocol_special(name))
+        return found
+
+    @cached_property
+    def _declaring(self) -> dict[str, list[str]]:
+        """Each name, and the classes marked `protocol` that define it themselves, for `protocol_callers`."""
+        held: dict[str, list[str]] = {}
+        for protocol in self._protocols:
+            for one in self._by_path.get(_file_of(protocol), ()):
+                if f"{one.path}::{one.qualname.rpartition('.')[0]}" == protocol and one.kind != "variable":
+                    held.setdefault(one.qualname.rpartition(".")[2], []).append(protocol)
+        return held
+
+    def _in_body(self, symbol: Symbol) -> bool:
+        """Whether a definition is its class's own, in the class's body: a method, a nested class, or a variable no
+        method of the class holds, never an attribute a method sets on its object (`self.x = ...`)."""
+        if symbol.kind != "variable":
+            return True
+        owner = symbol.qualname.rpartition(".")[0]
+        return not any(
+            one.kind in ("method", "function")
+            and one.qualname.startswith(f"{owner}.")
+            and one.first <= symbol.first
+            and symbol.last <= one.last
+            for one in self._by_path.get(symbol.path, ())
+        )
 
     @cached_property
     def _below(self) -> dict[str, list[str]]:
@@ -799,6 +883,40 @@ _RECORDS: dict[str, Any] = {
 _CALLS = frozenset({"call", "decorator", "fixture"})
 #: The methods a call of a class runs, which `callers` reads, and whose calls are written with the class's name.
 _MAKERS = ("__init__", "__new__")
+#: The marks whose method a read of runs, as a call: a property's getter, a cached_property's on its first read
+#: (CPython 3.14), `callers`' and the walk's (`Graph._getters`).
+_GETTERS = frozenset({"property", "cached_property"})
+#: The names `typing` 3.14 reads as no protocol member (`typing.EXCLUDED_ATTRIBUTES`), with those starting `_abc_`.
+_PROTOCOL_SPECIAL = frozenset(
+    {
+        "__abstractmethods__",
+        "__annotate__",
+        "__annotate_func__",
+        "__annotations__",
+        "__annotations_cache__",
+        "__class_getitem__",
+        "__dict__",
+        "__doc__",
+        "__firstlineno__",
+        "__init__",
+        "__match_args__",
+        "__module__",
+        "__new__",
+        "__non_callable_proto_members__",
+        "__orig_bases__",
+        "__orig_class__",
+        "__parameters__",
+        "__protocol_attrs__",
+        "__slots__",
+        "__static_attributes__",
+        "__subclasshook__",
+        "__type_params__",
+        "__weakref__",
+        "_MutableMapping__marker",
+        "_is_protocol",
+        "_is_runtime_protocol",
+    }
+)
 #: The fields of each record that name one of the graph's files: a path, or a definition's id, `path::qualname`.
 _NAMING = {
     "symbols": ("path",),
@@ -1108,3 +1226,8 @@ def _names(module: str, symbol: Symbol, name: str) -> bool:
     a module at the top of the tree, the root's `__init__.py`, has no name to put before it (`.Thing` named one)."""
     spelled = (symbol.qualname, f"{module}.{symbol.qualname}") if module else (symbol.qualname,)
     return any(one == name or one.endswith(f".{name}") for one in spelled)
+
+
+def _protocol_special(name: str) -> bool:
+    """Whether `typing` reads a name in a protocol's body as no member of it (`_PROTOCOL_SPECIAL`)."""
+    return name in _PROTOCOL_SPECIAL or name.startswith("_abc_")

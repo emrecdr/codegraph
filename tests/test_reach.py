@@ -287,3 +287,92 @@ def test_an_override_both_sides_find_is_listed_once_the_head_s_and_one_the_base_
     base, head = changed(files, {"lib.py": after})
     found = impact(base, head, {"lib.py": Changed(((3, 3), (6, 6)), ((3, 3), (6, 6)))})
     assert found.overrides == (Override("base", "lib.py::Base.run", "lib.py::Fast.run"),)
+
+
+def test_a_property_s_reader_is_its_getter_s_caller_so_a_walk_of_calls_goes_on_through_it() -> None:
+    """amb #1247, #1249 (part B2): a read of a property runs its getter, so with `kinds={"call"}` the walk past the
+    first step goes on through it, each such step a call, as `callers` lists the read."""
+    lib = "def base():\n    return 1\n\n\nclass C:\n    @property\n    def size(self):\n        return base()\n"
+    app = "from lib import C\n\n\ndef read(c: C):\n    return c.size\n\n\ndef outer(c):\n    return read(c)\n"
+    g = graph({"lib.py": lib, "app.py": app})
+    found = impact(g, g, {"lib.py": Changed(((2, 2),), ((2, 2),))}, depth=3, kinds={"call"})
+    assert [(one.definition, [step.kind for step in one.via]) for one in found.users] == [
+        ("lib.py::C.size", ["call"]),
+        ("app.py::read", ["call", "call"]),
+        ("app.py::outer", ["call", "call", "call"]),
+    ]
+
+
+#: A dataclass, a plain subclass, a dataclass subclass and one with its own `__init__`, and who creates each.
+MAKERS = {
+    "lib.py": (
+        "from dataclasses import dataclass\n\n\n@dataclass\nclass Outcome:\n    status: str\n    detail: str = ''\n\n"
+        "    def __post_init__(self):\n        self.seen = True\n\n\n"
+        "class Plain(Outcome):\n    pass\n\n\n@dataclass\nclass More(Outcome):\n    extra: int = 0\n\n\n"
+        "class Own(Outcome):\n    def __init__(self):\n        super().__init__('own')\n"
+    ),
+    "app.py": (
+        "from lib import More, Outcome, Own, Plain\n\n\ndef make():\n    return Outcome('t')\n\n\n"
+        "def make_plain():\n    return Plain('p')\n\n\ndef make_more():\n    return More('m', extra=1)\n\n\n"
+        "def make_own():\n    return Own()\n\n\ndef status(o: Outcome):\n    return o.status\n"
+    ),
+    "tests/test_lib.py": "from lib import Outcome\n\n\ndef test_make():\n    assert Outcome('t')\n",
+}
+#: `Outcome` given a required field, `code`, at line 7: `Outcome('t')` then raises TypeError (CPython 3.14).
+CODED = MAKERS["lib.py"].replace("    status: str\n", "    status: str\n    code: int\n")
+
+
+def creation(user: str, line: int, used: str, name: str) -> User:
+    return User("head", user, 1, (UseStep(user, line, used, name, "call"),))
+
+
+def test_a_changed_field_of_a_signed_class_maker_lists_who_creates_the_class_and_its_subclasses_that_take_it() -> None:
+    """amb #1234 rank 4, #1247, #1249 (part B2): a field added to a dataclass breaks each call that creates it and
+    passes it not (`Outcome('t')` raises TypeError once `code` is required), so `creators` lists each definition holding
+    such a call, at one step, its `via` that call: of the class, of a plain subclass, which takes the dataclass's own
+    `__init__`, and of a dataclass subclass whose made `__init__` takes the field; never of a subclass with an
+    `__init__` of its own. Source before tests, tests only where asked. The class is not made changed, and the field's
+    readers stay its own users."""
+    base, head = changed(MAKERS, {"lib.py": CODED})
+    found = impact(base, head, {"lib.py": Changed((), ((7, 7),))})
+    assert found.changed == (Touched("head", "lib.py::Outcome.code"),)
+    assert found.creators == (
+        creation("app.py::make", 5, "lib.py::Outcome", "Outcome"),
+        creation("app.py::make_more", 13, "lib.py::More", "More"),
+        creation("app.py::make_plain", 9, "lib.py::Plain", "Plain"),
+    )
+    asked = impact(base, head, {"lib.py": Changed((), ((7, 7),))}, tests=True)
+    assert [one.definition for one in asked.creators][-1] == "tests/test_lib.py::test_make"
+    read = impact(base, head, {"lib.py": Changed(((6, 6),), ((6, 6),))})
+    assert "app.py::status" in {one.definition for one in read.users}
+    assert {one.side for one in read.creators} == {"head"} and len(read.creators) == 3
+
+
+def test_creators_are_none_for_a_method_an_attribute_a_method_sets_or_a_class_no_rule_signs() -> None:
+    """Only a field: a variable in the body of a signed dataclass, NamedTuple or pydantic model; a method of it, an
+    attribute its method sets (`self.seen`), or a plain class's variable creates nothing new. A creator the change
+    changes too is none, as no changed definition is a user."""
+    base, head = changed(MAKERS, {"lib.py": CODED})
+    assert impact(base, head, {"lib.py": Changed(((10, 10),), ((11, 11),))}).creators == ()
+    plain = {"k.py": "class K:\n    x = 1\n", "use.py": "from k import K\n\n\ndef make():\n    return K()\n"}
+    base, head = changed(plain, {"k.py": "class K:\n    x = 2\n"})
+    assert impact(base, head, {"k.py": Changed(((2, 2),), ((2, 2),))}).creators == ()
+    after = {"lib.py": CODED, "app.py": MAKERS["app.py"].replace("Outcome('t')", "Outcome('t', 1)")}
+    base, head = changed(MAKERS, after)
+    both = impact(base, head, {"lib.py": Changed((), ((7, 7),)), "app.py": Changed(((5, 5),), ((5, 5),))})
+    assert "app.py::make" not in {one.definition for one in both.creators}
+
+
+def test_creators_of_a_named_tuple_s_and_a_pydantic_model_s_field() -> None:
+    files = {
+        "lib.py": (
+            "from typing import NamedTuple\n\nfrom pydantic import BaseModel\n\n\n"
+            "class Point(NamedTuple):\n    x: int\n\n\nclass Model(BaseModel):\n    name: str\n"
+        ),
+        "app.py": "from lib import Model, Point\n\n\ndef make():\n    return Point(1), Model(name='m')\n",
+    }
+    g = graph(files)
+    point = impact(g, g, {"lib.py": Changed(((7, 7),), ((7, 7),))})
+    assert point.creators == (creation("app.py::make", 5, "lib.py::Point", "Point"),)
+    model = impact(g, g, {"lib.py": Changed(((11, 11),), ((11, 11),))})
+    assert model.creators == (creation("app.py::make", 5, "lib.py::Model", "Model"),)

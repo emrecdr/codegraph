@@ -3849,6 +3849,21 @@
           ]
         }
       }
+    },
+    {
+      "name": "a read of a property or a cached_property calls its getter, a caller of it",
+      "from": "codegraph's src/codegraph/model.py at f9742a6: `Graph._into` reads the property `Import.local` (`one.local`, line 608; the getter at line 102), and `Graph.open_bases` reads past the cached_property `Graph._kinds` (`self._kinds.get(target)`, line 284; the getter at line 625). CPython 3.14: each read runs its getter (a print in each: `Graph().into(Import())` ran Import.local, `Graph().open_bases(\"x\")` ran Graph.kinds). amb #1247, #1249 (codegraph 0.5.0, part B2)",
+      "files": {
+        "model.py": "from functools import cached_property\n\n\nclass Import:\n    @property\n    def local(self) -> bool:\n        return True\n\n\nclass Graph:\n    @cached_property\n    def kinds(self) -> dict[str, str]:\n        return {}\n\n    def into(self, one: Import) -> bool:\n        return one.local\n\n    def open_bases(self, cls: str) -> bool:\n        return self.kinds.get(cls) == 'class'\n"
+      },
+      "callers": {
+        "model.py::Import.local": [
+          "model.py::Graph.into"
+        ],
+        "model.py::Graph.kinds": [
+          "model.py::Graph.open_bases"
+        ]
+      }
     }
   ]
 }

@@ -208,6 +208,7 @@ graph.callers("pkg/core.py::Engine.run")  # the call sites that may run it (test
 graph.callees("pkg/core.py::Engine.run")  # every call site in its code, resolved or not (a module's code by its path)
 graph.possible_callers("pkg/core.py::Engine.run")  # calls resolved nowhere, named like it, near it: leads (tests=True)
 graph.overrides("pkg/core.py::Engine.run")  # the subclasses' definitions a dispatching call may run instead
+graph.protocol_callers("pkg/core.py::Engine.run")  # calls through a Protocol its class meets: leads (tests=True)
 graph.off_path()  # imports outside that a file here would answer, were its folder on the path: leads
 graph.used_by("pkg/core.py::Engine", transitive=True)  # the definitions whose code uses it, and theirs (tests=True)
 graph.uses_of("pkg/core.py::Engine")  # the Use records behind used_by, each saying how (tests=True)
@@ -455,6 +456,17 @@ Its `Impact` holds sorted tuples:
   each still agrees. Only the methods the changed lines are in, never those inside a changed class (its decorator
   changed lists none); one the change changes too is none, one in a test file only with `tests`, and one both sides
   find is listed once, the head's; source before tests.
+- `creators`: `User(side, definition, 1, via)`, for each changed field of a signed dataclass, NamedTuple or pydantic
+  model (a variable in its body that `changed` holds, never an attribute a method sets), each definition holding a
+  call that creates the class, its `via` that call: a field is a parameter of the `__init__` Python makes, so adding a
+  required one breaks `Outcome("t")` (TypeError, CPython 3.14). A subclass here that makes no `__init__` of its own (a
+  plain one, or a class maker's whose parameters take the field) is followed, and its creators listed too, `via`'s
+  `used` the class created. The class is not made changed, so its other users are not swept in, and the field's
+  readers stay its users. One the change changes too is none, one in a test file only with `tests`, one both sides
+  find listed once, the head's, by its first call; source before tests, listed whole. Limits, named: a subclass with
+  its own `__init__` is not followed, though its `super().__init__(...)` breaks too, as that call reaches no
+  definition (the made `__init__` is none); a class created another way (`dataclasses.replace`, `model_validate`,
+  `_make`) is not read.
 - What it is at least of: `unresolved`, at each step from the first, the calls no graph resolves that may run what the
   step before reached (`possible_callers`), but those in code listed already; `cut`, at each depth from the first, the
   users the budget left out; and `unparsed`, the files not parsed on a side read.
@@ -526,11 +538,16 @@ These shapes hold from one release to the next:
 - `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False, kinds=None) -> Impact`, `changed`
   mapping a path to `Changed(base, head)`, each a tuple of `(first, last)`; and `Impact`'s `changed` (`Touched(side,
   id)`), `users` (`User(side, definition, hops, via)`, `via` a tuple of `UseStep(user, line, used, name, kind, through,
-  dispatch, ambiguous)`), `tests`, `unresolved`, `cut`, `unparsed` and `overrides` (`Override(side, changed,
-  override)`); `codegraph.reach.code_lines(text)`.
-- `Graph.callers(symbol, *, tests=False)` and `callees(user)`, each a tuple of `Use`; `used_by(target, *, tests=False,
-  transitive=False)` and `tests_for(path, *, transitive=False, candidates=False)`, each a tuple of ids or paths; and
-  `symbols`, the graph's tuple of `Symbol`.
+  dispatch, ambiguous)`), `tests`, `unresolved`, `cut`, `unparsed`, `overrides` (`Override(side, changed,
+  override)`) and `creators` (0.5.0, a tuple of `User`, each at one step); `codegraph.reach.code_lines(text)`.
+- `Graph.callers(symbol, *, tests=False)` and `callees(user)`, each a tuple of `Use`, a `read` of a method marked
+  `property` or `cached_property` among them from 0.5.0 (it runs the getter; the record stays a `read`; amb #1247,
+  #1249); `protocol_callers(symbol, *, tests=False)`, a tuple of `Use`, leads apart, never callers (0.5.0);
+  `used_by(target, *, tests=False, transitive=False)` and `tests_for(path, *, transitive=False, candidates=False)`,
+  each a tuple of ids or paths; and `symbols`, the graph's tuple of `Symbol`. Limits, named: a setter's write is no
+  use; a read through the class itself (`C.size`, `patch.object(C, "size")`), which gives the property and runs no
+  getter, is listed too, as no record tells it (6 of the standard library's 1,353 property reads, all in its tests;
+  none in codegraph, adk-spec, adk-review or site-packages).
 - `Graph.off_path() -> tuple[OffPath, ...]`, each `OffPath(path, line, module, files)`: an import outside, by its path,
   line and module as written, and `files`, sorted, the files here that would answer it, were their folder on the path.
 - SCHEMA 4 (0.5.0, amb #1247, #1249, #1251, #1252), each new field with a default, so a record a caller builds
@@ -703,7 +720,13 @@ standard library, 68,382 of 88,794 such dispatches go, 2,635 of library code's 2
 apart, as leads, never callers, the calls resolved nowhere whose name as written ends in the definition's (the class's
 for its `__init__` or `__new__`), in its own file, each file that reaches it by imports (on through each, an import
 taking another definition of its file alone not counted) and each file holding one of its callers: `def load(r):
-r.get_user()` in a file that imports `Repo`.
+r.get_user()` in a file that imports `Repo`. A read of a method marked `property` or `cached_property` (`c.size`,
+`self.total.get(k)`) runs its getter, so it is among `callers`, and the getter among the reader's `callees`, the record
+still a `read`; a setter's write is no use. `protocol_callers` lists apart, as leads too, the calls that reach a
+`typing.Protocol`'s method where the asked method's class defines, by `lookup`, every member the protocol declares (each
+name its body or its protocol bases define or annotate, but typing's own): a call through `Sized.size` runs the
+`size` of whatever object it is given, `Box.size` for a `Box` that meets `Sized` and names it not (CPython 3.14). One
+`callers` holds already (a class naming the protocol as its base) is none, nor is a protocol's own method.
 
 Measured at HEAD (December 2026) on codegraph, adk-spec and adk-review, built with no configuration: of the call sites
 that can reach repository code (all but the 17-33% outside it; codegraph's tests read its `src` package as outside with

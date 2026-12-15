@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1343 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1351 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -91,7 +91,12 @@ queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `
 (`_written_as`), in the files that reach its file by imports or hold a caller; codegraph_rag reads the same rule.
 `off_path` (adk-review, amb #1237 item 8, #1247) lists apart too each import `external` that a parsed `.py` file here
 would answer were its folder on the path (`<folder>/a/b.py`, `<folder>/a/b/__init__.py`, none CPython passes over at its
-folder), its status kept, never one through a package here or of a standard library name; never stored. A
+folder), its status kept, never one through a package here or of a standard library name; never stored. A `read` of a
+method marked `property` or `cached_property` runs its getter, so it is among `callers` and the reader's `callees`, and
+a call in the walk (`ref_of`'s `getter`, codegraph_rag's too), the record still a `read` (a read through the class
+itself, which runs none, and a setter's write, named limits; part B2, amb #1247). `protocol_callers` gives, apart, the
+calls reaching a `typing.Protocol`'s method where the asked method's class defines, by `lookup`, every member the
+protocol declares (`_protocols`, typing's own names out): leads, never callers. A
 `Use` is a name a definition's code uses (`user` its qualified name, empty for the module's own code; a class made in a
 function its code's user, its name a local of the function, read by the bindings that reach the load and reached by
 name nowhere else), with what it
@@ -194,7 +199,10 @@ path; and what it is at least of: `unresolved` per step (the `possible_callers` 
 code listed already), `cut` per depth, `unparsed`; and apart, `overrides` (`Override(side, changed, override)`), each
 override of a method a changed line is in, as `Graph.overrides` gives it, never of what `within` adds (a class's
 decorator changed lists none), a changed one never, tests only with `tests`, one both sides find the head's:
-adk-review's ask (amb #1247, #1249). A file's importers run its module code and are no users (`Graph.importers`).
+adk-review's ask (amb #1247, #1249). And `creators` (each a `User` at one step): for each changed field of a signed
+dataclass, NamedTuple or pydantic model, each definition holding a call creating the class or a subclass that takes the
+field (`_maker_of`, `_taking`), its `via` that call, the class not made changed (amb #1234 rank 4, #1247). A file's
+importers run its module code and are no users (`Graph.importers`).
 codegraph_rag's `impact_of_diff` reads its mapping and walk from here (`code_lines`, `innermost`, `within`, `ref_of`,
 `walk`, and the records `Ref` and `UseStep`): one rule, never a copy.
 
