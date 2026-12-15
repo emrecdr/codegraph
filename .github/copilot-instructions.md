@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1267 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1268 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -203,7 +203,8 @@ by patching it under CPython.
   of an object of a type of Python's own (a literal or display, a builtin type declared or made, a builtin function's
   documented own result, `re.compile`'s and `re.match`'s, a declared builtin return, such an attribute or module name)
   is no use, never `external`, unless the object may be a subclass's and a class here below the type defines the member
-  called: the call then stays unresolved (amb #1258); any other builtin function's result (`next`, `getattr`, `type(o)`)
+  called: the call then stays unresolved (amb #1258), a test file's such class only where a way leads its object to
+  the call (`link._settled`, by `model._Ways`); any other builtin function's result (`next`, `getattr`, `type(o)`)
   is of no class known, its member's call kept; never a logger, a `Mapping`, an `Iterable` or a `Sequence`; a value of
   no class read here gives none; never a call or a type past a class (`Model.model_validate()`'s result); a name bound
   once to `import_module` of a literal is the module it names, read on as an import's binding (amb #1176). A call past a

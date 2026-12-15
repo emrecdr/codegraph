@@ -500,11 +500,7 @@ class Graph:
     @cached_property
     def _ways(self) -> _Ways:
         """The files' ways, for `_may_run`: each import's, as `_reaching` reads them, and each use's (`_Ways.add`)."""
-        ways = _Ways({file: [importer for importer, _taken in held] for file, held in self._reaching.items()})
-        ways.unknown(one.path for one in self.files if not one.parsed)
-        for one in self.uses:
-            ways.add(one)
-        return ways
+        return _Ways.of(self, self.uses)
 
     def _near(self, symbol: str) -> set[str]:
         """The files whose code may hold a call of `symbol` no graph resolves, as codegraph_rag scopes them (its
@@ -716,6 +712,16 @@ class _Ways:
         self._lost: set[str] = set()
         self._up: dict[str, frozenset[str]] = {}
         self._blind: frozenset[str] | None = None
+
+    @classmethod
+    def of(cls, graph: Graph, uses: Iterable[Use]) -> _Ways:
+        """A graph's ways: each import's, as `_reaching` reads them, and each of `uses`' (`add`); a file not parsed's
+        unknown. `link` reads them before the graph holds its uses, from those it made (`link._settled`)."""
+        ways = cls({file: [importer for importer, _taken in held] for file, held in graph._reaching.items()})
+        ways.unknown(one.path for one in graph.files if not one.parsed)
+        for one in uses:
+            ways.add(one)
+        return ways
 
     def unknown(self, files: Iterable[str]) -> None:
         """Files whose ways are unknown: not parsed, so what they import is not read."""

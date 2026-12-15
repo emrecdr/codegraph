@@ -240,3 +240,34 @@ def test_a_definition_an_object_s_class_is_read_through_is_read_where_the_object
         (11, "self.repo.make", "call", "m.py::Repo.make"),
         (12, "x.run", "call", "m.py::Job.run"),
     ]
+
+
+SOURCE = "def count(d: dict[str, int]):\n    return d.items()\n"
+SLOW = "class SlowDict(dict):\n    def items(self):\n        return []\n"
+
+
+def items_call(files: dict[str, str]) -> list[str]:
+    """The status of `d.items()` in `count`, or nothing where it is no use."""
+    return [one.status for one in graph(files).uses if one.name == "d.items" and one.kind == "call"]
+
+
+def test_a_test_file_s_subclass_of_a_builtin_counts_only_where_a_way_leads_its_object_to_the_call() -> None:
+    """A test file's `SlowDict(dict)` that defines `items`, in a test function as codegraph's own test_concurrency.py
+    holds one, may run for `d.items()` only where its object can reach the call: where one file reaches both the
+    call's file and the test's, by imports and fixture requests, as a test's override is weighed for a dispatching
+    call (`model._Ways`, `Graph._may_run`). Reaching none, the call is Python's own, no use; reaching the source, by
+    an import or a fixture conftest.py makes of it, it stays unresolved (CPython 3.14: `count(SlowDict())` runs
+    `SlowDict.items`). A source file's subclass counts everywhere, as before."""
+    local = "def test_slow():\n    class SlowDict(dict):\n        def items(self):\n            return []\n"
+    alone = {"app/core.py": SOURCE, "tests/test_slow.py": local}
+    assert items_call(alone) == []
+    used = f"from app.core import count\n{SLOW}def test_slow():\n    count(SlowDict())\n"
+    imported = {**alone, "tests/test_slow.py": used}
+    assert items_call(imported) == ["unresolved"]
+    by_fixture = {
+        **alone,
+        "tests/conftest.py": "import pytest\nfrom app import core\n@pytest.fixture\ndef counter():\n    return core\n",
+        "tests/test_slow.py": f"{SLOW}def test_slow(counter):\n    counter.count(SlowDict())\n",
+    }
+    assert items_call(by_fixture) == ["unresolved"]
+    assert items_call({"app/core.py": SOURCE, "app/slow.py": SLOW}) == ["unresolved"]

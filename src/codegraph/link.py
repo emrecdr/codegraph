@@ -115,7 +115,9 @@ from .model import (
     Status,
     Symbol,
     Use,
+    _file_of,
     _spelled,
+    _Ways,
     listable,
     module_parts,
     stem_of,
@@ -161,8 +163,24 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
         early = _Uses(index, graph, _Fixtures(index, graph, facts))
         graph = replace(graph, inherits=tuple(sorted([*inherits, *(early.inherit(*one) for one in local)])))
     fixtures = _Fixtures(index, graph, facts)
-    rows = _Uses(index, graph, fixtures).rows(facts) | fixtures.rows(facts)
+    rows = _settled(graph, _Uses(index, graph, fixtures).rows(facts) | fixtures.rows(facts))
     return replace(graph, uses=tuple(Use(*row) for row in sorted(rows)))
+
+
+def _settled(graph: Graph, rows: set[tuple]) -> set[tuple]:
+    """Each call of a member of an object declared a builtin that only a test file's subclass of it defines
+    (`_Uses._python`): kept, unresolved, where a way leads that class's object to the call, as a test file's override
+    is weighed for a dispatching call (`model._Ways`, `Graph._may_run`); else Python's own, no use. The ways are the
+    imports' and the uses' (a fixture request, a module a string imports), so they are read once every use is made.
+    codegraph's own tests/rag/test_concurrency.py holds a `SlowDict(dict)` in a test function, which, counted
+    everywhere, kept 112 of codegraph's calls of `items()` and `values()` unresolved (the lead's measurement of
+    0.5.0's classes inside functions)."""
+    held = {one for one in rows if one[6] == _GUARD}
+    if not held:
+        return rows
+    ways = _Ways.of(graph, (Use(*one) for one in rows if one[4] in ("fixture", "import")))
+    kept = {one[:5] + _NOWHERE for one in held if any(ways.meet(one[0], home) for home in one[8])}
+    return (rows - held) | kept
 
 
 class _Index:
@@ -1128,8 +1146,10 @@ _OUTSIDE: _Reach = ("external", "", "", (), False)
 _OWN_REACH: _Reach = ("unresolved", "\1", "", (), False)
 #: What `_Uses._python` gives where a class here below a declared type of Python's own defines the member: a call is
 #: kept, unresolved, a read no use (`of`), whatever the use's kind the answer is kept for. Marked by a target no file's
-#: path is, which `_reach` keeps where it reads a use's dispatch again.
-_GUARDED: _Reach = ("unresolved", "\0", "", (), False)
+#: path is, which `_reach` keeps where it reads a use's dispatch again; where every such class is a test file's, its
+#: `candidates` are those files, and the call is kept only where a way leads one's object to it (`_settled`).
+_GUARD = "\0"
+_GUARDED: _Reach = ("unresolved", _GUARD, "", (), False)
 #: The kinds of definition whose call gives what their declared return names (`_Uses._value`).
 _CALLABLE = frozenset({"function", "method"})
 #: What `_Uses._value` and `_attribute` give: a class's id (one outside the repository by its name after
@@ -1259,12 +1279,12 @@ class _Uses:
             self.passed = []
             held = self.done[key] = (tuple(self._reach(path, raw, read=read)), tuple(self.passed))
         reached, passed = held
-        if _OWN_REACH in reached or _GUARDED in reached:  # Python's own: no use; guarded, a call kept (`_python`)
-            calls = raw.kind in _CALLS
+        if any(one[1] in (_GUARD, _OWN_REACH[1]) for one in reached):  # Python's own: no use; guarded, a call kept
+            calls = raw.kind in _CALLS  # (`_python`), or where a test file's class is, weighed by `_settled`
             reached = tuple(
                 _NOWHERE if one == _GUARDED else one
                 for one in reached
-                if one != _OWN_REACH and (calls or one != _GUARDED)
+                if one != _OWN_REACH and (calls or one[1] != _GUARD)
             )
         if raw.kind == "base":
             reached = _as_inherited(base, reached)
@@ -1379,8 +1399,12 @@ class _Uses:
             return [_OWN_REACH]
         if self.below is None:
             self.below = self._below()
-        defined = (self.graph.lookup(one, members[0]) for name in types for one in self.below.get(name, ()))
-        return [_GUARDED] if any(defined) else [_OWN_REACH]
+        below = (one for name in types for one in self.below.get(name, ()))
+        homes = {_file_of(one) for one in below if self.graph.lookup(one, members[0])}
+        if not homes:
+            return [_OWN_REACH]
+        # a test file's class is weighed as a test's override is (`_settled`), any other's runs anywhere
+        return [_GUARDED] if homes - self.index.tests else [(*_GUARDED[:3], tuple(sorted(homes)), False)]
 
     def _below(self) -> dict[str, list[str]]:
         """Each builtin type a class here has as a base, written by its bare name (`class C(dict)`), and every class

@@ -592,78 +592,77 @@ What a definition's code uses is read with Python's scopes (a function's names a
 class body's are read by the body alone, a comprehension, a lambda and type parameters have their own) and resolved as
 its imports are, never by a name matched across files. A class made inside a function is a definition of its own
 (0.5.0), its code's uses its own and its methods' theirs, and its name a local of the function: called there, read,
-named by a declared type or made into an object whose members are read, by the bindings that reach the load (a class
-the function binds again to another value reaches nothing where either may reach); nothing outside the function reaches
-it by name (CPython: NameError, or the module's own class of that name). A function inside a function is still none, its
+named by a declared type or made into an object whose members are read, by the bindings that reach the load (a class the
+function binds again to another value reaches nothing where either may reach); nothing outside the function reaches it
+by name (CPython: NameError, or the module's own class of that name). A function inside a function is still none, its
 code its enclosing definition's. Each use is resolved so: a name of the module, an import's (`from x import f`, `import
 a.b`, `import a.b as c`, a function's own import), through re-exports, packages and submodules; a member of `self` or
 `cls` as `lookup` gives it for the method's class, of `super()` for its bases; a member of an object whose class the
 code declares or makes, read from the bindings that may reach the use, each giving the same (a parameter declared `Repo`
 and bound again by a loop is no `Repo` in it, after it, or past an `if` that rebinds it; a declaration with no value
 binds nothing; None is no class): declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's
-annotation), made by the class (`r = Repo()`,
-`Repo().save()`), an attribute every class-body declaration, dataclass field and `self.x = ...` of its classes agree on
-(`self.repo.save()`), a function's declared return, and a method's called on `self`, `cls` or its class by name
-(`make().save()`, `self.load().save()`, `Repo.load().save()`, `-> Self`; never a generator's or a coroutine's call; a
-limit: a method's called on any other object, a declared or a constructed one's, is not read, so `b.step().go()` on `b:
-B` stays unresolved, 0-2 calls a repository, measured), a pytest fixture's declared return or yield for
-the test requesting it (`Iterator[Repo]`; pytest's own fixture's object is outside), a module's object one bare
-constructor makes once at its top (`REPO = Repo()`, bound once, under no condition), a loop's element of a declared
-container (`for r in repos` over `list[Repo]`, a dict's keys, `.values()`, `.items()`) and a `with`'s target by its
-context manager's declared `__enter__`; where each binding gives a declared class but not one (`n = Email()` on one
-branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it: `ambiguous` between two definitions
-or more, their ids its `candidates`, a "may" answer as an import two files answer is, each a call's `callers` list, or
-`local` where they are one (a method each inherits), a class whose object lacks the member adding none (it raises
-there), and where none here holds it, outside where a class is outside, else unresolved; a value of no class read here
-gives none, nor does a member past an attribute of each class (`n.billing.charge()`, none in the corpus). A member of
-an object of a type of Python's own is no use, never outside, as `", ".join()` is (codegraph 0.5.0, the owner's
-approval of 2026-12-15, adk-review's yes on the shape in amb #1258), where every binding that may reach it gives one:
-a literal, a display or a comprehension (`x = []`, whatever the module binds `list` to), a builtin type declared (`d:
-dict`, `d: dict[str, int]`) or made (`dict()`, `dict(x)`, `dict.fromkeys(x)`), a builtin function's result CPython
-documents as its own type (`open()`, `sorted()`, `vars()`, `len()`, ...), what the standard library's `re.compile`,
-`re.match`, `re.search` and `re.fullmatch` give (final types), a function's declared builtin return (`-> bytes`), an
-attribute every assignment of which is one (`self.items = []`), or a module's name one binds once at its top (`NAMES:
-list[str] = []`, `TABLE = dict()`); where the object may be a subclass's (declared, or made by `str(x)`, `bytes(x)`,
-`int(x)`, `float(x)`, `complex(x)`, `repr(x)` or `format(x)`, which give what the value's own method returns) and a
-class here below that type, by its bases on up, defines the member called, the call stays, unresolved, a lead
-(adk-review's rule: a `CaseInsensitiveDict(dict)` that defines `get`), and a read is no use. Never a logger
-(`logging.setLoggerClass` may make it a class here's), an object declared `Mapping`, `Iterable` or `Sequence`, which a
-class here may implement, nor one of `object` or `type`; and what a member of Python's own object returns
-(`d.get(k)`) is of no class known. Any other builtin function's result (`next(it)`, `getattr(o, "a")`, `max(items)`,
-`type(o)`, `__import__`) may be an object of a class here: a member's call on it is kept, unresolved (0.4.1 dropped
-it). Never by a
-call past it (`Repo.load()`, a classmethod's or an outside factory's undeclared result, is of no class here). A
-module
-`importlib.import_module("a.b")` or `__import__` names, and a name bound once to `import_module("a.b")`, a function's
-local or the module's own, as that module (CPython's answer); a member `getattr(x, "m")` names; a patch's target, a
-`read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
-`monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members), or
-of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names, read
-as any member is, where `unittest.mock` or the `mock` package binds the callee by every import of it, or pytest passes
-its own `monkeypatch` or pytest-mock's `mocker`: a patch reads its target and replaces it, never calls it, and one a
-module binds no way, or a class here does not define, is kept, `unresolved`, as entering the patch raises AttributeError
-(CPython 3.14), unless the patch is told to make it or let it be (`create=True`, `raising=False`): it then runs, and is
-no use, where only the target's last part is missing. Past a function or a variable a name stops there where its value's
-class is not read as above, so a use reaches the deepest definition it can. A member no class here defines is outside
-the repository where a base is, as Python finds it there; unresolved otherwise. A call or a decorator whose name goes on
-past the definition it reaches (`f.cache_clear()`, `logger.info()`, `self.writer.run()`, `Model.model_validate()`,
-`@app.get("/")`) reads that definition and calls what no graph resolves, so it is never among the definition's callers,
-nor a call of a class's `__init__`. A call of what cannot be known (an untyped parameter's member, a local bound
-otherwise, a callee that is no name) is kept, `unresolved`, by its name as written, so `callees` is "at least"; a
-builtin's call, a literal's method (`", ".join`) and a local's own value are no use, as they reach no code here. Calling
-a class runs its `__init__` and `__new__`, which `callers` reads; a call that dispatches may run each override
-(`self.step()` in a base, a subclass's `step`), one in a test file only where its object may come: where a file reaches
-both the call's file and the test file, by imports (a module a string imports among them) and fixture requests, on
-through each, each file reaching itself. So a fake runs for a call in its own file, one that imports it or requests a
-fixture that does, the base's own code its test subclasses (`self.unknown_decl()` in `_markupbase`, a test's
-`EventCollector`), and code a test hands it to (`save(Fake())`); never for a contract test no way joins to another test
-file's fake (task-service's `repo.add(...)`, adk-review's one wrong caller of 40 sampled). Where the call's side or the
-fake's reaches a file not parsed or a fixture request no fixture here answers (a plugin's, one `pytest_plugins` names),
-it may be handed anything, and every override stays. On the standard library, 68,382 of 88,794 such dispatches go, 2,635
-of library code's 2,640 stay. `possible_callers` lists apart, as leads, never callers, the calls resolved nowhere whose
-name as written ends in the definition's (the class's for its `__init__` or `__new__`), in its own file, each file that
-reaches it by imports (on through each, an import taking another definition of its file alone not counted) and each file
-holding one of its callers: `def load(r): r.get_user()` in a file that imports `Repo`.
+annotation), made by the class (`r = Repo()`, `Repo().save()`), an attribute every class-body declaration, dataclass
+field and `self.x = ...` of its classes agree on (`self.repo.save()`), a function's declared return, and a method's
+called on `self`, `cls` or its class by name (`make().save()`, `self.load().save()`, `Repo.load().save()`, `-> Self`;
+never a generator's or a coroutine's call; a limit: a method's called on any other object, a declared or a constructed
+one's, is not read, so `b.step().go()` on `b: B` stays unresolved, 0-2 calls a repository, measured), a pytest fixture's
+declared return or yield for the test requesting it (`Iterator[Repo]`; pytest's own fixture's object is outside), a
+module's object one bare constructor makes once at its top (`REPO = Repo()`, bound once, under no condition), a loop's
+element of a declared container (`for r in repos` over `list[Repo]`, a dict's keys, `.values()`, `.items()`) and a
+`with`'s target by its context manager's declared `__enter__`; where each binding gives a declared class but not one (`n
+= Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it: `ambiguous`
+between two definitions or more, their ids its `candidates`, a "may" answer as an import two files answer is, each a
+call's `callers` list, or `local` where they are one (a method each inherits), a class whose object lacks the member
+adding none (it raises there), and where none here holds it, outside where a class is outside, else unresolved; a value
+of no class read here gives none, nor does a member past an attribute of each class (`n.billing.charge()`, none in the
+corpus). A member of an object of a type of Python's own is no use, never outside, as `", ".join()` is (codegraph 0.5.0,
+the owner's approval of 2026-12-15, adk-review's yes on the shape in amb #1258), where every binding that may reach it
+gives one: a literal, a display or a comprehension (`x = []`, whatever the module binds `list` to), a builtin type
+declared (`d: dict`, `d: dict[str, int]`) or made (`dict()`, `dict(x)`, `dict.fromkeys(x)`), a builtin function's result
+CPython documents as its own type (`open()`, `sorted()`, `vars()`, `len()`, ...), what the standard library's
+`re.compile`, `re.match`, `re.search` and `re.fullmatch` give (final types), a function's declared builtin return (`->
+bytes`), an attribute every assignment of which is one (`self.items = []`), or a module's name one binds once at its top
+(`NAMES: list[str] = []`, `TABLE = dict()`); where the object may be a subclass's (declared, or made by `str(x)`,
+`bytes(x)`, `int(x)`, `float(x)`, `complex(x)`, `repr(x)` or `format(x)`, which give what the value's own method
+returns) and a class here below that type, by its bases on up, defines the member called, the call stays, unresolved, a
+lead (adk-review's rule: a `CaseInsensitiveDict(dict)` that defines `get`), and a read is no use; a test file's such
+class counts only where a way leads its object to the call, as a test's override is weighed for a dispatching call.
+Never a logger (`logging.setLoggerClass` may make it a class here's), an object declared `Mapping`, `Iterable` or
+`Sequence`, which a class here may implement, nor one of `object` or `type`; and what a member of Python's own object
+returns (`d.get(k)`) is of no class known. Any other builtin function's result (`next(it)`, `getattr(o, "a")`,
+`max(items)`, `type(o)`, `__import__`) may be an object of a class here: a member's call on it is kept, unresolved
+(0.4.1 dropped it). Never by a call past it (`Repo.load()`, a classmethod's or an outside factory's undeclared result,
+is of no class here). A module `importlib.import_module("a.b")` or `__import__` names, and a name bound once to
+`import_module("a.b")`, a function's local or the module's own, as that module (CPython's answer); a member `getattr(x,
+"m")` names; a patch's target, a `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`,
+`monkeypatch.setattr("a.b.c", value)` or `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the
+longest module, then its names and members), or of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m",
+value)` or `monkeypatch.delattr(x, "m")` names, read as any member is, where `unittest.mock` or the `mock` package binds
+the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`: a patch reads its
+target and replaces it, never calls it, and one a module binds no way, or a class here does not define, is kept,
+`unresolved`, as entering the patch raises AttributeError (CPython 3.14), unless the patch is told to make it or let it
+be (`create=True`, `raising=False`): it then runs, and is no use, where only the target's last part is missing. Past a
+function or a variable a name stops there where its value's class is not read as above, so a use reaches the deepest
+definition it can. A member no class here defines is outside the repository where a base is, as Python finds it there;
+unresolved otherwise. A call or a decorator whose name goes on past the definition it reaches (`f.cache_clear()`,
+`logger.info()`, `self.writer.run()`, `Model.model_validate()`, `@app.get("/")`) reads that definition and calls what no
+graph resolves, so it is never among the definition's callers, nor a call of a class's `__init__`. A call of what cannot
+be known (an untyped parameter's member, a local bound otherwise, a callee that is no name) is kept, `unresolved`, by
+its name as written, so `callees` is "at least"; a builtin's call, a literal's method (`", ".join`) and a local's own
+value are no use, as they reach no code here. Calling a class runs its `__init__` and `__new__`, which `callers` reads;
+a call that dispatches may run each override (`self.step()` in a base, a subclass's `step`), one in a test file only
+where its object may come: where a file reaches both the call's file and the test file, by imports (a module a string
+imports among them) and fixture requests, on through each, each file reaching itself. So a fake runs for a call in its
+own file, one that imports it or requests a fixture that does, the base's own code its test subclasses
+(`self.unknown_decl()` in `_markupbase`, a test's `EventCollector`), and code a test hands it to (`save(Fake())`); never
+for a contract test no way joins to another test file's fake (task-service's `repo.add(...)`, adk-review's one wrong
+caller of 40 sampled). Where the call's side or the fake's reaches a file not parsed or a fixture request no fixture
+here answers (a plugin's, one `pytest_plugins` names), it may be handed anything, and every override stays. On the
+standard library, 68,382 of 88,794 such dispatches go, 2,635 of library code's 2,640 stay. `possible_callers` lists
+apart, as leads, never callers, the calls resolved nowhere whose name as written ends in the definition's (the class's
+for its `__init__` or `__new__`), in its own file, each file that reaches it by imports (on through each, an import
+taking another definition of its file alone not counted) and each file holding one of its callers: `def load(r):
+r.get_user()` in a file that imports `Repo`.
 
 Measured at HEAD (December 2026) on codegraph, adk-spec and adk-review, built with no configuration: of the call sites
 that can reach repository code (all but the 17-33% outside it; codegraph's tests read its `src` package as outside with
@@ -686,8 +685,12 @@ of): calls resolved nowhere then 17.2% on codegraph, 17.0% on adk-spec and 26.3%
 adk-review, 11 in adk-spec and 6 in codegraph, each by the name CPython's own compiler gives it (`co_qualname`, checked
 over the standard library and site-packages whole). Their code's uses moved to them, 14,068 of the standard library's
 uses and 62 of adk-review's now reach one, and no other record moved but uses resolved through one (its object, a
-class below a base, an attribute holding one); the standard library's build took 4.9% more CPU, best of nine at a load
-of 5-12 (the medians 11.04 s and 10.73 s).
+class below a base, an attribute holding one), and 16 calls of a declared builtin's member a test function's own
+subclass of it defines, kept unresolved by adk-review's guard where a way leads that class's object to the call (13
+of the standard library's, 1 of codegraph's, 2 of adk-spec's; weighed so, 117 others came back to no use, 111 of
+them codegraph's under its test_concurrency.py's `SlowDict(dict)`). The standard library's build took 9.7% more CPU,
+best of nine runs a side at a load of 4-7 (9.41 s and 10.32 s, against 9e0ef6b; the medians 10.75 s and 11.22 s, 4.4%
+more).
 
 ### pytest fixtures
 

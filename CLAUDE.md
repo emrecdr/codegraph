@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1267 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1268 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -284,7 +284,9 @@ empty): a patch's target, checked by patching it under CPython.
   its top so (`_singleton`'s guards); the root `python` (a local's), or the class marker `link._PYTHON_CLASS` (a
   value's), read by `link._Uses._python`. Where the object may be a subclass's (declared, or `uses._LOOSE`: `str(x)`
   and its kin give what the value's own method returns) and a class here below the type, by its bases on up
-  (`_below`), defines the member, a call stays unresolved and a read is no use (`_GUARDED`, adk-review's rule). What a
+  (`_below`), defines the member, a call stays unresolved and a read is no use (`_GUARDED`, adk-review's rule); a test
+  file's such class only where a way leads its object to the call (`link._settled`, by `model._Ways` once the uses are
+  made, as `Graph._may_run` weighs a test's override). What a
   member of such an object returns is of no class known (`_OWN_REACH`), and a definition an object's class chain
   passes through is read where the object is made, never at its uses (`_object`). Never a logger, a `Mapping`, an
   `Iterable` or a `Sequence`. Any other builtin function's result (`next`, `getattr`, `max`, `type(o)`) is of no class
