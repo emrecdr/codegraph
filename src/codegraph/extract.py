@@ -42,6 +42,7 @@ from .uses import (
     RawUse,
     RawValue,
     _blocks,
+    _branches,
     _dotted,
     _leaves,
     _names,
@@ -439,7 +440,7 @@ class _Walker:
                             self.unnamed.add(id(node))
                     stack.append((node.body, None))
                 elif type(node) in _COMPOUND:
-                    stack += [(held, function) for held in _lists(node)]
+                    stack += [(held, function) for held in _branches(node)]
 
     def _forget(self, qualname: str) -> None:
         """A class defined again in the same list of statements, and all it held: its members, its bases and the
@@ -449,22 +450,18 @@ class _Walker:
         holds 15, a platform's or a version's, and 10 defined again in one list, all in its tests. A plain name no
         class statement defined holds nothing, and goes alone: scanning every symbol for it made 20,000 `A = None`
         each then `class A` take 10.9 s (the review of 0.2.11-0.2.12)."""
-        if qualname not in self.classes:
-            del self.symbols[qualname]
-            self.stubs.discard(qualname)
-            self.defined_in.pop(qualname, None)
-            self.shaped.pop(qualname, None)
-            self.again.discard(qualname)
-            return
-        inside = f"{qualname}."
-        for name in [one for one in self.symbols if one == qualname or one.startswith(inside)]:
+        names = [qualname]
+        if qualname in self.classes:
+            inside = f"{qualname}."
+            names = [one for one in self.symbols if one == qualname or one.startswith(inside)]
+            self.bases = [one for one in self.bases if one.qualname != qualname and not one.qualname.startswith(inside)]
+            self.attributes = [one for one in self.attributes if not one[0].startswith(inside)]
+        for name in names:
             del self.symbols[name]
             self.stubs.discard(name)
             self.defined_in.pop(name, None)
             self.shaped.pop(name, None)
             self.again.discard(name)
-        self.bases = [one for one in self.bases if one.qualname != qualname and not one.qualname.startswith(inside)]
-        self.attributes = [one for one in self.attributes if not one[0].startswith(inside)]
 
     def _if(self, node: ast.If, prefix: tuple[str, ...] | None, scope: Scope, typing: bool) -> list:
         if scope == "module" and _is_main(node.test):
@@ -566,13 +563,6 @@ class _Walker:
 _COMPOUND = frozenset(
     {ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.TryStar, ast.Match}
 )
-
-
-def _lists(node: ast.stmt) -> list[list[ast.stmt]]:
-    """A compound statement's lists of statements, each a branch: its body, its `else`, its `finally`, each handler's
-    and each case's."""
-    held = [one for name in ("body", "orelse", "finalbody") if (one := getattr(node, name, None))]
-    return held + [one.body for name in ("handlers", "cases") for one in getattr(node, name, None) or ()]
 
 
 def _base_written(base: ast.expr) -> str:

@@ -139,7 +139,7 @@ folder on the path (`OffPath`: `<folder>/a/b.py` or `<folder>/a/b/__init__.py` f
 each file's module tails, none CPython passes over at its folder: `_answers_from`), its status kept, never one through a
 package here or of a standard library name: a lead, never stored. A `read` of a method marked `property` or
 `cached_property` runs its getter, so it is among `callers` and the reader's `callees`, and a call in the walk
-(`ref_of`'s `getter`, codegraph_rag's too), the record still a `read` (a read through the class itself, which runs none,
+(`_run_kind`: `ref_of` and codegraph_rag), the record still a `read` (a read through the class itself, which runs none,
 and a setter's write, named limits; part B2, amb #1247). `protocol_callers` gives, apart, the calls reaching a
 `typing.Protocol`'s method where the asked method's class defines, by `lookup`, every member the protocol declares
 (`_protocols`, typing's own names out): leads, never callers. words.py splits identifiers on case and underscores
@@ -174,7 +174,7 @@ a field under a statement, an annotation or keyword not read, a call default tha
 `Use.arguments` (`""` positional, a keyword's name, `*`, `**`, in written order) and each use's `last` (a call's to its
 end) come from uses.py (`_arguments`, `_Shape`, kept by place in the walk's loads), so two calls of one name on one
 line are two records. The status `missing`: `from m import name` where m is a file here that binds the name no way by
-diff's own rule (`delta._After._binds_not`, reused) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
+diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
 `FileFacts.dynamic`, a text naming `globals()`, `vars()`, `locals()`, `exec(`, `sys.modules`, enum's `global_enum` or
 `_convert_`, `FileFacts.declared`, the names its functions declare `global` and bind, or a dunder); never under
 `TYPE_CHECKING`; `target` m's file and no `symbol`, counted by `importers` (`Import.local`), a use through it `missing`

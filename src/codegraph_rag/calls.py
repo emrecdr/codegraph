@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING
 from codegraph import Graph, Use
 from codegraph.model import _CALLS as CALLS  # the kinds of use that run what they reach: codegraph's `callers`' own
 from codegraph.model import _MAKERS as MAKERS  # the methods a call of a class runs, as codegraph's `callers` reads them
+from codegraph.model import _MAY_NAME_FILE as MAY_NAME_FILE  # the statuses of a record that may reach a file here
 from codegraph.model import (
     _called_name,  # the last part of a call's name, by which `possible_callers` matches it
     _private,  # a name Python mangles by its class: codegraph's `lookup` and `overrides`' rule
@@ -179,7 +180,7 @@ class UseIndex:
         resolves, in `unresolved`."""
         if one.status == "unresolved" and one.kind in CALLS:
             self.unresolved.append(Ref(*self._at(one, prefix), ""))
-        if one.status not in ("local", "missing", "ambiguous"):  # `missing` reaches its module's file, as `local` did
+        if one.status not in MAY_NAME_FILE:  # `missing` reaches its module's file, as `local` did
             return [""]
         ambiguous = one.status == "ambiguous"
         ends = (one.symbol,) if one.symbol else tuple(end for end in (one.target, *one.candidates) if end)

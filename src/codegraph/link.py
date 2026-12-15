@@ -1512,12 +1512,12 @@ class _Uses:
         """The final type of Python's own a call of `chain` gives, where it is the standard library's `re` function
         that returns one (`_FINAL`); "" for any other, a file here answering `import re` among them."""
         final = _FINAL.get(self.graph._imported_as(path, ".".join(chain)), "")
-        if not final or not self._standard(path, chain[0]):
+        if not final or not self._of_stdlib(path, chain[0]):
             return ""
         reached = self._walk(place)
         return final if len(reached) == 1 and reached[0] == _OUTSIDE else ""
 
-    def _standard(self, path: str, name: str) -> bool:
+    def _of_stdlib(self, path: str, name: str) -> bool:
         """Whether the import binding `name` in `path` is of a standard library module, no file here answering it."""
         module = self.graph._imported_as(path, name).partition(".")[0]
         return module in _STDLIB
@@ -1847,7 +1847,7 @@ class _Uses:
             return None
         status, _target, symbol, _candidates, _dispatch = reached[0]
         if status == "external" and (final := _FINAL.get(self.graph._imported_as(path, ".".join(one.chain)))):
-            return (f"{_PYTHON_CLASS}{final}", False) if self._standard(path, one.chain[0]) else None
+            return (f"{_PYTHON_CLASS}{final}", False) if self._of_stdlib(path, one.chain[0]) else None
         if status == "external":
             return f"{_OUTSIDE_CLASS}{self.graph._imported_as(path, '.'.join(one.chain))}", not one.exact
         if status == "local" and self.kinds.get(symbol) in _CALLABLE:  # its call's result: its declared return

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from codegraph import Graph, Use, build
+from codegraph.model import _MAY_NAME_FILE as MAY_NAME_FILE  # the statuses of a record that may reach a file here
 
 from . import cache, discover, link, records, search
 from .calls import UseIndex
@@ -300,7 +301,7 @@ def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str
     (codegraph 0.4.1: `from pkg.fast._native import encode`, compiled, runs pkg's and pkg/fast's)."""
     for name, graph in sorted(workspace.graphs.items()):
         for one in graph.imports:
-            if one.status in ("local", "missing", "ambiguous") or one.packages:
+            if one.status in MAY_NAME_FILE or one.packages:
                 named = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
                 symbol = f"{name}/{one.symbol}" if one.symbol else ""
                 yield (
@@ -616,7 +617,7 @@ def _kept(got: dict | None) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Fi
         found = _LINKS(got.get("links")), _USES(got.get("uses")), _FINDINGS(got.get("findings"))
     except records.UnreadError:
         return None
-    return found if all(one.status in ("local", "missing", "ambiguous") for one in found[1]) else None
+    return found if all(one.status in MAY_NAME_FILE for one in found[1]) else None
 
 
 def _bags(value: object) -> bool:

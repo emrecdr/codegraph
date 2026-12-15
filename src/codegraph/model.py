@@ -599,7 +599,7 @@ class Graph:
         package it runs on the way, as codegraph_rag's import graph reads them (`workspace._imports`)."""
         reaching: dict[str, list[tuple[str, str]]] = {}
         for one in self.imports:
-            if one.status in ("local", "missing", "ambiguous") or one.packages:
+            if one.status in _MAY_NAME_FILE or one.packages:
                 named = {one.target, _file_of(one.symbol), *one.candidates, *one.packages} - {"", one.path}
                 for file in named:
                     reaching.setdefault(file, []).append((one.path, one.symbol))
@@ -874,9 +874,8 @@ class _Ways:
     `FailingMessageClass.get`); 2,635 of library code's 2,640 stay, a test's subclass its base's code runs
     (`_markupbase`'s `self.unknown_decl()`, `test_htmlparser`'s `EventCollector`). Limits, named:
     `request.getfixturevalue` of a name no literal gives and an import a configuration not given puts on the path are
-    not read, and an unparsed
-    file no file reaches is no way: Python runs none that does not parse. One rule for codegraph and codegraph_rag,
-    which reads it across repositories."""
+    not read, and an unparsed file no file reaches is no way: Python runs none that does not parse. One rule for
+    codegraph and codegraph_rag, which reads it across repositories."""
 
     def __init__(self, importers: Mapping[str, Iterable[str]]) -> None:
         #: Each file, and the files that reach it in one step.
@@ -1001,6 +1000,9 @@ _CHOICES = {
 }
 #: The statuses of a record that names a file here it reaches: `local`, and `missing`, whose file Python runs first.
 _NAMES_FILE = frozenset({"local", "missing"})
+#: Those, and `ambiguous`, each of whose candidates is a file here it may reach: the import graph's (`_reaching`,
+#: codegraph_rag's `workspace._imports` and its uses' ends).
+_MAY_NAME_FILE = _NAMES_FILE | {"ambiguous"}
 #: Each mark a definition may hold (`Symbol.marks`), as sign.py reads them: a builtin's or the standard library's
 #: decorator, `property`, `cached_property`, `staticmethod`, `classmethod`, `abstract` (`abc.abstractmethod`),
 #: `overload`, `dataclass`; a base, `namedtuple` (`typing.NamedTuple`), `protocol` (`typing.Protocol`); and `pydantic`,

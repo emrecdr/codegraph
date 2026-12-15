@@ -227,6 +227,14 @@ class _Scope:
     #: The names a function's own statements declare `global` (`declared_global`), read once a local class asks.
     globals: frozenset[str] | None = None
 
+    def past_comprehensions(self) -> _Scope:
+        """The first scope that is no comprehension, this one or one around it: where a `yield` or a walrus in a
+        comprehension acts (PEP 572), a load in one runs (`_Walk._loads_of`), and `super()` finds its class."""
+        here = self
+        while here.kind == "comprehension" and here.parent is not None:
+            here = here.parent
+        return here
+
 
 class _Walk:
     """The walk: a stack of nodes, each with its scope, its user and whether it is read as an annotation, kept as four
@@ -306,10 +314,10 @@ class _Walk:
             ast.AsyncFor: self._for,
             ast.With: self._with,
             ast.AsyncWith: self._with,
-            ast.ExceptHandler: self._captured,
-            ast.MatchAs: self._captured,
-            ast.MatchStar: self._captured,
-            ast.MatchMapping: self._captured,
+            ast.ExceptHandler: self._capture,
+            ast.MatchAs: self._capture,
+            ast.MatchStar: self._capture,
+            ast.MatchMapping: self._capture,
             ast.Load: _nothing,
             ast.Store: _nothing,
             ast.Del: _nothing,
@@ -531,11 +539,8 @@ class _Walk:
         named = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
         if qualname != user and any(one.arg in PATCHING for one in named):  # the module's own, as `_qualname` names
             self.bodies[body] = qualname
-        for one in named:
-            self._bind(body, one.arg, ("receiver",) if one is receiver else _declared_how(one, outer), node.lineno)
-        for one in (arguments.vararg, arguments.kwarg):
-            if one is not None:
-                self._bind(body, one.arg, ("param",), node.lineno)
+        for one, how in _parameter_hows(arguments, receiver, outer):
+            self._bind(body, one.arg, how, node.lineno)
         every = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs, arguments.vararg, arguments.kwarg]
         self._push([one.annotation for one in every if one is not None], outer, qualname, True)
         self._push([node.returns], outer, qualname, True)
@@ -649,18 +654,15 @@ class _Walk:
             if alias.name == "*":
                 self.stars = True
                 continue
-            plain = isinstance(node, ast.Import)
-            bound = alias.asname or (alias.name.partition(".")[0] if plain else alias.name)
-            self._bind(scope, bound, ("import", node.lineno), node.lineno)
+            self._bind(scope, _bound_name(node, alias), ("import", node.lineno), node.lineno)
 
     def _declare(self, node: ast.Global | ast.Nonlocal, scope: _Scope, _user: str, _typed: bool) -> None:
         for name in node.names:
             scope.declared[name] = "global" if isinstance(node, ast.Global) else "nonlocal"
 
-    def _captured(self, node: ast.AST, scope: _Scope, user: str, typed: bool) -> None:
-        """An exception's name or a pattern's capture, bound where it stands, and what it holds."""
-        name = getattr(node, "rest", None) if isinstance(node, ast.MatchMapping) else getattr(node, "name", None)
-        if name:
+    def _capture(self, node: ast.AST, scope: _Scope, user: str, typed: bool) -> None:
+        """An exception's name or a pattern's capture (`_captured`), bound where it stands, and what it holds."""
+        if name := node.name if isinstance(node, ast.ExceptHandler) else _captured(node):
             self._bind(scope, name, ("other",), getattr(node, "lineno", 0))
         self._children(node, scope, user, typed)
 
@@ -782,17 +784,12 @@ class _Walk:
 
     def _yield(self, node: ast.Yield | ast.YieldFrom, scope: _Scope, user: str, typed: bool) -> None:
         """A `yield` makes the function around it a generator's (`_Scope.yields`), and what it holds is read."""
-        here = scope
-        while here.kind == "comprehension" and here.parent is not None:
-            here = here.parent
-        here.yields = True
+        scope.past_comprehensions().yields = True
         self._children(node, scope, user, typed)
 
     def _walrus(self, node: ast.NamedExpr, scope: _Scope, user: str, typed: bool) -> None:
         """`(x := ...)` binds `x` in the scope around its comprehensions (PEP 572)."""
-        here = scope
-        while here.kind == "comprehension" and here.parent is not None:
-            here = here.parent
+        here = scope.past_comprehensions()
         self._bind(here, node.target.id, ("walrus", node) if here.kind == "function" else ("other",), node.lineno)
         self._one(node.value, scope, user, typed)
 
@@ -1076,10 +1073,8 @@ class _Walk:
                 inner = inner.parent
             if inner is None:
                 break
-            while scope.kind == "comprehension" and scope.parent is not None:
-                scope = scope.parent
             node = held[at + 7]
-            if scope is binder and node is not None and held[at + 3] != "annotation":
+            if scope.past_comprehensions() is binder and node is not None and held[at + 3] != "annotation":
                 found.append(node)
         return found
 
@@ -1132,10 +1127,8 @@ class _Walk:
         return None if self.stars or name in self.again else self.modules.get(name)
 
     def _super(self, scope: _Scope, members: tuple, line: int, kind: UseKind, user: str, name: str) -> RawUse | None:
-        here: _Scope | None = scope
-        while here is not None and here.kind == "comprehension":
-            here = here.parent
-        if here is not None and here.owner:
+        here = scope.past_comprehensions()
+        if here.owner:
             owner = tuple(here.owner.split("."))
             return RawUse(user, line, name, kind, "super", owner, members[:PARTS], on=here.receives)
         return RawUse(user, line, name, kind, "expression") if kind == "call" else None
@@ -1394,8 +1387,6 @@ _CLASSED = frozenset({"typed", "made", "module"})
 _RESOLVING = frozenset({"import", "receiver", "typed", "made", "module", "def", "class", "item"})
 #: The ways whose binding's value, read alone, is a use: an import's module or name, and a class the function made.
 _NAMING = frozenset({"import", "class"})
-#: How a name a function's inner function binds `nonlocal` is bound in the function: by it, whenever it is called.
-_ELSEWHERE: _How = ("other",)
 
 
 def _place(line: int, column: int) -> int:
@@ -1414,7 +1405,7 @@ def _may_differ(ways: list[_How]) -> bool:
 
 
 def _shared(scope: _Scope) -> None:
-    """Each name `scope`'s function declares `nonlocal` and binds, bound in the function that holds it by `_ELSEWHERE`
+    """Each name `scope`'s function declares `nonlocal` and binds, bound in the function that holds it by `_OTHER`
     too: the inner function may bind it whenever it is called, so no binding of the outer types it (amb #1226)."""
     for name, how in scope.declared.items():
         if how != "nonlocal" or name not in scope.names:
@@ -1422,7 +1413,7 @@ def _shared(scope: _Scope) -> None:
         here = scope.parent
         while here is not None and here.kind != "module":
             if here.kind == "function" and name in here.names and name not in here.declared:
-                here.names[name].append(_ELSEWHERE)
+                here.names[name].append(_OTHER)  # by the inner function, whenever it is called
                 break
             here = here.parent
 
@@ -1500,11 +1491,8 @@ class _Flow:
         held = [*arguments.posonlyargs, *arguments.args]
         receiver = held[0] if self.body.owner and held else None
         outer = self.body.parent or self.body  # a function's body always has the scope its signature is read in
-        for one in [*held, *arguments.kwonlyargs]:
-            self._found(one.arg, one, ("receiver",) if one is receiver else _declared_how(one, outer))
-        for one in (arguments.vararg, arguments.kwarg):
-            if one is not None:
-                self._found(one.arg, one, ("param",))
+        for one, how in _parameter_hows(arguments, receiver, outer):
+            self._found(one.arg, one, how)
         stack: list[ast.AST] = list(reversed(function.body))
         while stack:
             node = stack.pop()
@@ -1817,13 +1805,22 @@ def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
     return []
 
 
+def _parameter_hows(arguments: ast.arguments, receiver: ast.arg | None, outer: _Scope) -> list[tuple[ast.arg, _How]]:
+    """Each parameter of a function, in order, and the way it binds its name: a method's receiver its object or class
+    (`self`), a named one its declared type's, read in `outer`, the scope its signature is read in (`_declared_how`),
+    and `*args` and `**kwargs` a parameter of no class. The walk's (`_Walk._function`) and the flow's (`_Flow`)."""
+    named = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
+    found = [(one, ("receiver",) if one is receiver else _declared_how(one, outer)) for one in named]
+    return found + [(one, ("param",)) for one in (arguments.vararg, arguments.kwarg) if one is not None]
+
+
 def _bound_name(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> str:
     """The name an import binds, as `_Walk._import` reads it."""
     return alias.asname or (alias.name.partition(".")[0] if isinstance(node, ast.Import) else alias.name)
 
 
 def _captured(pattern: ast.AST) -> str:
-    """The name a pattern captures, as `_Walk._captured` reads it; empty for none."""
+    """The name a pattern captures, as `_Walk._capture` reads it; empty for none."""
     if isinstance(pattern, ast.MatchMapping):
         return pattern.rest or ""
     return getattr(pattern, "name", None) or "" if isinstance(pattern, ast.MatchAs | ast.MatchStar) else ""
@@ -1835,7 +1832,7 @@ def _inner(node: ast.AST) -> list[ast.AST]:
     if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
         return []
     held: list[ast.AST] = []
-    for name in ("body", "handlers", "orelse", "finalbody", "cases"):
+    for name in _BLOCK_FIELDS:
         held += getattr(node, name, None) or ()
     return held
 
@@ -2278,14 +2275,24 @@ def _dotted_text(node: ast.expr) -> str:
 # from here, the lowest of the three modules, so each is written once (the simplify pass of 0.4.0).
 
 
+#: The fields of a compound statement that hold its statements, or its handlers or cases, which hold their own.
+_BLOCK_FIELDS = ("body", "handlers", "orelse", "finalbody", "cases")
+
+
 def _blocks(node: ast.stmt) -> list[ast.stmt]:
     """The statements a compound statement holds, in order: a branch's, a loop's, a `with`'s, a `try`'s and its
     handlers', a `match`'s cases'."""
-    held: list[ast.stmt] = []
-    for name in ("body", "handlers", "orelse", "finalbody", "cases"):
-        for one in getattr(node, name, None) or ():
-            held.extend(one.body if isinstance(one, ast.ExceptHandler | ast.match_case) else [one])
-    return held
+    return [one for branch in _branches(node) for one in branch]
+
+
+def _branches(node: ast.stmt) -> list[list[ast.stmt]]:
+    """A compound statement's lists of statements, each the tree's own, in order: its body, each handler's, its
+    `else`, its `finally`, each case's; an empty one left out."""
+    found: list[list[ast.stmt]] = []
+    for name in _BLOCK_FIELDS:
+        if held := getattr(node, name, None):
+            found += [one.body for one in held] if name in ("handlers", "cases") else [held]
+    return found
 
 
 def _leaves(targets: list[ast.expr]) -> list[ast.expr]:
@@ -2497,11 +2504,11 @@ def _argnames(node: ast.FunctionDef | ast.AsyncFunctionDef, owner: str) -> list[
     static = any(_last(one) == "staticmethod" for one in node.decorator_list)
     if owner and not static and not arguments.posonlyargs:
         held = held[1:]
-    filled = _given(node.decorator_list, positional)
+    filled = _hypothesis_given(node.decorator_list, positional)
     return [one for one in held[_patched(node.decorator_list) :] if one.arg not in filled]
 
 
-def _given(decorators: list[ast.expr], positional: list[ast.arg]) -> set[str]:
+def _hypothesis_given(decorators: list[ast.expr], positional: list[ast.arg]) -> set[str]:
     """The parameters Hypothesis's `@given` fills, which it hides from pytest: those it names by keyword, and for its
     positional strategies the rightmost positional ones (Hypothesis's documented rule, not run here:
     arjancodes-examples' hypothesis tests read 22 such as fixture requests, all unresolved)."""
