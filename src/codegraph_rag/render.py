@@ -444,12 +444,15 @@ def groups(found: Groups, page: Page = PAGE) -> str:
 
 def findings(workspace: Workspace) -> str:
     """What could not be followed; on a workspace of no repository, that none was read, never that every import was
-    followed (the audit of 0.4.0)."""
+    followed (the audit of 0.4.0), and what was left out, where anything was: said as "No findings" whatever the
+    findings, a folder that may not be searched, the workspace's one repository, was hidden again (the principal audit
+    of 2026-12-15's fix of such folders, probed)."""
+    listed = [f"- {one.kind}: {said(one)}" for one in workspace.findings]
     if not workspace.repos:
+        if listed:
+            return "\n".join([f"No repository was read below {workspace.root}; what was left out:", *listed])
         return f"No findings: no repository was read, as there are no git repositories below {workspace.root}."
-    if not workspace.findings:
-        return "No findings: every import of a workspace repository was followed."
-    return "\n".join(f"- {one.kind}: {said(one)}" for one in workspace.findings)
+    return "\n".join(listed) or "No findings: every import of a workspace repository was followed."
 
 
 def said(finding: Finding) -> str:

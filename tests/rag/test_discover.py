@@ -108,6 +108,21 @@ def test_a_folder_that_cannot_be_searched_for_git_is_said(tmp_path: Path) -> Non
     assert skipped == [Finding("skipped", "hidden", 0, discover.UNSEARCHED)]
 
 
+@UNSEARCHABLE
+def test_a_workspace_of_no_repository_still_lists_the_folders_it_left_out(tmp_path: Path) -> None:
+    """`findings` said "No findings: no repository was read" whenever no repository was, and so hid what was left out:
+    a folder that may not be searched, the one repository of the workspace, answered "No findings" and nothing else."""
+    hidden = repo(tmp_path, "hidden", {"a.py": ""})
+    hidden.chmod(0)
+    try:
+        workspace = Workspace.open(tmp_path, use_cache=False)
+    finally:
+        hidden.chmod(0o700)
+    assert render.findings(workspace) == (
+        f"No repository was read below {tmp_path}; what was left out:\n- skipped: hidden: {discover.UNSEARCHED}"
+    )
+
+
 def test_files_are_read_as_git_lists_them_and_some_are_listed_unread(tmp_path: Path) -> None:
     root = repo(tmp_path, "r", {".gitignore": "ignored.py\n", "a.py": "x = 1\n", "pyproject.toml": "[project]\n"})
     write(root, {"untracked.py": "", "ignored.py": "", "secret_key.py": "", "latin.py": ""})
