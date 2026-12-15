@@ -102,8 +102,9 @@ applyTo: "src/codegraph_rag/**/*.py"
   same bounds (`cli._between`; a `Field` with `ge`/`le`), refused with exit 2 on the command line. An MCP tool never
   takes a folder: the workspace is the one the server was started for.
 - Deterministic: every record tuple sorted, BM25 summed in the words' sorted order, ties broken by id.
-- Copies (`clones.py`) are leads with scores, never links; its cache holds hashes, sizes and the names a body uses,
-  per file by the hash of its text, as the records are, never source text (the renamed hash reduces a literal to its
-  type); near copies are made in memory, never kept.
+- Copies (`clones.py`) are leads with scores, never links; its cache holds hashes, sizes, the names a body uses and
+  shapes (a code for each node's type, `clones._CODES`), per file by the hash of its text, as the records are, never
+  source text (the renamed hash reduces a literal to its type); near copies are made from the kept shapes, in memory, a
+  file parsed again only where its text changed.
 - McCabe complexity at most 10, line length 120. Docstrings say why, and cite the measurement or decision behind a
   rule.

@@ -12,10 +12,14 @@ Each function, method and class codegraph lists is read from its tree, never fro
 of its body (`exact`, its names and literals kept; `renamed`, its names numbered by first appearance and its literals
 reduced to their type, so no secret reaches even a hash), its docstrings, comments, formatting and decorators left
 out, the name it is defined by too; its size in statements of logic, a class's field declarations not counted; and
-the names its body loads that an import or a definition of its file binds. Those are kept per file with the other
-caches (`cache.py`), by a hash of the file's text, as its record is; no text of the code. A near copy is found from
-each definition's 5-node pieces of its tree, read again from the text the workspace holds at the first question that
-asks for one (one parse of each file), and held in memory, never kept.
+the names its body loads that an import or a definition of its file binds; and, for one of `RENAMED_FLOOR` statements
+or more, its shape: its tree's nodes in pre-order, one character each for the node's type or a literal's (`_CODES`),
+made in the same walk. Those are kept per file with the other caches (`cache.py`), by a hash of the file's text, as
+its record is; no text of the code, a shape not even a name. A near copy is found from each definition's 5-node pieces
+of its shape, made from the kept shapes at the first question that asks for one and held in memory, so a file is
+parsed again only where its text changed (the principal audit of 2026-12-15, section 1.4, validated, and the owner's
+approval of 2026-12-15: before 0.5.0 the shapes were never kept, and the first near question of each workspace, so of
+each process and each edit, parsed every file again).
 
 Measured by a prototype on the owner's three repositories (codegraph, adk_spec, adk_review) and arjancodes-examples,
 each group read: exact groups at `EXACT_FLOOR` statements or more 27 of 29 real copies, none false; renamed groups at
@@ -27,7 +31,11 @@ arjancodes-examples identical in text hash alike, and the 206 of them above the 
 take 1.4 s for adk_review's 3,560 definitions (one more parse of each file), 0.6 MB of JSON, 11-13 s for the
 workspace's 38,500 made anew, then only an edited file's again (`prints`); the near pieces 6.6 s and 155 MB for its
 25,500 definitions of 3 statements or more, 4.5 s of it parsing again, at the first question that asks; after it, an
-answer takes 0.01-0.05 s."""
+answer takes 0.01-0.05 s. With the shapes kept (2026-12-15, eight repositories of 3,692 Python files, 30,643
+definitions, 19,917 compared as near copies, at load averages of 8 to 17 on 12 CPUs): the first near question 1.2-1.3 s,
+from 3.7-3.9 s; the fingerprints' cache 7.0 MiB, from 4.9 MiB; making it anew as before within the noise (CPU 4.9-5.7 s
+against 5.0-6.3 s); the pieces 114 MB held and 159 MB at their peak, from 124 MB and 203 MB, a run of codes a smaller
+key than a tuple of labels; every piece and every `duplicates` answer of the 23,359 definitions compared the same."""
 
 from __future__ import annotations
 
@@ -85,17 +93,35 @@ _KEPT = (bool, type(None), type(...))
 #: has at most 603 decimal digits, which Python converts whatever its limit, never set below 640
 #: (`sys.int_info.str_digits_check_threshold`).
 _DECIMAL_BITS = 2000
+#: What a near copy reads of a node (`_code`): its type's name, a literal's type's, or, for a literal `_KEPT`, the
+#: literal as written. Every node class of the running Python's `ast` is one, by its module's names, never by
+#: `ast.AST.__subclasses__()`, which a subclass any code in the process defines would change: a kept shape is read by
+#: the codes of the process that wrote it (the cache's key holds Python's version and this module's source).
+_LABELS = sorted(
+    {value.__name__ for value in vars(ast).values() if isinstance(value, type) and issubclass(value, ast.AST)}
+    - {"Constant"}
+    | {"True", "False", "None", "Ellipsis", *(f"Constant:{one.__name__}" for one in (str, bytes, int, float, complex))}
+)
+#: One character for each label, none JSON escapes (`"`, `\`, a control): printable ASCII first, then Latin-1's
+#: letters and Latin Extended-A, so a shape is one byte a node in memory and one or two in the cache (written so,
+#: `cache.save`'s `utf8`), never the six of its escape (`\u00c0`). 141 labels on Python 3.14, of 284 characters.
+_ALPHABET = [chr(at) for at in (*range(0x21, 0x7F), *range(0xC0, 0x180)) if chr(at) not in '"\\']
+_CODES: dict[str, str] = dict(zip(_LABELS, _ALPHABET, strict=False))
+_CODED = frozenset(_CODES.values())
 
 
 @dataclass(frozen=True, slots=True)
 class Print:
-    """A definition's fingerprint: its two hashes (hex), its statements of logic, and the names its body loads that
-    its file binds by an import or a definition."""
+    """A definition's fingerprint: its two hashes (hex), its statements of logic, the names its body loads that its
+    file binds by an import or a definition, and, where it has `RENAMED_FLOOR` statements or more, as a near copy is
+    compared, its shape: its tree's nodes in pre-order, a code each (`_code`), so no text of the code, not even a
+    name; empty for a smaller one."""
 
     exact: str
     renamed: str
     size: int
     names: tuple[str, ...]
+    shape: str
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -296,9 +322,10 @@ class Clones:
 
     @Once
     def near(self) -> Near:
-        """Every definition of `RENAMED_FLOOR` statements or more, by its pieces: each file read again once."""
-        wanted = {key for key, one in self.prints.items() if one.size >= RENAMED_FLOOR}
-        return Near(dict(_shapes(self._graphs, self._texts, wanted)))
+        """Every definition of `RENAMED_FLOOR` statements or more, by its pieces, made from the shapes kept with the
+        fingerprints: no file is parsed again (the principal audit of 2026-12-15, section 1.4: each new workspace,
+        so each edit, parsed every file again here)."""
+        return Near({key: one.shape for key, one in self.prints.items() if one.size >= RENAMED_FLOOR})
 
     @Once
     def uses(self) -> dict[str, frozenset[str]]:
@@ -357,7 +384,7 @@ class Near:
     a pair whose Jaccard is `NEAR` or more holds one of the rarest pieces of each (prefix filtering, so none is
     missed), and each candidate's Jaccard is counted exactly."""
 
-    def __init__(self, shapes: Mapping[str, Sequence[str]]) -> None:
+    def __init__(self, shapes: Mapping[str, str]) -> None:
         numbers: dict[object, int] = {}
         self.keys = sorted(shapes)
         self.sets = [_pieces(shapes[key], numbers) for key in self.keys]
@@ -407,14 +434,16 @@ def prints(root: Path, repo: str, texts: Mapping[str, str], graph: Graph, use_ca
             by_file[file_of(one)][one] = made
         if key is not None:
             value = {
-                path: [
-                    digests[path],
-                    {one: [made.exact, made.renamed, made.size, list(made.names)] for one, made in found.items()},
-                ]
+                path: [digests[path], {one: _written(made) for one, made in found.items()}]
                 for path, found in by_file.items()
             }
-            cache.save(root, name, key, value)
+            cache.save(root, name, key, value, utf8=True)
     return {one: made for found in by_file.values() for one, made in found.items()}
+
+
+def _written(made: Print) -> list:
+    """A fingerprint as the cache writes it, in JSON: a list of its fields, in their order (`_PRINT` reads it back)."""
+    return [made.exact, made.renamed, made.size, list(made.names), made.shape]
 
 
 def prints_of_repo(texts: Mapping[str, str], graph: Graph) -> dict[str, Print]:
@@ -439,7 +468,7 @@ def _nodes(
     texts: Mapping[str, str], wanted: Mapping[str, Collection[str]], firsts: Mapping[str, int]
 ) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]]:
     """Each wanted definition's tree, by its id under its file's key in `texts` and `wanted`, each file parsed once; of
-    two defined by one name, the one codegraph keeps (`_first`). One walk for the fingerprints and the near pieces."""
+    two defined by one name, the one codegraph keeps (`_first`)."""
     for file in sorted(wanted.keys() & texts.keys()):
         tree, _why = _parsed(texts[file])
         if tree is None:
@@ -453,9 +482,11 @@ def _nodes(
 
 def _print(root: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, bound: Collection[str]) -> Print:
     """A definition's fingerprint, its tree walked once with an explicit stack (no recursion over input): pre-order,
-    each node's children closed, so two trees hash alike only where they are alike."""
+    each node's children closed, so two trees hash alike only where they are alike; the same walk codes its shape,
+    kept only where near copies compare it."""
     exact, renamed = hashlib.blake2b(digest_size=8), hashlib.blake2b(digest_size=8)
     numbers: dict[str, int] = {}
+    shape: list[str] = []
     loaded: set[str] = set()
     size = 0
     stack: list[tuple[ast.AST | None, bool]] = [(root, False)]
@@ -466,6 +497,7 @@ def _print(root: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, bound: C
             renamed.update(b")\x1f")
             continue
         children, scalars = _read(node)
+        shape.append(_code(node))
         spelled, numbered = _labels(node, scalars, node is root, numbers)
         exact.update(spelled.encode("utf-8", "surrogatepass") + b"\x1f")
         renamed.update(numbered.encode("utf-8", "surrogatepass") + b"\x1f")
@@ -476,7 +508,8 @@ def _print(root: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, bound: C
         stack.append((None, False))
         held = isinstance(node, ast.ClassDef)
         stack.extend((child, held) for child in reversed(children))
-    return Print(exact.hexdigest(), renamed.hexdigest(), size, tuple(sorted(loaded)))
+    kept = "".join(shape) if size >= RENAMED_FLOOR else ""
+    return Print(exact.hexdigest(), renamed.hexdigest(), size, tuple(sorted(loaded)), kept)
 
 
 def _read(node: ast.AST) -> tuple[list[ast.AST], list[tuple[str, object]]]:
@@ -543,31 +576,25 @@ def _is_docstring(node: ast.AST) -> bool:
     return isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
 
 
-def _shape(root: ast.AST) -> list[str]:
-    """A definition's tree as a near copy reads it: each node's type, a literal's type (or the literal, for those
-    `_KEPT`), pre-order; no name."""
-    found: list[str] = []
-    stack = [root]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, ast.Constant):
-            value = node.value
-            found.append(repr(value) if isinstance(value, _KEPT) else f"Constant:{type(value).__name__}")
-        else:
-            found.append(type(node).__name__)
-        stack.extend(reversed(_read(node)[0]))
-    return found
+def _code(node: ast.AST) -> str:
+    """A node as a near copy reads it, one character (`_CODES`): its type, a literal's type (or the literal, for those
+    `_KEPT`); no name, no other literal."""
+    if isinstance(node, ast.Constant):
+        value = node.value
+        return _CODES[repr(value) if isinstance(value, _KEPT) else f"Constant:{type(value).__name__}"]
+    return _CODES[type(node).__name__]
 
 
-def _pieces(shape: Sequence[str], numbers: dict[object, int]) -> frozenset[int]:
-    """A shape's runs of `PIECE` nodes as a bag: each piece, and each piece with its repeat's count (so three fields
-    and six differ), numbered in the order the workspace's definitions are read, so every process numbers them
-    alike, and each number one object every set holding it shares: 155 MB held for the 25,495 definitions of the
-    owner's workspace, against 223 MB with a number made for each set (measured)."""
+def _pieces(shape: str, numbers: dict[object, int]) -> frozenset[int]:
+    """A shape's runs of `PIECE` nodes (`PIECE` codes) as a bag: each piece, and each piece with its repeat's count (so
+    three fields and six differ), numbered in the order the workspace's definitions are read, so every process numbers
+    them alike, and each number one object every set holding it shares: 155 MB held for the 25,495 definitions of the
+    owner's workspace, against 223 MB with a number made for each set (measured). A run of codes is numbered where a
+    run of labels was before 0.5.0: one code a label, so the numbers, and every answer, are the same."""
     seen: Counter[int] = Counter()
     found = set()
     for at in range(max(1, len(shape) - PIECE + 1)):
-        piece = numbers.setdefault(tuple(shape[at : at + PIECE]), len(numbers))
+        piece = numbers.setdefault(shape[at : at + PIECE], len(numbers))
         seen[piece] += 1
         found.add(numbers.setdefault((piece, seen[piece]), len(numbers)))
     return frozenset(found)
@@ -576,18 +603,6 @@ def _pieces(shape: Sequence[str], numbers: dict[object, int]) -> frozenset[int]:
 def _prefix(size: int) -> int:
     """How many of a set's rarest pieces any set `NEAR` or more like it shares one of."""
     return size - math.ceil(NEAR * size) + 1
-
-
-def _shapes(
-    graphs: Mapping[str, Graph], texts: Mapping[str, Mapping[str, str]], wanted: set[str]
-) -> Iterator[tuple[str, list[str]]]:
-    """Each wanted definition's shape, its file parsed once."""
-    files: dict[str, set[str]] = defaultdict(set)
-    for key in wanted:
-        files[file_of(key)].add(key)
-    held = {file: texts.get(repo_of(file), {}).get(file.partition("/")[2], "") for file in files}
-    firsts = {f"{repo}/{one.id}": one.first for repo, graph in graphs.items() for one in graph.symbols}
-    return ((key, _shape(node)) for key, node in _nodes(held, files, firsts))
 
 
 def _definitions(tree: ast.Module) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]]:
@@ -634,14 +649,20 @@ _PRINT = records.reader(Print)
 
 def _kept(value: object, path: str, digest: str) -> dict[str, Print] | None:
     """A file's cached fingerprints, or None where they are of another text or do not read as this version writes
-    them: each a definition of the file, each field of its type."""
+    them: each a definition of the file, each field of its type, each shape as `_print` makes it (`_shaped`)."""
     if not (isinstance(value, list) and len(value) == 2 and value[0] == digest and isinstance(value[1], dict)):
         return None
     try:
         found = {key: _PRINT(one) for key, one in value[1].items()}
     except records.UnreadError:
         return None
-    return found if all(file_of(key) == path for key in found) else None
+    return found if all(file_of(key) == path and _shaped(one) for key, one in found.items()) else None
+
+
+def _shaped(one: Print) -> bool:
+    """Whether a kept shape is one `_print` makes: codes alone, and there exactly where near copies compare it. One
+    read otherwise would pair definitions no parse pairs."""
+    return (one.size >= RENAMED_FLOOR) == bool(one.shape) and _CODED.issuperset(one.shape)
 
 
 def _asked(workspace: Workspace, target: str) -> tuple[str, str]:

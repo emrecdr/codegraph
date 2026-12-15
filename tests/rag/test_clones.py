@@ -12,12 +12,15 @@ import os
 import subprocess
 import sys
 import weakref
+from collections import Counter
+from collections.abc import Iterable
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 from rag_helpers import repo, text_of, write
 
-from codegraph_rag import Workspace, clones, duplicate_groups, duplicates, similar
+from codegraph_rag import Workspace, cache, clones, duplicate_groups, duplicates, similar
 from codegraph_rag.cache import folder_of
 from codegraph_rag.cli import DONE, main
 
@@ -313,6 +316,165 @@ def test_a_cache_of_another_shape_is_built_again_and_none_is_written_without_the
     cached.unlink()
     duplicates(Workspace.open(tmp_path, use_cache=False), "r/a.py::total")
     assert not cached.exists()
+
+
+def test_near_copies_are_found_from_the_kept_shapes_with_no_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The principal audit of 2026-12-15, section 1.4: the first near question of each workspace parsed every file again
+    (3.7 s for 19,917 definitions), so a server paid it after every edit. Each shape is kept beside its fingerprints."""
+    found = duplicates(workspace(tmp_path), "app/pkg/calc.py::report").clones
+    assert [(one.other, one.how) for one in found] == [("app/pkg/more.py::report_again", "near")]
+    monkeypatch.setattr(clones, "_parsed", lambda _text: pytest.fail("parsed again"))
+    assert duplicates(Workspace.open(tmp_path), "app/pkg/calc.py::report").clones == found
+
+
+def test_after_an_edit_the_edited_file_alone_is_parsed_for_near_copies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = workspace(tmp_path)
+    found = duplicates(first, "app/pkg/calc.py::report").clones
+    edited = REPORT_AGAIN + "\n# read again\n"
+    write(tmp_path / "app", {"pkg/more.py": edited})
+    parsed: list[str] = []
+    whole = clones._parsed
+
+    def counted(text: str) -> tuple[ast.Module | None, str]:
+        parsed.append(text)
+        return whole(text)
+
+    monkeypatch.setattr(clones, "_parsed", counted)
+    assert duplicates(Workspace.open(tmp_path, previous=first), "app/pkg/calc.py::report").clones == found
+    assert parsed == [edited]
+
+
+def _kept_entries(tmp_path: Path, repo_name: str) -> tuple[Path, dict]:
+    cached = folder_of(tmp_path) / f"rag.{repo_name}.clones.json"
+    return cached, json.loads(cached.read_text(encoding="utf-8"))
+
+
+def test_shapes_are_kept_as_node_codes_alone_beside_the_fingerprints(tmp_path: Path) -> None:
+    """No source text: a shape is one code a node, its type's, a literal's type's (`True`, `None` and `...` as
+    themselves), and is kept only for a definition large enough for a near copy. Written as themselves, never escaped
+    (six bytes a node)."""
+    duplicates(workspace(tmp_path), "app/pkg/calc.py::report")
+    cached, held = _kept_entries(tmp_path, "app")
+    codes = set(clones._CODES.values())
+    entries = {key: one for _digest, found in held["value"].values() for key, one in found.items()}
+    for key, (_exact, _renamed, size, _names, shape) in entries.items():
+        assert (shape == "") == (size < clones.RENAMED_FLOOR), key
+        assert set(shape) <= codes, key
+    assert entries["pkg/calc.py::report"][4][0] == clones._CODES["FunctionDef"]
+    assert "\\u" not in cached.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "tampered",
+    [
+        lambda entry: [*entry[:4], entry[4] + " "],  # a character no node is coded by
+        lambda entry: [*entry[:4], ""],  # no shape for a definition large enough
+        lambda entry: [*entry[:2], 1, entry[3], entry[4]],  # a shape for one too small
+        lambda entry: entry[:4],  # no shape at all, as 0.4.1 wrote
+    ],
+)
+def test_a_kept_shape_not_as_written_is_made_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tampered) -> None:
+    found = duplicates(workspace(tmp_path), "app/pkg/calc.py::report").clones
+    cached, held = _kept_entries(tmp_path, "app")
+    entries = held["value"]["pkg/calc.py"][1]
+    entries["pkg/calc.py::report"] = tampered(entries["pkg/calc.py::report"])
+    cached.write_text(json.dumps(held), encoding="utf-8")
+    made: list[list[str]] = []
+    whole = clones.prints_of_repo
+
+    def counted(texts: dict[str, str], graph: object) -> dict[str, clones.Print]:
+        made.append(sorted(texts))
+        return whole(texts, graph)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(clones, "prints_of_repo", counted)
+    assert duplicates(Workspace.open(tmp_path), "app/pkg/calc.py::report").clones == found
+    assert made == [["pkg/calc.py"]]
+
+
+def test_fingerprints_another_code_of_this_module_kept_are_made_again_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cache 0.4.1 wrote holds no shapes, and develop's code between releases kept the same `VERSION`: the cache's key
+    holds a hash of this module's source too (`cache.code_key`), so fingerprints older code made are made again once."""
+    repo(tmp_path, "r", {"a.py": CALC})
+    found = duplicates(Workspace.open(tmp_path), "r/a.py").clones
+    whole = cache.source_hash
+
+    def another(modules: Iterable[ModuleType]) -> str | None:
+        held = list(modules)
+        return "another" if clones in held else whole(held)
+
+    monkeypatch.setattr(cache, "source_hash", another)
+    made: list[list[str]] = []
+    prints_of_repo = clones.prints_of_repo
+    monkeypatch.setattr(
+        clones, "prints_of_repo", lambda texts, graph: made.append(sorted(texts)) or prints_of_repo(texts, graph)
+    )
+    assert duplicates(Workspace.open(tmp_path), "r/a.py").clones == found
+    assert duplicates(Workspace.open(tmp_path), "r/a.py").clones == found
+    assert made == [["a.py"]]
+
+
+def _labels(root: ast.AST) -> list[str]:
+    """A definition's tree as near copies read it before 0.5.0 (`clones._shape`, parsed at the first question): each
+    node's type, a literal's type (or the literal, for those `clones._KEPT`), pre-order."""
+    found: list[str] = []
+    stack = [root]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Constant):
+            value = node.value
+            found.append(repr(value) if isinstance(value, clones._KEPT) else f"Constant:{type(value).__name__}")
+        else:
+            found.append(type(node).__name__)
+        stack.extend(reversed(clones._read(node)[0]))
+    return found
+
+
+def _pieces_before(shapes: dict[str, list[str]]) -> list[frozenset[int]]:
+    """Each definition's pieces as `clones._pieces` numbered them before 0.5.0: runs of labels, as tuples."""
+    numbers: dict[object, int] = {}
+    found = []
+    for key in sorted(shapes):
+        shape, seen, held = shapes[key], Counter[int](), set()
+        for at in range(max(1, len(shape) - clones.PIECE + 1)):
+            piece = numbers.setdefault(tuple(shape[at : at + clones.PIECE]), len(numbers))
+            seen[piece] += 1
+            held.add(numbers.setdefault((piece, seen[piece]), len(numbers)))
+        found.append(frozenset(held))
+    return found
+
+
+def test_the_kept_shapes_give_the_pieces_a_parse_gave() -> None:
+    """The cache keeps answers as they were: over this package's own source, each kept shape is the old shape coded
+    one character a label, and the near pieces made from the kept shapes are those made from the parse."""
+    labels: dict[str, list[str]] = {}
+    coded: dict[str, str] = {}
+    source = Path(clones.__file__).parents[1]
+    for path in sorted(source.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for qualname, node in clones._definitions(tree):
+            key = f"{path.relative_to(source).as_posix()}::{qualname}@{node.lineno}"
+            made = clones._print(node, ())
+            large = made.size >= clones.RENAMED_FLOOR
+            assert made.shape == ("".join(map(clones._CODES.__getitem__, _labels(node))) if large else "")
+            if made.size >= clones.RENAMED_FLOOR:
+                labels[key], coded[key] = _labels(node), made.shape
+    assert len(coded) > 500
+    assert clones.Near(coded).sets == _pieces_before(labels)
+
+
+def test_every_label_a_parse_makes_has_a_code_of_its_own() -> None:
+    nodes = [name for name, value in vars(ast).items() if isinstance(value, type) and issubclass(value, ast.AST)]
+    constants = ["True", "False", "None", "Ellipsis", *(f"Constant:{one}" for one in ("str", "bytes", "int", "float"))]
+    wanted = {*nodes, *constants, "Constant:complex"} - {"Constant"}
+    assert wanted <= clones._CODES.keys()
+    assert len(set(clones._CODES.values())) == len(clones._CODES)
+    assert all(len(code) == 1 and json.dumps(code, ensure_ascii=False)[1:-1] == code for code in clones._CODES.values())
 
 
 def test_one_edited_file_is_fingerprinted_again_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

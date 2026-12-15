@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1021 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1031 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -379,11 +379,14 @@ empty): a patch's target, checked by patching it under CPython.
   document's words never enter it (tried for 0.4.0: 0.047 of MRR lost).
 - **Copies are leads with scores, never links** (`clones.py`: `duplicates`, `duplicate_groups`, `similar`). Its cache,
   `rag.<repo>.clones.json`, holds per function, method and class two 8-byte hashes of its tree (`exact`; `renamed`,
-  names numbered and literals reduced to their type), its statements of logic and the names its body loads that its file
-  binds, by file and the hash of its text, as the records are: no source text. Near copies (Jaccard of 5-node pieces at
-  4/5 or more, found by prefix filtering, so none is missed) are made in memory at the first question that asks, never
-  kept. Floors and thresholds are the prototype's measurements (`clones.py`'s docstring); tests are compared only when
-  asked.
+  names numbered and literals reduced to their type), its statements of logic, the names its body loads that its file
+  binds and, from 3 statements, its shape (its nodes in pre-order, one character each for a node's or a literal's type,
+  `clones._CODES`), by file and the hash of its text, as the records are: no source text, a shape not even a name. Near
+  copies (Jaccard of 5-node pieces at 4/5 or more, found by prefix filtering, so none is missed) are made from the kept
+  shapes at the first question that asks and held in memory, a file parsed again only where its text changed (the
+  principal audit of 2026-12-15, section 1.4: 1.2 s from 3.7 s on eight repositories, the cache 7.0 MiB from 4.9 MiB,
+  every answer the same). Floors and thresholds are the prototype's measurements (`clones.py`'s docstring); tests are
+  compared only when asked.
 
 ## Versioning
 

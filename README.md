@@ -854,10 +854,11 @@ statements of logic for an exact copy and 3 for the others, a class's field decl
 matched any other of their form. `similar` ranks definitions by the words of their names and docstrings fused with the
 imports both use (where it uses 3 or more). Measured on four repositories: exact groups 27 of 29 real copies and none
 false, renamed 6 of 9 outside the tests, near about half, similar's top 3 a quarter relevant. Each definition's two
-8-byte hashes, size and the names it uses that its file binds are cached per file beside the graph, by a hash of the
-file's text, never its text (the renamed hash reduces a literal to its type); near copies are found in memory at the
-first question that asks, one more parse of each file (6.6 s and 155 MB for 25,500 definitions in 20 repositories),
-never kept.
+8-byte hashes, size, the names it uses that its file binds and, from 3 statements, its shape (a code for each node's
+type, no name or literal) are cached per file beside the graph, by a hash of the file's text, never its text (the
+renamed hash reduces a literal to its type); near copies are found from the kept shapes at the first question that
+asks, held in memory, a file parsed again only where its text changed (1.2 s and 114 MB for 19,917 definitions in eight
+repositories, 3.7 s when each file was parsed again).
 
 ### Command line
 

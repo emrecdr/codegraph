@@ -106,11 +106,21 @@ def load(workspace: Path, name: str, key: object) -> dict[str, Any] | None:
     return value if isinstance(value, dict) else None
 
 
-def save(workspace: Path, name: str, key: object, value: dict[str, Any], *, compact: bool = False) -> None:
+def save(
+    workspace: Path, name: str, key: object, value: dict[str, Any], *, compact: bool = False, utf8: bool = False
+) -> None:
     """`value` kept under `key`; `compact`, with no spaces and its keys as made, for the files' records: 13% smaller,
-    written in half the time (10.2 MiB in 0.09 s for 2,432 files, measured for 0.4.0)."""
+    written in half the time (10.2 MiB in 0.09 s for 2,432 files, measured for 0.4.0); `utf8`, each character JSON
+    need not escape written as itself, for the fingerprints' shapes (`clones._CODES`): a code past ASCII is two bytes,
+    not the six of `\\u00e9`. A value that cannot be written so, a lone surrogate, is not kept (`_saved`)."""
     held = {"key": key, "value": value, "version": VERSION} | ({"made_by": stamp} if (stamp := _stamp(name)) else {})
-    _saved(workspace, name, json.dumps(held, separators=(",", ":")) if compact else json.dumps(held, sort_keys=True))
+    plain = not utf8
+    text = (
+        json.dumps(held, separators=(",", ":"), ensure_ascii=plain)
+        if compact
+        else json.dumps(held, sort_keys=True, ensure_ascii=plain)
+    )
+    _saved(workspace, name, text)
 
 
 #: The caches every open reads of a repository, after its graph's label: one refused is built again.
