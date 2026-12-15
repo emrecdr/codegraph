@@ -618,3 +618,25 @@ def test_a_class_made_in_a_function_is_compared_in_its_function_alone_and_its_fi
     assert made["m.py::first"].exact == made["m.py::second"].exact
     monkeypatch.setattr(clones, "prints_of_repo", lambda *_: pytest.fail("built again"))
     assert clones.prints(tmp_path, "r", texts, graph, True) == made
+
+
+def test_a_class_made_inside_a_function_is_compared_as_part_of_it_and_the_refusal_says_so(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.0 (finding 4): a class made inside a function is a definition of codegraph's
+    (`outer.<locals>.Inner`), which `callers` and `connections` take, but its copies are read as part of its function's
+    tree, never on its own; `duplicates` and `similar` refused it as no function or class in the workspace, which it
+    is. They say it is compared as part of its function now, and name the function to ask."""
+    lines = ("total = 0", "for n in range(10):", "    total += n", "return total")
+    body = "".join(f"{' ' * 12}{line}\n" for line in lines)
+    files = {
+        "pyproject.toml": "[project]\nname = 'r'\n",
+        "m.py": f"def outer():\n    class Inner:\n        def run(self):\n{body}    return Inner().run()\n",
+    }
+    repo(tmp_path, "r", files)
+    workspace = Workspace.open(tmp_path)
+    asked = "r/m.py::outer.<locals>.Inner"
+    said = r"made inside a function, compared as part of it: give r/m\.py::outer"
+    for ask in (lambda: duplicates(workspace, asked), lambda: similar(workspace, asked)):
+        with pytest.raises(ValueError, match=said):
+            ask()
+    with pytest.raises(ValueError, match=said):
+        duplicates(workspace, f"{asked}.run")

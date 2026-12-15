@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Literal
 
 from codegraph import Graph
 from codegraph.extract import _blocks, _parsed  # how codegraph walks a module's statements: one rule for both
+from codegraph.model import LOCALS
 from codegraph.words import words_of
 
 from . import cache, query, records, search
@@ -683,6 +684,10 @@ def _definition(workspace: Workspace, given: str) -> str:
     held = workspace.clones.prints
     if given in held:
         return given
+    if given in workspace.definitions and (cut := given.find(f".{LOCALS}.")) != -1:
+        # A class made inside a function is codegraph's definition, which `callers` takes, but its copies are read as
+        # part of its function's tree (`_definitions`): said so, never "no function or class" (review round 1 of 0.5.0).
+        raise ValueError(f"{given!r} is made inside a function, compared as part of it: give {given[:cut]}")
     file = file_of(given)
     found = [one for one in held if file_of(one) == file] if file in workspace.files else []
     found += [one for one in query._named(workspace, given) if one in held and one not in found]
