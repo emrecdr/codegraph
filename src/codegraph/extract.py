@@ -196,7 +196,7 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
     edits = path_edits(path, tree) if "sys.path" in text else ()
     used, typed, declared = walk(tree)
-    uses = _by_definitions(used, walker.symbols)
+    uses = _by_definitions(used, walker.symbols, unique=True)
     pytest = "fixture" in text or "def test" in text or "parametrize" in text
     dynamic = _DYNAMIC.search(text) is not None
     fixtures, requests, values = pytest_facts(tree) if pytest else ([], [], [])
@@ -223,21 +223,30 @@ def _walked(path: str, text: str, tree: ast.Module) -> _Walker:
     return walker
 
 
-def _by_definitions[T: (RawUse, RawRequest)](made: list[T], symbols: dict[str, Symbol]) -> tuple[T, ...]:
+def _by_definitions[T: (RawUse, RawRequest)](
+    made: list[T], symbols: dict[str, Symbol], *, unique: bool = False
+) -> tuple[T, ...]:
     """Each use, or fixture request, by a definition the file keeps: what one it does not keep makes, a name an
     augmented assignment alone binds (`X += 1`) or a class defined again in the same list (`_forget`), goes to the
     nearest definition around it that is kept, or the module's own code, so that every user is a definition's id or
-    its module's path. Each user's is found once, as one definition makes many uses."""
+    its module's path. Each user's is found once, as one definition makes many uses. Each once: where `made` holds
+    each once already (`unique`, the walk's uses), only a user moved may make two alike, so they are made once again
+    only then (the efficiency review of 0.5.0: 0.12 s of the standard library's extraction)."""
     kept: dict[str, str] = {}
     found: list[T] = []
+    moved = False
     for one in made:
         if one.user not in kept:
             held = one.user
             while held and held not in symbols:
                 held = held.rpartition(".")[0]
             kept[one.user] = held
-        found.append(one if kept[one.user] == one.user else replace(one, user=kept[one.user]))
-    return tuple(dict.fromkeys(found))
+        if kept[one.user] == one.user:
+            found.append(one)
+        else:
+            found.append(replace(one, user=kept[one.user]))
+            moved = True
+    return tuple(found) if unique and not moved else tuple(dict.fromkeys(found))
 
 
 def _parsed(text: str) -> tuple[ast.Module | None, str]:
@@ -428,19 +437,31 @@ class _Walker:
         while stack:
             block, function = stack.pop()
             for node in block:
-                if function is None or isinstance(node, ast.ClassDef):
+                # each statement's kind asked once, by its type: asked by `isinstance` up to three times, the standard
+                # library's walk took 0.28-0.31 s, 0.17-0.19 s so (the efficiency review of 0.5.0)
+                kind = type(node)
+                if function is None or kind is ast.ClassDef:
                     self.block_of[id(node)] = id(block)
-                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                    stack.append((node.body, node))
+                if kind in _COMPOUND:
+                    stack += [(held, function) for held in _branches(node)]
+                elif kind not in _DEFINED:
+                    continue
                 elif isinstance(node, ast.ClassDef):
                     if function is not None:
-                        if (held := declared.get(id(function))) is None:
-                            held = declared[id(function)] = declared_global(function)
-                        if node.name in held:
-                            self.unnamed.add(id(node))
+                        self._made_in(node, function, declared)
                     stack.append((node.body, None))
-                elif type(node) in _COMPOUND:
-                    stack += [(held, function) for held in _branches(node)]
+                elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                    stack.append((node.body, node))
+
+    def _made_in(
+        self, node: ast.ClassDef, function: ast.FunctionDef | ast.AsyncFunctionDef, declared: dict[int, frozenset[str]]
+    ) -> None:
+        """A class a function makes: none of the graph's where its name is one the function declares `global`
+        (`unnamed`), the function's names read once (`declared`)."""
+        if (held := declared.get(id(function))) is None:
+            held = declared[id(function)] = declared_global(function)
+        if node.name in held:
+            self.unnamed.add(id(node))
 
     def _forget(self, qualname: str) -> None:
         """A class defined again in the same list of statements, and all it held: its members, its bases and the
@@ -563,6 +584,8 @@ class _Walker:
 _COMPOUND = frozenset(
     {ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.TryStar, ast.Match}
 )
+#: The definitions `_Walker._blocks_of` reads into: a function's body, a class's.
+_DEFINED = frozenset({ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef})
 
 
 def _base_written(base: ast.expr) -> str:
