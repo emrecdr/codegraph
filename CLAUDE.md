@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1386 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1389 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -222,8 +222,11 @@ did not hold so. A misfit (`Misfit(use, symbol, why, name)`, `delta._Fits`) is a
 definition it may run takes (`Symbol.params`), named in CPython 3.14's order (`initialize_locals`: keywords as written,
 then too many, then the first required one missing): `too many`, `missing`, `unknown keyword`, `twice`,
 `positional-only`, or `abstract`, a class created by itself whose bases are all here but `abc.ABC`, or whose statement
-reads `abc.ABCMeta` (`metaclass=ABCMeta`), left abstract as `ABCMeta` reads it (a plain mixin's abstract method is never
-enforced); paired as uses are, one the base held a misfit is not the change's. Never a call passing `*` or `**`; a call
+reads `abc.ABCMeta` (`metaclass=ABCMeta`), each by its file's own bindings (`_Fits._origin`, as sign.py's `origin`: no
+definition of the name, no star, imports outside alone; review round 1 of 0.5.0), left abstract as `ABCMeta` reads it
+(a plain mixin's abstract method is never enforced); paired as uses are and by arguments (`_call_pair_key`: an
+inserted call never takes an unchanged one's base, review round 1 of 0.5.0), one the base held a misfit is not the
+change's. Never a call passing `*` or `**`; a call
 site's records are one call (`_call_key`: a diamond's or `super()`'s several definitions), and with each override a
 dispatching call may run (a way leading to a test file's, `_may_run`) it is a misfit only where it fits none, each
 signed, named by the first by id; a `typing.Protocol`'s member dispatched is none. Bound: a function, a static method
@@ -237,7 +240,9 @@ on a class (`C.m`, an alias, `obj.Inner.m`), `_on` on a value, an object unless 
 chain, `_Typed`'s class (`_ITSELF`, `_EITHER`) and `RawUse.on`; empty on a receiver under a decorator `_RECEIVING` does
 not name (by its name as written, a pytest mark kept), and on any record but a call reaching a definition (`from_json`
 refuses one). Every other field reads as before: `type[C]` reaches `C.m` with dispatch, as it did. A class defined
-again in one list is not settled for sign.py (extract's `again`): code before the second runs the first's methods. A
+again in one list is not settled for sign.py (extract's `again`): code before the second runs the first's methods;
+nor is a method or a class an attribute its class sets on its object of the same name stands in front of (`self.handler
+= cb`, review round 1 of 0.5.0; its callers stay, "at least"). A
 class's creation drops its `__init__`'s or `__new__`'s first parameter, a `signed` class's made one taken as it is, a
 plain subclass of one running its base's. Each only where the definition is what
 runs: no base outside, maker or decorated class on another way up the bases (`_alone`: `Inherit` keeps no order of the

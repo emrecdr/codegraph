@@ -179,8 +179,11 @@ def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> De
 
 def _misfits(base: Graph, head: Graph, moved: Mapping[str, str]) -> tuple[Misfit, ...]:
     """The head's calls that cannot run what they reach (`_Fits.misfit`), each but one whose base, paired as a use is
-    (`_paired`: by path, user, name and kind, in line order), was a misfit there too: what the change did not make. The
-    base is read only where the head holds one."""
+    and by its arguments too (`_call_pair_key`, in line order), was a misfit there too: what the change did not make.
+    Paired by its arguments, an unchanged call meets its own base, and one the change inserts or edits meets none of
+    its own (review round 1 of 0.5.0: by path, user, name and kind alone, `f(1, 2, 3, 4)` inserted above a base's
+    misfit `f(1, 2, 3)` took that one's pair and went untold, and the old call was told). The base is read only where
+    the head holds one."""
     after = _Fits(head)
     found = {
         one: Misfit(one, *held) for one in head.uses if (held := after.misfit(one)) is not None and after.first(one)
@@ -189,7 +192,7 @@ def _misfits(base: Graph, head: Graph, moved: Mapping[str, str]) -> tuple[Misfit
         return ()
     before = _Fits(base)
     calls = [one for one in base.uses if one.kind == "call"], [one for one in head.uses if one.kind == "call"]
-    for was, now in _paired(*calls, _use_key, moved):
+    for was, now in _paired(*calls, _call_pair_key, moved):
         if now in found and before.misfit(was) is not None:
             del found[now]
     return tuple(sorted(found.values()))
@@ -413,6 +416,10 @@ def _looked_up_in(lost: str, *, definition: bool) -> tuple[str, str] | None:
 
 def _use_key(one: Use, path: str) -> Hashable:
     return path, one.user, one.name, one.kind
+
+
+def _call_pair_key(one: Use, path: str) -> Hashable:
+    return path, one.user, one.name, one.kind, one.arguments
 
 
 def _call_key(one: Use) -> Hashable:
@@ -646,6 +653,8 @@ class _Fits:
         self.found: dict[Hashable, tuple[str, str, str] | None] = {}
         self.abstract: dict[str, str] = {}
         self.metas: dict[str, bool] = {}
+        #: The files where a star import that runs may bind any name at the top (`_origin`).
+        self.starred = {one.path for one in graph.imports if one.name == "*" and not (one.lazy or one.type_checking)}
 
     def first(self, use: Use) -> bool:
         """Whether a call's record is the first of its call site's, which a misfit is told by."""
@@ -785,7 +794,7 @@ class _Fits:
                 return False
             for target, written in self.graph._bases.get(here, ()):
                 if self.kinds.get(target) != "class":
-                    if target or self.graph._imported_as(_file_of(here), written) not in _EVERY_CLASS:
+                    if target or self._origin(_file_of(here), written) not in _EVERY_CLASS:
                         return False
                 elif target not in seen and target != owner:
                     seen.add(target)
@@ -865,7 +874,7 @@ class _Fits:
                     kind == "variable" or (kind == "class" and not self.graph.open_bases(read.symbol))
                 ):
                     continue
-                if read.status != "external" or self.graph._imported_as(one.path, read.name) != _ABCMETA:
+                if read.status != "external" or self._origin(one.path, read.name) != _ABCMETA:
                     return False
         return True
 
@@ -894,9 +903,9 @@ class _Fits:
         it down; each class on the way, below that one, is an `ABCMeta` class too, and finds what the class finds, so
         holds it as well, as CPython makes the names class by class. One marked abstract only in a plain mixin is never
         enforced; one of several that is not marked makes the name concrete (a miss, never a misfit)."""
-        if set(self.graph.open_bases(cls)) - {_ABC} or self.graph.lookup(cls, _STATIC):
-            return ""
         up = self._up(cls)
+        if not self._only_abc(up) or self.graph.lookup(cls, _STATIC):
+            return ""
         if not self._meta(cls) or not self._plain_headers(up):
             return ""
         marked = sorted(
@@ -907,6 +916,17 @@ class _Fits:
             if found and all(map(self._marked_abstract, found)) and any(self._meta(_owner(one)) for one in found):
                 return name
         return ""
+
+    def _only_abc(self, classes: list[str]) -> bool:
+        """Whether every base of `classes` is a class here, `object` or `abc.ABC`, each by its file's own bindings
+        (`_origin`)."""
+        for here in classes:
+            for target, written in self.graph._bases.get(here, ()):
+                if self.kinds.get(target) != "class" and (
+                    target or self._origin(_file_of(here), written) not in {_ABC, *_EVERY_CLASS}
+                ):
+                    return False
+        return True
 
     def _meta(self, cls: str) -> bool:
         """Whether a class's metaclass is `abc.ABCMeta`: one up its bases makes it so (`_abc`)."""
@@ -919,14 +939,26 @@ class _Fits:
         among its own bases, by its import's full name, or its statement reading `abc.ABCMeta` (`metaclass=ABCMeta`)."""
         path = _file_of(cls)
         if any(
-            not target and self.graph._imported_as(path, written) == _ABC
-            for target, written in self.graph._bases.get(cls, ())
+            not target and self._origin(path, written) == _ABC for target, written in self.graph._bases.get(cls, ())
         ):
             return True
         return any(
-            read.kind == "read" and read.status == "external" and self.graph._imported_as(path, read.name) == _ABCMETA
+            read.kind == "read" and read.status == "external" and self._origin(path, read.name) == _ABCMETA
             for read in self._header(self.symbols[cls])
         )
+
+    def _origin(self, path: str, written: str) -> str:
+        """`written`, a name `path` reads, by the full dotted name of the imports that bind its first part at the
+        module's top, as sign.py's `origin` reads a decorator's or a base's: empty where the module defines that name
+        itself (under a branch too), a star import that runs may bind it, or an import of a module here binds it (review
+        round 1 of 0.5.0: read by the import's spelling alone, `class ABC` under a branch beside `from abc import ABC`,
+        or a module's own `cached_property`, made another of it, and `Base()` ran under CPython 3.14)."""
+        head = written.partition(".")[0]
+        if f"{path}::{head}" in self.kinds or path in self.starred:
+            return ""
+        if any(one.status != "external" for one in self.graph._binders.get((path, head), ())):
+            return ""
+        return self.graph._imported_as(path, written)
 
     def _members_of(self, cls: str) -> list[str]:
         """The names a class defines itself, by its id."""
@@ -941,9 +973,7 @@ class _Fits:
         if one is None or "abstract" not in one.marks:
             return False
         return one.signed or all(
-            self.graph._imported_as(one.path, use.name) in _MARKED
-            for use in self._header(one)
-            if use.kind == "decorator"
+            self._origin(one.path, use.name) in _MARKED for use in self._header(one) if use.kind == "decorator"
         )
 
 

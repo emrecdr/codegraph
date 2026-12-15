@@ -288,7 +288,9 @@ in order, its base dataclasses' first, `field(init=False)` and `ClassVar` out, `
 with `init=False` the `__init__` a base made); a `typing.NamedTuple` class; a pydantic model, every field
 keyword-only, `**data` unless its configuration says `extra="forbid"` as a literal, a field `X | None` or
 `Optional[X]` with no default read as having one (pydantic 1 and 2 differ). Never: an `overload`, any other decorator,
-a definition whose name its scope binds again or that stands under `TYPE_CHECKING` (or one inside such a class), a
+a definition whose name its scope binds again, or an attribute its class's method sets on its object (`self.handler
+= cb` beside `def handler`, which the object's own attribute stands in front of), or that stands under `TYPE_CHECKING`
+(or one inside such a class), a
 method with a parameter Python mangles (`__x`), a method or a made `__init__` of a class whose metaclass is other than
 `abc.ABCMeta` (its own, a base here's, or an enum base's), a class whose `__init__` or `__new__` is defined here (its
 `__init__` is checked in its place; a dataclass over a plain base's `__init__` makes its own, CPython 3.14), a base
@@ -420,14 +422,17 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   overrides a way leads to) misfits only where it fits none of them, each signed, named by the first by id; a
   `typing.Protocol`'s member called on a declared object is none, as an object of any class holding the members may
   stand for it. A class created by itself is `abstract` where `ABCMeta` would refuse it: its bases all here but
-  `abc.ABC`, or its statement or a base's reading `abc.ABCMeta` (`metaclass=ABCMeta`; `abstractmethod` alone enforces
+  `abc.ABC`, or its statement or a base's reading `abc.ABCMeta` (`metaclass=ABCMeta`), each by its file's own
+  bindings as `Symbol.marks` reads them, so a module that defines the name itself or star-imports is not read (a miss:
+  `from abc import *`), and its decorators read so too (`abstractmethod` alone enforces
   nothing), and a method marked abstract left so up its bases (an abstract method of a plain mixin is never
   enforced); `cls()` in a class method may make a subclass that is not, and is none. Never guessed: a definition is
   read only where it is what runs, no base outside the repository, maker or decorated class standing on another way up
   the bases (a graph keeps no order of the bases written on one line: `class E(Exception, Base)` runs Exception's
   `__init__`), no metaclass named in a class statement, never on a metaclass's own receiver, and for `super()` no
   class below the definition's off the caller's class's own way, which C3 may put between them. One the base held a
-  misfit too, paired as uses are, is not the change's.
+  misfit too, paired as uses are and by its arguments, is not the change's: an unchanged call meets its own base, and
+  one the change inserts beside it, the same name with other arguments, is told.
 - `missing_imports` (0.5.0): each head `Import` of status `missing` (`from m import name`, m a file here that binds the
   name no way: ImportError) the base did not hold so, paired by path, module, name and the name bound: one the change
   adds, or changes to a name the module never binds. One the change breaks by removing the name is in

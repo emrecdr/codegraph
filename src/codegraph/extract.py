@@ -351,10 +351,15 @@ class _Walker:
             # `prefix` is None inside a class none of the graph's (`_class`), where nothing is named (`_unnamed`)
             held = self._unnamed(node, typing) if prefix is None else self._visit(node, prefix, scope, typing)
             stack.extend(reversed(held))
-        # An attribute set at several places is where the first line sets it.
+        # An attribute set at several places is where the first line sets it. One set over a method or a class of its
+        # name comes first in the object's lookup (`self.handler = cb` beside `def handler`), so that definition may
+        # not be what runs, as one bound again is (sign.py; review round 1 of 0.5.0, CPython 3.14: the object's own
+        # attribute runs).
         for qualname, first, last in sorted(self.attributes, key=lambda one: (one[1], one[0])):
             if qualname not in self.symbols:
                 self.symbols[qualname] = Symbol(self.path, qualname, "variable", first, first, last)
+            elif self.symbols[qualname].kind != "variable":
+                self.again.add(qualname)
 
     def _visit(self, node: ast.stmt, prefix: tuple[str, ...], scope: Scope, typing: bool) -> list:
         """The statements under `node` still to walk, each with its context, after taking what `node` says."""

@@ -452,3 +452,49 @@ def test_a_class_defined_again_in_one_list_is_not_read_for_the_code_before_it() 
     g = graph({"m.py": code})
     assert [one.signed for one in g.symbols if one.qualname == "run.<locals>.X.f"] == [False]
     assert delta_of({"m.py": code.replace("x.f()", "x")}, {"m.py": code}).misfits == ()
+
+
+def test_a_call_the_change_inserts_is_told_and_an_unchanged_one_meets_its_own_base() -> None:
+    """Review round 1 of 0.5.0: paired by path, user, name and kind alone, `f(1, 2, 3, 4)` inserted above the base's
+    `f(1, 2, 3)` (a misfit already) and `f(1)` paired with the old misfit and went untold, and the old call, paired
+    with `f(1)`, was told. Paired by its arguments too, each unchanged call meets its own base (CPython 3.14: the new
+    call raises `f() takes from 1 to 2 positional arguments but 4 were given`)."""
+    base = {
+        "lib.py": "def f(a, b=0):\n    return a\n",
+        "u.py": "from lib import f\n\n\ndef u():\n    f(1, 2, 3)\n    f(1)\n",
+    }
+    head = {"u.py": "from lib import f\n\n\ndef u():\n    f(1, 2, 3, 4)\n    f(1, 2, 3)\n    f(1)\n"}
+    found = delta_of(base, head).misfits
+    assert [(one.use.line, one.use.arguments, one.why) for one in found] == [(5, ("", "", "", ""), "too many")]
+
+
+def test_an_attribute_a_method_sets_over_a_method_of_its_name_runs_in_its_place() -> None:
+    """Review round 1 of 0.5.0: `self.handler = cb` in `__init__` beside `def handler(self, a, b)`, the object's own
+    attribute comes first (CPython 3.14: `D(lambda a: a * 10).run()` gives 10), so the method may not be what runs:
+    unsigned, as a definition bound again is, and `self.handler(1)` is no misfit. Its callers are as they were, `at
+    least`: before `__init__` sets it the method runs."""
+    code = (
+        "class D:\n    def __init__(self, cb):\n        self.handler = cb\n\n    def handler(self, a, b):\n"
+        "        return a + b\n\n    def run(self):\n        return self.handler(1)\n"
+    )
+    g = graph({"m.py": code})
+    assert [one.signed for one in g.symbols if one.qualname == "D.handler"] == [False]
+    assert [(one.name, one.line) for one in g.callers("m.py::D.handler")] == [("self.handler", 9)]
+    assert delta_of({"m.py": code.replace("self.handler(1)", "0")}, {"m.py": code}).misfits == ()
+
+
+def test_abc_and_its_decorators_are_read_by_the_file_s_own_bindings() -> None:
+    """Review round 1 of 0.5.0: `abc.ABC`, `abc.ABCMeta` and the decorators an abstract method keeps were read by the
+    import's spelling alone, as sign.py's `origin` does not: a module that binds the name again, `class ABC` under a
+    branch or its own `cached_property`, makes another of it (CPython 3.14: `Base()` runs), and is no misfit."""
+    shapes = [
+        "import sys\nfrom abc import ABC, abstractmethod\n\nif sys.version_info >= (3,):\n    class ABC:\n"
+        "        pass\n\n\nclass Base(ABC):\n    @abstractmethod\n    def run(self):\n        ...\n",
+        "import sys\nfrom abc import ABC, abstractmethod\nfrom functools import cached_property\n\n"
+        "if sys.version_info >= (3,):\n    def cached_property(f):\n        return property(lambda self: 1)\n\n\n"
+        "class Base(ABC):\n    @cached_property\n    @abstractmethod\n    def run(self):\n        ...\n",
+    ]
+    for code in shapes:
+        files, head = called(code, "1", code)
+        head["u.py"] = files["u.py"].replace("return 1", "return Base()")
+        assert delta_of(files, head).misfits == (), code

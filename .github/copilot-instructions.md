@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1386 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1389 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -161,14 +161,16 @@ empty both ways, a misfit only where neither fits (a limit: one positional argum
 creation drops `__init__`'s or `__new__`'s first parameter; only where the definition is what runs (`_alone`,
 `_plain_headers`, `_on_metaclass`, `_super_runs`); and `missing_imports`, each head import of status `missing` the base
 did not hold so, one the change breaks by removing the name left to `broken_imports`. Each what the base did not hold
-so, paired as uses and imports are. A named limit: a definition replaced from outside its module (a test's `module.f =
-fake`) is read as defined (the standard library's one of 66). `Use.on` is link's (`_Uses.on`): `class` where the call's
-last name is looked up on a class (`C.m`, an alias, a class method's `cls`, `__new__`'s, `__init_subclass__`'s,
-`__class_getitem__`'s, a `type[C]` declaration, uses.py's `CLASS_OF` carried through `RawType`'s chain and `_Typed`'s
-class), `object` on an object (a plain method's receiver, `super()` in it, a declared or made object, a value), empty
-elsewhere (a receiver under a decorator `_RECEIVING` does not name, bindings that disagree) and on any record but a call
-reaching a definition, which `from_json` refuses; every other field reads as before. A class defined again in one list
-is not settled for sign.py (extract's `again`).
+so, paired as uses and imports are, a call by its arguments too (review round 1 of 0.5.0); `abc.ABC`, `ABCMeta` and
+an abstract method's decorators read by the file's own bindings (`_Fits._origin`). A named limit: a definition
+replaced from outside its module (a test's `module.f = fake`) is read as defined (the standard library's one of 66).
+`Use.on` is link's (`_Uses.on`): `class` where the call's last name is looked up on a class (`C.m`, an alias, a class
+method's `cls`, `__new__`'s, `__init_subclass__`'s, `__class_getitem__`'s, a `type[C]` declaration, uses.py's `CLASS_OF`
+carried through `RawType`'s chain and `_Typed`'s class), `object` on an object (a plain method's receiver, `super()` in
+it, a declared or made object, a value), empty elsewhere (a receiver under a decorator `_RECEIVING` does not name,
+bindings that disagree) and on any record but a call reaching a definition, which `from_json` refuses; every other field
+reads as before. A class defined again in one list is not settled for sign.py (extract's `again`), nor a method an
+attribute its class sets on its object stands in front of (`self.handler = cb`, review round 1 of 0.5.0).
 
 sign.py says how a definition is called (codegraph 0.5.0, SCHEMA 4, item 3, amb #1247/#1249/#1251/#1252; the owner's
 approvals of 2026-12-15): `Symbol.params` (as Python writes them, names only, `/` and a bare `*` kept), `signed`
