@@ -204,20 +204,33 @@ def test_the_innermost_definitions_holding_lines_and_the_lines_none_holds() -> N
     assert outside == [7]
 
 
-def test_kinds_keep_users_to_those_uses_and_the_tests_to_every_kind() -> None:
-    """adk-review's ask (amb #1230): one hop of calls helps a model, a flattened hop of every use hurts it, so `kinds`
-    keeps the users to calls; a test reaching the change through a read is still one that reaches it."""
+def test_kinds_keep_the_steps_past_the_first_to_those_uses_and_the_tests_to_every_kind() -> None:
+    """adk-review's ask (amb #1230, #1234): one step of every use helps a model, a flattened second step hurts it, so
+    the first step takes every kind, a changed constant's readers and a fixture's requests among them (2,398 readers
+    of 957 changed constants and attributes over 308 commits), and `kinds` keeps the steps past it to calls; a test
+    reaching the change through a read is still one that reaches it."""
     files = {
-        "a.py": "class C:\n    def m(self):\n        return 1\n",
-        "b.py": "from a import C\ndef calls(c: C):\n    return c.m()\ndef reads(c: C):\n    return c.m\n",
-        "tests/test_b.py": "from a import C\ndef test_reads():\n    assert C.m\n",
+        "a.py": "LIMIT = 3\n\n\ndef check(n):\n    return n < LIMIT\n",
+        "b.py": (
+            "from a import check\n\n\ndef calls(n):\n    return check(n)\n\n\n"
+            "def passes():\n    return check\n\n\ndef outer(n):\n    return calls(n)\n"
+        ),
+        "tests/test_a.py": "from a import check\n\n\ndef test_check():\n    assert check\n",
     }
     g = graph(files)
-    change = {"a.py": Changed(((3, 3),), ((3, 3),))}
-    every = impact(g, g, change, depth=1)
-    calls = impact(g, g, change, depth=1, kinds={"call"})
-    assert {one.definition for one in every.users} == {"b.py::calls", "b.py::reads"}
-    assert {one.definition for one in calls.users} == {"b.py::calls"}
-    assert calls.tests == every.tests == ("tests/test_b.py",)
+    change = {"a.py": Changed(((1, 1),), ((1, 1),))}
+    every = impact(g, g, change)
+    calls = impact(g, g, change, kinds={"call"})
+    assert {(one.definition, one.hops) for one in every.users} == {
+        ("a.py::check", 1),
+        ("b.py::calls", 2),
+        ("b.py::passes", 2),
+    }
+    assert [(one.definition, [step.kind for step in one.via]) for one in calls.users] == [
+        ("a.py::check", ["read"]),
+        ("b.py::calls", ["read", "call"]),
+    ]
+    assert impact(g, g, change, depth=1, kinds={"call"}).users == impact(g, g, change, depth=1).users
+    assert calls.tests == every.tests == ("tests/test_a.py",)
     with pytest.raises(ValueError, match="kind"):
         impact(g, g, change, kinds={"calls"})

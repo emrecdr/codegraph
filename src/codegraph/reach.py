@@ -145,10 +145,11 @@ def impact(
     rule): `changed` gives each file's changed lines, by its head path, a deleted file's by its base path; `moved` maps
     each file the change moved from its base path to its head path, as git's rename detection gives it, so a moved
     file's base lines are read where it was. Users to `depth` uses away, the first `budget` of them; tests among them
-    only where `tests`; with `kinds`, users only through uses of those kinds (`{"call"}`: calls alone, one hop of
-    calls being what helps a model most, adk-review's measurement, amb #1230), the tests that reach the change still
-    through every kind. `ValueError` for a depth or a budget below 1, a kind no use has, or a range not 1-based and in
-    order."""
+    only where `tests`; with `kinds`, the steps past the first only through uses of those kinds, the first through
+    every kind, as each direct user is reached by the change (`{"call"}`: a changed constant's readers, then their
+    callers; one step of every use helps a model, a flattened second step hurts it, adk-review's measurement, amb
+    #1230, #1234), the tests that reach the change still through every kind. `ValueError` for a depth or a budget
+    below 1, a kind no use has, or a range not 1-based and in order."""
     if depth < 1 or budget < 1:
         raise ValueError(f"give a depth and a budget of 1 or more, not {depth} and {budget}")
     if kinds is not None and (unknown := set(kinds) - set(get_args(UseKind))):
@@ -203,9 +204,9 @@ class _Read:
         )
 
     def walked(self, depth: int, tests: bool, kinds: Collection[str] | None, others: set[str]) -> None:
-        """The walk from `starts`, a changed definition of the other side never a user nor walked through, through
-        uses of `kinds` alone where given; the tests left out of it unless `tests`, and walked through apart then,
-        through every kind, for the tests that reach the change."""
+        """The walk from `starts`, a changed definition of the other side never a user nor walked through, past its
+        first step through uses of `kinds` alone where given; the tests left out of it unless `tests`, and walked
+        through apart then, through every kind, for the tests that reach the change."""
         self.others = others
         graph = self.graph
 
@@ -213,7 +214,9 @@ class _Read:
             return [ref_of(one, here) for one in graph.uses_of(here, tests=True)]
 
         leave = frozenset() if tests else graph._tests
-        self.found = walk(into, self.starts, kinds=kinds, leave=leave, inside=others.__contains__, max_depth=depth)
+        self.found = walk(
+            into, self.starts, kinds=kinds, past=True, leave=leave, inside=others.__contains__, max_depth=depth
+        )
         every = tests and kinds is None
         self.reaching = self.found if every else walk(into, self.starts, inside=others.__contains__, max_depth=depth)
 
@@ -397,12 +400,14 @@ def walk(
     starts: Iterable[str],
     *,
     kinds: Collection[str] | None = None,
+    past: bool = False,
     leave: Collection[str] = frozenset(),
     inside: Callable[[str], bool] = lambda _one: False,
     max_depth: int | None = None,
 ) -> dict[str, tuple[UseStep, ...]]:
     """Breadth first from `starts`, through the uses that may run or use each (`into`, `kinds` alone where given): each
-    user reached once, by its shortest chain, the uses into each taken in order (`Ref`'s). A user in a file of `leave`
+    user reached once, by its shortest chain, the uses into each taken in order (`Ref`'s), with `past` the first step
+    through every kind and `kinds` only past it (impact's, amb #1234). A user in a file of `leave`
     (the tests, where they are left out) is neither listed nor walked through; a test file not left out is walked
     through, as a helper or a fixture there takes the code for the tests that call it; a user `inside` the subject is
     never listed nor walked through. With `max_depth`, those at most that many uses away (breadth first, so each is at
@@ -414,7 +419,8 @@ def walk(
     while todo:
         here, via = todo.popleft()
         for ref in sorted(into(here)):
-            if ref.user in seen or (kinds is not None and ref.kind not in kinds) or inside(ref.user):
+            kept = kinds is None or (past and not via) or ref.kind in kinds
+            if ref.user in seen or not kept or inside(ref.user):
                 continue
             if ref.file in leave:
                 continue

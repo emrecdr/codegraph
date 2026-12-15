@@ -162,12 +162,13 @@ the file's head path): adk-review's code map (codegraph 0.5.0, item 2, amb #1214
 `changed`, each line's innermost definition on its own side (`innermost`), a line outside every definition its file's
 module code; the core holds no text, so a comment or a blank line reads as code, never less: a caller with the text
 gives the lines of code alone (`code_lines`). `users`, breadth first from each changed definition and each inside one
-(`within`: a class's methods, an attribute a changed method sets) through `uses_of`, to `depth`, a head-side
-definition's read on the head and a base-side one's on the base, one both find listed once, the head's, a changed one
-never, source before tests (tests only with `tests`), nearest first, the first `budget`; `tests`, those that hold a
-changed definition, hold a user the walk through the tests finds, or reach a changed file (`tests_for`), by head path;
-and what it is at least of: `unresolved` per step (the `possible_callers` of what the step before reached, but in code
-listed already), `cut` per depth, `unparsed`. A file's importers run its module code and are no users
+(`within`: a class's methods, an attribute a changed method sets) through `uses_of`, past the first step only through
+uses of `kinds` where given (the first through every kind: a changed constant's readers, amb #1234), to `depth`, a
+head-side definition's read on the head and a base-side one's on the base, one both find listed once, the head's, a
+changed one never, source before tests (tests only with `tests`), nearest first, the first `budget`; `tests`, those that
+hold a changed definition, hold a user the walk through the tests finds, or reach a changed file (`tests_for`), by head
+path; and what it is at least of: `unresolved` per step (the `possible_callers` of what the step before reached, but in
+code listed already), `cut` per depth, `unparsed`. A file's importers run its module code and are no users
 (`Graph.importers`). codegraph_rag's `impact_of_diff` reads its mapping and walk from here (`code_lines`, `innermost`,
 `within`, `ref_of`, `walk`, and the records `Ref` and `UseStep`): one rule, never a copy.
 

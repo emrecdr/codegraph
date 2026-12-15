@@ -374,8 +374,10 @@ tried raising in CPython 3.14; two more of what code calls past (the attribute `
 
 `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False, kinds=None)` reads what a change reaches
 from the same two graphs `diff` takes and the lines the change changes: two graphs and line numbers in, no text, no
-git. `kinds` keeps the users to uses of those kinds (`{"call"}`: calls alone, as adk-review takes one hop of calls
-for its models, amb #1230); the tests that reach the change are found through every kind. `changed`
+git. `kinds` keeps the steps past the first to uses of those kinds, the first taking every kind, as each direct user
+is reached by the change (`{"call"}`: a changed constant's readers, then their callers, as adk-review takes one step of
+every use and calls past it for its models, amb #1230, #1234); the tests that reach the change are found through every
+kind. `changed`
 maps each changed file, by its head path (a deleted file by its base path), to `Changed(base, head)`: on each side, its
 changed lines as `(first, last)` pairs, 1-based and inclusive, as a diff's hunks give them (`git diff -U0`), none for
 an added file's base or a deleted file's head; `moved` is `diff`'s, so a moved file's base lines are read where it was.
