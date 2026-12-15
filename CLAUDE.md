@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1396 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1410 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -350,35 +350,38 @@ empty): a patch's target, checked by patching it under CPython.
   (`uses.RawType`, `link._Uses._attribute`); a function's declared return, and a method's called on `self`, `cls` or its
   class by name (`-> T`, `-> Self`), never a generator's or a coroutine's call (a limit: a method's called on any other
   object, `b.step().go()` on `b: B`, is not read, 0-2 calls a repository, measured); a builtin container's subscript
-  (`d: dict[str, int]`) is the builtin, as `d: dict` is (`uses._as_builtin`); a fixture's declared
-  return or yield, for the test or fixture requesting it (pytest's own fixture's object is outside); a module's object
-  one bare constructor makes once at its top, bound once, under no condition, with no `global` or star import that may
-  bind it again (Graphify's guards); a loop's element of a declared container (`list[T]`, `dict[K, V]`'s keys, values,
-  items) and a `with`'s target by its context manager's declared `__enter__`. Where each binding gives a declared class
-  but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it
+  (`d: dict[str, int]`) is the builtin, as `d: dict` is (`uses._as_builtin`); a fixture's declared return or yield, for
+  the test or fixture requesting it (pytest's own fixture's object is outside; none where pytest may pass a value not
+  read, `link._Fixtures.unseen`: a `pytest_generate_tests` hook in the file or a conftest.py above, a `parametrize` mark
+  whose names are no literal or a decorator of a test that may be a mark stored elsewhere, uses.py's `UNREAD`, and for a
+  fixture's parameter any of these or a `parametrize` of its name in a file it serves; review round 1 of 0.5.0; a
+  fixture a stored `fixture(...)` call marks is one, `uses._fixture_call`); a module's object one bare constructor makes
+  once at its top, bound once, under no condition, with no `global` or star import that may bind it again (Graphify's
+  guards); a loop's element of a declared container (`list[T]`, `dict[K, V]`'s keys, values, items) and a `with`'s
+  target by its context manager's declared `__enter__`. Where each binding gives a declared class but not one (`n =
+  Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it
   (`uses._Walk._classes`, `link._Uses._among`, `link._between`; adk-review's ask, amb #1234, its yes on the shape in
   #1240): `ambiguous` between two definitions or more, their ids its `candidates` (an ambiguous import's are files:
   `from_json` reads a candidate the graph lists as a file as one, else as a definition's id), dispatching to each
   candidate's overrides where a subclass's object may be one's, and each a call's `callers` list it; `local` where they
   are one definition; a class whose object lacks the member adds none, as it raises there; where none here holds it,
-  outside where a class is, else unresolved; `diff` lists a candidate gone in `ambiguous`, never broken. A member of
-  an object of a type of Python's own is no use, never `external` (codegraph 0.5.0, the owner's approval of 2026-12-15,
+  outside where a class is, else unresolved; `diff` lists a candidate gone in `ambiguous`, never broken. A member of an
+  object of a type of Python's own is no use, never `external` (codegraph 0.5.0, the owner's approval of 2026-12-15,
   adk-review's yes on the shape in amb #1258): where every binding that may reach it gives a literal, a display or a
   comprehension (exact whatever the module binds `list` to), a builtin type declared or made (`uses._python`, `_OWN`:
   never `object`, `type` or `super`), a builtin function's documented own result (`_OWN_RESULTS`: `open`, `sorted`,
   `vars`, ...), the standard library's `re.compile`/`match`/`search`/`fullmatch` result (`link._FINAL`, final types), a
   function's declared builtin return, an attribute every assignment of which is one, or a module's name bound once at
   its top so (`_singleton`'s guards); the root `python` (a local's), or the class marker `link._PYTHON_CLASS` (a
-  value's), read by `link._Uses._python`. Where the object may be a subclass's (declared, or `uses._LOOSE`: `str(x)`
-  and its kin give what the value's own method returns) and a class here below the type, by its bases on up
-  (`_below`), defines the member, a call stays unresolved and a read is no use (`_GUARDED`, adk-review's rule); a test
-  file's such class only where a way leads its object to the call (`link._settled`, by `model._Ways` once the uses are
-  made, as `Graph._may_run` weighs a test's override). What a
-  member of such an object returns is of no class known (`_OWN_REACH`), and a definition an object's class chain
-  passes through is read where the object is made, never at its uses (`_object`). Never a logger, a `Mapping`, an
-  `Iterable` or a `Sequence`. Any other builtin function's result (`next`, `getattr`, `max`, `type(o)`) is of no class
-  known, its member's call kept unresolved (0.4.1 dropped it). No field of
-  its own. Limits, named: a candidate set holds this project's classes alone (a member a class outside may hold
+  value's), read by `link._Uses._python`. Where the object may be a subclass's (declared, or `uses._LOOSE`: `str(x)` and
+  its kin give what the value's own method returns) and a class here below the type, by its bases on up (`_below`),
+  defines the member, a call stays unresolved and a read is no use (`_GUARDED`, adk-review's rule); a test file's such
+  class only where a way leads its object to the call (`link._settled`, by `model._Ways` once the uses are made, as
+  `Graph._may_run` weighs a test's override). What a member of such an object returns is of no class known
+  (`_OWN_REACH`), and a definition an object's class chain passes through is read where the object is made, never at its
+  uses (`_object`). Never a logger, a `Mapping`, an `Iterable` or a `Sequence`. Any other builtin function's result
+  (`next`, `getattr`, `max`, `type(o)`) is of no class known, its member's call kept unresolved (0.4.1 dropped it). No
+  field of its own. Limits, named: a candidate set holds this project's classes alone (a member a class outside may hold
   beside one here is none of them); a member past an attribute of each class, or a stop with parts left
   (`n.billing.charge()`, `n.cache.clear()`), is not joined part by part, the use untyped (none in the corpus of 0.5.0).
   A value of no class read here gives none; an assignment from outside the class or the module (`cart.billing = ...`, a

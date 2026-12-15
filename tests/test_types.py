@@ -834,6 +834,102 @@ def test_a_module_s_own_dict_subscripted_is_read_as_its_plain_name_is() -> None:
     ]
 
 
+FIXED = "@pytest.fixture\ndef store() -> Store:\n    return Store()\n"
+GENERATE = "def pytest_generate_tests(metafunc):\n    metafunc.parametrize('store', [object()])\n"
+
+
+@pytest.mark.parametrize(
+    ("conftest", "test", "called"),
+    [
+        (FIXED, "def test_save(store):\n    store.save()\n", True),
+        (FIXED + GENERATE, "def test_save(store):\n    store.save()\n", False),
+        (FIXED, GENERATE + "def test_save(store):\n    store.save()\n", False),
+        (
+            FIXED,
+            "class TestIt:\n    "
+            + GENERATE.replace("\n", "\n    ")
+            + "def test_save(self, store):\n        store.save()\n",
+            False,
+        ),
+        (FIXED, "from cases import STORES\n@STORES\ndef test_save(store):\n    store.save()\n", False),
+        (FIXED, "import cases\n@cases.STORES\ndef test_save(store):\n    store.save()\n", False),
+        (FIXED, "import pytest\n@pytest.mark.parametrize(*ARGS)\ndef test_save(store):\n    store.save()\n", False),
+        (
+            FIXED,
+            "import pytest\n@pytest.mark.parametrize(NAMES, [1])\ndef test_save(store):\n    store.save()\n",
+            False,
+        ),
+        (
+            FIXED,
+            "import pytest\nfrom cases import STORES\npytestmark = STORES\ndef test_save(store):\n    store.save()\n",
+            False,
+        ),
+        (
+            FIXED,
+            "from cases import STORES\n@STORES\nclass TestIt:\n    def test_save(self, store):\n        store.save()\n",
+            False,
+        ),
+        (FIXED, "import pytest\n@pytest.mark.slow\ndef test_save(store):\n    store.save()\n", True),
+        (
+            FIXED,
+            "import pytest\n@pytest.mark.parametrize('other', [1])\ndef test_save(store, other):\n    store.save()\n",
+            True,
+        ),
+    ],
+    ids=[
+        "the fixture alone",
+        "pytest_generate_tests in conftest.py",
+        "pytest_generate_tests in the test module",
+        "pytest_generate_tests in the test class",
+        "a mark imported by name",
+        "a mark imported by its module",
+        "parametrize given its names unpacked",
+        "parametrize given its names by a name",
+        "a module's pytestmark imported",
+        "a class's mark imported",
+        "a mark of no values",
+        "parametrize of another name",
+    ],
+)
+def test_a_parameter_pytest_may_give_a_value_codegraph_does_not_read_is_of_no_class(
+    conftest: str, test: str, called: bool
+) -> None:
+    """Review round 1 of 0.5.0: pytest 9.2 passes a test a value its `pytest_generate_tests` hook parametrizes
+    (`metafunc.parametrize("store", [Fake()])`), or a `parametrize` mark imported from another module, or one whose
+    names are no literal, gives, in place of the fixture's value, and these are not read: there the parameter is of no
+    class, the call unresolved, never `Store.save` (pytest runs `Fake.save`). The request itself is kept, as before. A
+    mark through `pytest.mark` that is no `parametrize`, or one that names another parameter, leaves it typed."""
+    g = fixtures(conftest, test)
+    assert bool(g.callers("app/store.py::Store.save", tests=True)) is called
+
+
+def test_a_fixture_s_parameter_a_test_it_serves_may_parametrize_is_of_no_class() -> None:
+    """A fixture's parameter is what pytest passes a test that uses it (pytest 9.2: `metafunc.parametrize("store",
+    ...)` in a conftest.py below the fixture's, or `@pytest.mark.parametrize("store", ...)` on a test that requests a
+    fixture requesting `store`, gives that fixture the test's value): where a file the fixture serves (its own, and
+    below a conftest.py's folder each file) parametrizes the name, or may (a hook, a mark not read), it is of no
+    class. A helper's decorator (`@functools.cache`) is no mark: pytest applies marks to tests alone."""
+    base = "@pytest.fixture\ndef service(store) -> str:\n    store.save()\n    return 'saved'\n" + FIXED
+    helpers = "import functools\n@functools.cache\ndef helper():\n    return 1\n"
+    helpers += "@functools.total_ordering\nclass Kept:\n    pass\n"
+    plain = fixtures(base + helpers, "def test_service(service):\n    pass\n")
+    assert [one.user for one in plain.callers("app/store.py::Store.save", tests=True)] == ["service"]
+    direct = fixtures(
+        base, "import pytest\n@pytest.mark.parametrize('store', [object()])\ndef test_service(service):\n    pass\n"
+    )
+    assert direct.callers("app/store.py::Store.save", tests=True) == ()
+    below = graph(
+        {
+            "app/__init__.py": "",
+            "app/store.py": STORE,
+            "tests/conftest.py": f"import pytest\nfrom app.store import Store\n{base}",
+            "tests/sub/conftest.py": GENERATE,
+            "tests/sub/test_store.py": "def test_service(service):\n    pass\n",
+        }
+    )
+    assert below.callers("app/store.py::Store.save", tests=True) == ()
+
+
 def test_a_fixture_a_stored_fixture_call_marks_types_and_requests_as_any() -> None:
     """Review round 1 of 0.5.0, the simplify pass's drift: `module_fixture = pytest.fixture(scope="module")` then
     `@module_fixture` makes a fixture (pytest 9.2's `--fixtures-per-test` lists it), which `_marks` reads; its own

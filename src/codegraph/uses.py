@@ -2362,6 +2362,8 @@ NO_IDENTIFIER = "<string>"
 #: written, which no mark read here is (amb #1247, yes in #1249): `link` keeps it only where pytest passes the
 #: definition its own `request` (`_Fixtures.passed`), and resolves it as a parameter of that name.
 GETFIXTUREVALUE = "request.getfixturevalue"
+#: What `RawValue.name` holds where a mark may pass a test any name as a value, its names not read (`_marks`).
+UNREAD = "*"
 #: pytest's own fixture whose `getfixturevalue` requests a fixture by its name.
 _REQUEST = "request"
 
@@ -2404,15 +2406,19 @@ class RawValue:
     name: str
 
 
-def pytest_facts(tree: ast.Module) -> tuple[list[RawFixture], list[RawRequest], list[RawValue]]:
-    """The fixtures a file defines, the requests its tests and fixtures make and the values its classes' `parametrize`
-    marks give, by an explicit stack over the statements of its top and its classes' bodies, through `if`, `try`,
-    `with` and loops: a function in a function is none of pytest's. The names a module's or a class's `pytestmark`
-    parametrizes are values for every function in it, before the mark or after, as pytest reads the mark once the
-    module has run (review round 2 of 0.4.0)."""
+def pytest_facts(
+    tree: ast.Module,
+) -> tuple[list[RawFixture], list[RawRequest], list[RawValue], list[RawValue]]:
+    """The fixtures a file defines, the requests its tests and fixtures make, the values its classes' `parametrize`
+    marks give, and the names each mark of a test, a class or the module (`""`) may pass as values (`UNREAD` where
+    its names are not read), by an explicit stack over the statements of its top and its classes' bodies, through
+    `if`, `try`, `with` and loops: a function in a function is none of pytest's. The names a module's or a class's
+    `pytestmark` parametrizes are values for every function in it, before the mark or after, as pytest reads the mark
+    once the module has run (review round 2 of 0.4.0)."""
     fixtures: list[RawFixture] = []
     requests: list[RawRequest] = []
     values: list[RawValue] = []
+    passed: list[RawValue] = []
     named: dict[str, ast.Call] = {}  # a mark or a `fixture` call bound to a name at the top: `SHAPES = ...`, `@SHAPES`
     marked: dict[str, frozenset[str]] = {}  # the names a `pytestmark` parametrizes, by its module ("") or class
     stack: list[tuple[ast.stmt, str, frozenset[str]]] = [(one, "", frozenset()) for one in reversed(tree.body)]
@@ -2420,13 +2426,16 @@ def pytest_facts(tree: ast.Module) -> tuple[list[RawFixture], list[RawRequest], 
         node, owner, params = stack.pop()
         if isinstance(node, ast.ClassDef):
             qualname = f"{owner}.{node.name}" if owner else node.name
-            _fixture, given = _marks(node.decorator_list, requests, qualname, named)
+            _fixture, given, may = _marks(node.decorator_list, requests, qualname, named, node.name.startswith("Test"))
             values += [RawValue(qualname, one) for one in sorted(given)]
+            passed += [RawValue(qualname, one) for one in sorted(may)]
             stack += [(one, qualname, params | given) for one in reversed(node.body)]
         elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-            _function_facts(node, owner, params, fixtures, requests, named)
+            _function_facts(node, owner, params, fixtures, requests, named, passed)
         elif isinstance(node, ast.Assign | ast.AnnAssign):
-            if given := _pytestmark(node, owner, requests, named):
+            given, may = _pytestmark(node, owner, requests, named)
+            passed += [RawValue(owner, one) for one in sorted(may)]
+            if given:
                 marked[owner] = marked.get(owner, frozenset()) | given
                 values += [RawValue(owner, one) for one in sorted(given) if owner]
             if not owner:
@@ -2434,7 +2443,7 @@ def pytest_facts(tree: ast.Module) -> tuple[list[RawFixture], list[RawRequest], 
         else:
             stack += [(one, owner, params) for one in reversed(_blocks(node))]
     kept = [one for one in requests if one.mark not in ("", GETFIXTUREVALUE) or not _marked(one, marked)]
-    return fixtures, kept if marked else requests, values
+    return fixtures, kept if marked else requests, values, passed
 
 
 def _bind(node: ast.Assign | ast.AnnAssign, named: dict[str, ast.Call]) -> None:
@@ -2464,9 +2473,12 @@ def _function_facts(
     fixtures: list[RawFixture],
     requests: list[RawRequest],
     named: dict[str, ast.Call],
+    passed: list[RawValue],
 ) -> None:
     qualname = f"{owner}.{node.name}" if owner else node.name
-    fixture, given = _marks(node.decorator_list, requests, qualname, named)
+    tested = node.name.startswith("test")
+    fixture, given, may = _marks(node.decorator_list, requests, qualname, named, tested)
+    passed += [RawValue(qualname, one) for one in sorted(may) if tested]  # a fixture's marks pass nothing
     if fixture is not None:
         fixtures.append(fixture)
     if fixture is None and not node.name.startswith("test"):
@@ -2568,16 +2580,24 @@ def _patched(decorators: list[ast.expr]) -> int:
 
 
 def _marks(
-    decorators: list[ast.expr], requests: list[RawRequest], user: str, named: dict[str, ast.Call]
-) -> tuple[RawFixture | None, frozenset[str]]:
+    decorators: list[ast.expr],
+    requests: list[RawRequest],
+    user: str,
+    named: dict[str, ast.Call],
+    tested: bool = True,
+) -> tuple[RawFixture | None, frozenset[str], frozenset[str]]:
     """A definition's decorators as pytest reads them: the fixture one marks (with `user` its qualified name), each
     `usefixtures` string as a request, and the names a `parametrize` gives, which are no requests; a mark or a `fixture`
     call bound to a name at the module's top is read where the name is applied (`_bind`), its requests at that line. A
     `name=` string that is no identifier is written `NO_IDENTIFIER`, so that no text of it enters the graph (review
     round 1 of 0.4.0: an autouse fixture's put it in `to_json()`) and no request reaches the fixture (review round 2:
     read as none, it took its function's name's); one that is no literal is read as none, the fixture by its function's
-    name, a limit named in the guide."""
-    fixture, given = None, set()
+    name, a limit named in the guide. Last, the names the marks may pass as values, for the class a parameter is of
+    (link's `_Fixtures.unseen`): a `parametrize`'s, each it may not pass to a fixture (`indirect`), and `UNREAD` where
+    its names are no literal (`*cases`, a constant) or, on a test or a `Test*` class (`tested`), a decorator may be a
+    mark not read (`@CASES`, a name or a module's attribute imported, no call and nothing through `mark.`; review
+    round 1 of 0.5.0): a helper's `@functools.cache` is none of pytest's."""
+    fixture, given, may = None, set(), set()
     for applied in decorators:
         one = named[applied.id] if isinstance(applied, ast.Name) and applied.id in named else applied
         call = one if isinstance(one, ast.Call) else None
@@ -2593,8 +2613,31 @@ def _marks(
             requests += [RawRequest(user, line, name, written) for arg in call.args for name in _strings(arg)]
         elif last == "parametrize" and call:
             names = call.args[0] if call.args else next((k.value for k in call.keywords if k.arg == "argnames"), None)
-            given |= _direct(call, _strings(names))
-    return fixture, frozenset(given)
+            direct = _direct(call, _strings(names))
+            given |= direct
+            may |= (direct if _indirect_read(call) else set(_strings(names))) if _literal_names(names) else {UNREAD}
+        elif tested and call is None and applied is one and ".mark." not in f".{written}" and written not in BUILTIN:
+            may.add(UNREAD)  # a mark stored elsewhere, maybe a `parametrize`
+    return fixture, frozenset(given), frozenset(may)
+
+
+def _literal_names(names: ast.expr | None) -> bool:
+    """Whether a `parametrize`'s names are written as a literal: a string, or a list or a tuple of strings."""
+    if isinstance(names, ast.Constant):
+        return isinstance(names.value, str)
+    held = names.elts if isinstance(names, ast.List | ast.Tuple) else []
+    return bool(held) and all(isinstance(one, ast.Constant) and isinstance(one.value, str) for one in held)
+
+
+def _indirect_read(call: ast.Call) -> bool:
+    """Whether a `parametrize`'s `indirect` is read as `_direct` reads it, so that the names it does not pass to a
+    fixture are known: left out, a bool, or a literal list or tuple of strings, and no `**` mapping."""
+    if any(one.arg is None for one in call.keywords):
+        return False
+    indirect = next((one.value for one in call.keywords if one.arg == "indirect"), None)
+    if indirect is None or (isinstance(indirect, ast.Constant) and isinstance(indirect.value, bool)):
+        return True
+    return isinstance(indirect, ast.List | ast.Tuple) and _literal_names(indirect)
 
 
 def _fixture_name(name: ast.expr | None) -> str:
@@ -2624,16 +2667,16 @@ def _direct(call: ast.Call, names: list[str]) -> set[str]:
 
 def _pytestmark(
     node: ast.Assign | ast.AnnAssign, owner: str, requests: list[RawRequest], named: dict[str, ast.Call]
-) -> frozenset[str]:
+) -> tuple[frozenset[str], frozenset[str]]:
     """`pytestmark = pytest.mark.usefixtures("a")`, or a list or a tuple of marks, read as decorators are (`_marks`):
     the module's, or the class's, requests, and the names its `parametrize` marks give, which are no requests (review
     round 2 of 0.4.0: its `usefixtures` marks alone were read, so `pytestmark = pytest.mark.parametrize("x", ...)` left
     `x` a request of a conftest.py's `x`)."""
     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
     if not any(isinstance(one, ast.Name) and one.id == "pytestmark" for one in targets) or node.value is None:
-        return frozenset()
+        return frozenset(), frozenset()
     marks = node.value.elts if isinstance(node.value, ast.List | ast.Tuple) else [node.value]
-    return _marks(marks, requests, owner, named)[1]
+    return _marks(marks, requests, owner, named)[1:]
 
 
 def _strings(node: ast.expr | None) -> list[str]:

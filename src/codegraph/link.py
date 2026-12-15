@@ -135,6 +135,7 @@ from .uses import (
     GETFIXTUREVALUE,
     NO_IDENTIFIER,
     PATCHING,
+    UNREAD,
     RawRequest,
     RawType,
     RawUse,
@@ -1509,7 +1510,7 @@ class _Uses:
         parameter pytest fills with no fixture (ordinary code's), read as no use, called unresolved."""
         nowhere = [] if read else [_NOWHERE]
         name = raw.chain[0]
-        if not self.fixtures.asks(path, raw.user, name):
+        if not self.fixtures.asks(path, raw.user, name) or self.fixtures.unseen(path, raw.user, name):
             return nowhere
         if (held := self.fixtures._resolve(path, raw.user, name)) is None:
             return [_OUTSIDE] if name in PYTEST_FIXTURES else nowhere
@@ -2141,6 +2142,57 @@ class _Fixtures:
         self.mros: dict[str, list[str]] = {}
         self.unsure: dict[str, bool] = {}  # whether a class of a class's order is `_unsure`, kept with its order
         self.tests: dict[str, dict[str, int]] = {}
+        #: Each file's `parametrize` names, by the test, the class or the module (`""`) its mark marks, `UNREAD` where
+        #: they are not read; the files that define a `pytest_generate_tests` hook; and what `unseen` found.
+        self.parametrized: dict[str, dict[str, set[str]]] = defaultdict(dict)
+        for one in facts:
+            for raw in one.passed:
+                self.parametrized[one.file.path].setdefault(raw.qualname, set()).add(raw.name)
+        self.hooks = {one.path for one in graph.symbols if one.qualname.rpartition(".")[2] == "pytest_generate_tests"}
+        self.seen: dict[tuple[str, str, str], bool] = {}
+
+    def unseen(self, path: str, user: str, name: str) -> bool:
+        """Whether pytest may pass `user`'s parameter `name` a value codegraph does not read, in place of its fixture's
+        (review round 1 of 0.5.0: pytest 9.2 runs `Fake.get` for `client.get()` where `pytest_generate_tests` calls
+        `metafunc.parametrize("client", [Fake()])`, or a `parametrize` mark imported from another module gives it): a
+        `pytest_generate_tests` hook in the file, a class of it, or a conftest.py in its folder or above, which may
+        parametrize any name; or a mark of the test, a class around it or its module that gives `name` or whose names
+        are not read (uses.py's `UNREAD`). A fixture's parameter is what each test it serves is passed, a test
+        parametrizing the name directly among them, so a fixture is weighed by every file it may serve: its own and,
+        a conftest.py's, each file below its folder, any of their marks counting. Such a parameter is of no class
+        (`_Uses._requested`); its request stays. Limits, named: a hook a plugin or `pytest_plugins` defines, and a mark
+        a call returns (`@cases.mark()`), are not read."""
+        key = (path, user, name)
+        if (held := self.seen.get(key)) is None:
+            fixture = f"{path}::{user}" in self.fixtures
+            parts = user.split(".")
+            held = self.seen[key] = any(
+                self._hooked(file) or self._gives(file, name, None if fixture else parts)
+                for file in (self._served(path) if fixture else (path,))
+            )
+        return held
+
+    def _hooked(self, file: str) -> bool:
+        """Whether a `pytest_generate_tests` hook may run for `file`'s tests: its own, or a conftest.py's above it."""
+        folders = [str(one) for one in PurePosixPath(file).parents]
+        return file in self.hooks or any(f"{one}/conftest.py".lstrip("./") in self.hooks for one in folders)
+
+    def _gives(self, file: str, name: str, parts: list[str] | None) -> bool:
+        """Whether a mark in `file` may pass `name` as a value: to the test `parts` names, by its own, a class's
+        around it or the module's; or, `parts` None, to any of its tests."""
+        marks = self.parametrized.get(file, {})
+        if parts is None:
+            held = list(marks.values())
+        else:
+            held = [marks.get(".".join(parts[:size]), set()) for size in range(len(parts) + 1)]
+        return any(name in one or UNREAD in one for one in held)
+
+    def _served(self, path: str) -> list[str]:
+        """The files a fixture in `path` may serve: a conftest.py's, each file below its folder; any other, its own."""
+        if PurePosixPath(path).name != "conftest.py":
+            return [path]
+        folder = str(PurePosixPath(path).parent)
+        return [one for one in self.index.facts if folder == "." or one.startswith(f"{folder}/")]
 
     def _defined(self, facts: FileFacts, targets: dict[tuple[str, int, str], str]) -> None:
         """A file's fixtures, the `usefixtures` names and the `parametrize` values each of its classes' marks give, and

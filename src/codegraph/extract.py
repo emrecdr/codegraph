@@ -142,6 +142,9 @@ class FileFacts:
     fixtures: tuple[RawFixture, ...] = ()
     requests: tuple[RawRequest, ...] = ()
     values: tuple[RawValue, ...] = ()
+    #: The names a mark of a test, a class or the module (`""`) may pass as values, `UNREAD` where its names are not
+    #: read (uses.py's `_marks`): a parameter pytest may fill so is of no class (link's `_Fixtures.unseen`).
+    passed: tuple[RawValue, ...] = ()
     #: What each definition's statement says of how it is called, its decorators, a class's fields, for sign.py
     #: (codegraph 0.5.0, item 3): only those that say anything, by qualified name, in the order of `symbols`.
     shapes: tuple[RawShape, ...] = ()
@@ -201,7 +204,7 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     uses = _by_definitions(used, walker.symbols, unique=True)
     pytest = "fixture" in text or "def test" in text or "parametrize" in text
     dynamic = _DYNAMIC.search(text) is not None
-    fixtures, requests, values = pytest_facts(tree) if pytest else ([], [], [])
+    fixtures, requests, values, passed = pytest_facts(tree) if pytest else ([], [], [], [])
     return FileFacts(
         File(path, test=False, parsed=True, main=main),
         *held,
@@ -212,6 +215,7 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
         fixtures=tuple(fixtures),
         requests=_by_definitions(requests, walker.symbols),
         values=tuple(dict.fromkeys(values)),
+        passed=tuple(dict.fromkeys(passed)),
         shapes=walker.shapes(),
         dynamic=dynamic,
         loose=loose,
