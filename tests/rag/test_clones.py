@@ -20,6 +20,7 @@ from types import ModuleType
 import pytest
 from rag_helpers import repo, text_of, write
 
+from codegraph import build
 from codegraph_rag import Workspace, cache, clones, duplicate_groups, duplicates, similar
 from codegraph_rag.cache import folder_of
 from codegraph_rag.cli import DONE, main
@@ -598,3 +599,22 @@ def test_an_integer_literal_past_python_s_decimal_limit_is_hashed_and_compared(t
         f"Constant\x1e{small}",
         "Constant\x1eint",
     )
+
+
+def test_a_class_made_in_a_function_is_compared_in_its_function_alone_and_its_file_s_prints_are_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """codegraph 0.5.0, item 5: a class made in a function is a definition of codegraph's (`first.<locals>.Worker`),
+    but no fingerprint of its own is made, nor a near shape: its function's tree holds it, so two functions making the
+    same class are each other's copies. A file whose listed definitions it is among is read back from the cache, as
+    the cache asks no fingerprint for each definition listed."""
+    body = "".join(f"            total += {i} * value\n" for i in range(8))
+    local = f"    class Worker:\n        def run(self, value):\n            total = 0\n{body}            return total\n"
+    texts = {"m.py": f"def first():\n{local}    return Worker\n\n\ndef second():\n{local}    return Worker\n"}
+    graph = build(texts, commit="c")
+    assert "m.py::first.<locals>.Worker.run" in {one.id for one in graph.symbols}
+    made = clones.prints(tmp_path, "r", texts, graph, True)
+    assert sorted(made) == ["m.py::first", "m.py::second"]
+    assert made["m.py::first"].exact == made["m.py::second"].exact
+    monkeypatch.setattr(clones, "prints_of_repo", lambda *_: pytest.fail("built again"))
+    assert clones.prints(tmp_path, "r", texts, graph, True) == made

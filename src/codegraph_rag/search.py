@@ -47,7 +47,7 @@ from dataclasses import dataclass
 
 from codegraph import Graph
 from codegraph.extract import _parsed  # the parse that silences the parser's warnings, one rule for both packages
-from codegraph.model import Symbol, module_parts
+from codegraph.model import LOCALS, Symbol, module_parts
 from codegraph.words import words_of
 
 from .model import file_of
@@ -122,8 +122,9 @@ def file_words(text: str, tree: ast.Module | None) -> tuple[Bag, dict[int, str]]
 
 
 def definition_words(symbol: Symbol, docs: Mapping[int, str]) -> Bag:
-    """A definition's words: its qualified name's, twice, its module's and its docstring's (`docs`, its file's)."""
-    bag = Counter(list(words_of(symbol.qualname)) * 2)
+    """A definition's words: its qualified name's, twice, CPython's `<locals>` none of them (a class made in a function,
+    codegraph 0.5.0), its module's and its docstring's (`docs`, its file's), as `Graph.matching` reads them."""
+    bag = Counter(list(words_of(symbol.qualname.replace(LOCALS, ""))) * 2)
     bag.update(_module_words(symbol.path))
     bag.update(words_of(docs.get(symbol.first, "")))
     return dict(bag)

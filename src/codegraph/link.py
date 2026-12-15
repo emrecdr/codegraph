@@ -106,6 +106,7 @@ from .extract import PYTHON, FileFacts, RawBase, RawImport
 from .model import (
     _CALLS,
     _EVERY_CLASS,
+    LOCALS,
     Covers,
     File,
     Graph,
@@ -151,9 +152,14 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
     index = _Index(facts, {one.path for one in files if one.test}, roots or Roots())
     index.settle()
     imports = tuple(sorted(index.resolve(one.file.path, raw) for one in facts for raw in one.imports))
-    inherits = tuple(sorted(index.inherit(one.file.path, base) for one in facts for base in one.bases))
+    bases = [(one.file.path, base) for one in facts for base in one.bases]
+    inherits = [index.inherit(path, base) for path, base in bases if LOCALS not in base.qualname]
     symbols = tuple(sorted(symbol for one in facts for symbol in one.symbols))
-    graph = Graph(commit, files, symbols, imports, inherits, _covers(files, imports))
+    graph = Graph(commit, files, symbols, imports, tuple(sorted(inherits)), _covers(files, imports))
+    if local := [(path, base) for path, base in bases if LOCALS in base.qualname]:
+        # A class made in a function reads its bases there, as the function's code reads a name (`_Uses.inherit`).
+        early = _Uses(index, graph, _Fixtures(index, graph, facts))
+        graph = replace(graph, inherits=tuple(sorted([*inherits, *(early.inherit(*one) for one in local)])))
     fixtures = _Fixtures(index, graph, facts)
     rows = _Uses(index, graph, fixtures).rows(facts) | fixtures.rows(facts)
     return replace(graph, uses=tuple(Use(*row) for row in sorted(rows)))
@@ -1186,6 +1192,8 @@ class _Uses:
         self.binders: dict[str, dict[tuple[int, str], list[Import]]] = {}
         self.raws: dict[str, dict[tuple[int, str], RawImport]] = {}
         self.done: dict[tuple, tuple[tuple[_Reach, ...], tuple[tuple[str, int], ...]]] = {}
+        #: Each file's uses of a base, by user, line and name, for `inherit`.
+        self.base_uses: dict[str, dict[tuple[str, int, str], RawUse]] = {}
         #: The classes each definition's value is declared or made of, by its id (uses.py's `RawType`), and what
         #: `_value` and `_attribute` made of them; each definition a use passes through to a member of its value's
         #: class, with how many parts of the use's name are left past it (`of`).
@@ -1201,6 +1209,27 @@ class _Uses:
         self.classes: dict[tuple, _Typed] = {}
         #: Each builtin type and the classes here below it, by their bases on up (`_python`), made at the first ask.
         self.below: dict[str, list[str]] | None = None
+
+    def inherit(self, path: str, base: RawBase) -> Inherit:
+        """A base of a class made in a function (extract.py's `outer.<locals>.Cls`): what the base's use reaches
+        (uses.py), read where the class statement runs, in the function, as its code reads the name. A parameter's value
+        or a local bound otherwise is no class here, the function's own import and a class it made before are read as
+        theirs, and a name of the module's top as the module binds it once it has run, as a function runs after: one
+        it defines after the function among them (CPython 3.14), where `_Index.inherit` reads a module's class's base as
+        its statement runs. Only a definition the whole name ends at, no value's class read on the way, as `_Index`
+        reads a base: a class reached through a local class's inherited member is read before local classes' bases are
+        known, so it is none, "at least" (a limit, named). The base's use then reaches what this resolves (`of`)."""
+        own = f"{path}::{base.qualname}"
+        if (held := self.base_uses.get(path)) is None:
+            raws = self.index.facts[path].uses
+            held = self.base_uses[path] = {(one.user, one.line, one.name): one for one in raws if one.kind == "base"}
+        target = ""
+        if (raw := held.get((base.qualname, base.line, base.base))) is not None:
+            self.passed = []
+            reached = self._reach(path, raw)
+            if len(reached) == 1 and reached[0][0] == "local" and reached[0][2] and not self.passed:
+                target = reached[0][2]
+        return Inherit(own, base.line, base.base, "" if target == own else target)
 
     def rows(self, facts: Sequence[FileFacts]) -> set[tuple]:
         """Every use, once, each a tuple of its fields, which `link` sorts and then makes a `Use`, as a dataclass orders
@@ -1781,7 +1810,7 @@ def _path_of(one: Import) -> str:
 def _as_inherited(base: str | None, reached: tuple[_Reach, ...]) -> tuple[_Reach, ...]:
     """A class's base as `Inherit` resolves it, `base` its target, read where Python reads it: a definition only where
     it finds one."""
-    if base is None:  # no base of the module's classes: a class's inside a function
+    if base is None:  # no `Inherit` holds it: a class defined again in one list, the earlier one's (`_forget`)
         return reached
     # `Inherit` found no definition: none is read, whether the base's name ends at one or goes on past it
     return tuple(_NOWHERE if one[0] == "local" or _past(one) else one for one in reached[:1])

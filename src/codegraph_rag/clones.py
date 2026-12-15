@@ -607,7 +607,9 @@ def _prefix(size: int) -> int:
 
 def _definitions(tree: ast.Module) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef]]:
     """Each function and class a module or a class defines, with its qualified name, as codegraph walks them: in an
-    `if`, a `try`, a loop or a `with` too, never inside a function."""
+    `if`, a `try`, a loop or a `with` too, never inside a function. A class made in a function, a definition of
+    codegraph's since 0.5.0 (`outer.<locals>.Cls`), is compared as part of its function's tree, never on its own: a
+    copy of the function holds it, and no fingerprint of it alone is cached (a limit, named)."""
     stack: list[tuple[ast.stmt, str]] = [(one, "") for one in reversed(tree.body)]
     while stack:
         node, prefix = stack.pop()

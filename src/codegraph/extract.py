@@ -8,7 +8,16 @@ Statements are walked with an explicit stack, never by recursion, so no input th
 this walk reads no expression past a signature's parts, a base's or a decorator's dotted name, a literal `__all__`,
 and the attributes a method's assignments set on its object (`self.x = ...`). What each definition's code uses is
 read by a walk of its own over statements and expressions, also with an explicit stack (uses.py), and kept with the
-facts, each by a definition the file keeps."""
+facts, each by a definition the file keeps.
+
+A class made inside a function is a definition, and so is each of its members, named as CPython's `__qualname__`
+names them: `outer.<locals>.Cls`, `outer.<locals>.Cls.m`, `outer.<locals>.inner.<locals>.Cls` through a function
+inside it, `Cls.m.<locals>.Inner` in a method (codegraph 0.5.0, item 5, amb #1214/#1215; the id agreed with
+adk-review in #1219: adk-review's `self._answered(...)` in judge/config.py reached nothing, its class made inside
+`_bounded`). A function inside a function, and a function's own variables and imports, stay none. So does a class
+whose name its function declares `global`, which CPython binds at the module's top and names by its name alone (`C`,
+`C.m`), and all inside it: 27 of the standard library's and site-packages' 6,413 class statements in functions (a
+limit, named; its code stays its function's)."""
 
 from __future__ import annotations
 
@@ -19,7 +28,7 @@ import warnings
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
-from .model import File, Kind, Symbol, listable, stem_of
+from .model import LOCALS, File, Kind, Symbol, listable, stem_of
 from .syspath import PathEdit, path_edits
 
 # `EXPRESSION` and `_blocks` are read from here too: CLAUDE.md names the first, codegraph_rag's clones.py imports
@@ -34,6 +43,7 @@ from .uses import (
     _blocks,
     _leaves,
     _names,
+    declared_global,
     pytest_facts,
     walk,
 )
@@ -288,6 +298,8 @@ class _Walker:
     #: Every qualified name a class statement defined, in any branch: only such a name holds members, bases or
     #: attributes for `_forget` to drop.
     classes: set[str] = field(default_factory=set)
+    #: The class statements, by identity, whose name their function declares `global`: none of the graph's (`_class`).
+    unnamed: set[int] = field(default_factory=set)
     imports: list[RawImport] = field(default_factory=list)
     bases: list[RawBase] = field(default_factory=list)
     exports: tuple[str, ...] | None = None
@@ -295,11 +307,15 @@ class _Walker:
 
     def walk(self, tree: ast.Module) -> None:
         self._blocks_of(tree)
-        stack: list[tuple[ast.stmt, tuple[str, ...], Scope, bool]] = [(one, (), "module", False) for one in tree.body]
+        stack: list[tuple[ast.stmt, tuple[str, ...] | None, Scope, bool]] = [
+            (one, (), "module", False) for one in tree.body
+        ]
         stack.reverse()
         while stack:
             node, prefix, scope, typing = stack.pop()
-            stack.extend(reversed(self._visit(node, prefix, scope, typing)))
+            # `prefix` is None inside a class none of the graph's (`_class`), where nothing is named (`_unnamed`)
+            held = self._unnamed(node, typing) if prefix is None else self._visit(node, prefix, scope, typing)
+            stack.extend(reversed(held))
         # An attribute set at several places is where the first line sets it.
         for qualname, first, last in sorted(self.attributes, key=lambda one: (one[1], one[0])):
             if qualname not in self.symbols:
@@ -313,9 +329,10 @@ class _Walker:
                     self._define(node, prefix, "function" if scope == "module" else "method")
                 if scope == "class":
                     self.attributes += _set_on(node, prefix)
-                return [(one, prefix, "function", typing) for one in node.body]
+                # what the function defines inside is named under it, as CPython names a class made there
+                return [(one, (*prefix, node.name, LOCALS), "function", typing) for one in node.body]
             case ast.ClassDef():
-                return self._class(node, prefix, scope, typing)
+                return self._class(node, prefix, typing)
             case ast.Assign() | ast.AnnAssign():
                 self._assigned(node, prefix, scope)
                 return []
@@ -330,9 +347,20 @@ class _Walker:
                 return self._if(node, prefix, scope, typing)
         return [(one, prefix, scope, typing) for one in _blocks(node)]
 
-    def _class(self, node: ast.ClassDef, prefix: tuple[str, ...], scope: Scope, typing: bool) -> list:
-        if scope == "function":  # a class made inside a function is none of the module's
-            return [(one, prefix, "function", typing) for one in node.body]
+    def _unnamed(self, node: ast.stmt, typing: bool) -> list:
+        """A statement inside a class none of the graph's: nothing it defines is named, and its imports are its
+        function's, read as any function's are."""
+        if isinstance(node, ast.Import | ast.ImportFrom):
+            self._imported(node, lazy=True, typing=typing)
+            return []
+        if isinstance(node, ast.If):
+            return self._if(node, None, "function", typing)
+        held = node.body if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) else _blocks(node)
+        return [(one, None, "function", typing) for one in held]
+
+    def _class(self, node: ast.ClassDef, prefix: tuple[str, ...], typing: bool) -> list:
+        if id(node) in self.unnamed:  # bound at the module's top by its function: none of the graph's (`_unnamed`)
+            return [(one, None, "function", typing) for one in node.body]
         named = ".".join((*prefix, node.name))
         # Defined again in the same list, over a class or a plain name: Python binds this class there, and the earlier
         # is none of it (the audit of 0.2.11: enum.py binds `Enum = None` before `class Enum`, which was kept a
@@ -350,17 +378,30 @@ class _Walker:
         return [(one, (*prefix, node.name), "class", typing) for one in node.body]
 
     def _blocks_of(self, tree: ast.Module) -> None:
-        """Each statement's list, a module's, a class's, or a branch's of an `if`, a `try`, a loop, a `with` or a
-        `match`, walked with an explicit stack; a function's are none of the module's."""
-        stack: list[list[ast.stmt]] = [tree.body]
+        """Each statement's list, a module's, a class's, a function's, or a branch's of an `if`, a `try`, a loop, a
+        `with` or a `match`, walked with an explicit stack, each with the function whose own statements it holds. In a
+        function's lists, outside a class made there, only a class statement is kept: nothing else there defines a name
+        the graph holds; and one whose name the function declares `global` is none of the graph's (`unnamed`). Only a
+        compound statement's lists are asked for: the standard library's walk took 0.33 s asking every statement for
+        them, 0.23-0.24 s so, where reading no function's body took 0.07 s (codegraph 0.5.0, item 5, measured)."""
+        stack: list[tuple[list[ast.stmt], ast.FunctionDef | ast.AsyncFunctionDef | None]] = [(tree.body, None)]
+        declared: dict[int, frozenset[str]] = {}
         while stack:
-            block = stack.pop()
+            block, function = stack.pop()
             for node in block:
-                self.block_of[id(node)] = id(block)
+                if function is None or isinstance(node, ast.ClassDef):
+                    self.block_of[id(node)] = id(block)
                 if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                    continue
-                stack += [held for name in ("body", "orelse", "finalbody") if (held := getattr(node, name, None))]
-                stack += [one.body for name in ("handlers", "cases") for one in getattr(node, name, None) or ()]
+                    stack.append((node.body, node))
+                elif isinstance(node, ast.ClassDef):
+                    if function is not None:
+                        if (held := declared.get(id(function))) is None:
+                            held = declared[id(function)] = declared_global(function)
+                        if node.name in held:
+                            self.unnamed.add(id(node))
+                    stack.append((node.body, None))
+                elif type(node) in _COMPOUND:
+                    stack += [(held, function) for held in _lists(node)]
 
     def _forget(self, qualname: str) -> None:
         """A class defined again in the same list of statements, and all it held: its members, its bases and the
@@ -383,7 +424,7 @@ class _Walker:
         self.bases = [one for one in self.bases if one.qualname != qualname and not one.qualname.startswith(inside)]
         self.attributes = [one for one in self.attributes if not one[0].startswith(inside)]
 
-    def _if(self, node: ast.If, prefix: tuple[str, ...], scope: Scope, typing: bool) -> list:
+    def _if(self, node: ast.If, prefix: tuple[str, ...] | None, scope: Scope, typing: bool) -> list:
         if scope == "module" and _is_main(node.test):
             self.main = True
         under = typing or _dotted(node.test).rsplit(".", 1)[-1] == "TYPE_CHECKING"
@@ -458,6 +499,19 @@ class _Walker:
         elif name in self.stubs and not stub:
             self.symbols[name] = symbol
             self.stubs.discard(name)
+
+
+#: The statements that hold lists of statements, besides a definition: what `_Walker._blocks_of` reads into.
+_COMPOUND = frozenset(
+    {ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.TryStar, ast.Match}
+)
+
+
+def _lists(node: ast.stmt) -> list[list[ast.stmt]]:
+    """A compound statement's lists of statements, each a branch: its body, its `else`, its `finally`, each handler's
+    and each case's."""
+    held = [one for name in ("body", "orelse", "finalbody") if (one := getattr(node, name, None))]
+    return held + [one.body for name in ("handlers", "cases") for one in getattr(node, name, None) or ()]
 
 
 def _base_written(base: ast.expr) -> str:

@@ -6,11 +6,13 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import inspect
 import json
 import os
 import random
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -43,7 +45,8 @@ def tree(seed: int) -> dict[str, str]:
 
 def _using(pick: random.Random) -> str:
     """A function and a class whose code uses the names: called, through a module, on the object, through `super`,
-    on a declared type's object and on a constructed one; and a fixture, autouse or not, a test requests by its
+    on a declared type's object and on a constructed one; a class made inside a function, on one of the names, whose
+    method calls another on its object (codegraph 0.5.0, item 5); and a fixture, autouse or not, a test requests by its
     parameters and by `usefixtures`."""
     name, other, module = pick.choice(NAMES), pick.choice(NAMES), pick.choice(DOTTED)
     calls = [
@@ -60,6 +63,8 @@ def _using(pick: random.Random) -> str:
     return (
         f"def use_it(x: {pick.choice(NAMES)}):\n    {body}\n"
         f"class Using({name}):\n    def go(self, cls):\n        {method}\n"
+        f"def make_it():\n    class Made({other}):\n        def go(self):\n            return self.{name}()\n"
+        f"    return Made().go()\n"
         f"import pytest\n@pytest.fixture(autouse={pick.choice((True, False))})\ndef fx_{name}({other}):\n    {name}()\n"
         f"@pytest.mark.usefixtures({other!r})\ndef test_{name}(fx_{name}, {name}, tmp_path):\n    pass\n"
     )
@@ -83,6 +88,21 @@ def _statement(pick: random.Random) -> str:
             f"try:\n    from {module} import {name}\nexcept ImportError:\n    {name} = None",
         )
     )
+
+
+def _compiled_classes(text: str) -> set[str]:
+    """Every class's qualified name as CPython's compiler gives it (`co_qualname` of each class body's code, one with no
+    fast locals), made in a function too (`make_it.<locals>.Made`): what the graph names them by. A name first bound
+    otherwise in another branch keeps that definition's kind (`B = None` in an `except`, then `class B`), as before."""
+    found: set[str] = set()
+    todo = [compile(text, "<tree>", "exec", dont_inherit=True)]
+    while todo:
+        for one in todo.pop().co_consts:
+            if isinstance(one, types.CodeType):
+                if not one.co_flags & inspect.CO_NEWLOCALS:
+                    found.add(one.co_qualname)
+                todo.append(one)
+    return found
 
 
 def _holds(files: dict[str, str], seed: int) -> None:
@@ -114,6 +134,10 @@ def _holds(files: dict[str, str], seed: int) -> None:
     assert all(parts[0] not in sys.stdlib_module_names for _one, parts in off), seed
     assert all(set(one.files) <= parsed for one, _parts in off), seed
     assert all(module_parts(path)[-len(parts) :] == parts for one, parts in off for path in one.files), seed
+    for path, text in files.items():  # every class CPython makes is a definition, and every class here one it makes
+        named = {one.qualname: one.kind for one in g.symbols if one.path == path}
+        compiled = _compiled_classes(text)
+        assert compiled <= named.keys() and {name for name, kind in named.items() if kind == "class"} <= compiled, seed
     facts = [extract(path, text) for path, text in files.items()]
     assert [facts_of(path, text, ast.parse(text)) for path, text in files.items()] == facts, seed
     held = dict(zip(files, facts, strict=True))

@@ -3595,6 +3595,197 @@
           ]
         }
       }
+    },
+    {
+      "name": "a class made inside a function is a definition named as CPython's __qualname__ names it, its call there runs its __init__, and its method's call on self dispatches to its method",
+      "from": "codegraph 0.5.0, item 5 (amb #1214/#1215; the id agreed with adk-review in #1219): under CPython 3.14 (a profile hook's calls by co_qualname), main calls outer, outer makes outer.<locals>.Local, running its __init__, and calls its run, which calls its step; the attribute __init__ sets is the class's member. Before, the class and its methods were no definitions and their code was outer's. Real call: adk-spec adk_spec/workspace/process.py:208 at 0276eb5, `limits = _ExtendedLimits()`, a class made inside `_killed_on_close`",
+      "files": {
+        "m.py": "def outer():\n    class Local:\n        def __init__(self):\n            self.ready = True\n\n        def run(self):\n            return self.step()\n\n        def step(self):\n            return 1\n\n    return Local().run()\n",
+        "app.py": "from m import outer\n\n\ndef main():\n    return outer()\n"
+      },
+      "symbols": {
+        "m.py": [],
+        "app.py": [
+          "m.py::outer"
+        ]
+      },
+      "members": {
+        "m.py::outer.<locals>.Local": {
+          "run": [
+            "m.py::outer.<locals>.Local.run"
+          ],
+          "ready": [
+            "m.py::outer.<locals>.Local.ready"
+          ]
+        }
+      },
+      "callers": {
+        "m.py::outer": [
+          "app.py::main"
+        ],
+        "m.py::outer.<locals>.Local": [
+          "m.py::outer"
+        ],
+        "m.py::outer.<locals>.Local.__init__": [
+          "m.py::outer"
+        ],
+        "m.py::outer.<locals>.Local.run": [
+          "m.py::outer"
+        ],
+        "m.py::outer.<locals>.Local.step": [
+          "m.py::outer.<locals>.Local.run"
+        ]
+      },
+      "callees": {
+        "m.py::outer": [
+          "m.py::outer.<locals>.Local",
+          "m.py::outer.<locals>.Local.run"
+        ],
+        "m.py::outer.<locals>.Local.run": [
+          "m.py::outer.<locals>.Local.step"
+        ],
+        "app.py::main": [
+          "m.py::outer"
+        ]
+      }
+    },
+    {
+      "name": "a class made in a method, or in a function inside a function, is named through each, and a function inside a function stays its enclosing definition's code",
+      "from": "codegraph 0.5.0, item 5: under CPython 3.14 (co_qualname), Holder.make makes Holder.make.<locals>.Made and calls its go; outer.<locals>.helper makes outer.<locals>.helper.<locals>.Deep and calls its run. The nested function helper is no definition, as before, so its calls are outer's. Real call: adk-review tests/test_catalog.py:615 at 2652538, `run_rule(Marked(), files, None)`, a class made inside the test method `TestTheRuleKinds.test_a_file_rule_could_not_look_only_at_the_file_whose_text_it_asked_for`",
+      "files": {
+        "m.py": "class Holder:\n    def make(self):\n        class Made:\n            def go(self):\n                return 1\n\n        return Made().go()\n\n\ndef outer():\n    def helper():\n        class Deep:\n            def run(self):\n                return 2\n\n        return Deep().run()\n\n    return helper()\n"
+      },
+      "callers": {
+        "m.py::Holder.make.<locals>.Made": [
+          "m.py::Holder.make"
+        ],
+        "m.py::Holder.make.<locals>.Made.go": [
+          "m.py::Holder.make"
+        ],
+        "m.py::outer.<locals>.helper.<locals>.Deep.run": [
+          "m.py::outer"
+        ]
+      },
+      "callees": {
+        "m.py::Holder.make": [
+          "m.py::Holder.make.<locals>.Made",
+          "m.py::Holder.make.<locals>.Made.go"
+        ],
+        "m.py::outer": [
+          "m.py::outer.<locals>.helper.<locals>.Deep",
+          "m.py::outer.<locals>.helper.<locals>.Deep.run"
+        ]
+      }
+    },
+    {
+      "name": "a class made inside a function reads its base where the function reads the name: a parameter is no class here, the function's own import and a class it made before are theirs, and the module's name is bound once the module has run",
+      "from": "codegraph 0.5.0, item 5: under CPython 3.14, made(P)'s class has the parameter's P as its base (none here, though the module defines Base), imported()'s has lib.Base, sibling()'s Second has sibling.<locals>.First, whose run Second.go calls, and later()'s AfterIt has m.Base, defined after later; each class's run is found where its __mro__ says. Read as a module's class's base is, at the class statement, the module's Base would have been taken for made's and none for later's. Real base: CPython's test/test_importlib/test_abc.py:922, `class DummySourceLoader(SourceLoader)` after a function's own `from importlib.abc import SourceLoader`, where the module defines a SourceLoader of its own",
+      "files": {
+        "lib.py": "class Base:\n    def run(self):\n        return 'lib.Base.run'\n",
+        "m.py": "def made(Base):\n    class FromParameter(Base):\n        pass\n\n    return FromParameter\n\n\ndef imported():\n    from lib import Base\n\n    class FromImport(Base):\n        pass\n\n    return FromImport\n\n\ndef sibling():\n    class First:\n        def run(self):\n            return 'First.run'\n\n    class Second(First):\n        def go(self):\n            return self.run()\n\n    return Second\n\n\ndef later():\n    class AfterIt(Base):\n        pass\n\n    return AfterIt\n\n\nclass Base:\n    def run(self):\n        return 'm.Base.run'\n"
+      },
+      "symbols": {
+        "lib.py": [],
+        "m.py": [
+          "lib.py::Base"
+        ]
+      },
+      "members": {
+        "m.py::made.<locals>.FromParameter": {
+          "run": []
+        },
+        "m.py::imported.<locals>.FromImport": {
+          "run": [
+            "lib.py::Base.run"
+          ]
+        },
+        "m.py::sibling.<locals>.Second": {
+          "run": [
+            "m.py::sibling.<locals>.First.run"
+          ]
+        },
+        "m.py::later.<locals>.AfterIt": {
+          "run": [
+            "m.py::Base.run"
+          ]
+        }
+      },
+      "callers": {
+        "m.py::sibling.<locals>.First.run": [
+          "m.py::sibling.<locals>.Second.go"
+        ]
+      },
+      "callees": {
+        "m.py::sibling.<locals>.Second.go": [
+          "m.py::sibling.<locals>.First.run"
+        ]
+      }
+    },
+    {
+      "name": "a class made inside a function is reached by its name there alone: another function's call of that name reaches the module's class",
+      "from": "codegraph 0.5.0, item 5: under CPython 3.14, outer makes outer.<locals>.Local and runs its __init__; elsewhere makes the module's Local and runs Local.__init__, the local class being a name of outer's alone (with no module Local, elsewhere raises NameError). Real call: codegraph tests/test_store.py:38 at 047f4ef, `path_of(Folder())`, a class made inside the test and called there alone",
+      "files": {
+        "m.py": "def outer():\n    class Local:\n        def __init__(self):\n            pass\n\n    return Local()\n\n\ndef elsewhere():\n    return Local()\n\n\nclass Local:\n    def __init__(self):\n        pass\n"
+      },
+      "callers": {
+        "m.py::outer.<locals>.Local.__init__": [
+          "m.py::outer"
+        ],
+        "m.py::Local.__init__": [
+          "m.py::elsewhere"
+        ]
+      },
+      "callees": {
+        "m.py::outer": [
+          "m.py::outer.<locals>.Local"
+        ],
+        "m.py::elsewhere": [
+          "m.py::Local"
+        ]
+      }
+    },
+    {
+      "name": "a class made inside a function under a base outside the repository: its method's call of its own method on self reaches it, and its super() call is outside",
+      "from": "adk-review's ask (amb #1214 item 5): adk_review/judge/config.py:195 at 2652538, `answered = await self._answered(llm_request, stream, REQUEST_TIMEOUT_S)` in `Bounded`, a class `_bounded` makes on google.adk's LiteLlm, imported in the function; under CPython 3.14 (a stub LiteLlm, co_qualname), generate_content_async calls _bounded.<locals>.Bounded._answered, which calls LiteLlm.generate_content_async through super(). Before, the call was unresolved, its object an untyped parameter of `_bounded`'s code",
+      "files": {
+        "judge/__init__.py": "",
+        "judge/config.py": "import functools\n\n\n@functools.cache\ndef _bounded():\n    from google.adk.models.lite_llm import LiteLlm\n\n    class Bounded(LiteLlm):\n        async def generate_content_async(self, llm_request, stream=False):\n            answered = await self._answered(llm_request, stream, 1.0)\n            for response in answered:\n                yield response\n\n        async def _answered(self, llm_request, stream, within):\n            asked = super().generate_content_async(llm_request, stream)\n            return [response async for response in asked]\n\n    return Bounded\n"
+      },
+      "callers": {
+        "judge/config.py::_bounded.<locals>.Bounded._answered": [
+          "judge/config.py::_bounded.<locals>.Bounded.generate_content_async"
+        ]
+      },
+      "callees": {
+        "judge/config.py::_bounded.<locals>.Bounded.generate_content_async": [
+          "judge/config.py::_bounded.<locals>.Bounded._answered"
+        ],
+        "judge/config.py::_bounded.<locals>.Bounded._answered": []
+      }
+    },
+    {
+      "name": "a method removed from a class made inside a function breaks its call on self",
+      "from": "codegraph 0.5.0, item 5, the graph diff (amb #1179-#1181): under CPython 3.14, the base's outer runs outer.<locals>.Local.step through self.step(); the head's raises AttributeError: 'Local' object has no attribute 'step'. The ids are the same on both sides, so the use pairs by its user, the local class's method. Real shape: adk_review/judge/config.py's Bounded, a method of a class made in a function renamed",
+      "files": {
+        "m.py": "def outer():\n    class Local:\n        def run(self):\n            return self.step()\n\n        def step(self):\n            return 1\n\n    return Local().run()\n"
+      },
+      "head": {
+        "m.py": "def outer():\n    class Local:\n        def run(self):\n            return self.step()\n\n    return Local().run()\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "m.py",
+            "outer.<locals>.Local.run",
+            "self.step",
+            "call",
+            "m.py::outer.<locals>.Local.step"
+          ]
+        ],
+        "imports": [],
+        "ambiguous": [],
+        "possibly": []
+      }
     }
   ]
 }

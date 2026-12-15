@@ -541,3 +541,29 @@ def test_a_call_on_an_object_of_one_of_two_classes_is_an_ambiguous_caller_of_eac
             ("r/pkg/n.py::notify", [True])
         ]
         assert [one.kind for one in found.unknown if one.kind == "ambiguous"] == ["ambiguous"]
+
+
+LOCAL_CLASS = {
+    "pyproject.toml": '[project]\nname = "judge"\nversion = "1"\n',
+    "judge/__init__.py": "",
+    "judge/config.py": (
+        "def _bounded():\n    class Bounded:\n        def generate(self):\n            return self._answered()\n\n"
+        "        def _answered(self):\n            return 1\n\n    return Bounded\n\n\n"
+        "def model():\n    return _bounded()\n"
+    ),
+}
+BOUNDED = "judge/judge/config.py::_bounded.<locals>.Bounded"
+
+
+def test_a_class_made_in_a_function_is_asked_by_its_id_as_cpython_names_it(tmp_path: Path) -> None:
+    """codegraph 0.5.0, item 5: an id holding `<locals>` (adk-review's `_bounded.<locals>.Bounded`, judge/config.py) is
+    typed whole, to `callers` and `connections`, and printed as given; the marker is no word of its definition's."""
+    repo(tmp_path, "judge", LOCAL_CLASS)
+    workspace = Workspace.open(tmp_path)
+    found = callers(workspace, f"{BOUNDED}._answered")
+    assert [one.definition for one in found.callers] == [f"{BOUNDED}.generate"]
+    assert f"{BOUNDED}.generate" in render.callers(found)
+    assert groups_of(workspace, BOUNDED)["used by"] == [
+        (BOUNDED, "judge/judge/config.py::_bounded", 9, "reads Bounded")
+    ]
+    assert "locals" not in workspace.words["judge"].definitions[BOUNDED]

@@ -1,8 +1,10 @@
 """What each definition's code uses, read from one file alone: every name its code loads, with where Python's scopes
 bind it, for `link` to resolve into `model.Use` records. A definition's code is its body, its decorators, its
 signature's annotations and defaults, a class's bases and keywords, a variable's value; code at the module's top that
-is none of these is the module's own (`user` empty). A function or class inside a function is none of the module's
-definitions, so its code is its enclosing definition's.
+is none of these is the module's own (`user` empty). A function inside a function is none of the module's definitions,
+so its code is its enclosing definition's; a class made inside a function is one, named as CPython names it
+(`outer.<locals>.Cls`, extract.py), and its code is its own, its name a local of the function (codegraph 0.5.0, item
+5, amb #1214/#1215): called or read there, by the bindings that reach the load, as any local's.
 
 Expressions are walked as statements are, with an explicit stack, never by recursion, so no input the parser accepts
 stops a walk: a chain of calls as deep as the parser takes on 3.14.10, whose depth follows the C stack, 20,000 calls
@@ -14,7 +16,7 @@ once the whole file is walked, as Python decides a function's names before it ru
 
 What is no use, as it reaches no code of the repository: a builtin's name the module binds nowhere (unless a star
 import may pass the name on), a literal's method (`", ".join`), a declared builtin type's (`x: str`), a local's
-attribute read where its type is unknown, and a function's call of a function or class it defines itself. A call
+attribute read where its type is unknown, and a function's call of a function it defines itself. A call
 of what cannot be known (an untyped parameter's member, a local bound otherwise, a callee that is no name) is kept,
 unresolved, by its name as written, so that a definition's calls are "at least" what the graph lists.
 
@@ -51,7 +53,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
-from .model import UseKind
+from .model import LOCALS, UseKind
 
 #: Where a use's first name is bound, for `link`: `module`, the module's top, or nowhere a builtin's name is not;
 #: `builtin`, a builtin's name the module binds nowhere, which a star import may pass on; `import`, the function's own
@@ -175,6 +177,7 @@ _Head = tuple[str, int, str, UseKind]
 #: it, or how many parts of a `dynamic` chain name the module.
 _TypeRoot = tuple[tuple[Root, tuple[str, ...]], int]
 _How = tuple  # how a function binds a name: ("import", line), ("param",), ("receiver",), ("def",), ("other",),
+# ("class", parts) for a class it makes, `parts` the class's qualified name's,
 # ("typed", chain, scope, line) for a declared type, ("made", chain, scope, line) for a constructor's object,
 # ("module", chain, scope, line, parts) for `import_module` of a literal, the module's dotted name's parts, and
 # ("walrus", node) for `(x := ...)`, by its node, so that `_Flow` finds where it stands
@@ -204,6 +207,12 @@ class _Scope:
     #: Where a function's body's loads start in `_Walk.named`: they follow one another, its nested definitions' among
     #: them, as the walk takes the body whole once its statement is read.
     start: int = 0
+    #: The qualified name's parts a class defined here is named under, as CPython's `__qualname__` names it: none at a
+    #: module's top, a class body's own, a function's body's followed by `<locals>` (extract.py names them alike);
+    #: None inside a class none of the module's definitions (`_made_as`).
+    prefix: tuple[str, ...] | None = ()
+    #: The names a function's own statements declare `global` (`declared_global`), read once a local class asks.
+    globals: frozenset[str] | None = None
 
 
 class _Walk:
@@ -487,7 +496,8 @@ class _Walk:
             self._decorator(one, scope, qualname, node.name)
         arguments = node.args
         self._push([*arguments.defaults, *arguments.kw_defaults], scope, qualname, False)
-        body = _Scope("function", outer, node=node)
+        inner = None if scope.prefix is None else (*scope.prefix, node.name, LOCALS)
+        body = _Scope("function", outer, node=node, prefix=inner)
         self.functions.append(body)
         receiver = self._receiver(node, scope, body)
         named = [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]
@@ -530,16 +540,21 @@ class _Walk:
         self._one(node.body, body, user, False)
 
     def _class(self, node: ast.ClassDef, scope: _Scope, user: str, _typed: bool) -> None:
-        self._bind(scope, node.name, ("def",), node.lineno)
-        qualname = self._qualname(scope, node.name, user)
+        """A class is a definition of the module's (extract.py), named under `scope`'s prefix; in a function, its name
+        is bound to it (`("class", parts)`), so that the function's code reaches it. One none of the module's
+        (`_made_as`) is its enclosing definition's code, as before codegraph 0.5.0."""
+        parts = _made_as(scope, node.name)
+        local = scope.kind == "function" and parts is not None
+        self._bind(scope, node.name, ("class", parts) if local else ("def",), node.lineno)
+        qualname = ".".join(parts) if parts is not None else user
         outer = self._parameters(node.type_params, scope, qualname)
         for one in node.decorator_list:
             self._decorator(one, scope, qualname, node.name)
         for one in node.bases:
             self._base(one, outer, qualname)
         self._push([one.value for one in node.keywords], outer, qualname, False)
-        own = scope.kind == "module" or (scope.kind == "class" and bool(scope.owner))
-        self._push(node.body, _Scope("class", outer, owner=qualname if own else ""), qualname, False)
+        owner = qualname if parts is not None else ""
+        self._push(node.body, _Scope("class", outer, owner=owner, prefix=parts), qualname, False)
 
     def _parameters(self, params: list[ast.type_param], scope: _Scope, user: str) -> _Scope:
         """The scope type parameters bind their names in, around a definition's signature and body (PEP 695)."""
@@ -762,12 +777,16 @@ class _Walk:
             self._push([*node.args, *(one.value for one in node.keywords)], scope, user, False)
 
     def _base(self, node: ast.expr, scope: _Scope, user: str) -> None:
-        """A base's dotted name, past its subscripts (`Generic[T]`), as `Inherit` writes it; a call's callee a call."""
+        """A base's dotted name, past its subscripts (`Generic[T]`), as `Inherit` writes it; a call's callee a call.
+        Its first name is given, so that in a function the bindings that reach the class statement are read (`_Flow`):
+        `del B` after `class C(B)` binds nothing the base reads (CPython 3.14)."""
         while isinstance(node, ast.Subscript):
             self._one(node.slice, scope, user, False)
             node = node.value
         if (chain := _chain(node)) is not None:
-            self._load(scope, chain, node.lineno, "base", user, ".".join(chain), call=False)
+            root = _unwound(node)[1]
+            named = root if isinstance(root, ast.Name) else None
+            self._load(scope, chain, node.lineno, "base", user, ".".join(chain), call=False, node=named)
         else:
             self._one(node, scope, user, False)
 
@@ -826,10 +845,12 @@ class _Walk:
         (`UnboundLocalError`), and reaches nothing."""
         ways = binder.names[chain[0]]
         if len(ways) == 1 and ways[0][0] != "item":  # bound once, as most names are: a read of its value is no use
-            if len(chain) == 1 and not call and ways[0][0] != "import":
+            if len(chain) == 1 and not call and ways[0][0] not in _NAMING:
                 return None
         elif (ways := self._ways(binder, chain, call, node)) is None:
             return None
+        if ways and {how[0] for how in ways} - {"none"} == {"class"}:  # the class it made, as a call of None raises
+            return RawUse(*head, "own", (*_made_here(ways), *chain[1:])[:PARTS])
         return self._by_ways(head, chain, binder, call, ways)
 
     def _by_ways(
@@ -926,10 +947,10 @@ class _Walk:
         are, which is no use unless an import binds it."""
         ways: list[_How] | None = binder.names[chain[0]]
         if ways is not None and len(ways) == 1 and ways[0][0] != "item":  # bound once, as most names are
-            return None if len(chain) == 1 and not call and ways[0][0] != "import" else ways
+            return None if len(chain) == 1 and not call and ways[0][0] not in _NAMING else ways
         if ways is not None and len(ways) > 1:
             ways = self._at_load(ways, binder, chain, call, node)
-        if ways is None or (ways and len(chain) == 1 and not call and ways[0][0] != "import"):
+        if ways is None or (ways and len(chain) == 1 and not call and not {how[0] for how in ways} & _NAMING):
             return None
         return self._resolved(ways)
 
@@ -966,7 +987,7 @@ class _Walk:
         """The ways of the bindings that may reach a load of `chain` (`_reaching`), `ways` the name's every way; None
         for a local's own value read, which is no use unless an import binds it, and is never read for its bindings
         unless one may."""
-        if len(chain) == 1 and not call and all(how[0] != "import" for how in ways):
+        if len(chain) == 1 and not call and all(how[0] not in _NAMING for how in ways):
             return None
         return self._reaching(binder, chain[0], node)
 
@@ -1051,6 +1072,8 @@ class _Walk:
         kinds = {how[0] for how in ways}
         if kinds == {"import"} and len({how[1] for how in ways}) == 1:
             return ("import", chain), ways[0][1]
+        if kinds - {"none"} == {"class"}:  # a class the function made (`_local`)
+            return ("own", (*_made_here(ways), *chain[1:])[:PARTS]), 0
         if kinds == {"receiver"} and binder.owner and len(chain) > 1:  # `self.make()`: the method's class's member
             return ("own", (*binder.owner.split("."), *chain[1:])[:PARTS]), 0
         return None
@@ -1308,7 +1331,9 @@ _CLASSED = frozenset({"typed", "made", "module"})
 
 #: The ways of binding a name that say what its value is: where a name is bound so and another way too, which of them
 #: reach a load is read (`_Flow`); any set of the other ways gives no class, so none is read for them.
-_RESOLVING = frozenset({"import", "receiver", "typed", "made", "module", "def", "item"})
+_RESOLVING = frozenset({"import", "receiver", "typed", "made", "module", "def", "class", "item"})
+#: The ways whose binding's value, read alone, is a use: an import's module or name, and a class the function made.
+_NAMING = frozenset({"import", "class"})
 #: How a name a function's inner function binds `nonlocal` is bound in the function: by it, whenever it is called.
 _ELSEWHERE: _How = ("other",)
 
@@ -1718,8 +1743,11 @@ def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
             return [(one.id, one, ("other",)) for target in node.targets for one in _names(target)]
         case ast.Import() | ast.ImportFrom():
             return [(_bound_name(node, one), one, ("import", node.lineno)) for one in node.names if one.name != "*"]
-        case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
+        case ast.FunctionDef() | ast.AsyncFunctionDef():
             return [(node.name, node, ("def",))]
+        case ast.ClassDef():
+            parts = _made_as(scope, node.name) if scope.kind == "function" else None
+            return [(node.name, node, ("def",) if parts is None else ("class", parts))]
         case ast.TypeAlias():
             return [(node.name.id, node, ("def",))]
         case ast.ExceptHandler(name=str() as name):
@@ -1918,6 +1946,41 @@ def _element_of(how: _How, part: str) -> tuple | None:
         chosen = held[0] if len(held) == 1 and part == "iter" else None
     chain = _declared(chosen) if chosen is not None else None
     return (chain, how[3], how[4]) if chain else None
+
+
+def _made_as(scope: _Scope, name: str) -> tuple[str, ...] | None:
+    """The qualified name's parts CPython names a class `name` made at `scope` by (extract.py names it alike); None
+    where it is none of the module's definitions: one whose name the function declares `global`, which CPython binds at
+    the module's top and names by its name alone (`C`, `C.m`), and all inside it (`prefix` None)."""
+    if scope.prefix is None:
+        return None
+    if scope.kind == "function" and scope.node is not None:
+        if scope.globals is None:
+            scope.globals = declared_global(scope.node)
+        if name in scope.globals:
+            return None
+    return (*scope.prefix, name)
+
+
+def declared_global(function: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
+    """The names a function's own statements declare `global`, never a nested definition's: a class it makes under one
+    of them is bound at the module's top, as CPython 3.14 names it (`__qualname__` `C`, never `f.<locals>.C`).
+    extract.py reads it too, so the two name the same classes."""
+    found: set[str] = set()
+    stack: list[ast.stmt] = list(function.body)
+    while stack:
+        node = stack.pop()
+        if isinstance(node, ast.Global):
+            found.update(node.names)
+        elif not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            stack += _blocks(node)
+    return frozenset(found)
+
+
+def _made_here(ways: list[_How]) -> tuple[str, ...]:
+    """The qualified name's parts of the class a function made, which every binding of `ways` but None's names: one
+    name's are always one class's, as CPython names two class statements of a name in a function alike."""
+    return next(how[1] for how in ways if how[0] == "class")
 
 
 def _imported(head: _Head, chain: tuple[str, ...], ways: list[_How]) -> RawUse:

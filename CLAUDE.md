@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1237 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1265 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -56,7 +56,11 @@ uv run ruff check . && uv run ruff format --check . \
 `build()` (build.py) is a two-stage pipeline over the files sorted by path:
 
 1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, an attribute a method sets on its
-   object among them, imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where
+   object among them, and a class made inside a function with its members, each named as CPython's `__qualname__`
+   names it, `outer.<locals>.Cls`, `Cls.m.<locals>.Inner` (codegraph 0.5.0, item 5; the id agreed with adk-review in
+   amb #1219; a function inside a function, a function's own variable, and a class whose name its function declares
+   `global`, which CPython names `C`, none),
+   imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where
    built from `__file__`, syspath.py, the names each definition's code uses, with where Python's scopes bind them, the
    classes it declares or makes its definitions' values of, and the pytest fixtures it defines and requests, uses.py).
    It depends on nothing but the path and text, so a caller may cache it by path, text and `VERSION`, never by text
@@ -86,12 +90,18 @@ uv run ruff check . && uv run ruff format --check . \
    0.4.1), a uv workspace's members and root each taking every installed member's (`_workspaces`: a member packaged, or
    required by a workspace project, which uv then builds though it declares no build system; amb #1190). Then `_Uses`
    resolves each use through the same machinery (`_bindings`, `_follow`, packages, submodules) and `Graph.lookup` for a
-   member.
+   member. A class made inside a function reads its bases there: its `Inherit` is what the base's use reaches
+   (`_Uses.inherit`, a pass on the module's classes' bases before the rest), the function's own import, a class it made
+   before, a name of the module once the module has run, by the bindings that reach the class statement, never the
+   module's reading at the statement's line (CPython 3.14: test_importlib's `class DummySourceLoader(SourceLoader)`
+   after a function's own import, where the module defines a `SourceLoader` of its own).
 
 model.py holds the result: frozen, sorted dataclasses inside `Graph`, whose lookups build their indexes once, lazily,
 with `cached_property`. A `Use` is a name a definition's code uses (a call, a read, a base, a decorator, an annotation,
 a module a string imports), by `path` and `user` (the definition's qualified name, empty for the module's own code,
-`user_id` its path), with what it reaches as an import's `status` gives it: `symbol` (the deepest definition reached) or
+`user_id` its path; a class made in a function is its code's user, its name a local of the function, read there by the
+bindings that reach the load, and nothing outside reaches it by name), with what it reaches as an import's `status`
+gives it: `symbol` (the deepest definition reached) or
 `target` (a file), `candidates` where ambiguous, `dispatch` where an override may run instead (`overrides`); an override
 in a test file (the caller's `tests` rule) only where a way leads its object to the use (`model._Ways`,
 `Graph._may_run`: one file reaches both the use's file and the override's, by imports, a string's import and fixture
@@ -147,9 +157,11 @@ that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 
 `ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each removed
 definition, and each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`: one from
 outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1), its written
-name starting with the module's top name it lost (a star binds no attribute: `self.go()` stays broken, `_After.starred`,
-review round 2 of 0.4.1); where the module `lost` was looked up in holds its own `__getattr__` (PEP 562), a name read
-from outside it, `from m import old` or `m.old()`, may be answered: such an import goes in `ambiguous` and such a use in
+name starting with the module's top name it lost (a star binds no attribute: `self.go()` stays broken,
+`_After.starred`, review round 2 of 0.4.1; nor a function's local: a class a function made is lost by its name there
+only once the head's function binds it no more, `_After._at_top`, codegraph 0.5.0); where the module `lost` was looked
+up in holds its own `__getattr__` (PEP 562), a name read from outside it, `from m import old` or `m.old()`, may be
+answered: such an import goes in `ambiguous` and such a use in
 `possibly_broken`, a bare `old()` inside the module, which never asks it, still broken (`_After.asked`, review round 3
 of 0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a class the change
 removes (gone at its head path too) where a class at the head defines a member of that name or the removed class had a

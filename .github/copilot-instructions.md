@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1237 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1265 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -47,7 +47,10 @@ ruff: line length 120, McCabe complexity at most 10: split a function rather tha
 path:
 
 1. `extract(path, text)` (extract.py): one file alone gives `FileFacts`: symbols (a method's `self.x` attributes among
-   them), imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where built from
+   them, and a class made inside a function with its members, named as CPython's `__qualname__` names it,
+   `outer.<locals>.Cls`, `Cls.m.<locals>.Inner`: codegraph 0.5.0, item 5, the id agreed with adk-review in amb #1219; a
+   function inside a function, a function's own variable, and a class whose name its function declares `global`, none),
+   imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where built from
    `__file__` (syspath.py), the names each definition's code uses with where Python's scopes bind them, the classes it
    declares or makes its definitions' values of (`RawType`), and the pytest fixtures it defines and requests (uses.py).
    A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)` is every step after the parse, for a caller
@@ -63,7 +66,8 @@ path:
    notebook unparsed, as in adk-review.
 2. `link(facts, commit, tests, roots)` (link.py): resolves each import to a file (and the packages on the way, to a
    module outside too where its leading parts are packages here) and, through re-exports, to a definition; resolves
-   bases; derives `Covers`; resolves each use through the same machinery and `Graph.lookup` (`_Uses`). `roots` are
+   bases (a class made inside a function's by what the base's use reaches, read in the function: `_Uses.inherit`);
+   derives `Covers`; resolves each use through the same machinery and `Graph.lookup` (`_Uses`). `roots` are
    what `config` (configuration files' text by path) and `installed` (folders on every file's path) declare, read by
    config.py (a `setup.py` in a package's folder that calls no `setup` an import binds to setuptools' or distutils' is
    a module of it, no project's, review round 1 of 0.4.1; a uv
@@ -88,7 +92,9 @@ queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `
 `off_path` (adk-review, amb #1237 item 8, #1247) lists apart too each import `external` that a parsed `.py` file here
 would answer were its folder on the path (`<folder>/a/b.py`, `<folder>/a/b/__init__.py`, none CPython passes over at its
 folder), its status kept, never one through a package here or of a standard library name; never stored. A
-`Use` is a name a definition's code uses (`user` its qualified name, empty for the module's own code), with what it
+`Use` is a name a definition's code uses (`user` its qualified name, empty for the module's own code; a class made in a
+function its code's user, its name a local of the function, read by the bindings that reach the load and reached by
+name nowhere else), with what it
 reaches as an import's `status` says: `symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override
 may run instead; an override in a test file only where a way leads its object to the use (`model._Ways`: one file
 reaches both files, by imports, a string's import and fixture requests; an unparsed file or an unresolved fixture
@@ -123,9 +129,11 @@ star that runs at its top, none under `TYPE_CHECKING` nor a function's, review r
 `possibly_broken`, the head's `possible_callers` of each removed definition, and each use `unresolved` in a file where a
 star import that runs may bind any name (`delta._open`: from outside, from a file not read, or through a module such a
 star binds names in; review round 1 of 0.4.1), its written name starting with the module's top name it lost (a star
-binds no attribute: `self.go()` stays broken, review round 2 of 0.4.1); where the module it lost was looked up in holds
-its own `__getattr__` (PEP 562), an import of the name from outside it goes in `ambiguous` and a use read so in
-`possibly_broken`, a bare name inside the module, which never asks it, still broken (`_After.asked`, review round 3 of
+binds no attribute: `self.go()` stays broken, review round 2 of 0.4.1; nor a function's local: a class a function made
+is lost by its name there only once the head's function binds it no more, `_After._at_top`, codegraph 0.5.0); where
+the module it lost was looked up in holds its own `__getattr__` (PEP 562), an import of the name from outside it goes in
+`ambiguous` and a use read so in `possibly_broken`, a bare name inside the module, which never asks it, still broken
+(`_After.asked`, review round 3 of
 0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a class the change
 removes (gone at its head path too) where a class at the head defines a member of that name or the removed class had a
 base outside: its own name, where read, is the break (amb #1204), and the use is a lead where `possible_callers` holds

@@ -29,6 +29,10 @@ Via = Literal["imports", "name"]
 #: How a definition's code uses a name: calls it, reads it, names it as a base, a decorator or in an annotation,
 #: imports the module a string names (`importlib.import_module("a.b")`), or requests the pytest fixture of that name.
 UseKind = Literal["call", "read", "base", "decorator", "annotation", "import", "fixture"]
+#: What CPython's `__qualname__` puts after a function's name for what it defines inside: a class made in a function
+#: is `outer.<locals>.Cls`, its method `outer.<locals>.Cls.m`, and the graph names them so (codegraph 0.5.0, item 5,
+#: amb #1214/#1215; the id agreed with adk-review in #1219). No identifier holds it, so no other name is one of these.
+LOCALS = "<locals>"
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -671,8 +675,14 @@ class Graph:
 
     @cached_property
     def _words(self) -> list[tuple[Symbol, set[str]]]:
+        """Each definition's words: its qualified name's, CPython's `<locals>` none of them (a local class's), and its
+        module's own name's."""
         return [
-            (symbol, set(words_of(symbol.qualname)) | set(words_of(" ".join(module_parts(symbol.path)[-1:]))))
+            (
+                symbol,
+                set(words_of(symbol.qualname.replace(LOCALS, "")))
+                | set(words_of(" ".join(module_parts(symbol.path)[-1:]))),
+            )
             for symbol in self.symbols
         ]
 

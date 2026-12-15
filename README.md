@@ -222,7 +222,12 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   (`__main__.py`, or `if __name__ == "__main__":`).
 - `Symbol(path, qualname, kind, first, head, last)`, its `id` `path::qualname`: a function, class, method or variable
   (a class's attribute a method sets on its object among them), from its first decorator (`first`) through its
-  signature's colon (`head`) to its last line (`last`).
+  signature's colon (`head`) to its last line (`last`). A class made inside a function is one too, with its members,
+  named as CPython's `__qualname__` names it (0.5.0): `outer.<locals>.Local`, `outer.<locals>.Local.run`,
+  `Holder.make.<locals>.Made` in a method, `outer.<locals>.helper.<locals>.Deep` through a function inside a function.
+  That function is none, nor is a function's own variable; nor a class whose name its function declares `global`, which
+  CPython names `C` (a limit: 27 of the standard library's and site-packages' 6,413 class statements in functions), its
+  code its function's.
 - `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`: `status`
   is `local` (`target` the file it names), `external`, `ambiguous` (`candidates` each file that answers, or one behind a
   module of no package that keeps another from standing alone) or `unresolved`; `symbol` the definition a name reaches
@@ -511,7 +516,10 @@ These shapes hold from one release to the next:
   returned by `__str__`, `__bytes__`, `__int__`, `__float__` or `__complex__`, is not weighed; what a member of such an
   object returns is of no class known; an assignment to `self.x` from outside its class is not read; `Import(path, line,
   module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`; `Symbol(path, qualname,
-  kind, first, head, last)`, with `id`.
+  kind, first, head, last)`, with `id`, a `qualname` holding `<locals>` for a class made inside a function and its
+  members (0.5.0, the id agreed with adk-review in amb #1219): `path::outer.<locals>.Cls` and
+  `path::outer.<locals>.Cls.m`, as CPython's `__qualname__` gives them, `<locals>` after each function on the way
+  (`Cls.m.<locals>.Inner`); the same fields, `SCHEMA` 3.
 - adk-spec's: `codegraph.extract.PYTHON` (`(".py", ".pyi")`), `codegraph.model.stem_of(path)`,
   `codegraph.model.module_parts(path)` and `codegraph.words.words_of(text)`.
 
@@ -571,11 +579,23 @@ method's bare annotation, `self.x: int`, sets nothing; a class body's, `x: int`,
 NamedTuple or a pydantic model declares one. A class defined in the same list of statements as a plain name of its own,
 `Enum = None` before `class Enum`, is the class; in another branch, an alternative.
 
+A class made inside a function reads its base where the function reads the name, as its class statement runs there
+(0.5.0): a parameter's value or a local bound otherwise is no class here, the function's own import and a class it made
+before are theirs, by the bindings that reach the statement (`del B` after it takes nothing away), and a name of the
+module's top is what the module binds once it has run, one it defines after the function among them (CPython 3.14). A
+base reached through a local class's inherited member is none: those bases are read before local classes' own are
+known, a limit.
+
 ### Uses and calls
 
 What a definition's code uses is read with Python's scopes (a function's names are those it binds anywhere in it, a
 class body's are read by the body alone, a comprehension, a lambda and type parameters have their own) and resolved as
-its imports are, never by a name matched across files: a name of the module, an import's (`from x import f`, `import
+its imports are, never by a name matched across files. A class made inside a function is a definition of its own
+(0.5.0), its code's uses its own and its methods' theirs, and its name a local of the function: called there, read,
+named by a declared type or made into an object whose members are read, by the bindings that reach the load (a class
+the function binds again to another value reaches nothing where either may reach); nothing outside the function reaches
+it by name (CPython: NameError, or the module's own class of that name). A function inside a function is still none, its
+code its enclosing definition's. Each use is resolved so: a name of the module, an import's (`from x import f`, `import
 a.b`, `import a.b as c`, a function's own import), through re-exports, packages and submodules; a member of `self` or
 `cls` as `lookup` gives it for the method's class, of `super()` for its bases; a member of an object whose class the
 code declares or makes, read from the bindings that may reach the use, each giving the same (a parameter declared `Repo`
@@ -662,6 +682,12 @@ use, those resolved nowhere then 22.1% on codegraph, 20.9% on adk-spec and 28.9%
 made 10,231 calls of the seven corpora no use (5,821 of the standard library), 154 of them outside before, and kept 397
 more resolved nowhere (298 a builtin function's result, 99 a declared builtin a class here below it defines the member
 of): calls resolved nowhere then 17.2% on codegraph, 17.0% on adk-spec and 26.3% on adk-review.
+0.5.0 names the classes made inside functions, item 5: 6,022 in the standard library, 36 in site-packages, 46 in
+adk-review, 11 in adk-spec and 6 in codegraph, each by the name CPython's own compiler gives it (`co_qualname`, checked
+over the standard library and site-packages whole). Their code's uses moved to them, 14,068 of the standard library's
+uses and 62 of adk-review's now reach one, and no other record moved but uses resolved through one (its object, a
+class below a base, an attribute holding one); the standard library's build took 4.9% more CPU, best of nine at a load
+of 5-12 (the medians 11.04 s and 10.73 s).
 
 ### pytest fixtures
 

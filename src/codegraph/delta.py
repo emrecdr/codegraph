@@ -68,7 +68,7 @@ from dataclasses import dataclass
 from itertools import chain
 from pathlib import PurePosixPath
 
-from .model import Graph, Import, Symbol, Use, _file_of
+from .model import LOCALS, Graph, Import, Symbol, Use, _file_of
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -228,11 +228,12 @@ class _After:
         code runs: a function's, its user the function, in its body, a local variable's `y: T = v`, a bare `z: T` or an
         attribute's `self.x: T = v`, never evaluated (amb #1204), or in its signature, a parameter's or a return's,
         deferred (review round 3 of 0.4.1, CPython 3.14: `def f(x: Missing) -> Missing` is defined and called), a nested
-        def's or class's inside it among them; and a module's own, `x: T = 1` or a bare `w: T` at its top, its user the
-        variable, else the module's code, read only by its `__annotations__` (review round 2 of 0.4.1, CPython 3.14:
-        they run, as does a dataclass's field `y: T = 2`). A class body's, its user a member of the class, is still
-        broken, as pydantic and others evaluate those as the class is made. A limit: what reads a signature as the code
-        runs, `functools.singledispatch`'s `register` (CPython 3.14: TypeError, an unresolved forward reference), a
+        def's inside it among them; and a module's own, `x: T = 1` or a bare `w: T` at its top, its user the variable,
+        else the module's code, read only by its `__annotations__` (review round 2 of 0.4.1, CPython 3.14: they run, as
+        does a dataclass's field `y: T = 2`). A class body's, its user a member of the class, is still broken, as
+        pydantic and others evaluate those as the class is made: a class made in a function too, a definition of its
+        own since codegraph 0.5.0 (item 5), its methods' annotations a method's. A limit: what reads a signature as the
+        code runs, `functools.singledispatch`'s `register` (CPython 3.14: TypeError, an unresolved forward reference), a
         framework that reads a handler's (FastAPI, pydantic's `validate_call`), is not followed, so such a break is
         missed, never one added. It changes no graph record."""
         if not (isinstance(now, Use) and now.kind == "annotation"):
@@ -247,10 +248,23 @@ class _After:
         binds names at the module's top alone, never an object's attribute: `self.go()`, `go` renamed, raises
         AttributeError as it does without one, and stays broken (review round 2 of 0.4.1, CPython 3.14). A limit: a
         class body's name, looked up in the class and then at the module's top, is broken where the star may bind it.
-        An import's module is no name a star binds."""
+        An import's module is no name a star binds. A class a function made (`outer.<locals>.Local.n`) is bound by its
+        name in the function, which no star binds: only once the head's function binds it no more is the name read at
+        the module's top (`_at_top`; codegraph 0.5.0, item 5, CPython 3.14)."""
         if not (isinstance(now, Use) and now.status == "unresolved" and now.path in self.open):
             return False
-        return not definition or now.name.partition(".")[0] == lost.rpartition("::")[2].partition(".")[0]
+        return not definition or now.name.partition(".")[0] == self._at_top(lost)
+
+    def _at_top(self, lost: str) -> str:
+        """The name a definition was bound by that the module's top may bind in its place: its qualified name's first
+        part; for one a function made, its class's name in the function, where the head's function binds it no more,
+        else none (`""`)."""
+        path, _, qualname = lost.rpartition("::")
+        inside, marked, rest = qualname.rpartition(f".{LOCALS}.")
+        if not marked:
+            return qualname.partition(".")[0]
+        name = rest.partition(".")[0]
+        return "" if f"{self.moved.get(path, path)}::{inside}.{LOCALS}.{name}" in self.ids else name
 
     def _binds_not(self, module: str, lost: str, *, definition: bool) -> bool:
         """Whether `module` is the one `lost` was looked up in, its definition's file or, for a module, its package's
@@ -339,10 +353,11 @@ def _owner(lost: str) -> str:
 def _looked_up_in(lost: str, *, definition: bool) -> tuple[str, str] | None:
     """The module `lost` is looked up in, and the name it is looked up by: a definition's file and the first part of
     its qualified name; a module's package (`pkg/__init__.py` for `pkg/mod.py` and `pkg/mod/__init__.py`) and its
-    name; none for a module at the top, in no package."""
+    name; none for a module at the top, in no package, nor for a class a function made, a local of the function, which
+    no module's attribute names (codegraph 0.5.0, item 5)."""
     if definition:
         path, _, qualname = lost.rpartition("::")
-        return path, qualname.partition(".")[0]
+        return None if LOCALS in qualname else (path, qualname.partition(".")[0])
     held = PurePosixPath(lost)
     module = held.parent if held.name == "__init__.py" else held
     if str(module.parent) == ".":
