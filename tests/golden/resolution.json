@@ -3786,6 +3786,69 @@
         "ambiguous": [],
         "possibly": []
       }
+    },
+    {
+      "name": "an import of a name its module binds no way is missing, and so is each use through it, its importer still counted",
+      "from": "codegraph 0.5.0, SCHEMA 4 (item 11, amb #1247, #1248), against CPython 3.14: `import app` raises ImportError, cannot import name 'gone' from 'lib', after Python runs lib.py; the import reaches lib.py and no definition, `missing`, and `run`'s call of `gone` through it is `missing` too, `kept` beside it local. Real import: adk-spec 0276eb5, docs/research_notes/Spec driven framework on Google ADK/adk_hands_on_scripts/q19_plan3_recorder_plugin_probe.py:19, `from adk_spec.orchestration.stages import CAPABILITIES, CONSTITUTION, REQUEST`, whose package binds no `CONSTITUTION`",
+      "files": {
+        "lib.py": "def kept():\n    return 1\n",
+        "app.py": "from lib import gone\nfrom lib import kept\n\n\ndef run():\n    return gone() + kept()\n"
+      },
+      "importers": {
+        "lib.py": [
+          "app.py"
+        ]
+      },
+      "symbols": {
+        "app.py": [
+          "",
+          "lib.py::kept"
+        ]
+      },
+      "reads": {
+        "app.py::run": {
+          "gone": [
+            [
+              "missing",
+              "lib.py"
+            ]
+          ],
+          "kept": [
+            [
+              "local",
+              "lib.py::kept"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "a name its module binds through globals() is never missing: the import reaches its file and no definition",
+      "from": "codegraph 0.5.0, SCHEMA 4 (item 11, the guard of 2026-12-15), against CPython 3.14: `import app; app.run()` runs, `ready` bound by flags.py's `globals()[name] = ...`, which no statement `diff`'s rule reads; so the import stays `local`, reaching flags.py and no definition, as before. Real import: CPython 3.14's Lib/multiprocessing/connection.py:24, `from . import AuthenticationError, BufferTooShort`, which multiprocessing/__init__.py binds by `globals().update(...)` (line 23)",
+      "files": {
+        "flags.py": "for name in ('ready',):\n    globals()[name] = lambda: True\n",
+        "app.py": "from flags import ready\n\n\ndef run():\n    return ready()\n"
+      },
+      "importers": {
+        "flags.py": [
+          "app.py"
+        ]
+      },
+      "symbols": {
+        "app.py": [
+          ""
+        ]
+      },
+      "reads": {
+        "app.py::run": {
+          "ready": [
+            [
+              "local",
+              "flags.py"
+            ]
+          ]
+        }
+      }
     }
   ]
 }
