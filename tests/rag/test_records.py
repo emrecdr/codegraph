@@ -14,7 +14,7 @@ from concurrent.futures.interpreter import BrokenInterpreterPool
 from pathlib import Path
 
 import pytest
-from rag_helpers import commit, repo, write
+from rag_helpers import commit, made_of, repo, write
 
 import codegraph
 from codegraph import build
@@ -252,19 +252,11 @@ def test_the_hash_of_the_code_that_makes_a_record_changes_with_its_source(tmp_pa
 
 
 def test_the_code_that_makes_a_record_is_all_hashed() -> None:
-    """Every module of either package the record's code imports is one whose source keys the cache."""
+    """Every module of either package the record's code imports, however written (`made_of`), is one whose source keys
+    the cache."""
     hashed = {one.__name__ for one in records.MAKERS}
     for module in records.MAKERS:
-        tree = ast.parse(Path(module.__file__ or "").read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom) and node.module and node.level:
-                named = f"{module.__package__}.{node.module}"
-            elif isinstance(node, ast.ImportFrom) and node.module:
-                named = node.module
-            else:
-                continue
-            if named.startswith("codegraph") and named not in ("codegraph", "codegraph_rag"):
-                assert named in hashed, (module.__name__, named)
+        assert not made_of(module) - hashed, module.__name__
 
 
 def test_no_record_is_kept_where_the_code_that_makes_one_cannot_be_read(

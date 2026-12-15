@@ -3,8 +3,11 @@ git, so the tests give them git. A repository's files are inline text, as codegr
 
 from __future__ import annotations
 
+import ast
+import importlib.util
 import subprocess
 from pathlib import Path
+from types import ModuleType
 
 #: An author for test commits, so no machine's own configuration is needed (CI's runners have none).
 _AUTHOR = ("-c", "user.name=codegraph tests", "-c", "user.email=tests@codegraph.invalid", "-c", "commit.gpgsign=false")
@@ -107,3 +110,30 @@ def editable(workspace: Path) -> Path:
     files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
     repo(workspace, "service", files)
     return workspace
+
+
+def made_of(module: ModuleType) -> set[str]:
+    """Every module of either package that `module`'s code imports, however it is written: `from .x import y`, `from
+    codegraph.x import y`, `import codegraph.x`, and a submodule taken from its package, `from . import x` or `from
+    codegraph import x`; but the packages themselves, whose `__init__.py` imports every public module. The tests that
+    every module a cache's or a record's code imports keys it read `ImportFrom` with a module alone, and passed over the
+    other forms (the principal audit of 2026-12-15, validated)."""
+    found: set[str] = set()
+    for node in ast.walk(ast.parse(Path(module.__file__ or "").read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom):
+            written = "." * node.level + (node.module or "")
+            base = importlib.util.resolve_name(written, module.__package__) if node.level else written
+            found |= {base, *(f"{base}.{alias.name}" for alias in node.names if _submodule(base, alias.name))}
+    return {name for name in found if name.startswith("codegraph") and name not in ("codegraph", "codegraph_rag")}
+
+
+def _submodule(package: str, name: str) -> bool:
+    """Whether `package.name` is a module, as `from package import name` may take one."""
+    spec = importlib.util.find_spec(package)
+    return (
+        spec is not None
+        and spec.submodule_search_locations is not None
+        and (importlib.util.find_spec(f"{package}.{name}") is not None)
+    )

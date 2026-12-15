@@ -3,7 +3,6 @@ reaches and when, how one file reaches another, and the code a question names.""
 
 from __future__ import annotations
 
-import ast
 import importlib
 import json
 import os
@@ -11,7 +10,7 @@ import re
 from pathlib import Path
 
 import pytest
-from rag_helpers import SHARED, commit, editable, git, repo, service, write
+from rag_helpers import SHARED, commit, editable, git, made_of, repo, service, write
 
 from codegraph_rag import Step, Workspace, cache, context, dependents, find, impact, link, path
 from codegraph_rag import workspace as workspace_module
@@ -132,18 +131,11 @@ def test_a_cache_made_by_other_code_of_the_same_version_is_built_again(
 
 
 def test_the_code_that_makes_a_graph_its_words_or_links_is_all_hashed() -> None:
-    """As the records' (`test_records`): every module of either package that a cache's makers import keys it too, so an
-    edit to one between releases builds the cache again."""
+    """As the records' (`test_records`): every module of either package that a cache's makers import, however written
+    (`made_of`), keys it too, so an edit to one between releases builds the cache again."""
     for kind, names in cache.MADE_BY.items():
         for name in names:
-            module = importlib.import_module(name)
-            tree = ast.parse(Path(module.__file__ or "").read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                if not (isinstance(node, ast.ImportFrom) and node.module):
-                    continue
-                named = f"{module.__package__}.{node.module}" if node.level else node.module
-                if named.startswith("codegraph") and named not in ("codegraph", "codegraph_rag"):
-                    assert named in names, (kind, name, named)
+            assert not made_of(importlib.import_module(name)) - set(names), (kind, name)
 
 
 def test_an_answer_says_what_it_is_at_least_of(tmp_path: Path) -> None:
