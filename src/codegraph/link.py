@@ -121,7 +121,7 @@ from .model import (
     tested_name,
 )
 from .uses import _ENTERING as ENTERING
-from .uses import BUILTIN, FIXTURE_VALUE, NO_IDENTIFIER, PATCHING, RawRequest, RawType, RawUse
+from .uses import BUILTIN, FIXTURE_VALUE, GETFIXTUREVALUE, NO_IDENTIFIER, PATCHING, RawRequest, RawType, RawUse
 from .uses import PARTS as PARTS_READ
 
 #: How many modules a name is looked for in, through re-exports, before an import stops at the file it names.
@@ -1797,7 +1797,9 @@ class _Fixtures:
     or of a fixture requests the fixture of its name, unless a `parametrize` mark of its class, a class around it or a
     base of either gives it as a value; a `pytest.mark.usefixtures` string, on a test, a test class, a class it inherits
     from or a test module's `pytestmark`, requests one too, a module's or a class's looked up from the class of each
-    test below it (`_spread`), and so does a `parametrize` name it passes to a fixture (`indirect`). The nearest
+    test below it (`_spread`), and so does a `parametrize` name it passes to a fixture (`indirect`), and
+    `request.getfixturevalue` of a literal name in a test's or a fixture's code where pytest passes it its own `request`
+    (`_requests`, uses.py's `_fixture_values`; amb #1247, yes in #1249). The nearest
     answers: the test's class and its bases, in Python's method order, each class around it with its bases, its
     module's namespace (what it defines, imports or star-imports, a star passing a fixture on by the name it is bound
     by), then conftest.py in its folder and in each folder above, up to the folder of the file that configures pytest;
@@ -1817,8 +1819,9 @@ class _Fixtures:
     a conftest.py fixture requests is not reached through it; `usefixtures` and `parametrize` are read by their names
     alone; a fixture's `name=` that is no literal is read as none, the fixture known by its function's name; the
     file that configures pytest is the nearest one up from the test, as config.py reads it, so a run pytest configures
-    from a folder above reads more conftest.py files; `pytest_plugins` and `request.getfixturevalue` are not read at
-    all, nor pytest's `python_functions` and `python_classes` options: `test*` and `Test*` are its defaults. A
+    from a folder above reads more conftest.py files; `pytest_plugins` is not read at all, nor `request.getfixturevalue`
+    of a name made as the code runs, in a helper pytest never calls or where `request` is bound again, nor pytest's
+    `python_functions` and `python_classes` options: `test*` and `Test*` are its defaults. A
     parameter of a `unittest.TestCase` method is read as a request, which pytest never passes: 140 unresolved in the
     standard library, whose own helpers fill such parameters, none in codegraph, adk-spec, adk-review,
     arjancodes-examples, netlens, adk_audit or task-service (measured for 0.4.0). The limit of a fixture's own requests
@@ -1947,7 +1950,12 @@ class _Fixtures:
 
     def _requests(self, path: str, raw: RawRequest) -> bool:
         """Whether a request is pytest's: a fixture's or a test's parameter; a `usefixtures` mark of a test, a test
-        class or a test module. Ordinary code's parameter of a fixture's name requests nothing."""
+        class or a test module; a `request.getfixturevalue` call of a test or a fixture whose `request` pytest passes
+        its own (`passed`: a fixture here of that name makes it none, as pytest 9.2 refuses one, "'request' is a
+        reserved word for fixtures"), never of a name a `parametrize` gives as a value, which the call returns (amb
+        #1247, yes in #1249). Ordinary code's parameter of a fixture's name requests nothing."""
+        if raw.mark == GETFIXTUREVALUE:
+            return self.passed(path, raw.user, "request") and not self._valued(path, raw)
         if not raw.mark:
             held = f"{path}::{raw.user}" in self.fixtures or self._test(path, raw.user)
             return held and not self._valued(path, raw)

@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1185 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1190 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -111,8 +111,10 @@ a target a module binds no way, or a class here does not define, kept, `unresolv
 AttributeError and a comparison of two graphs looks for it (adk-review, amb #1180, #1187; the owner's approval of
 2026-12-09), but no use where the patch says `create=True` or `raising=False` (any value but the default's literal) and
 only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1). A `fixture` use is a
-pytest fixture a test or a fixture requests, resolved as pytest 9.2 does, each rule checked with its
-`--fixtures-per-test` (link.py's `_Fixtures`, from uses.py's `pytest_facts`); an autouse fixture is one use by each test
+pytest fixture a test or a fixture requests (a parameter, a `usefixtures` mark, or `request.getfixturevalue` of a
+literal name where pytest passes its own `request`, bound nowhere else in its code: uses.py's `_fixture_values`, amb
+#1247), resolved as pytest 9.2 does, each rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`, from
+uses.py's `pytest_facts`); an autouse fixture is one use by each test
 module's own code in its scope, or by a test class, standing for every test in it. `callers`, `callees`, `overrides` and
 `used_by` answer the owner's questions: who calls this, what does it call, what is it connected to, what does a change
 affect, `used_by` with `tests` walking through a conftest.py fixture to the tests that request it; `uses_of` gives the

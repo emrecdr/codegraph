@@ -3423,6 +3423,43 @@
           ]
         }
       }
+    },
+    {
+      "name": "request.getfixturevalue of a literal name, by a fixture or a test, requests the fixture of that name",
+      "from": "pandas 2.3.3 pandas/tests/io/parser/conftest.py:311, `pyarrow_xfail(request)` calling `request.getfixturevalue(\"all_parsers\")`, the fixture of line 141, which test_encoding.py:324's `@pytest.mark.usefixtures(\"pyarrow_xfail\")` on `test_not_readable(all_parsers, mode)` runs; a test's own call as matplotlib 3.11.0 tests/test_marker.py:142 makes one. pytest 9.2 (-s): each test ran conftest.py's `all_parsers`; --fixtures-per-test for test_not_readable: all_parsers @ tests/io/parser/conftest.py:4, pyarrow_xfail @ tests/io/parser/conftest.py:10. amb #1247, yes in #1249",
+      "files": {
+        "tests/io/parser/conftest.py": "import pytest\n\n\n@pytest.fixture\ndef all_parsers():\n    return 'c'\n\n\n@pytest.fixture\ndef pyarrow_xfail(request):\n    parser = request.getfixturevalue('all_parsers')\n    return parser\n",
+        "tests/io/parser/test_encoding.py": "import pytest\n\n\n@pytest.mark.usefixtures('pyarrow_xfail')\ndef test_not_readable(all_parsers):\n    pass\n\n\ndef test_read_with_value(request):\n    assert request.getfixturevalue('all_parsers') == 'c'\n"
+      },
+      "callees": {
+        "tests/io/parser/conftest.py::pyarrow_xfail": [
+          "tests/io/parser/conftest.py::all_parsers"
+        ],
+        "tests/io/parser/test_encoding.py::test_read_with_value": [
+          "tests/io/parser/conftest.py::all_parsers"
+        ]
+      },
+      "callers": {
+        "tests/io/parser/conftest.py::all_parsers": [
+          "tests/io/parser/conftest.py::pyarrow_xfail",
+          "tests/io/parser/test_encoding.py::test_not_readable",
+          "tests/io/parser/test_encoding.py::test_read_with_value"
+        ],
+        "tests/io/parser/conftest.py::pyarrow_xfail": [
+          "tests/io/parser/test_encoding.py::test_not_readable"
+        ]
+      }
+    },
+    {
+      "name": "request.getfixturevalue through a request a fixture here answers requests nothing",
+      "from": "pandas 2.3.3 pandas/tests/io/parser/conftest.py:311's call, with a fixture named `request` defined beside the fixture it names: pytest 9.2 refuses that fixture as its module is imported (\"'request' is a reserved word for fixtures, use another name\", tests/conftest.py:10), so no test runs and the call requests nothing; codegraph reads the call only where pytest passes its own `request`. amb #1247, yes in #1249",
+      "files": {
+        "tests/conftest.py": "import pytest\n\n\n@pytest.fixture\ndef all_parsers():\n    return 'c'\n\n\n@pytest.fixture\ndef request():\n    return None\n",
+        "tests/test_encoding.py": "def test_read_with_value(request):\n    request.getfixturevalue('all_parsers')\n"
+      },
+      "callers": {
+        "tests/conftest.py::all_parsers": []
+      }
     }
   ]
 }

@@ -1988,6 +1988,12 @@ def _names(target: ast.expr) -> list[ast.Name]:
 #: parameter and no `usefixtures` name read here can be, and its text stays out of the graph (review rounds 1 and 2 of
 #: 0.4.0: read as no `name=`, the fixture took the requests of its function's name).
 NO_IDENTIFIER = "<string>"
+#: The `mark` of a request a test or a fixture makes by calling `request.getfixturevalue("name")`, the callee as
+#: written, which no mark read here is (amb #1247, yes in #1249): `link` keeps it only where pytest passes the
+#: definition its own `request` (`_Fixtures.passed`), and resolves it as a parameter of that name.
+GETFIXTUREVALUE = "request.getfixturevalue"
+#: pytest's own fixture whose `getfixturevalue` requests a fixture by its name.
+_REQUEST = "request"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2006,8 +2012,9 @@ class RawFixture:
 @dataclass(frozen=True, slots=True)
 class RawRequest:
     """A fixture a definition requests by `name`: a parameter of a function named `test*` or of a fixture (`mark`
-    empty), as pytest reads its parameters (`_argnames`), or a string of a `usefixtures` mark on a function, a class
-    or a module's `pytestmark` (`mark` the mark's dotted name as written); never a name a `parametrize` gives as a
+    empty), as pytest reads its parameters (`_argnames`), a string of a `usefixtures` mark on a function, a class
+    or a module's `pytestmark` (`mark` the mark's dotted name as written), or a name such a function's code gives
+    `request.getfixturevalue` (`mark` `GETFIXTUREVALUE`, `_fixture_values`); never a name a `parametrize` gives as a
     value (`_direct`)."""
 
     user: str
@@ -2056,7 +2063,8 @@ def pytest_facts(tree: ast.Module) -> tuple[list[RawFixture], list[RawRequest], 
                 _bind(node, named)
         else:
             stack += [(one, owner, params) for one in reversed(_blocks(node))]
-    return fixtures, [one for one in requests if one.mark or not _marked(one, marked)] if marked else requests, values
+    kept = [one for one in requests if one.mark not in ("", GETFIXTUREVALUE) or not _marked(one, marked)]
+    return fixtures, kept if marked else requests, values
 
 
 def _bind(node: ast.Assign | ast.AnnAssign, named: dict[str, ast.Call]) -> None:
@@ -2095,7 +2103,58 @@ def _function_facts(
     if fixture is None and not node.name.startswith("test"):
         return
     skipped = params | given
-    requests += [RawRequest(qualname, one.lineno, one.arg) for one in _argnames(node, owner) if one.arg not in skipped]
+    asked = [one for one in _argnames(node, owner) if one.arg not in skipped]
+    requests += [RawRequest(qualname, one.lineno, one.arg) for one in asked]
+    if any(one.arg == _REQUEST for one in asked):
+        requests += [
+            RawRequest(qualname, line, name, GETFIXTUREVALUE)
+            for line, name in _fixture_values(node)
+            if name not in skipped
+        ]
+
+
+def _fixture_values(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[tuple[int, str]]:
+    """Each `request.getfixturevalue("name")` in a test's or a fixture's code, by its line and the name, which pytest
+    9.2 runs as the definition's request of that fixture: a function nested in it among its code, as the use is its
+    own. Only where `request` is the parameter throughout, so none where the code binds the name again, there or in a
+    scope inside it (an assignment, an import, a nested function's parameter), as which binding a call reads is not
+    followed; and only a string literal that is a name, by position or as `argname=`, as the graph holds no text and a
+    name made as the code runs is not read: adk-review's three calls, each of a parameter `clone`, stay as they were,
+    and adk-spec and codegraph make none (counted for 0.5.0)."""
+    found: list[tuple[int, str]] = []
+    for one in (each for statement in node.body for each in ast.walk(statement)):
+        if _binds_request(one):
+            return []
+        if isinstance(one, ast.Call) and (name := _fixture_value(one)):
+            found.append((one.lineno, name))
+    return found
+
+
+def _binds_request(one: ast.AST) -> bool:
+    """Whether a node binds the name `request`: a target, an import, a parameter, a definition, an `except` or a
+    `match` capture, or a `global` or `nonlocal` statement naming it."""
+    if isinstance(one, ast.Name):
+        return one.id == _REQUEST and not isinstance(one.ctx, ast.Load)
+    if isinstance(one, ast.alias):
+        return (one.asname or one.name.partition(".")[0]) == _REQUEST
+    if isinstance(one, ast.Global | ast.Nonlocal):
+        return _REQUEST in one.names
+    if isinstance(one, ast.arg):
+        return one.arg == _REQUEST
+    if isinstance(one, ast.MatchMapping):
+        return one.rest == _REQUEST
+    return getattr(one, "name", None) == _REQUEST  # a def, a class, an `except ... as`, a capture, a type parameter
+
+
+def _fixture_value(call: ast.Call) -> str:
+    """The name `request.getfixturevalue(...)` is given, a string literal that is a name and its one argument; empty
+    for any other call."""
+    func = call.func
+    if not (isinstance(func, ast.Attribute) and func.attr == "getfixturevalue" and isinstance(func.value, ast.Name)):
+        return ""
+    given = [*call.args, *(one.value for one in call.keywords if one.arg == "argname")]
+    whole = len(call.args) + len(call.keywords) == 1
+    return _identifier(given[0]) if func.value.id == _REQUEST and whole and len(given) == 1 else ""
 
 
 def _argnames(node: ast.FunctionDef | ast.AsyncFunctionDef, owner: str) -> list[ast.arg]:

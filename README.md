@@ -236,7 +236,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   `user` its qualified name (empty for the module's own code; `user_id` is the definition's id, or the path), `name` as
   written (`self.run`, `Repo().save`, `super().step`, `job.items[].run` for a callee that is no name), `kind` `call`,
   `read`, `base`, `decorator`, `annotation`, `import` (a module a string names) or `fixture` (a pytest fixture a test or
-  a fixture requests); `status` as an import's, `local` reaching `symbol` (the deepest definition the name reaches) or
+  a fixture requests: by a parameter, a `usefixtures` mark or `request.getfixturevalue("name")` of a literal name);
+  `status` as an import's, `local` reaching `symbol` (the deepest definition the name reaches) or
   `target` (a file reached as a module), `candidates` where `ambiguous`: each file an ambiguous import answers, or each
   definition a member of an object of one of several classes may be (below); `dispatch` where it is a member of an
   object a subclass may make, so each of `overrides(symbol)`, or of each candidate's, may run instead (one in a test
@@ -498,7 +499,9 @@ These shapes hold from one release to the next:
 - `Graph.off_path() -> tuple[OffPath, ...]`, each `OffPath(path, line, module, files)`: an import outside, by its path,
   line and module as written, and `files`, sorted, the files here that would answer it, were their folder on the path.
 - The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch)`, with
-  `user_id`, a use's `candidates` each a file the graph lists or else a definition's id (0.5.0: a member of an object
+  `user_id`, a `fixture` use a request by a parameter, a `usefixtures` mark or (0.5.0, amb #1247, #1249)
+  `request.getfixturevalue` of a literal name, a use's `candidates` each a file the graph lists or else a definition's
+  id (0.5.0: a member of an object
   of one of several classes, `dispatch` then each candidate's overrides; the same fields, `SCHEMA` 3; a limit: a
   candidate set holds this project's classes alone, so a member a class outside may hold beside one here is none of
   them); `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy,
@@ -646,7 +649,12 @@ classes, of a file the caller's rule marks a test) or of a fixture requests the 
 pytest gives a class's marks to each class below it) or a test module's `pytestmark`, and a mark bound to a name at the
 module's top where the name is applied, as a decorator or in a `pytestmark`. A module's or a class's mark is looked up
 from the class of each test below it, as pytest looks it up from each test: it is the module's or the class's request
-where that class finds what it finds, and that class's, at its first line, where it finds another.
+where that class finds what it finds, and that class's, at its first line, where it finds another. So does
+`request.getfixturevalue("name")` in a test's or a fixture's code (a function nested in it among it), at the call's
+line, resolved as its own parameter of that name would be, and none for a name a `parametrize` gives as a value, which
+the call returns: only for a string literal that is a name, by position or as `argname=`, and only where `request` is
+the definition's own parameter, which pytest passes its own `request` (a fixture here of that name, which pytest 9.2
+refuses, makes it none), bound nowhere else in its code (amb #1247, yes in #1249).
 
 The nearest answers: the test's class and its bases, in Python's method order (C3, from the bases as written), each
 class around it with its bases, its module (what it defines or imports, a star import passing a fixture on by the name
@@ -674,7 +682,10 @@ that no text of the string enters the graph. So `callers` of a fixture are the t
 code with `tests`.
 
 Limits: a fixture's own requests are read from where it is defined, where pytest reads them from each test using it
-(none of seven repositories differs); a fixture's `name=` that is no literal is read as none, the fixture known by its
+(none of seven repositories differs), its `request.getfixturevalue` calls too; `request.getfixturevalue` of a name made
+as the code runs (adk-review's three calls, each of a parameter `clone`), in a helper pytest never calls, or where
+`request` is bound again in the code, is not read; a fixture's `name=` that is no literal is read as none, the fixture
+known by its
 function's name; the file that configures pytest is taken as the nearest one up from the test, so a run pytest
 configures from a folder above it reads more conftest.py files; a parameter of a `test*` method of a `unittest.TestCase`
 class is read as a request, which pytest never passes (140 unresolved in the standard library, whose helpers fill such

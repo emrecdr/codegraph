@@ -797,3 +797,91 @@ def test_a_fixture_s_decorator_bound_to_a_name_makes_a_fixture_where_the_name_is
     ]
     assert requested(g, "tests/test_h7b.py") == [("runs", "local", "tests/test_h7b.py::runs")]
     assert requested(g, "tests/test_h7b.py::test_b") == [("x", "local", "tests/conftest.py::x")]
+
+
+#: `request.getfixturevalue` with a literal name, by tests and a fixture; checked with pytest 9.2: each call ran the
+#: fixture asserted (the module's `db` for test_direct, the class's for TestC.test_m), and a parameter of the same name
+#: in the same place gets the same fixture (`--fixtures-per-test`).
+VALUES = {
+    "tests/conftest.py": (
+        "import pytest\n\n\n@pytest.fixture\ndef db():\n    return 'conftest db'\n\n\n"
+        "@pytest.fixture\ndef client():\n    return 'client'\n\n\n"
+        "@pytest.fixture\ndef checks(request):\n    return request.getfixturevalue('db')\n"
+    ),
+    "tests/test_a.py": (
+        "import pytest\n\n\n@pytest.fixture\ndef db():\n    return 'module db'\n\n\n"
+        "def test_direct(request):\n    assert request.getfixturevalue('db') == 'module db'\n\n\n"
+        "def test_nested(request):\n    def inner():\n        return request.getfixturevalue('client')\n\n"
+        "    assert inner() == 'client'\n\n\n"
+        "def test_keyword_unknown_and_pytest_s_own(request):\n    request.getfixturevalue(argname='client')\n"
+        "    request.getfixturevalue('tmp_path')\n    with pytest.raises(pytest.FixtureLookupError):\n"
+        "        request.getfixturevalue('nowhere')\n\n\n"
+        "class TestC:\n    @pytest.fixture\n    def db(self):\n        return 'class db'\n\n"
+        "    def test_m(self, request):\n        assert request.getfixturevalue('db') == 'class db'\n"
+    ),
+}
+
+
+def test_getfixturevalue_of_a_literal_name_requests_that_fixture_as_a_parameter_of_its_name_would() -> None:
+    """amb #1247, yes in #1249, the owner's approval for 0.5.0: `request.getfixturevalue("db")` runs the fixture `db`
+    for the test or the fixture calling it, so it is a `fixture` use of `db` by that definition, at the call's line,
+    resolved as its own parameter `db` would be (the test's class first, then its module, then conftest.py), by keyword
+    too; inside a function nested in a test it is still the test's, as its code is; pytest's own fixtures reach nothing,
+    and a name no fixture here answers is unresolved."""
+    g = graph(VALUES)
+    assert requested(g, "tests/test_a.py::test_direct") == [("db", "local", "tests/test_a.py::db")]
+    assert requested(g, "tests/test_a.py::test_nested") == [("client", "local", "tests/conftest.py::client")]
+    assert requested(g, "tests/test_a.py::test_keyword_unknown_and_pytest_s_own") == [
+        ("client", "local", "tests/conftest.py::client"),
+        ("nowhere", "unresolved", ""),
+    ]
+    assert requested(g, "tests/test_a.py::TestC.test_m") == [("db", "local", "tests/test_a.py::TestC.db")]
+    assert requested(g, "tests/conftest.py::checks") == [("db", "local", "tests/conftest.py::db")]
+    direct = [(one.line, one.kind, one.status) for one in g.uses if one.user_id == "tests/test_a.py::test_direct"]
+    assert direct == [(10, "fixture", "local"), (10, "call", "external")]  # the call itself runs pytest's code
+    assert {one.user_id for one in g.callers("tests/conftest.py::db", tests=True)} == {"tests/conftest.py::checks"}
+
+
+def test_getfixturevalue_is_read_only_through_pytest_s_own_request_and_a_literal_name() -> None:
+    """Never guessed: only where `request` is the test's or the fixture's own parameter, which pytest passes its own
+    `request` (none with a default, none of a helper pytest never calls), bound nowhere again in its code, a function
+    nested in it among it; only for a string literal that is a name; and never for a name a `parametrize` gives as a
+    value, which pytest 9.2's `getfixturevalue` returns, running no fixture (as for the parameter of that name)."""
+    files = {
+        "tests/conftest.py": "import pytest\n\n\n@pytest.fixture\ndef db():\n    return 1\n",
+        "tests/test_b.py": (
+            "import pytest\n\nrequest = None\nNAME = 'db'\n\n\n"
+            "def helper(request):\n    return request.getfixturevalue('db')\n\n\n"
+            "def test_no_parameter():\n    request.getfixturevalue('db')\n\n\n"
+            "def test_rebound(request):\n    request = request.node\n    request.getfixturevalue('db')\n\n\n"
+            "def test_inner_parameter(request):\n    def inner(request):\n"
+            "        return request.getfixturevalue('db')\n\n    return inner\n\n\n"
+            "def test_not_a_name(request):\n    request.getfixturevalue(NAME)\n    request.getfixturevalue(f'{NAME}')\n"
+            "    request.getfixturevalue('not a name')\n\n\n"
+            "def test_default(request=None):\n    request.getfixturevalue('db')\n\n\n"
+            "@pytest.mark.parametrize('db', [1])\ndef test_value(db, request):\n    request.getfixturevalue('db')\n"
+        ),
+        "tests/test_m.py": (
+            "import pytest\n\npytestmark = pytest.mark.parametrize('db', [1])\n\n\n"
+            "def test_marked(db, request):\n    request.getfixturevalue('db')\n"
+        ),
+        "tests/test_v.py": (
+            "import pytest\n\n\n@pytest.mark.parametrize('db', [1])\nclass TestP:\n    pass\n\n\n"
+            "class TestQ(TestP):\n    def test_q(self, db, request):\n        request.getfixturevalue('db')\n"
+        ),
+    }
+    g = graph(files)
+    assert [one for one in g.uses if one.kind == "fixture"] == []
+
+
+def test_getfixturevalue_through_a_request_fixture_defined_here_is_no_use() -> None:
+    """A `request` a fixture here answers is no pytest's request (pytest 9.2 refuses such a fixture: "'request' is a
+    reserved word for fixtures"), so its `getfixturevalue` requests nothing."""
+    files = {
+        "tests/conftest.py": (
+            "import pytest\n\n\n@pytest.fixture\ndef db():\n    return 1\n\n\n"
+            "@pytest.fixture\ndef request():\n    return 2\n"
+        ),
+        "tests/test_c.py": "def test_c(request):\n    request.getfixturevalue('db')\n",
+    }
+    assert "db" not in {name for name, _status, _fixture in requested(graph(files), "tests/test_c.py::test_c")}

@@ -695,7 +695,8 @@ class _Ways:
     class below the method's that the caller's object is not (`mailbox`'s `self.get()` to `test_xmlrpc`'s
     `FailingMessageClass.get`); 2,635 of library code's 2,640 stay, a test's subclass its base's code runs
     (`_markupbase`'s `self.unknown_decl()`, `test_htmlparser`'s `EventCollector`). Limits, named:
-    `request.getfixturevalue` and an import a configuration not given puts on the path are not read, and an unparsed
+    `request.getfixturevalue` of a name no literal gives and an import a configuration not given puts on the path are
+    not read, and an unparsed
     file no file reaches is no way: Python runs none that does not parse. One rule for codegraph and codegraph_rag,
     which reads it across repositories."""
 
