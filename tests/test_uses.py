@@ -647,7 +647,9 @@ def test_an_object_whose_type_goes_past_a_class_is_of_no_known_class() -> None:
 
 def test_a_decorator_past_a_variable_or_a_function_reads_it_and_calls_what_no_graph_resolves() -> None:
     """The outside report on 0.4.1: `@app.get("/")` was a use of the variable `app` as a decorator, and `@cli.group()`
-    a call of the function `cli`: each reads what it reaches, and what decorates is unresolved."""
+    a call of the function `cli`: each reads what it reaches. What decorates past the function is unresolved; past
+    `app`, made by an outside class's constructor at the module's top, it is that class's, outside the repository
+    (codegraph 0.5.0, item 1), and `app` is read by the name written up to it."""
     g = graph(
         {
             "web.py": (
@@ -659,8 +661,8 @@ def test_a_decorator_past_a_variable_or_a_function_reads_it_and_calls_what_no_gr
         }
     )
     assert sites(g, "web.py::index") == [
-        (7, "app.get", "decorator", "unresolved", ""),
-        (7, "app.get", "read", "local", "web.py::app"),
+        (7, "app", "read", "local", "web.py::app"),
+        (7, "app.get", "decorator", "external", ""),
     ]
     assert sites(g, "web.py::sub") == [
         (10, "cli.group", "decorator", "unresolved", ""),

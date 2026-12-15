@@ -439,8 +439,11 @@ def test_a_call_on_another_repository_s_object_is_a_possible_call_of_the_method_
     """An outside report on 0.4.1, across repositories: `ORDER.total()` on shared's module object was, after the core's
     fix, a read of `ORDER` and the consumer's own `external` call, as its own graph found `ORDER` outside; so it was no
     possible call of `Order.total`, which `callers` lists only from calls no graph resolves. The build with shared
-    resolves it as one (past the variable), and that record replaces the consumer's, as a crossing use does."""
-    shared = {**SHARED, "src/shared/models.py": SHARED["src/shared/models.py"] + "\n\nORDER = Order()\n"}
+    resolves it as one (past the variable), and that record replaces the consumer's, as a crossing use does. Here
+    `ORDER` is a function's result, unannotated, so no class the code declares types it; a constructor's object would,
+    across repositories too (codegraph 0.5.0, item 1: test_types.py)."""
+    made = "\n\ndef make():\n    return Order()\n\n\nORDER = make()\n"
+    shared = {**SHARED, "src/shared/models.py": SHARED["src/shared/models.py"] + made}
     repo(tmp_path, "shared", shared)
     files = service("shared-lib")
     files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
@@ -455,6 +458,25 @@ def test_a_call_on_another_repository_s_object_is_a_possible_call_of_the_method_
     found = callers(workspace, TOTAL)
     assert found.possible == (PossibleCall(summary, 5, "ORDER.total", TOTAL),)
     assert found.callers == () and Workspace.open(tmp_path).uses == workspace.uses  # and from the links' cache
+
+
+def test_a_call_on_another_repository_s_module_object_made_by_a_constructor_reaches_its_class_s_method(
+    tmp_path: Path,
+) -> None:
+    """codegraph 0.5.0, item 1: `ORDER = Order()` at the top of shared's module types `ORDER` across repositories,
+    so `ORDER.total()` in the consumer is a caller of `Order.total`, and `ORDER` a read."""
+    shared = {**SHARED, "src/shared/models.py": SHARED["src/shared/models.py"] + "\n\nORDER = Order()\n"}
+    repo(tmp_path, "shared", shared)
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    files["service/report.py"] = "from shared.models import ORDER\n\n\ndef summary():\n    return ORDER.total()\n"
+    repo(tmp_path, "service", files)
+    workspace = Workspace.open(tmp_path)
+    assert {(one.kind, one.status, one.symbol) for one in workspace.uses if one.path == REPORT} == {
+        ("read", "local", f"{MODELS}::ORDER"),
+        ("call", "local", TOTAL),
+    }
+    assert [one.definition for one in callers(workspace, TOTAL).callers] == [f"{REPORT}::summary"]
 
 
 def test_a_value_passed_to_a_call_of_its_own_name_in_another_repository_stays_a_value(tmp_path: Path) -> None:

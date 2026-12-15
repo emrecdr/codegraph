@@ -1114,9 +1114,11 @@ _EVERY_OBJECT = frozenset(dir(object)) | {"__dict__", "__module__", "__weakref__
 _OUTSIDE: _Reach = ("external", "", "", (), False)
 #: The kinds of definition whose call gives what their declared return names (`_Uses._value`).
 _CALLABLE = frozenset({"function", "method"})
-#: What `_Uses._value` and `_attribute` give: a class's id (one outside the repository by an empty id, `_class_of`) and
-#: whether a subclass's object may be it, or None.
+#: What `_Uses._value` and `_attribute` give: a class's id (one outside the repository by its name after
+#: `_OUTSIDE_CLASS`, `_class_of`) and whether a subclass's object may be it, or None.
 _Typed = tuple[str, bool] | None
+#: What a class outside the repository's name follows where `_Uses._class_of` gives it: no id of a definition starts so.
+_OUTSIDE_CLASS = "\0"
 
 
 class _Uses:
@@ -1474,13 +1476,13 @@ class _Uses:
 
     def _on(self, typed: tuple[str, bool], members: tuple[str, ...], *, strict: bool, read: bool) -> list[_Reach]:
         """`members` read on an object of the class `typed` names, a subclass's where it dispatches: `lookup`'s on
-        it, then read on; outside the repository where the class is (an empty id, `_class_of`). Past an attribute or
-        a class's variable whose value's class every assignment and declaration of it agree on (`_attribute`), the
+        it, then read on; outside the repository where the class is (`_OUTSIDE_CLASS`, `_class_of`). Past an attribute
+        or a class's variable whose value's class every assignment and declaration of it agree on (`_attribute`), the
         rest are that object's, and the attribute is read (`passed`). Each step reads a part, so at most
         `PARTS_READ` deep. A constructor's object of a class whose `__new__` is defined here, its own or a base's, may
         be a subclass's: anyio's `Event()` returns its backend's `Event` (codegraph 0.5.0, a hand check of item 1)."""
         cls, dispatch = typed
-        if not cls:
+        if cls.startswith(_OUTSIDE_CLASS):
             return [_OUTSIDE]
         if not dispatch and (made := self.made.get(cls)) is None:
             made = self.made[cls] = bool(self.graph.lookup(cls, "__new__"))
@@ -1554,8 +1556,8 @@ class _Uses:
 
     def _class_of(self, path: str, one: RawType) -> tuple[str, bool] | None:
         """The class a `RawType` names, read as a use's name is from where it was written, and whether a subclass's
-        object may be it: a class here by its id, one outside the repository by an empty id and its name, as the
-        file's import spells it (two classes outside agree only where they are spelled the same)."""
+        object may be it: a class here by its id, one outside the repository by its name after `_OUTSIDE_CLASS`, as
+        the file's import spells it (two classes outside agree only where they are spelled the same)."""
         if one.root == "unknown":
             return None
         kept, self.passed = self.passed, []
@@ -1565,7 +1567,7 @@ class _Uses:
             return None
         status, _target, symbol, _candidates, _dispatch = reached[0]
         if status == "external":
-            return f"\0{self.graph._imported_as(path, '.'.join(one.chain))}", not one.exact
+            return f"{_OUTSIDE_CLASS}{self.graph._imported_as(path, '.'.join(one.chain))}", not one.exact
         if status == "local" and self.kinds.get(symbol) in _CALLABLE:  # its call's result: its declared return
             return self._value(symbol)
         return (symbol, not one.exact) if status == "local" and self.kinds.get(symbol) == "class" else None

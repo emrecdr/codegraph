@@ -212,6 +212,8 @@ class _Walk:
         #: and a patch's target, a tuple each.
         self.named: list = []
         self.loads: list[tuple] = []
+        #: The module's assignments that stand at its top, under no condition, by identity (a singleton's, `_types`).
+        self.tops: set[int] = set()
         #: The loads of each function whose bindings `_Flow` may read, made at the first that asks (`_loads_of`).
         self.grouped: dict[_Scope, list[ast.Name]] | None = None
         #: Each dotted name loaded, one tuple a name however often it is loaded: a module names the same few many times.
@@ -261,6 +263,7 @@ class _Walk:
         }
 
     def walk(self, tree: ast.Module) -> list[RawUse]:
+        self.tops = {id(one) for one in tree.body if isinstance(one, ast.Assign | ast.AnnAssign)}
         self._push(tree.body, self.module, "", False)
         nodes, scopes, users, typed, handlers = self.nodes, self.scopes, self.users, self.typed, self.handlers
         while nodes:
@@ -291,6 +294,9 @@ class _Walk:
             if name == _RETURNS:
                 if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
                     found += self._returned(scope, node, member)
+                continue
+            if name == _SINGLETON:
+                found += self._singleton(scope, node, member)
                 continue
             if name:
                 where, binder = self._where(scope, name, line)
@@ -336,6 +342,19 @@ class _Walk:
         called = not body.yields and not isinstance(node, ast.AsyncFunctionDef)
         found = [RawType(qualname, line, *held)] if called else []
         return [*found, RawType(f"{qualname}{FIXTURE_VALUE}", line, *held)] if _fixture(node) else found
+
+    def _singleton(self, scope: _Scope, node: ast.stmt | None, name: str) -> list[RawType]:
+        """`ENGINE = Engine()` at a module's top, as Graphify guards it (codegraph 0.5.0, item 1): the constructor a
+        bare name the module binds once, the name one the module binds once, no function's `global` binding it again
+        and no star import that may (`again`, `stars`), the statement under no condition (`tops`). Its object is
+        exactly the class's, read as a constructor's is (`_class_named`)."""
+        value = node.value if isinstance(node, ast.Assign | ast.AnnAssign) else None
+        callee = value.func.id if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) else ""
+        guarded = self.stars or not callee or {name, callee} & self.again or callee not in self.top or "," in name
+        if guarded or node is None:
+            return []
+        held = self._class_named(scope, (callee,), node.lineno, exact=True)
+        return [] if held[0] == "unknown" else [RawType(name, node.lineno, *held)]
 
     def _local_class(self, scope: _Scope, value: ast.Name, line: int) -> _Given:
         """A local's class, where every binding that reaches the value gives one (`_typed`), read where each was
@@ -499,6 +518,8 @@ class _Walk:
                     self.given += (scope, "", one.id, node, node.lineno)
         if scope.kind == "module":
             self.defined.update(names)
+            if id(node) in self.tops and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name):
+                self.given += (scope, _SINGLETON, ",".join(names), node, node.lineno)
             if isinstance(node, ast.Assign) and (parts := _module_of(node.value)) is not None:
                 self.modules.update((one.id, parts) for one in targets if isinstance(one, ast.Name))
         users = dict.fromkeys(self._qualname(scope, one, user) for one in names) if names else {user: None}
@@ -980,8 +1001,9 @@ FIXTURE_VALUE = ".<fixture>"
 _YIELDING = frozenset({"Iterator", "Iterable", "Generator", "AsyncIterator", "AsyncIterable", "AsyncGenerator"})
 #: How a function binds a name to None: no class, so a call on it raises (`_typed` reads past it).
 _NONE: _How = ("none",)
-#: `_Walk.given`'s name of the object for a function's return: no name can be it.
+#: `_Walk.given`'s name of the object for a function's return, and for a module's singleton: no name can be either.
 _RETURNS = "()"
+_SINGLETON = "=()"
 #: How a binding gives a class: declared, a constructor's object, and `import_module`'s value bound otherwise than
 #: once, read as a constructor's as before.
 _CLASSED = frozenset({"typed", "made", "module"})

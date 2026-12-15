@@ -184,8 +184,10 @@ def test_patch_object_reads_a_member_of_a_class_here_or_of_a_module_object() -> 
 
 def test_a_patch_string_reaches_a_module_a_function_a_method_a_variable_s_member_or_outside() -> None:
     """The string read as `mock.patch` reads it (`pkgutil.resolve_name`): its longest module imported from the test's
-    file, then the names and members past it. A member of a variable's value is a read of the variable, whose type is
-    not followed; a module outside the repository, or a name an outside module binds, as an import of it reads."""
+    file, then the names and members past it. A member of a variable's value is a read of the variable and, where a
+    constructor at the module's top made it (`client = Thing()`, codegraph 0.5.0, item 1), of its class's member, as
+    `mock.patch` reads it on the object; a module outside the repository, or a name an outside module binds, as an
+    import of it reads."""
     files = {
         **LIBRARY,
         "tests/test_reach.py": (
@@ -203,7 +205,8 @@ def test_a_patch_string_reaches_a_module_a_function_a_method_a_variable_s_member
         ("test_reach", 3, "pkg.mod", "local", "pkg/mod.py"),
         ("test_reach", 4, "pkg.mod.func", "local", "pkg/mod.py::func"),
         ("test_reach", 5, "pkg.mod.Thing.run", "local", "pkg/mod.py::Thing.run"),
-        ("test_reach", 6, "pkg.mod.client.run", "local", "pkg/mod.py::client"),
+        ("test_reach", 6, "pkg.mod.client", "local", "pkg/mod.py::client"),
+        ("test_reach", 6, "pkg.mod.client.run", "local", "pkg/mod.py::Thing.run"),
         ("test_reach", 7, "os.path.exists", "external", ""),
         ("test_reach", 8, "pkg.mod.os.getcwd", "local", "pkg/mod.py"),
     ]

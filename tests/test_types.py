@@ -492,3 +492,65 @@ def test_a_generator_s_or_a_coroutine_s_call_gives_no_declared_return_class() ->
         "async def coro() -> Billing:\n    return Billing()\ndef use():\n    gen().charge(1)\n    coro().charge(2)\n"
     )
     assert calling(g) == []
+
+
+ENGINE = "class Engine:\n    def start(self):\n        pass\n"
+
+
+@pytest.mark.parametrize(
+    ("module", "called"),
+    [
+        ("ENGINE = Engine()\n", True),
+        ("ENGINE: Engine = Engine()\n", True),
+        ("ENGINE = Engine()\nENGINE = Engine()\n", False),
+        ("ENGINE = Engine()\ndef reset():\n    global ENGINE\n    ENGINE = None\n", False),
+        ("ENGINE = Engine()\nfrom os.path import *\n", False),
+        ("import sys\nif sys.argv:\n    ENGINE = Engine()\n", False),
+        ("try:\n    ENGINE = Engine()\nexcept Exception:\n    ENGINE = None\n", False),
+        ("import app.engine as made\nENGINE = made.Engine()\n", False),
+        ("class Engine(Engine):\n    pass\nENGINE = Engine()\n", False),
+        ("ENGINE = Engine()\ndel ENGINE\n", False),
+    ],
+    ids=[
+        "one constructor's object at the top",
+        "annotated",
+        "bound twice",
+        "bound again by a function's global",
+        "a star import after it",
+        "under a condition",
+        "in a try",
+        "a dotted constructor",
+        "a constructor bound twice",
+        "deleted",
+    ],
+)
+def test_a_module_s_object_made_once_at_its_top_types_its_name_there_and_through_imports(
+    module: str, called: bool
+) -> None:
+    """codegraph 0.5.0, item 1, as Graphify guards it: `ENGINE = Engine()` at a module's top, the constructor a bare
+    name bound once, the name bound once there, no `global` rebinding it, no star import that may, and not under a
+    condition, types `ENGINE` in the module and through each import of it."""
+    g = graph(
+        {
+            "app/__init__.py": "",
+            "app/engine.py": ENGINE,
+            "app/run.py": f"from app.engine import Engine\n{module}def here():\n    ENGINE.start()\n",
+            "app/other.py": "from app.run import ENGINE\nimport app.run\n"
+            "def there():\n    ENGINE.start()\n    app.run.ENGINE.start()\n",
+        }
+    )
+    users = sorted(one.user_id for one in g.callers("app/engine.py::Engine.start"))
+    assert users == (["app/other.py::there", "app/other.py::there", "app/run.py::here"] if called else [])
+
+
+def test_a_value_of_a_class_outside_the_repository_reaches_outside() -> None:
+    """A hand check of item 1 (codegraph 0.5.0): an attribute every method sets to an outside class's object, and a
+    module's object one made, call outside code: their calls are `external`, never unresolved."""
+    g = shop(
+        "from fastapi import FastAPI\nAPP = FastAPI()\nclass Holder:\n    def __init__(self):\n"
+        "        self.app = FastAPI()\n    def go(self):\n        self.app.get('/')\ndef top():\n    APP.get('/')\n"
+    )
+    assert sorted((one.name, one.status) for one in g.uses if one.kind == "call" and one.name.endswith("get")) == [
+        ("APP.get", "external"),
+        ("self.app.get", "external"),
+    ]

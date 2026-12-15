@@ -3268,6 +3268,49 @@
           ]
         }
       }
+    },
+    {
+      "name": "a module's object a constructor makes once at its top is of that class, in the module and through each import of it; one bound again under a condition is of none",
+      "from": "codegraph 0.5.0, item 1 (amb #1214/#1215), Graphify's guards: under CPython 3.14, by_module and by_name run Agent.run on AGENT; two_sided runs Other.run, as MAYBE is bound again under a condition, so no class the code declares types it and its call stays unresolved (at least). The variable is read by the name written up to it. Real call: adk apps/app_03_pr_reviewer, a module's agent made once and its method called from another module",
+      "files": {
+        "agent.py": "import sys\n\n\nclass Agent:\n    def run(self):\n        return \"agent\"\n\n\nclass Other:\n    def run(self):\n        return \"other\"\n\n\nAGENT = Agent()\nMAYBE = Agent()\nif sys.argv:\n    MAYBE = Other()\n",
+        "orch.py": "import agent\nfrom agent import AGENT, MAYBE\n\n\ndef by_module():\n    return agent.AGENT.run()\n\n\ndef by_name():\n    return AGENT.run()\n\n\ndef two_sided():\n    return MAYBE.run()\n"
+      },
+      "callers": {
+        "agent.py::Agent.run": [
+          "orch.py::by_module",
+          "orch.py::by_name"
+        ],
+        "agent.py::Other.run": []
+      },
+      "reads": {
+        "orch.py::by_name": {
+          "AGENT": [
+            [
+              "local",
+              "agent.py::AGENT"
+            ]
+          ],
+          "AGENT.run": [
+            [
+              "local",
+              "agent.py::Agent.run"
+            ]
+          ]
+        },
+        "orch.py::two_sided": {
+          "MAYBE.run": [
+            [
+              "local",
+              "agent.py::MAYBE"
+            ],
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }
