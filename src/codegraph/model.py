@@ -1226,6 +1226,12 @@ def _spelled(one: Import) -> str:
     return one.module if one.bound != one.module.split(".")[0] else one.bound
 
 
+def _param_name(param: str) -> str:
+    """A parameter's name as `Symbol.params` writes it (`_PARAM`), its `*` or `**` and its default's `=` left out; a
+    marker's, `/` itself or empty for a bare `*`."""
+    return param.lstrip("*").rstrip("=")
+
+
 def _private(name: str) -> bool:
     """A name Python mangles by the class that writes it, `__x`, so no other class's is it: `lookup` reads it on the
     class alone, and `overrides` gives none."""

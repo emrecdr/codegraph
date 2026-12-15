@@ -76,7 +76,7 @@ fake`, a definition replaced from outside its module, which no graph records (a 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
 from functools import cache
 from itertools import chain
@@ -441,9 +441,17 @@ def _paired[R: (Use, Import)](
     held: dict[Hashable, list[R]] = defaultdict(list)
     for one in base:
         held[key(one, moved.get(one.path, one.path))].append(one)
+    yield from _in_line_order(held, ((key(one, one.path), one) for one in head))
+
+
+def _in_line_order[R: (Use, Import)](
+    waiting: Mapping[Hashable, list[R]], heads: Iterable[tuple[Hashable, R]]
+) -> Iterator[tuple[R, R]]:
+    """Each head record with a base record waiting under its key (`_paired`, `_reads_called`), in line order: a key's
+    first head record with its first base record, and so on, one past the base's count with the base's last."""
     seen: dict[Hashable, int] = defaultdict(int)
-    for one in head:
-        if those := held.get(at := key(one, one.path)):
+    for at, one in heads:
+        if those := waiting.get(at):
             yield those[min(seen[at], len(those) - 1)], one
             seen[at] += 1
 
@@ -464,12 +472,9 @@ def _reads_called(base: Sequence[Use], head: Sequence[Use], moved: Mapping[str, 
     waiting: dict[Hashable, list[Use]] = defaultdict(list)
     for one in reads:
         waiting[_written_key(one, moved.get(one.path, one.path))].append(one)
-    seen: dict[Hashable, int] = defaultdict(int)
-    for one in head:
-        for name in _written_past(one):
-            if those := waiting.get(at := (one.path, one.user, name)):
-                yield those[min(seen[at], len(those) - 1)], one
-                seen[at] += 1
+    yield from _in_line_order(
+        waiting, (((one.path, one.user, name), one) for one in head for name in _written_past(one))
+    )
 
 
 def _written_past(one: Use) -> list[str]:
@@ -898,7 +903,7 @@ class _Fits:
         if set(self.graph.open_bases(cls)) - {_ABC} or self.graph.lookup(cls, _STATIC):
             return ""
         up = self._up(cls)
-        if not any(map(self._abc, up)) or not self._plain_headers(up):
+        if not self._meta(cls) or not self._plain_headers(up):
             return ""
         marked = sorted(
             {name for one in up for name in self._members_of(one) if self._marked_abstract(f"{one}.{name}")}

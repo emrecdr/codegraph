@@ -53,7 +53,19 @@ from dataclasses import dataclass
 from typing import Literal, NamedTuple, get_args
 
 from .extract import PYTHON
-from .model import _MAKER_MARKS, _MAKERS, Graph, Symbol, Use, UseKind, _file_of, _owner, _run_kind, _written_as
+from .model import (
+    _MAKER_MARKS,
+    _MAKERS,
+    Graph,
+    Symbol,
+    Use,
+    UseKind,
+    _file_of,
+    _owner,
+    _param_name,
+    _run_kind,
+    _written_as,
+)
 
 Side = Literal["base", "head"]
 #: Lines `first` to `last` of a file, 1-based and inclusive, as a diff's hunk gives them.
@@ -391,7 +403,7 @@ def _passes_on(graph: Graph, cls: str, name: str) -> bool:
     if (symbol := graph._by_id.get(cls)) is None:
         return False
     if _MAKER_MARKS.intersection(symbol.marks):
-        return symbol.signed and name in {one.lstrip("*").rstrip("=") for one in symbol.params}
+        return symbol.signed and name in set(map(_param_name, symbol.params))
     return all(f"{cls}.{own}" not in graph._kinds for own in _MAKERS)
 
 

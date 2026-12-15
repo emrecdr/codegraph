@@ -42,6 +42,7 @@ from .uses import (
     RawUse,
     RawValue,
     _blocks,
+    _dotted,
     _leaves,
     _names,
     declared_global,
@@ -645,17 +646,6 @@ def _receiver(method: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
         return ""
     held = [*method.args.posonlyargs, *method.args.args]
     return held[0].arg if held else ""
-
-
-def _dotted(node: ast.expr | None) -> str:
-    """A name or an attribute chain as dotted text (`a.b.C`), unwound without recursion; empty for anything else."""
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if not isinstance(node, ast.Name):
-        return ""
-    return ".".join([node.id, *reversed(parts)])
 
 
 def _literal_names(node: ast.expr | None) -> tuple[str, ...] | None:

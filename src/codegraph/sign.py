@@ -53,8 +53,8 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
-from .model import _EVERY_CLASS, _MAKER_MARKS, _STDLIB, Symbol, _owner, _spelled
-from .uses import BUILTIN, _blocks, _chain, _expression, _last
+from .model import _EVERY_CLASS, _MAKER_MARKS, _STDLIB, Symbol, _owner, _param_name, _private, _spelled
+from .uses import BUILTIN, _blocks, _dotted, _expression, _last
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -194,7 +194,7 @@ def _keyword(node: ast.keyword) -> str:
     """A class statement's keyword as `RawCall` writes one, but `metaclass`'s value by its dotted name, which `Signs`
     reads by the file's bindings (`_metaclassed`)."""
     if node.arg == "metaclass":
-        return f"metaclass={'.'.join(_chain(node.value) or ()) or '?'}"
+        return f"metaclass={_dotted(node.value) or '?'}"
     return "**" if node.arg is None else f"{node.arg}={_word(node.value)}"
 
 
@@ -203,8 +203,8 @@ def call_of(node: ast.expr) -> RawCall:
     if isinstance(node, ast.Call):
         args = tuple("*" if isinstance(one, ast.Starred) else _word(one) for one in node.args)
         keywords = tuple("**" if one.arg is None else f"{one.arg}={_word(one.value)}" for one in node.keywords)
-        return RawCall(node.lineno, ".".join(_chain(node.func) or ()), True, args, keywords)
-    return RawCall(node.lineno, ".".join(_chain(node) or ()))
+        return RawCall(node.lineno, _dotted(node.func), True, args, keywords)
+    return RawCall(node.lineno, _dotted(node))
 
 
 def _word(node: ast.expr) -> str:
@@ -279,9 +279,7 @@ def _field(node: ast.AnnAssign, name: str, nested: bool) -> RawField:
     head = annotation
     while isinstance(head, ast.Subscript):
         head = head.value
-    written = ".".join(_chain(head) or ()) or (
-        "|" if isinstance(head, ast.BinOp) and isinstance(head.op, ast.BitOr) else "?"
-    )
+    written = _dotted(head) or ("|" if isinstance(head, ast.BinOp) and isinstance(head.op, ast.BitOr) else "?")
     if (meta or quoted) and written.rpartition(".")[2] in _SPECIAL:  # `Annotated[ClassVar[int], ...]`: not read
         written = "?"
     return RawField(name, node.lineno, written, _optional(annotation), value, meta, nested)
@@ -328,7 +326,7 @@ def _wrapper(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
         return ""
     if applied.keywords or len(applied.args) != 1 or not _named(applied.args[0], wrapped):
         return ""
-    name = ".".join(_chain(applied.func) or ())
+    name = _dotted(applied.func)
     if not name or name.partition(".")[0] in (wrapped, inner.name):
         return ""
     return name if _passes_whole(inner, wrapped) else ""
@@ -507,7 +505,8 @@ class Signs:
         if not self._settled(one.path, one.qualname):
             return False
         owner = _owner(one.id)
-        if self.kinds.get(owner) == "class" and (any(map(_mangled, one.params)) or self._metaclassed(owner)):
+        mangled = any(_private(_param_name(param)) for param in one.params)
+        if self.kinds.get(owner) == "class" and (mangled or self._metaclassed(owner)):
             return False
         return all(origin in _KEEPERS or self._wraps(origin) for origin in origins)
 
@@ -568,7 +567,7 @@ class Signs:
         todo, making = [(cls, False)], set()
         while todo:
             here, done = todo.pop()
-            bases = [one for one, _written, _line in self.bases.get(here, ()) if self.kinds.get(one) == "class"]
+            bases = self._here(here)
             if done:
                 making.discard(here)
                 self.made[here] = self._make(here) if all(one in self.made for one in bases) else _UNREAD
@@ -646,11 +645,19 @@ class Signs:
             return made
         if not init:
             return replace(made, **self._inherited_init(order))
-        fields: dict[str, _Field] = {}
-        for one in [*reversed(order[1:]), cls]:
-            held = own if one == cls else self.made[one].fields if self.made[one].kind == "dataclass" else ()
-            fields.update((field.name, field) for field in held or ())
+        fields = self._merged(order, own, "dataclass")
         return replace(made, params=_positional(fields.values()), signed=True)
+
+    def _merged(self, order: list[str], own: tuple[_Field, ...], kind: str = "") -> dict[str, _Field]:
+        """The fields a class's made `__init__` takes, by name: its bases' up its method order, farthest first, only
+        those of a base of `kind` where given (a dataclass takes a dataclass base's), then its own (`own`); a name
+        defined again keeps its first place and takes the later field, as `dataclasses` and pydantic merge them."""
+        fields: dict[str, _Field] = {}
+        for one in reversed(order[1:]):
+            if not kind or self.made[one].kind == kind:
+                fields.update((field.name, field) for field in self.made[one].fields or ())
+        fields.update((field.name, field) for field in own)
+        return fields
 
     def _inherited_init(self, order: list[str]) -> dict:
         """A dataclass that makes no `__init__` (`init=False`): the `__init__` its method order finds, a base's made one
@@ -761,9 +768,7 @@ class Signs:
         order = self._order(cls) if readable else None
         if order is None or own is None:
             return replace(_UNREAD, kind="pydantic")
-        fields: dict[str, _Field] = {}
-        for one in [*reversed(order[1:]), cls]:
-            fields.update((field.name, field) for field in (own if one == cls else self.made[one].fields or ()))
+        fields = self._merged(order, own)
         made = _Made("pydantic", fields=tuple(fields.values()), forbid=forbid)
         if self._defines(cls, "__init__") or self._defines(cls, "__new__"):
             return made
@@ -875,12 +880,6 @@ def _as(one: Symbol, params: tuple[str, ...], signed: bool, marks: tuple[str, ..
     """A definition with its signature, made by its constructor: `replace` took a fifth of `Signs`' time over the
     standard library's 57,000 functions and methods (measured for 0.5.0)."""
     return Symbol(one.path, one.qualname, one.kind, one.first, one.head, one.last, params, signed, marks)
-
-
-def _mangled(param: str) -> bool:
-    """Whether a method's parameter is one Python mangles by its class (`__x`, never `__x__`)."""
-    name = param.lstrip("*").rstrip("=")
-    return name.startswith("__") and not name.endswith("__")
 
 
 def _pairs(keywords: Iterable[str]) -> Iterable[tuple[str, str]]:

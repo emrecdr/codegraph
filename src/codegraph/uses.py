@@ -2163,6 +2163,11 @@ def _chain(node: ast.expr | None) -> tuple[str, ...] | None:
     return (root.id, *members) if isinstance(root, ast.Name) else None
 
 
+def _dotted(node: ast.expr | None) -> str:
+    """A name or a member chain from a name as dotted text (`a.b.C`); empty for anything else."""
+    return ".".join(_chain(node) or ())
+
+
 def _last(node: ast.expr) -> str:
     """A name's, or a member chain's last part; empty for anything else."""
     return node.attr if isinstance(node, ast.Attribute) else node.id if isinstance(node, ast.Name) else ""
@@ -2515,7 +2520,7 @@ def _patched(decorators: list[ast.expr]) -> int:
     for one in decorators:
         if not isinstance(one, ast.Call) or any(each.arg == "new" for each in one.keywords):
             continue
-        written = ".".join(_chain(one.func) or ())
+        written = _dotted(one.func)
         plain = written.rpartition(".")[2] == "patch" and len(one.args) < 2
         if plain or (written.endswith("patch.object") and len(one.args) < 3):
             count += 1
@@ -2536,7 +2541,7 @@ def _marks(
     for applied in decorators:
         one = named[applied.id] if isinstance(applied, ast.Name) and applied.id in named else applied
         call = one if isinstance(one, ast.Call) else None
-        written = ".".join(_chain(call.func if call else one) or ())
+        written = _dotted(call.func if call else one)
         last = written.rpartition(".")[2]
         if last == "fixture" and fixture is None:
             keywords = {each.arg: each.value for each in call.keywords} if call else {}
