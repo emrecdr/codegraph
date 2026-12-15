@@ -410,3 +410,85 @@ def test_a_return_declared_self_is_the_class_the_method_is_called_on_or_a_subcla
     )
     assert ("shop/use.py", 12) in calling(g, "shop/use.py::Bill.charge")
     assert ("shop/use.py", 13) in calling(g, "shop/use.py::Sub.charge")
+
+
+STORE = "class Store:\n    def save(self):\n        pass\n"
+
+
+def fixtures(conftest: str, test: str) -> Graph:
+    """`conftest` in tests/conftest.py and `test` in tests/test_store.py, beside app/store.py's `Store`."""
+    return graph(
+        {
+            "app/__init__.py": "",
+            "app/store.py": STORE,
+            "tests/conftest.py": f"import pytest\nfrom collections.abc import Generator, Iterator\n"
+            f"from app.store import Store\n{conftest}",
+            "tests/test_store.py": test,
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("conftest", "called"),
+    [
+        ("@pytest.fixture\ndef store() -> Store:\n    return Store()\n", True),
+        ("@pytest.fixture\ndef store() -> Iterator[Store]:\n    yield Store()\n", True),
+        ("@pytest.fixture\ndef store() -> Generator[Store, None, None]:\n    yield Store()\n", True),
+        ("@pytest.fixture\ndef store():\n    return Store()\n", False),
+        ("@pytest.fixture\ndef store() -> Iterator[Store]:\n    return iter([Store()])\n", False),
+        (
+            "@pytest.fixture\ndef made() -> Store:\n    return Store()\n@pytest.fixture\ndef store(made):\n"
+            "    return made\n",
+            False,
+        ),
+    ],
+    ids=[
+        "a fixture's declared return",
+        "a yield fixture's Iterator",
+        "a yield fixture's Generator",
+        "no annotation",
+        "an Iterator returned, not yielded",
+        "a fixture returning another's value, unannotated",
+    ],
+)
+def test_a_fixture_s_declared_return_types_the_parameter_that_requests_it(conftest: str, called: bool) -> None:
+    """codegraph 0.5.0, item 1: pytest passes a test the value its fixture returns, or yields; the fixture's annotation
+    declares it (`-> Store`, `-> Iterator[Store]` or `Generator[Store, ...]` where it yields), so `store.save()` in the
+    test reaches `Store.save` (pytest 9.2's `--fixtures-per-test` answers the request)."""
+    g = fixtures(conftest, "def test_save(store):\n    store.save()\n")
+    assert bool(g.callers("app/store.py::Store.save", tests=True)) is called
+
+
+def test_a_parameter_named_like_a_fixture_is_typed_only_where_pytest_passes_the_fixture() -> None:
+    """Ordinary code's parameter of a fixture's name requests nothing, nor a lambda's in a test, nor a test module's
+    own fixture of the name answers another class (the nearest fixture answers, as pytest 9.2 resolves it)."""
+    g = fixtures(
+        "@pytest.fixture\ndef store() -> Store:\n    return Store()\n",
+        "from app.store import Store\nclass Other:\n    def save(self):\n        pass\n"
+        "def helper(store):\n    store.save()\n"
+        "def test_lambda(store):\n    (lambda store: store.save())(Other())\n"
+        "class TestOwn:\n    @pytest.fixture\n    def store(self) -> Other:\n        return Other()\n"
+        "    def test_own(self, store):\n        store.save()\n"
+        "import pytest\n",
+    )
+    assert g.callers("app/store.py::Store.save", tests=True) == ()
+    assert [one.user for one in g.callers("tests/test_store.py::Other.save", tests=True)] == ["TestOwn.test_own"]
+
+
+def test_a_request_of_pytest_s_own_fixture_is_pytest_s_object_outside_the_repository() -> None:
+    """`capsys.readouterr()` runs pytest's code: a request no fixture here answers, of a fixture pytest holds itself
+    (`PYTEST_FIXTURES`), is an object outside the repository (codegraph 0.5.0, item 1); one of another name may be a
+    plugin's or one `pytest_plugins` names here, which are not read, and stays unresolved."""
+    g = fixtures("", "def test_out(capsys, other):\n    capsys.readouterr()\n    other.readouterr()\n")
+    found = sorted((one.name, one.status) for one in g.uses if one.kind == "call")
+    assert found == [("capsys.readouterr", "external"), ("other.readouterr", "unresolved")]
+
+
+def test_a_generator_s_or_a_coroutine_s_call_gives_no_declared_return_class() -> None:
+    """A hand check of item 1 (codegraph 0.5.0): a function that yields gives a generator when called, and an `async
+    def` a coroutine, whatever its annotation says, so neither types what its call gives (CPython 3.14)."""
+    g = shop(
+        "from shop.billing import Billing\ndef gen() -> Billing:\n    yield Billing()\n"
+        "async def coro() -> Billing:\n    return Billing()\ndef use():\n    gen().charge(1)\n    coro().charge(2)\n"
+    )
+    assert calling(g) == []

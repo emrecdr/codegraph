@@ -120,7 +120,7 @@ from .model import (
     stem_of,
     tested_name,
 )
-from .uses import BUILTIN, NO_IDENTIFIER, PATCHING, RawRequest, RawType, RawUse
+from .uses import BUILTIN, FIXTURE_VALUE, NO_IDENTIFIER, PATCHING, RawRequest, RawType, RawUse
 from .uses import PARTS as PARTS_READ
 
 #: How many modules a name is looked for in, through re-exports, before an import stops at the file it names.
@@ -1200,7 +1200,8 @@ class _Uses:
         if base:
             return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", base, (), False)]  # `Inherit`'s
         read = raw.kind == "read" and bool(raw.members) and not raw.patcher and raw.root != "super"
-        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, bool(raw.patcher), read)
+        user = raw.user if raw.root == "parameter" else ""  # a request is the user's own (`_requested`)
+        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, bool(raw.patcher), read, user)
         if (held := self.done.get(key)) is None:
             self.passed = []
             held = self.done[key] = (tuple(self._reach(path, raw, read=read)), tuple(self.passed))
@@ -1234,20 +1235,14 @@ class _Uses:
     def _reach(self, path: str, raw: RawUse, *, read: bool = False) -> list[_Reach]:
         """What a use reaches; `read` for an object's member read, not called (`_object`)."""
         match raw.root:
-            case "module" | "builtin":
-                place = self._top(path, raw.chain, builtin=raw.root == "builtin")
-            case "import":
-                place = self._imported(path, raw.at, raw.chain)
-            case "own":
-                place = self._own(path, raw.chain)
-            case "dynamic":
-                place = self._loaded(path, raw.chain, raw.at)
+            case "module" | "builtin" | "import" | "own" | "dynamic" | "patch":
+                place = self._start(path, raw)
             case "super":
                 return self._super(path, raw.chain, raw.members)
             case "string":
                 return [self._module_named(path, raw.chain)]
-            case "patch":
-                place = self._patched(path, raw.chain)
+            case "parameter" if raw.members:
+                return self._requested(path, raw, read=read)
             case _:
                 return [_NOWHERE]
         if place is None:
@@ -1257,6 +1252,36 @@ class _Uses:
             return self._object(place, raw.members, raw.dispatch, strict=strict, read=read)
         # `cls()` in a class method: the class, or a subclass's, made
         return [(*one[:4], raw.dispatch and bool(one[2])) for one in self._walk(place, strict=strict)]
+
+    def _start(self, path: str, raw: RawUse) -> _Place | _Reach | None:
+        """Where a use's name leads from where its root binds its first part, before its members."""
+        match raw.root:
+            case "module" | "builtin":
+                return self._top(path, raw.chain, builtin=raw.root == "builtin")
+            case "import":
+                return self._imported(path, raw.at, raw.chain)
+            case "own":
+                return self._own(path, raw.chain)
+            case "dynamic":
+                return self._loaded(path, raw.chain, raw.at)
+            case _:  # a patch's target, by its dotted string
+                return self._patched(path, raw.chain)
+
+    def _requested(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
+        """A member of a test's or a fixture's parameter pytest fills with a fixture's value (codegraph 0.5.0, item 1):
+        of the class the fixture that answers the request (`_Fixtures._resolve`, as pytest 9.2 does) declares it
+        returns or yields (`FIXTURE_VALUE`); outside the repository where pytest answers it with its own
+        (`PYTEST_FIXTURES`: `capsys.readouterr()` runs pytest's code). A request no fixture here answers of another
+        name may be a plugin's, or one `pytest_plugins` names here, which are not read, and reaches nothing; so does a
+        parameter pytest fills with no fixture (ordinary code's), read as no use, called unresolved."""
+        nowhere = [] if read else [_NOWHERE]
+        name = raw.chain[0]
+        if not self.fixtures.asks(path, raw.user, name):
+            return nowhere
+        if (held := self.fixtures._resolve(path, raw.user, name)) is None:
+            return [_OUTSIDE] if name in PYTEST_FIXTURES else nowhere
+        typed = self._value(f"{held}{FIXTURE_VALUE}") if held else None
+        return nowhere if typed is None else self._on(typed, raw.members, strict=False, read=read)
 
     def _top(self, path: str, chain: tuple[str, ...], *, builtin: bool) -> _Place | _Reach | None:
         """A name of the module's top: `import a.b` binds `a.b` as well as `a`, read first; else what `_follow` finds,
@@ -1809,9 +1834,14 @@ class _Fixtures:
         """Whether pytest passes `user` the fixture `name` from no code here, its own or a plugin's: a test's or a
         fixture's parameter it reads as a request (`_requests`) that no fixture here answers (`_resolve`), not even
         unknown. A patch by `monkeypatch` or `mocker` is read so (`_Uses._patches`, amb #1180, #1187)."""
+        return self.asks(path, user, name) and self._resolve(path, user, name) is None
+
+    def asks(self, path: str, user: str, name: str) -> bool:
+        """Whether `user`'s parameter `name` is a request pytest answers (`_requests`): a test's or a fixture's, never
+        a `parametrize` value."""
         held = (one for one in self.index.facts[path].requests if one.user == user and one.name == name)
         request = next((one for one in held if not one.mark), None)
-        return request is not None and self._requests(path, request) and self._resolve(path, user, name) is None
+        return request is not None and self._requests(path, request)
 
     def _request(self, path: str, raw: RawRequest) -> set[tuple]:
         """A request resolved: a `usefixtures` mark of a module (its `pytestmark`) or a class for each test below it,

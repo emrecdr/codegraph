@@ -67,7 +67,7 @@ Root = Literal[
 ]
 #: Where the class a definition's value is of is named (`RawType`): as a use's first name is bound, or `unknown`, a
 #: value of no class read here.
-TypeRoot = Literal["module", "builtin", "import", "own", "dynamic", "unknown"]
+TypeRoot = Literal[Root, "unknown"]
 #: A callee or a dotted name is read from its first parts this many, as `link` reads a module's and indexes a path by
 #: its last (`link.PARTS_READ`): measured by adk-review, 100 files 1,000 folders deep took 20 s and 432 MB to index
 #: with every tail of every path a key.
@@ -151,6 +151,8 @@ class RawType:
     exact: bool = False
 
 
+#: `RawType`'s root, chain, `at` and `exact`, as `_Walk` reads them for a value given.
+_Given = tuple[TypeRoot, tuple[str, ...], int, bool]
 #: A use's user, line, name as written and kind: what each of a load's records starts with.
 _Head = tuple[str, int, str, UseKind]
 #: Where a type's name is bound, as a use's root and chain, and its `at`: the line of the function's import binding
@@ -177,6 +179,8 @@ class _Scope:
     #: A function's own statement, whose blocks `_Flow` reads for which bindings reach each load, once a load asks.
     node: ast.FunctionDef | ast.AsyncFunctionDef | None = None
     flow: _Flow | None = None
+    #: Whether the function's own code yields, so that its call gives a generator, whatever its annotation says.
+    yields: bool = False
 
 
 class _Walk:
@@ -245,6 +249,8 @@ class _Walk:
             ast.GeneratorExp: self._comprehension,
             ast.DictComp: self._comprehension,
             ast.NamedExpr: self._walrus,
+            ast.Yield: self._yield,
+            ast.YieldFrom: self._yield,
             ast.ExceptHandler: self._captured,
             ast.MatchAs: self._captured,
             ast.MatchStar: self._captured,
@@ -283,9 +289,8 @@ class _Walk:
         held = self.given
         for scope, name, member, node, line in zip(*(held[at::5] for at in range(5)), strict=True):
             if name == _RETURNS:
-                function = node if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) else None
-                if function is not None and (held := self._returned(scope, function, member)) is not None:
-                    found.append(RawType(member, line, *held))
+                if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                    found += self._returned(scope, node, member)
                 continue
             if name:
                 where, binder = self._where(scope, name, line)
@@ -299,7 +304,7 @@ class _Walk:
                 found.append(RawType(owner, line, *held))
         return list(dict.fromkeys(found))
 
-    def _given(self, scope: _Scope, node: ast.stmt | None, line: int) -> tuple | None:
+    def _given(self, scope: _Scope, node: ast.stmt | None, line: int) -> _Given | None:
         """`RawType`'s root, chain, `at` and `exact` for the value a statement gives: its declared type (`x: T = ...`),
         a constructor's object, a local's class where every binding that reaches it gives one; `unknown` for any
         other; None for None."""
@@ -314,17 +319,25 @@ class _Walk:
             return self._local_class(scope, value, line)
         return _UNKNOWN_TYPE
 
-    def _returned(self, scope: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, qualname: str) -> tuple | None:
-        """`RawType`'s fields for the class a function's declared return names (`-> T`, `-> T | None`), read in the
-        scope its signature is read in; `-> Self` (typing's), a method's own class, a subclass's object maybe. None
-        where it names no class: no evidence, as a function with no annotation gives none."""
-        chain = _declared(node.returns)
+    def _returned(self, body: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, qualname: str) -> list[RawType]:
+        """The class a function's declared return names (`-> T`, `-> T | None`), read in the scope its signature is
+        read in, as `RawType`s: what its call gives, where it is neither a generator's nor a coroutine's, whatever the
+        annotation says; and for a fixture, what pytest passes (`FIXTURE_VALUE`): what it returns, or yields, read
+        from `Iterator[T]`, `Generator[T, ...]` and their async kin. `-> Self` (typing's) is a method's own class, a
+        subclass's object maybe. None named, no evidence, as a function with no annotation gives none."""
+        scope, line = body.parent or body, node.lineno
+        chain = _yielded(node.returns) if body.yields else _declared(node.returns)
         if chain and chain[-1] == "Self" and "." in qualname:
-            return ("own", tuple(qualname.split(".")[:-1]), 0, False)
-        held = self._class_named(scope, chain, node.lineno, exact=False)
-        return None if held[0] == "unknown" else held
+            held: _Given = ("own", tuple(qualname.split(".")[:-1]), 0, False)
+        else:
+            held = self._class_named(scope, chain, line, exact=False)
+        if held[0] == "unknown":
+            return []
+        called = not body.yields and not isinstance(node, ast.AsyncFunctionDef)
+        found = [RawType(qualname, line, *held)] if called else []
+        return [*found, RawType(f"{qualname}{FIXTURE_VALUE}", line, *held)] if _fixture(node) else found
 
-    def _local_class(self, scope: _Scope, value: ast.Name, line: int) -> tuple:
+    def _local_class(self, scope: _Scope, value: ast.Name, line: int) -> _Given:
         """A local's class, where every binding that reaches the value gives one (`_typed`), read where each was
         written; `unknown` for any other."""
         where, binder = self._where(scope, value.id, line)
@@ -335,7 +348,7 @@ class _Walk:
         root = roots.pop() if len(roots) == 1 else None
         return (*root[0], root[1], not dispatch) if isinstance(root, tuple) else _UNKNOWN_TYPE
 
-    def _class_named(self, scope: _Scope, chain: tuple[str, ...] | None, line: int, *, exact: bool) -> tuple:
+    def _class_named(self, scope: _Scope, chain: tuple[str, ...] | None, line: int, *, exact: bool) -> _Given:
         root = self._type(scope, chain, line) if chain else None
         return (*root[0], root[1], exact) if isinstance(root, tuple) else _UNKNOWN_TYPE
 
@@ -420,7 +433,7 @@ class _Walk:
         self._push([node.returns], outer, qualname, True)
         self._push(node.body, body, qualname, False)
         if node.returns is not None and qualname != user:  # the module's own, as `_qualname` names: its return's class
-            self.given += (outer, _RETURNS, qualname, node, node.lineno)
+            self.given += (body, _RETURNS, qualname, node, node.lineno)
 
     def _receiver(self, node: ast.FunctionDef | ast.AsyncFunctionDef, scope: _Scope, body: _Scope) -> ast.arg | None:
         """A method's first parameter, by which its object is named, where its class is one of the module's: never a
@@ -621,6 +634,14 @@ class _Walk:
         held = [node.key, node.value] if isinstance(node, ast.DictComp) else [getattr(node, "elt", None)]
         self._push(held, inner, user, typed)
 
+    def _yield(self, node: ast.Yield | ast.YieldFrom, scope: _Scope, user: str, typed: bool) -> None:
+        """A `yield` makes the function around it a generator's (`_Scope.yields`), and what it holds is read."""
+        here = scope
+        while here.kind == "comprehension" and here.parent is not None:
+            here = here.parent
+        here.yields = True
+        self._children(node, scope, user, typed)
+
     def _walrus(self, node: ast.NamedExpr, scope: _Scope, user: str, typed: bool) -> None:
         """`(x := ...)` binds `x` in the scope around its comprehensions (PEP 572)."""
         here = scope
@@ -709,17 +730,13 @@ class _Walk:
         import, its object (`self`), a declared or a constructed type's object; else, where called, unresolved by why;
         a local's own read, or its own function's call, is no use. Where no binding reaches it, it raises as it runs
         (`UnboundLocalError`), and reaches nothing."""
-        ways = binder.names[chain[0]]
-        if len(ways) > 1:  # bound once, as most names are, the one binding is all that may reach
-            ways = self._at_load(ways, binder, chain, call, node)
-        if not ways:
-            return RawUse(*head, "local") if call and ways is not None else None
-        if len(chain) == 1 and not call and ways[0][0] != "import":  # a local's own value read, as most loads are
+        if (ways := self._ways(binder, chain, call, node)) is None:
             return None
+        if not ways:
+            return RawUse(*head, "local") if call else None
         kinds = {how[0] for how in ways}
         if kinds == {"import"}:
-            lines = {how[1] for how in ways}
-            return RawUse(*head, "import", chain, at=lines.pop()) if len(lines) == 1 else RawUse(*head, "local")
+            return _imported(head, chain, ways)
         if kinds == {"receiver"}:
             return self._received(head, chain, binder, call)
         if kinds <= {"def"}:
@@ -728,6 +745,8 @@ class _Walk:
             return RawUse(*head, "dynamic", (*parts, *chain[1:])[:PARTS], at=len(parts))
         if len(chain) > 1 and (typed := _typed(ways)) is not None:
             return self._object(head, *typed, chain[1:], call)
+        if kinds == {"param"} and len(chain) > 1 and _requests(binder, head[0], ways):  # pytest's value
+            return RawUse(*head, "parameter", chain[:1], members=chain[1:], dispatch=True)
         if not call:
             return None
         return RawUse(*head, "parameter" if kinds <= {"param"} else "local")
@@ -740,6 +759,14 @@ class _Walk:
         if binder.makes and call:
             return RawUse(*head, "own", tuple(binder.owner.split(".")), dispatch=True)
         return RawUse(*head, "local") if call else None
+
+    def _ways(self, binder: _Scope, chain: tuple[str, ...], call: bool, node: ast.AST | None) -> list[_How] | None:
+        """The ways of the bindings that may reach a load of `chain`; None for a local's own value read, as most loads
+        are, which is no use unless an import binds it."""
+        ways = binder.names[chain[0]]
+        if len(ways) > 1 and (ways := self._at_load(ways, binder, chain, call, node)) is None:
+            return None
+        return None if ways and len(chain) == 1 and not call and ways[0][0] != "import" else ways
 
     def _at_load(
         self, ways: list[_How], binder: _Scope, chain: tuple[str, ...], call: bool, node: ast.AST | None
@@ -902,7 +929,7 @@ def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType]]:
 
 
 #: `RawType`'s root, chain, `at` and `exact` for a value of no class read here.
-_UNKNOWN_TYPE = ("unknown", (), 0, False)
+_UNKNOWN_TYPE: _Given = ("unknown", (), 0, False)
 
 
 def _nothing(*_args: object) -> None:
@@ -946,6 +973,11 @@ def _typed(ways: list[_How]) -> tuple[tuple[str, ...], tuple[tuple[_Scope, int],
     return ways[0][1], places, any(how[0] == "typed" for how in ways)
 
 
+#: What follows a fixture's qualified name in a `RawType`'s owner for the value pytest passes a test that requests it:
+#: what it returns, or what it yields (`_Walk._returned`).
+FIXTURE_VALUE = ".<fixture>"
+#: The generators' types whose first argument is what a generator yields: what pytest passes from a yield fixture.
+_YIELDING = frozenset({"Iterator", "Iterable", "Generator", "AsyncIterator", "AsyncIterable", "AsyncGenerator"})
 #: How a function binds a name to None: no class, so a call on it raises (`_typed` reads past it).
 _NONE: _How = ("none",)
 #: `_Walk.given`'s name of the object for a function's return: no name can be it.
@@ -1464,6 +1496,39 @@ def _declared(node: ast.expr | None) -> tuple[str, ...] | None:
         else:
             return _chain(node) if node is not None else None
     return None
+
+
+def _yielded(node: ast.expr | None) -> tuple[str, ...] | None:
+    """The one class a generator's declared type says it yields: `Iterator[T]`, `Generator[T, ...]` and their async
+    kin; None for any other."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        node = _expression(node.value)
+    if not isinstance(node, ast.Subscript) or _last(node.value) not in _YIELDING:
+        return None
+    held = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+    return _declared(held[0]) if held else None
+
+
+def _imported(head: _Head, chain: tuple[str, ...], ways: list[_How]) -> RawUse:
+    """A name a function's own import binds: read as that import's binding where one line's import binds it alone."""
+    lines = {how[1] for how in ways}
+    return RawUse(*head, "import", chain, at=lines.pop()) if len(lines) == 1 else RawUse(*head, "local")
+
+
+def _requests(binder: _Scope, user: str, ways: list[_How]) -> bool:
+    """Whether a parameter may be a pytest fixture's request, its value the fixture's (`link._Uses._requested`): one
+    binding, a parameter of the user's own function, a test's (`test*`) or a fixture's. A lambda's or an inner
+    function's parameter is never one."""
+    node = binder.node
+    if node is None or len(ways) != 1 or node.name != user.rpartition(".")[2]:
+        return False
+    return node.name.startswith("test") or _fixture(node)
+
+
+def _fixture(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Whether a decorator may make the function a pytest fixture, `@pytest.fixture` or `@fixture(...)`, by its name:
+    `link` tells which are (`_Fixtures`)."""
+    return any(_last(one.func if isinstance(one, ast.Call) else one) == "fixture" for one in node.decorator_list)
 
 
 def _without_none(held: list[ast.expr]) -> ast.expr | None:

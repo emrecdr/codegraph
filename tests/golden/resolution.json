@@ -3228,6 +3228,46 @@
           ]
         }
       }
+    },
+    {
+      "name": "a fixture's declared return, or what a yield fixture's Iterator yields, types the parameter of the test that requests it; pytest's own fixture is pytest's object",
+      "from": "codegraph 0.5.0, item 1 (amb #1214/#1215), against pytest 9.2's --fixtures-per-test and a run: test_save takes conftest's store (-> Store), test_stream its stream (-> Iterator[Store], yielded), test_plain its plain (no annotation, so its call stays unresolved: at least), test_own TestOwn's own store (-> Other), and test_out pytest's capsys (_pytest/capture.py), whose readouterr is pytest's code. Real request: adk-review tests, a conftest fixture annotated with the class it returns",
+      "files": {
+        "app/__init__.py": "",
+        "app/store.py": "class Store:\n    def save(self):\n        return \"store\"\n\n\nclass Other:\n    def save(self):\n        return \"other\"\n",
+        "tests/conftest.py": "from collections.abc import Iterator\n\nimport pytest\n\nfrom app.store import Store\n\n\n@pytest.fixture\ndef store() -> Store:\n    return Store()\n\n\n@pytest.fixture\ndef stream() -> Iterator[Store]:\n    yield Store()\n\n\n@pytest.fixture\ndef plain():\n    return Store()\n",
+        "tests/test_store.py": "import pytest\n\nfrom app.store import Other\n\n\ndef test_save(store):\n    assert store.save() == \"store\"\n\n\ndef test_stream(stream):\n    assert stream.save() == \"store\"\n\n\ndef test_plain(plain):\n    assert plain.save() == \"store\"\n\n\ndef test_out(capsys):\n    print(\"x\")\n    assert capsys.readouterr().out == \"x\\n\"\n\n\nclass TestOwn:\n    @pytest.fixture\n    def store(self) -> Other:\n        return Other()\n\n    def test_own(self, store):\n        assert store.save() == \"other\"\n"
+      },
+      "config": {
+        "pytest.ini": "[pytest]\npythonpath = .\n"
+      },
+      "callers": {
+        "app/store.py::Store.save": [
+          "tests/test_store.py::test_save",
+          "tests/test_store.py::test_stream"
+        ],
+        "app/store.py::Other.save": [
+          "tests/test_store.py::TestOwn.test_own"
+        ]
+      },
+      "reads": {
+        "tests/test_store.py::test_out": {
+          "capsys.readouterr": [
+            [
+              "external",
+              ""
+            ]
+          ]
+        },
+        "tests/test_store.py::test_plain": {
+          "plain.save": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }
