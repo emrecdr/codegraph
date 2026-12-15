@@ -267,16 +267,18 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   target's last part is missing, as it then runs. A use through a `missing` import is `missing` too, reaching that file.
   A call's `arguments` (0.5.0) are each as written, in order, `""` positional, the keyword's name, `*` for `*x`, `**`
   for `**x` (`f(1, x, key=2, **opts)` gives `("", "", "key", "**")`), none on any other kind; `last`, the use's last
-  line, a call's to the end of its arguments, 0 only in a record a caller builds. Two calls of one name on one line are
-  two records, each with its arguments. `on` (0.5.0, amb #1271), on a call reaching a definition alone: what its last
-  name was looked up on, `class` (`C.m`, `mod.C.m`, an alias, a class method's `cls.m` and `super()` in it, `__new__`'s,
-  `__init_subclass__`'s and `__class_getitem__`'s, a `type[C]` declaration's, a function's declared to return one,
-  `obj.Inner.m`), so Python passes a plain method no object, or `object` (a plain method's `self.m` and `super().m`,
-  `obj.m` of `obj: C` or `obj = C()`, `C().m`, a function's declared to return an instance, an attribute's or a
-  variable's value's), so it does; empty for a call looked up on no class or object (a function, a module's member, a
-  class called), and where nothing settles which: a method's receiver under a decorator not read (by its name as
-  written: `property`, `classmethod`, `abstractmethod`, `functools.cache`, a pytest mark and their kin are read), or
-  bindings that disagree. `callers` and every other field read as before.
+  line, a call's to the end of its arguments, 0 only in a record a caller builds. Uses alike in every field at one place
+  are one record, as a graph's records are a set: `f(1) or f(2)` is one record, `f(1) + f(x=2)` two, each with its
+  arguments, so calls on a line are counted by distinct records, never as CPython makes them (amb #1281).
+  `on` (0.5.0, amb #1271), on a call reaching a definition alone: what its last name was looked up on, `class` (`C.m`,
+  `mod.C.m`, an alias, a class method's `cls.m` and `super()` in it, `__new__`'s, `__init_subclass__`'s and
+  `__class_getitem__`'s, a `type[C]` declaration's, a function's declared to return one, `obj.Inner.m`), so Python
+  passes a plain method no object, or `object` (a plain method's `self.m` and `super().m`, `obj.m` of `obj: C` or `obj =
+  C()`, `C().m`, a function's declared to return an instance, an attribute's or a variable's value's), so it does; empty
+  for a call looked up on no class or object (a function, a module's member, a class called), and where nothing settles
+  which: a method's receiver under a decorator not read (by its name as written: `property`, `classmethod`,
+  `abstractmethod`, `functools.cache`, a pytest mark and their kin are read), or bindings that disagree. `callers` and
+  every other field read as before.
 
 A definition is `signed`, checked against CPython 3.14's `inspect.signature` and pydantic 2.14 (sign.py says each rule):
 a function or a method with no decorator, or only `staticmethod`, `classmethod`, `abc.abstractmethod`,
