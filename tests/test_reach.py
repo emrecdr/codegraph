@@ -202,3 +202,22 @@ def test_the_innermost_definitions_holding_lines_and_the_lines_none_holds() -> N
     names, outside = innermost(g.symbols, [2, 3, 5, 7, 8])
     assert names == {"C.y", "C", "C.m", "C.x", "z"}
     assert outside == [7]
+
+
+def test_kinds_keep_users_to_those_uses_and_the_tests_to_every_kind() -> None:
+    """adk-review's ask (amb #1230): one hop of calls helps a model, a flattened hop of every use hurts it, so `kinds`
+    keeps the users to calls; a test reaching the change through a read is still one that reaches it."""
+    files = {
+        "a.py": "class C:\n    def m(self):\n        return 1\n",
+        "b.py": "from a import C\ndef calls(c: C):\n    return c.m()\ndef reads(c: C):\n    return c.m\n",
+        "tests/test_b.py": "from a import C\ndef test_reads():\n    assert C.m\n",
+    }
+    g = graph(files)
+    change = {"a.py": Changed(((3, 3),), ((3, 3),))}
+    every = impact(g, g, change, depth=1)
+    calls = impact(g, g, change, depth=1, kinds={"call"})
+    assert {one.definition for one in every.users} == {"b.py::calls", "b.py::reads"}
+    assert {one.definition for one in calls.users} == {"b.py::calls"}
+    assert calls.tests == every.tests == ("tests/test_b.py",)
+    with pytest.raises(ValueError, match="kind"):
+        impact(g, g, change, kinds={"calls"})

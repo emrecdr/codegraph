@@ -39,10 +39,10 @@ import tokenize
 from collections import Counter, deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, get_args
 
 from .extract import PYTHON
-from .model import Graph, Symbol, Use, _file_of, _written_as
+from .model import Graph, Symbol, Use, UseKind, _file_of, _written_as
 
 Side = Literal["base", "head"]
 #: Lines `first` to `last` of a file, 1-based and inclusive, as a diff's hunk gives them.
@@ -139,14 +139,20 @@ def impact(
     budget: int = 200,
     moved: Mapping[str, str] | None = None,
     tests: bool = False,
+    kinds: Collection[str] | None = None,
 ) -> Impact:
     """What the change from `base` to `head`, two graphs of one repository, reaches (the module's docstring says each
     rule): `changed` gives each file's changed lines, by its head path, a deleted file's by its base path; `moved` maps
     each file the change moved from its base path to its head path, as git's rename detection gives it, so a moved
     file's base lines are read where it was. Users to `depth` uses away, the first `budget` of them; tests among them
-    only where `tests`. `ValueError` for a depth or a budget below 1, or a range not 1-based and in order."""
+    only where `tests`; with `kinds`, users only through uses of those kinds (`{"call"}`: calls alone, one hop of
+    calls being what helps a model most, adk-review's measurement, amb #1230), the tests that reach the change still
+    through every kind. `ValueError` for a depth or a budget below 1, a kind no use has, or a range not 1-based and in
+    order."""
     if depth < 1 or budget < 1:
         raise ValueError(f"give a depth and a budget of 1 or more, not {depth} and {budget}")
+    if kinds is not None and (unknown := set(kinds) - set(get_args(UseKind))):
+        raise ValueError(f"no use is of the kind {', '.join(sorted(unknown))}")
     ahead = dict(moved or {})
     back = {new: old for old, new in ahead.items()}
     heads, bases = _Read(head, "head"), _Read(base, "base")
@@ -155,8 +161,8 @@ def impact(
         touched |= heads.touched(path, after) | bases.touched(back.get(path, path), before)
     heads.starts = within(head, (one.id for one in touched if one.side == "head"))
     bases.starts = within(base, (one.id for one in touched if one.side == "base"))
-    heads.walked(depth, tests, {bases.moved(one, ahead) for one in bases.starts})
-    bases.walked(depth, tests, {heads.moved(one, back) for one in heads.starts})
+    heads.walked(depth, tests, kinds, {bases.moved(one, ahead) for one in bases.starts})
+    bases.walked(depth, tests, kinds, {heads.moved(one, back) for one in heads.starts})
     users = _users(heads, bases, ahead)
     kept = users[:budget]
     cut = Counter(one.hops for one in users[budget:])
@@ -196,9 +202,10 @@ class _Read:
             {Touched(self.side, path)} if outside else set()
         )
 
-    def walked(self, depth: int, tests: bool, others: set[str]) -> None:
-        """The walk from `starts`, a changed definition of the other side never a user nor walked through; the tests
-        left out of it unless `tests`, and walked through apart then, for the tests that reach the change."""
+    def walked(self, depth: int, tests: bool, kinds: Collection[str] | None, others: set[str]) -> None:
+        """The walk from `starts`, a changed definition of the other side never a user nor walked through, through
+        uses of `kinds` alone where given; the tests left out of it unless `tests`, and walked through apart then,
+        through every kind, for the tests that reach the change."""
         self.others = others
         graph = self.graph
 
@@ -206,8 +213,9 @@ class _Read:
             return [ref_of(one, here) for one in graph.uses_of(here, tests=True)]
 
         leave = frozenset() if tests else graph._tests
-        self.found = walk(into, self.starts, leave=leave, inside=others.__contains__, max_depth=depth)
-        self.reaching = self.found if tests else walk(into, self.starts, inside=others.__contains__, max_depth=depth)
+        self.found = walk(into, self.starts, kinds=kinds, leave=leave, inside=others.__contains__, max_depth=depth)
+        every = tests and kinds is None
+        self.reaching = self.found if every else walk(into, self.starts, inside=others.__contains__, max_depth=depth)
 
     def path_of(self, identifier: str) -> str:
         """The file of a definition's id, or a file's path itself (which may hold `::`, `d/a::b.py`)."""

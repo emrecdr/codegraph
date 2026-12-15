@@ -372,8 +372,10 @@ tried raising in CPython 3.14; two more of what code calls past (the attribute `
 
 ### What a change reaches: `impact`
 
-`impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False)` reads what a change reaches from the same
-two graphs `diff` takes and the lines the change changes: two graphs and line numbers in, no text, no git. `changed`
+`impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False, kinds=None)` reads what a change reaches
+from the same two graphs `diff` takes and the lines the change changes: two graphs and line numbers in, no text, no
+git. `kinds` keeps the users to uses of those kinds (`{"call"}`: calls alone, as adk-review takes one hop of calls
+for its models, amb #1230); the tests that reach the change are found through every kind. `changed`
 maps each changed file, by its head path (a deleted file by its base path), to `Changed(base, head)`: on each side, its
 changed lines as `(first, last)` pairs, 1-based and inclusive, as a diff's hunks give them (`git diff -U0`), none for
 an added file's base or a deleted file's head; `moved` is `diff`'s, so a moved file's base lines are read where it was.
@@ -465,10 +467,10 @@ These shapes hold from one release to the next:
 - `diff(base, head, moved=None) -> Delta`, and `Delta`'s `broken_uses`, `broken_imports` and `ambiguous`: tuples of
   `BrokenUse` and `BrokenImport`, each of `base` and `head` (the record at each side, a `Use` or an `Import`) and
   `lost` (the definition's id or the file's path the base reached).
-- `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False) -> Impact`, `changed` mapping a path to
-  `Changed(base, head)`, each a tuple of `(first, last)`; and `Impact`'s `changed` (`Touched(side, id)`), `users`
-  (`User(side, definition, hops, via)`, `via` a tuple of `UseStep(user, line, used, name, kind, through, dispatch,
-  ambiguous)`), `tests`, `unresolved`, `cut` and `unparsed`; `codegraph.reach.code_lines(text)`.
+- `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False, kinds=None) -> Impact`, `changed`
+  mapping a path to `Changed(base, head)`, each a tuple of `(first, last)`; and `Impact`'s `changed` (`Touched(side,
+  id)`), `users` (`User(side, definition, hops, via)`, `via` a tuple of `UseStep(user, line, used, name, kind, through,
+  dispatch, ambiguous)`), `tests`, `unresolved`, `cut` and `unparsed`; `codegraph.reach.code_lines(text)`.
 - `Graph.callers(symbol, *, tests=False)` and `callees(user)`, each a tuple of `Use`; `used_by(target, *, tests=False,
   transitive=False)` and `tests_for(path, *, transitive=False, candidates=False)`, each a tuple of ids or paths; and
   `symbols`, the graph's tuple of `Symbol`.
