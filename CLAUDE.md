@@ -306,15 +306,19 @@ empty): a patch's target, checked by patching it under CPython.
   `diff.external`, a diff driver or textconv names, each probed (`tests/rag/test_diff.py`); it writes only
   `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules; a cache an open reads that is past what a reader
   takes (`LOAD_MAX_BYTES`) is built again at every open, so a `cache` finding says so (`cache.past_cap`). A second
-  working tree of a repository is skipped. `discover.py` and `cache.py` hold all its I/O (`cache.source_hash` reads the
-  package's own modules); `records.py` starts its pool's interpreters. Markdown files are read too, by the same rules,
-  for `docs.py` alone, under a label of their own (`Source.docs_label`): a document edited alone is linked again, and
-  nothing else is built again. A name an answer cannot print as it is (`model.CONTROL`: a control character, a line
-  or paragraph separator, a bidi control, or a name that is not UTF-8), a file's or a child folder's, is never read,
-  and is said escaped: a folder in a `skipped` finding, a repository's files in one `unparsed` finding, which every
-  answer about it is at least of (`query._unparsed`); a pin's rev, folder or group, a distribution's name and a path
-  git's diff names are printed escaped (`model.escaped`). Printed raw, a file named `a\nfake_finding.py` forged a
-  line of an answer (an outside report on 0.4.1), and one not UTF-8 stopped the MCP server (probed).
+  working tree of a repository is skipped, and a child folder that may not be searched for `.git` (EACCES, which
+  `Path.exists` reads as no `.git`) is a `skipped` finding, never silence; a workspace or a manifest that cannot be
+  read, or a manifest not UTF-8, is a `ValueError` naming it, as one that does not parse: exit 2, and a tool error
+  saying why (the principal audit of 2026-12-15, validated: a traceback, and "Error executing tool workspace" from every
+  tool, the reason withheld). `discover.py` and `cache.py` hold all its I/O (`cache.source_hash` reads the package's own
+  modules); `records.py` starts its pool's interpreters. Markdown files are read too, by the same rules, for `docs.py`
+  alone, under a label of their own (`Source.docs_label`): a document edited alone is linked again, and nothing else is
+  built again. A name an answer cannot print as it is (`model.CONTROL`: a control character, a line or paragraph
+  separator, a bidi control, or a name that is not UTF-8), a file's or a child folder's, is never read, and is said
+  escaped: a folder in a `skipped` finding, a repository's files in one `unparsed` finding, which every answer about it
+  is at least of (`query._unparsed`); a pin's rev, folder or group, a distribution's name and a path git's diff names
+  are printed escaped (`model.escaped`). Printed raw, a file named `a\nfake_finding.py` forged a line of an answer (an
+  outside report on 0.4.1), and one not UTF-8 stopped the MCP server (probed).
 - **Each repository's own graph is built as it is, never under its name**: a golden case answers otherwise under a
   `<repo>/` prefix (the standard library's, which looks at the tree's top; two did in 0.3.2); every file of codegraph's
   configuration names (`config.NAMES`) git lists, at any depth, goes to `build` as `config`, and into the repository's

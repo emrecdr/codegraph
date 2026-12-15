@@ -705,15 +705,16 @@ reading, each call case standing for a real call.
 `codegraph_rag`, in the same distribution, answers questions about a workspace: a folder of git repositories (every
 child folder that is one, a second working tree of one skipped), with an optional `codegraph-workspace.toml` that names
 repositories first (found elsewhere, or a child folder under another name), each with the files it withholds and what it
-exports, and leaves folders out; every folder left out is said. A repository it names inside another is read by it
-alone: the outer repository's imports into it are not followed, and a finding says so. It reads the repositories, never
-writes them: no git call it makes takes an optional lock, fetches (`protocol.allow=never`) or runs a program a
-repository's configuration names. It keeps its caches in `<workspace>/.codegraph/rag.*.json`: each repository's graph
-and words, and each file's facts and words by a hash of its text, so a re-open parses only the files whose text
-changed, and a document edited alone, which has a label of its own, builds nothing else again; a repository's graph or
-words past what a reader takes (256 MB) is built again at every open, and a finding says so. The files to parse
-are parsed on a pool of Python 3.14's interpreters where they are 20 or more and hold more than a million characters,
-an interpreter a million up to the CPUs.
+exports, and leaves folders out; every folder left out is said, one that may not be searched for a repository among
+them. A workspace or a manifest that cannot be read, or a manifest not UTF-8, is an error naming it. A repository it
+names inside another is read by it alone: the outer repository's imports into it are not followed, and a finding says
+so. It reads the repositories, never writes them: no git call it makes takes an optional lock, fetches
+(`protocol.allow=never`) or runs a program a repository's configuration names. It keeps its caches in
+`<workspace>/.codegraph/rag.*.json`: each repository's graph and words, and each file's facts and words by a hash of its
+text, so a re-open parses only the files whose text changed, and a document edited alone, which has a label of its own,
+builds nothing else again; a repository's graph or words past what a reader takes (256 MB) is built again at every open,
+and a finding says so. The files to parse are parsed on a pool of Python 3.14's interpreters where they are 20 or more
+and hold more than a million characters, an interpreter a million up to the CPUs.
 
 ### Python API
 

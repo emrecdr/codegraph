@@ -14,22 +14,23 @@ applyTo: "src/codegraph_rag/**/*.py"
   (`discover.diff`) is read by `diff-index` or `diff-tree`, never `git diff` (it rewrote `.git/index`), with each option
   of `_DIFF` for a reason given beside it, every filter driver turned off (`_unfiltered`), and no transport, as every
   git call has (`_GIT`); a new git call that reads a blob or the working tree takes the same guards, each probed in
-  `tests/rag/test_diff.py`. Every other module is pure: text and graphs in, records out; `records.py` alone starts a
-  pool, of interpreters, whose workers print nothing (they share the MCP server's stdout), and imports it only to start
-  one (a Python built without interpreters makes the records here). Every file of codegraph's configuration names
-  (`codegraph.config.NAMES`) git lists, at any depth, is read and passed to `build` as `config`, in the code's label
-  (`discover._configuration`). Markdown files are read for `docs.py` alone, under a label of their own
+  `tests/rag/test_diff.py`. A workspace or a manifest that cannot be read is a `ValueError` naming it, never an
+  `OSError` (a traceback, and a tool error with no reason), and a child folder that may not be searched for `.git` is a
+  `skipped` finding (`discover._children`). Every other module is pure: text and graphs in, records out; `records.py`
+  alone starts a pool, of interpreters, whose workers print nothing (they share the MCP server's stdout), and imports it
+  only to start one (a Python built without interpreters makes the records here). Every file of codegraph's
+  configuration names (`codegraph.config.NAMES`) git lists, at any depth, is read and passed to `build` as `config`, in
+  the code's label (`discover._configuration`). Markdown files are read for `docs.py` alone, under a label of their own
   (`Source.docs_label`), so a document edited alone rebuilds nothing else: their code spans and links to Python files
   become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost). A cache an open reads that
   is past what a reader takes (`codegraph.store.LOAD_MAX_BYTES`) is refused and built again at every open: a `cache`
-  finding says so (`cache.past_cap`).
-  A name an answer cannot print as it is (`model.CONTROL`: a control character, a line or paragraph separator, a
-  bidi control, or a name that is not UTF-8), a file's or a child folder's, is never read, and is said escaped: a
-  folder in a `skipped` finding, a repository's files in one `unparsed` finding (`discover._printable`), which every
-  answer about it is at least of (`query._unparsed`); what an answer prints from a repository's configuration (a
-  pin's rev, folder and group, a distribution's name) and a path git's diff names are escaped (`model.escaped`).
-  Printed raw, a newline forged a line of an answer (an outside report on 0.4.1), and a name not UTF-8 stopped the
-  MCP server: its stdio writer cannot write a lone surrogate (probed).
+  finding says so (`cache.past_cap`). A name an answer cannot print as it is (`model.CONTROL`: a control character, a
+  line or paragraph separator, a bidi control, or a name that is not UTF-8), a file's or a child folder's, is never
+  read, and is said escaped: a folder in a `skipped` finding, a repository's files in one `unparsed` finding
+  (`discover._printable`), which every answer about it is at least of (`query._unparsed`); what an answer prints from a
+  repository's configuration (a pin's rev, folder and group, a distribution's name) and a path git's diff names are
+  escaped (`model.escaped`). Printed raw, a newline forged a line of an answer (an outside report on 0.4.1), and a name
+  not UTF-8 stopped the MCP server: its stdio writer cannot write a lone surrogate (probed).
 - A file's record (`records.py`) is its facts and words from one parse, codegraph's own (`extract._parsed`, as every
   parse here: a notebook's IPython lines set aside as `build` sets them, 0.5.0), kept by path and text hash under
   `VERSION`, Python's version and the hash of `records.MAKERS`' source: a module the record's code imports goes in

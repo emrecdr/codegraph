@@ -215,14 +215,15 @@ by patching it under CPython.
   probed in `tests/rag/test_diff.py`); it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules,
   and a cache an open reads past what a reader takes (`LOAD_MAX_BYTES`), built again at every open, is a `cache` finding
   (`cache.past_cap`). All its I/O is in `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a
-  second working tree of a repository is skipped. Markdown files are read too, by the same rules, for `docs.py` alone,
-  under a label of their own: a document edited alone is linked again, and nothing else is built again. A name an
-  answer cannot print as it is (`model.CONTROL`: a control character, a line or paragraph separator, a bidi control,
-  or a name that is not UTF-8), a file's or a child folder's, is never read, and is said escaped: a folder in a
-  `skipped` finding, a repository's files in one `unparsed` finding, which every answer about it is at least of; a
-  pin's rev, folder or group, a distribution's name and a path git's diff names are printed escaped
-  (`model.escaped`). Printed raw, a file named `a\nfake_finding.py` forged a line of an answer (an outside report on
-  0.4.1), and one not UTF-8 stopped the MCP server (probed).
+  second working tree of a repository is skipped, and a child folder that may not be searched for `.git` is a `skipped`
+  finding; a workspace or a manifest that cannot be read, or a manifest not UTF-8, is a `ValueError` naming it (exit 2,
+  a tool error saying why). Markdown files are read too, by the same rules, for `docs.py` alone, under a label of their
+  own: a document edited alone is linked again, and nothing else is built again. A name an answer cannot print as it is
+  (`model.CONTROL`: a control character, a line or paragraph separator, a bidi control, or a name that is not UTF-8), a
+  file's or a child folder's, is never read, and is said escaped: a folder in a `skipped` finding, a repository's files
+  in one `unparsed` finding, which every answer about it is at least of; a pin's rev, folder or group, a distribution's
+  name and a path git's diff names are printed escaped (`model.escaped`). Printed raw, a file named `a\nfake_finding.py`
+  forged a line of an answer (an outside report on 0.4.1), and one not UTF-8 stopped the MCP server (probed).
 - A file is parsed once, and only where its text changed (`records.py`), by codegraph's own parse (`extract._parsed`, a
   notebook's IPython lines set aside as `build` sets them, 0.5.0): one record of facts and words per file, kept in
   `rag.<repo>.files.json` by path and text hash under `VERSION`, Python's version and the hash of `records.MAKERS`'

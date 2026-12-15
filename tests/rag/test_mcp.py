@@ -76,6 +76,10 @@ def test_a_question_asked_wrongly_is_a_tool_error_saying_why(tmp_path: Path) -> 
     (tmp_path / "codegraph-workspace.toml").write_text("[broken\n")
     with pytest.raises(Exception, match="does not parse"):
         asyncio.run(asked("find_code", {"question": "a"}))
+    # the principal audit of 2026-12-15, validated: a manifest not UTF-8 said no file, one unreadable nothing at all
+    (tmp_path / "codegraph-workspace.toml").write_bytes(b"\xff")
+    with pytest.raises(Exception, match=r"codegraph-workspace\.toml could not be read: not UTF-8"):
+        asyncio.run(asked("workspace", {}))
 
 
 def test_a_name_that_is_no_utf_8_is_said_escaped_and_the_answer_is_written_whole(

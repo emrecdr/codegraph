@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from rag_helpers import commit, git, partial_clone, repo, tripwire, write
 
-from codegraph_rag import Workspace, discover, query, render
+from codegraph_rag import Workspace, cli, discover, query, render
 from codegraph_rag.discover import MANIFEST, WITHHELD, contains, drift, members, read
 from codegraph_rag.model import Finding
 
@@ -51,6 +51,61 @@ def test_a_manifest_that_does_not_parse_is_said(tmp_path: Path) -> None:
     (tmp_path / MANIFEST).write_text("[workspace\n")
     with pytest.raises(ValueError, match="does not parse"):
         members(tmp_path)
+
+
+#: Where the process may not search a folder it lacks permission to: POSIX, as anyone but root (who may search any).
+UNSEARCHABLE = pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="a folder's mode refuses no one on Windows, nor root"
+)
+
+
+def test_a_manifest_not_utf_8_is_said_by_its_path(tmp_path: Path) -> None:
+    """The principal audit of 2026-12-15, validated: `codegraph_rag: 'utf-8' codec can't decode byte 0xff in position
+    24`, naming no file."""
+    (tmp_path / MANIFEST).write_bytes(b'[workspace]\nexclude = ["\xff"]\n')
+    with pytest.raises(ValueError, match=re.escape(f"{tmp_path / MANIFEST} could not be read: not UTF-8")):
+        members(tmp_path)
+
+
+@UNSEARCHABLE
+def test_a_manifest_or_a_workspace_that_cannot_be_read_is_said_by_its_path(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The principal audit of 2026-12-15, validated: chmod 000 on either gave the command line a traceback and exit 1,
+    and every MCP tool "Error executing tool workspace", the reason withheld; a `ValueError` naming it is a question
+    asked wrongly to both, exit 2 and a tool error that says why."""
+    (tmp_path / MANIFEST).write_text("[workspace]\n")
+    (tmp_path / MANIFEST).chmod(0)
+    with pytest.raises(ValueError, match=re.escape(f"{tmp_path / MANIFEST} could not be read: Permission denied")):
+        members(tmp_path)
+    assert cli.main(["-C", str(tmp_path), "repos"]) == cli.USAGE
+    assert capsys.readouterr().err == f"codegraph_rag: {tmp_path / MANIFEST} could not be read: Permission denied\n"
+    (tmp_path / MANIFEST).unlink()
+    tmp_path.chmod(0)
+    try:
+        with pytest.raises(ValueError, match=re.escape(f"{tmp_path} could not be read: Permission denied")):
+            members(tmp_path)
+    finally:
+        tmp_path.chmod(0o700)
+
+
+@UNSEARCHABLE
+def test_a_folder_that_cannot_be_searched_for_git_is_said(tmp_path: Path) -> None:
+    """`(child / ".git").exists()` is False where the folder may not be searched (EACCES), as for a folder of no
+    repository: a repository behind it vanished, the answer "0 repositories" and "No findings" (the principal audit of
+    2026-12-15, validated)."""
+    repo(tmp_path, "kept", {"a.py": ""})
+    hidden = repo(tmp_path, "hidden", {"a.py": ""})
+    repo(tmp_path, "excluded", {"a.py": ""}).chmod(0)
+    (tmp_path / MANIFEST).write_text('[workspace]\nexclude = ["excluded"]\n')
+    hidden.chmod(0)
+    try:
+        found, skipped = members(tmp_path)
+    finally:
+        hidden.chmod(0o700)
+        (tmp_path / "excluded").chmod(0o700)
+    assert [one.name for one in found] == ["kept"]
+    assert skipped == [Finding("skipped", "hidden", 0, discover.UNSEARCHED)]
 
 
 def test_files_are_read_as_git_lists_them_and_some_are_listed_unread(tmp_path: Path) -> None:

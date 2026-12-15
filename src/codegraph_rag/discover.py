@@ -43,6 +43,8 @@ MANIFEST = "codegraph-workspace.toml"
 WITHHELD = "withheld by the workspace manifest"
 #: Why a child folder is not read: its name begins every id an answer prints (`model.CONTROL`).
 CONTROLLED = "its name an answer cannot print as it is, never read"
+#: Why a child folder is not read: whether it holds `.git` cannot be asked.
+UNSEARCHED = "the folder may not be searched (permission denied), so whether it is a repository is not known"
 #: Each definite answer of `contains`, by repository, change and pin.
 _HOLDS: dict[tuple[Path, str, str], bool] = {}
 #: git by its full path, found once (where it is not there, by its name, which fails as it did): CPython starts a
@@ -164,8 +166,8 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     config = workspace_config(root)
     found, claimed, skipped, names = _listed_members(root, config)
     excluded = set(strings(table(config.get("workspace")).get("exclude")))
-    # A link among them is never followed (round 3): it could lead to any repository on the disk.
-    children = [child for child in root.iterdir() if _plain_folder(child) and (child / ".git").exists()]
+    children, unsearched = _children(root)
+    skipped += [Finding("skipped", escaped(one.name), 0, UNSEARCHED) for one in unsearched if one.name not in excluded]
     skipped += [Finding("skipped", escaped(one.name), 0, CONTROLLED) for one in children if CONTROL.search(one.name)]
     children = [child for child in children if not CONTROL.search(child.name)]
     skipped += [
@@ -184,6 +186,38 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
             found[child.name] = Member(child.name, child)
     carved, said = _carved(found, {name: identity for identity, name in claimed.items()})
     return [carved[name] for name in sorted(carved)], sorted([*skipped, *said])
+
+
+def _children(root: Path) -> tuple[list[Path], list[Path]]:
+    """The workspace's child folders that hold `.git`, and those that may not be searched for one, which are said: a
+    link among them is never followed (round 3 of 0.3.0's review), as it could lead to any repository on the disk.
+    `Path.exists` answers False where the folder may not be searched (EACCES), as for one with no `.git`, so a
+    repository behind it vanished, the answer "0 repositories" and "No findings"; and a workspace that cannot be read
+    raised `PermissionError`, a traceback on the command line and a tool error with no reason (the principal audit of
+    2026-12-15, validated): a `ValueError` naming it is a question asked wrongly, said by both."""
+    try:
+        folders = [child for child in root.iterdir() if _plain_folder(child)]
+    except OSError as exc:
+        raise ValueError(f"{root} could not be read: {_reason(exc)}") from exc
+    held = {child: _holds_git(child) for child in folders}
+    return [child for child, git in held.items() if git], [child for child, git in held.items() if git is None]
+
+
+def _holds_git(child: Path) -> bool | None:
+    """Whether a folder holds `.git` (a folder, or a file for a linked working tree), as `Path.exists` reads it; None
+    where the folder may not be searched to tell."""
+    try:
+        (child / ".git").stat()
+    except PermissionError:
+        return None
+    except OSError:
+        return False
+    return True
+
+
+def _reason(exc: OSError) -> str:
+    """Why a file or a folder could not be read, in the system's words without the path, which the caller says."""
+    return exc.strerror or type(exc).__name__
 
 
 def _listed_members(
@@ -278,12 +312,19 @@ def _plain_folder(child: Path) -> bool:
 
 
 def workspace_config(root: Path) -> dict[str, Any]:
-    """The workspace's manifest, or none: a manifest that does not parse is an error the person must see."""
+    """The workspace's manifest, or none: a manifest that cannot be read or does not parse is an error the person must
+    see, a `ValueError` naming it."""
     path = root / MANIFEST
     if not path.is_file():
         return {}
     try:
-        return table(tomllib.loads(path.read_text(encoding="utf-8")))
+        text = path.read_text(encoding="utf-8")
+    except OSError as exc:  # the principal audit of 2026-12-15, validated: chmod 000 gave a traceback
+        raise ValueError(f"{path} could not be read: {_reason(exc)}") from exc
+    except UnicodeDecodeError as exc:  # its message named no file
+        raise ValueError(f"{path} could not be read: not UTF-8 (byte {exc.start + 1})") from exc
+    try:
+        return table(tomllib.loads(text))
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path} does not parse: {exc}") from exc
 
