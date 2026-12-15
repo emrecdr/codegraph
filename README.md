@@ -301,9 +301,9 @@ parsed `.py` file whose path ends in the module's parts (`<folder>/pkg/mod.py` o
 `pkg.mod`, any folder, the top too), the import's status kept `external`. A lead, as `possible_callers` are, never kept
 in the graph; never a relative import, one through a package here on its path (a compiled `pkg._native`, which a copy
 elsewhere answers only as a regular package put first), nor one of the standard library's names, as link reads them
-(`tools/json.py` is noise for `import json`). Each file is read as if its folder alone were added, so one CPython passes
-over there is listed too: a module beside a package of its name (a run takes the package), or below a folder a module
-of its name stands in for (`a/b.py` beside `a.py`).
+(`tools/json.py` is noise for `import json`). A file is none where CPython passes over it at its folder, which takes a
+package's `__init__.py`, else a module, else a folder of neither: a module beside a package of its name, or below a
+folder a module of its name stands in for (`a/b.py` beside `a.py` and no `a/__init__.py` is no `a.b`).
 `installed=["dep/src"]` puts folders on every file's path, as an environment installs a dependency built in the same
 tree. A file's own `sys.path.insert` or `.append`, built from `__file__`, reaches the imports written after it, each
 step taken as CPython takes it (`os.path.dirname` and `.parent` drop the last part as written, a literal `..` among

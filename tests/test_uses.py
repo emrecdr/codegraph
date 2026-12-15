@@ -819,6 +819,48 @@ def test_every_file_that_would_answer_is_listed_but_one_not_parsed_and_a_stub() 
     assert g.off_path() == (OffPath("tests/test_mod.py", 1, "pkg.mod", answers),)
 
 
+#: At each folder, CPython 3.14's path finder takes a package's `__init__.py`, else a module, else a folder of neither.
+PASSED_OVER = {
+    "same/pkg/mod.py": "",
+    "same/pkg/mod/__init__.py": "",
+    "loose/pkg/mod.py": "",
+    "loose/pkg/mod/other.py": "",
+    "shadow/pkg.py": "",
+    "shadow/pkg/mod.py": "",
+    "regular/pkg.py": "",
+    "regular/pkg/__init__.py": "",
+    "regular/pkg/mod.py": "",
+    "tests/test_mod.py": "import pkg.mod\nimport mod\n",
+}
+
+
+def test_a_file_a_run_passes_over_at_its_folder_is_no_answer() -> None:
+    """Never guessed, as CPython 3.14 takes them at one folder: a package's `__init__.py` before a module of its name,
+    so `same/pkg/mod.py` is none for `pkg.mod` or `mod`, the package alone, nor where the package does not parse, as a
+    run still takes it, and fails; a module before a folder of no `__init__.py`, so `shadow/pkg/mod.py` is none for
+    `pkg.mod`, `pkg` being `shadow/pkg.py` and no package, though for `mod`, from `shadow/pkg`, it is. A folder of no
+    `__init__.py` beside a module of its name stands in for nothing (`loose/pkg/mod.py`), nor does a module beside a
+    package of its name (`regular/pkg.py`)."""
+    assert graph(PASSED_OVER).off_path() == (
+        OffPath(
+            "tests/test_mod.py", 1, "pkg.mod", ("loose/pkg/mod.py", "regular/pkg/mod.py", "same/pkg/mod/__init__.py")
+        ),
+        OffPath(
+            "tests/test_mod.py",
+            2,
+            "mod",
+            ("loose/pkg/mod.py", "regular/pkg/mod.py", "same/pkg/mod/__init__.py", "shadow/pkg/mod.py"),
+        ),
+    )
+    broken = {
+        "broken/pkg/mod.py": "",
+        "broken/pkg/mod/__init__.py": "def (:\n",
+        "tests/test_mod.py": "import pkg.mod\n",
+    }
+    assert [one.status for one in graph(broken).imports] == ["external"]
+    assert graph(broken).off_path() == ()
+
+
 def test_a_resolved_import_a_relative_one_the_standard_library_s_and_one_through_a_package_here_are_no_leads() -> None:
     """An import a file here answers is no lead, nor a relative one, never outside; nor one whose top name is the
     standard library's, as link reads it (delta's `_standard`): for `import json`, `tools/json.py` is noise. Nor one

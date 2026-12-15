@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1020 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1021 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -85,8 +85,8 @@ queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `
 `possible_callers` (adk-review, amb #1180) lists apart, as leads, the calls resolved nowhere named like a definition
 (`_written_as`), in the files that reach its file by imports or hold a caller; codegraph_rag reads the same rule.
 `off_path` (adk-review, amb #1237 item 8, #1247) lists apart too each import `external` that a parsed `.py` file here
-would answer were its folder on the path (`<folder>/a/b.py`, `<folder>/a/b/__init__.py`), its status kept, never one
-through a package here or of a standard library name; never stored. A
+would answer were its folder on the path (`<folder>/a/b.py`, `<folder>/a/b/__init__.py`, none CPython passes over at its
+folder), its status kept, never one through a package here or of a standard library name; never stored. A
 `Use` is a name a definition's code uses (`user` its qualified name, empty for the module's own code), with what it
 reaches as an import's `status` says: `symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override
 may run instead; an override in a test file only where a way leads its object to the use (`model._Ways`: one file

@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1020 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1021 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -120,12 +120,12 @@ reach its file by imports or hold a caller (`_near`): leads, never in `callers`,
 reads the same rule (`_written_as`, `_called_name`) and keeps its own scope across repositories. `off_path` (adk-review,
 amb #1237 item 8, #1247) gives, apart too, each import `external` that a parsed `.py` file here would answer were its
 folder on the path (`OffPath`: `<folder>/a/b.py` or `<folder>/a/b/__init__.py` for `a.b`, one lookup in `_answering`,
-each file's module tails), its status kept, never one through a package here or of a standard library name: a lead,
-never stored. words.py splits identifiers on case and underscores for `Graph.matching`. store.py keeps a graph at
-`<root>/.codegraph/graph.json`, where both tools look (`save`, `load`, `path_of`, each taking the folder as a string or
-any path-like; agreed with adk-review, amb #721-#725): a folder that ignores itself, written whole or not at all, never
-through a link, read only from a regular file, up to a cap and only as this version wrote it, every failure a
-`StoreError`.
+each file's module tails, none CPython passes over at its folder: `_answers_from`), its status kept, never one through a
+package here or of a standard library name: a lead, never stored. words.py splits identifiers on case and underscores
+for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`,
+`path_of`, each taking the folder as a string or any path-like; agreed with adk-review, amb #721-#725): a folder that
+ignores itself, written whole or not at all, never through a link, read only from a regular file, up to a cap and only
+as this version wrote it, every failure a `StoreError`.
 
 delta.py compares two graphs of one repository, before and after a change (`diff(base, head) -> Delta`, adk-review's
 review of a change, amb #1179-#1181): pure, no text or I/O; `Delta` is no part of a stored graph, so `SCHEMA` holds.

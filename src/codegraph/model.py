@@ -328,11 +328,9 @@ class Graph:
         own), never one an install puts after it (CPython 3.14), and `import json` means the library's, so
         `tools/json.py` is noise; nor one through a package here on its path (`packages`, a compiled `pkg._native`),
         which a copy elsewhere answers only as a regular package put before it on the path (CPython 3.14: a namespace
-        copy never, and a run's order is not followed); never a file not parsed. Each import once, by its path, line
-        and module as written (`from m import a, b` is one), sorted. A named limit: each file is read as if its folder
-        alone were added, so one CPython would pass over at that folder is listed too, a module beside a package of its
-        name (`a/b.py` beside `a/b/__init__.py`, which a run takes) or below a folder a module of its name stands in for
-        (`a/b.py` beside `a.py`, which makes `a` no package)."""
+        copy never, and a run's order is not followed); never a file not parsed, nor one CPython passes over at its
+        folder (`_answering`: `a/b.py` beside `a/b/__init__.py`, or beside `a.py`, which makes `a` no package). Each
+        import once, by its path, line and module as written (`from m import a, b` is one), sorted."""
         found = {
             OffPath(one.path, one.line, one.module, files)
             for one in self.imports
@@ -540,12 +538,18 @@ class Graph:
         """Each module's parts, and the files parsed here that would answer it, were the folder before those parts on
         the path, for `off_path`: each `.py` file under each tail of its module's parts, `src/pkg/mod.py` under
         `(pkg, mod)` and `(mod)` (and `(src, pkg, mod)`), a package by its `__init__.py` under its folder's. Built once,
-        a few keys a file, so a question is one lookup an import. A stub, `.pyi`, answers no run, and is none."""
+        a few keys a file, so a question is one lookup an import. A stub, `.pyi`, answers no run, and is none. Each name
+        as CPython 3.14's path finder takes it at one folder, a package's `__init__.py`, else a module, else a folder of
+        neither: a module beside a package of its name is none (`a/b.py` beside `a/b/__init__.py`), and none under a
+        folder a module of its name stands in for, from a folder above it (`a/b.py` beside `a.py`, with no
+        `a/__init__.py`, is no `a.b`, as `a` is no package, but is `b` from `a/`); a file listed and not parsed stands
+        in all the same, as a run still finds it (`_answers_from`)."""
+        listed = {one.path for one in self.files}
         held: dict[tuple[str, ...], list[str]] = {}
         for one in self.files:
             if one.parsed and one.path.endswith(".py"):
                 parts = module_parts(one.path)
-                for start in range(len(parts)):
+                for start in range(_answers_from(one.path, parts, listed), len(parts)):
                     held.setdefault(parts[start:], []).append(one.path)
         return {parts: tuple(sorted(paths)) for parts, paths in held.items()}
 
@@ -960,6 +964,20 @@ def module_parts(path: str) -> tuple[str, ...]:
     """A file's dotted module parts by its path: `src/pkg/core.py` is `(src, pkg, core)`; a package is its folder."""
     parts = PurePosixPath(path).with_suffix("").parts
     return parts[:-1] if parts and parts[-1] == "__init__" else parts
+
+
+def _answers_from(path: str, parts: tuple[str, ...], listed: set[str]) -> int:
+    """The first of `parts`, a `.py` file's module parts, it answers from, were the folder before that part on the path
+    (`Graph._answering`), as CPython 3.14's path finder takes a name at one folder: a package's `__init__.py`, else a
+    module, else a folder of neither. None, `len(parts)`, for a module beside a package of its name (`a/b.py` beside
+    `a/b/__init__.py`, which a run imports); past each folder a module of its name stands in for (`a/b.py` beside `a.py`
+    and no `a/__init__.py`: `import a.b` raises, `a` no package). Each by `listed`, every file listed, parsed or not, as
+    a run finds one either way (an `__init__.py` that does not parse is still the package, and raises)."""
+    if stem_of(path) != "__init__" and f"{path.removesuffix('.py')}/__init__.py" in listed:
+        return len(parts)
+    folders = ["/".join(parts[: at + 1]) for at in range(len(parts) - 1)]
+    hidden = [at for at, one in enumerate(folders) if f"{one}.py" in listed and f"{one}/__init__.py" not in listed]
+    return hidden[-1] + 1 if hidden else 0
 
 
 def stem_of(path: str) -> str:
