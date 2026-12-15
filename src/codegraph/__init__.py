@@ -7,7 +7,7 @@ way. `extract`, the function, stays in `codegraph.extract`: exported here, it wo
 
 from . import store
 from .build import build
-from .delta import BrokenImport, BrokenUse, Delta, diff
+from .delta import BrokenImport, BrokenUse, Delta, Misfit, diff
 from .extract import FileFacts, facts_of
 from .model import SCHEMA, VERSION, Covers, File, Graph, Import, Inherit, OffPath, Symbol, Use, looks_like_test
 from .reach import Changed, Impact, Override, Touched, User, UseStep, impact
@@ -26,6 +26,7 @@ __all__ = [
     "Impact",
     "Import",
     "Inherit",
+    "Misfit",
     "OffPath",
     "Override",
     "Symbol",

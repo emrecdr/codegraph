@@ -3864,6 +3864,268 @@
           "model.py::Graph.open_bases"
         ]
       }
+    },
+    {
+      "name": "a function that lost a parameter misfits each call still passing it by position",
+      "from": "codegraph 0.5.0, the graph diff's misfits (amb #1247, #1249, #1251, #1252): under CPython 3.14, the base's revised(1, 2) runs; the head's raises TypeError: revision() takes 1 positional argument but 2 were given. Real shape: adk_spec/interfaces/cli.py:2481, revision(change.deltas, deltas)",
+      "files": {
+        "convert.py": "def revision(before, after):\n    return before, after\n",
+        "cli.py": "from convert import revision\n\n\ndef revised(deltas, given):\n    return revision(deltas, given)\n"
+      },
+      "head": {
+        "convert.py": "def revision(before):\n    return before\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "misfits": [
+          [
+            "cli.py",
+            "revised",
+            "revision",
+            "call",
+            "convert.py::revision",
+            "too many",
+            ""
+          ]
+        ],
+        "missing_imports": []
+      }
+    },
+    {
+      "name": "a keyword a function no longer takes misfits its call",
+      "from": "codegraph 0.5.0, the graph diff's misfits (amb #1247, #1249, #1251, #1252): under CPython 3.14, the base's report() runs; the head's raises TypeError: finding() got an unexpected keyword argument 'line'. Real shape: adk_spec/domain/evidence_md.py:119, finding(code, message, path=path, line=line)",
+      "files": {
+        "evidence.py": "def finding(code, message, *, path=None, line=None):\n    return code, message, path, line\n",
+        "report.py": "from evidence import finding\n\n\ndef report():\n    return finding(\"E1\", \"gone\", path=\"a.py\", line=3)\n"
+      },
+      "head": {
+        "evidence.py": "def finding(code, message, *, path=None, row=None):\n    return code, message, path, row\n"
+      },
+      "broken": {
+        "uses": [],
+        "misfits": [
+          [
+            "report.py",
+            "report",
+            "finding",
+            "call",
+            "evidence.py::finding",
+            "unknown keyword",
+            "line"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a parameter moved first takes a call's positional argument and then its keyword twice",
+      "from": "codegraph 0.5.0, the graph diff's misfits (amb #1247, #1249, #1251, #1252): under CPython 3.14, the base's pick() runs; the head's raises TypeError: choice_of() got multiple values for argument 'ids'. Real shape: adk_review/agent.py:26, choice_of(models, ids=...)",
+      "files": {
+        "models.py": "def choice_of(models, given=None, own=None, ids=None):\n    return models, ids\n",
+        "agent.py": "from models import choice_of\n\n\ndef pick(models):\n    return choice_of(models, ids=[\"m1\"])\n"
+      },
+      "head": {
+        "models.py": "def choice_of(ids, models=None, given=None, own=None):\n    return models, ids\n"
+      },
+      "broken": {
+        "uses": [],
+        "misfits": [
+          [
+            "agent.py",
+            "pick",
+            "choice_of",
+            "call",
+            "models.py::choice_of",
+            "twice",
+            "ids"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a parameter made positional-only misfits a call passing it by keyword",
+      "from": "codegraph 0.5.0, the graph diff's misfits (amb #1247, #1249, #1251, #1252): under CPython 3.14, the base's check() runs; the head's raises TypeError: coverage() got some positional-only arguments passed as keyword arguments: 'owed, nameable'. Real shape: adk_spec/domain/check.py:75, coverage(groups, owed=..., nameable=...)",
+      "files": {
+        "tasks.py": "def coverage(groups, *, owed, nameable):\n    return groups, owed, nameable\n",
+        "check.py": "from tasks import coverage\n\n\ndef check(groups):\n    return coverage(groups, owed=frozenset(), nameable=frozenset())\n"
+      },
+      "head": {
+        "tasks.py": "def coverage(groups, owed, nameable, /):\n    return groups, owed, nameable\n"
+      },
+      "broken": {
+        "uses": [],
+        "misfits": [
+          [
+            "check.py",
+            "check",
+            "coverage",
+            "call",
+            "tasks.py::coverage",
+            "positional-only",
+            "owed"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a method called on its own object is passed the object first",
+      "from": "codegraph 0.5.0, the graph diff's misfits (amb #1247, #1249, #1251, #1252): under CPython 3.14, the base's App().failed() runs; the head's raises TypeError: App._log_progress() takes 1 positional argument but 2 were given. Real shape: tui/tui/app.py:2430, self._log_progress(f\"... could not be read: {exc}\")",
+      "files": {
+        "app.py": "class App:\n    def _log_progress(self, line, *, safe=False):\n        return line\n\n    def failed(self):\n        return self._log_progress(\"could not be read\")\n"
+      },
+      "head": {
+        "app.py": "class App:\n    def _log_progress(self, *, safe=False):\n        return safe\n\n    def failed(self):\n        return self._log_progress(\"could not be read\")\n"
+      },
+      "broken": {
+        "uses": [],
+        "misfits": [
+          [
+            "app.py",
+            "App.failed",
+            "self._log_progress",
+            "call",
+            "app.py::App._log_progress",
+            "too many",
+            ""
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a class method called through its class is passed the class first",
+      "from": "codegraph 0.5.0, the graph diff's misfits (amb #1247, #1249, #1251, #1252): under CPython 3.14, the base's open_here() runs; the head's raises TypeError: Workspace.find() takes 1 positional argument but 2 were given. Real shape: adk_spec/agent.py:33, Workspace.find(start)",
+      "files": {
+        "workspace.py": "class Workspace:\n    @classmethod\n    def find(cls, start):\n        return cls()\n",
+        "agent.py": "from workspace import Workspace\n\n\ndef open_here(start):\n    return Workspace.find(start)\n"
+      },
+      "head": {
+        "workspace.py": "class Workspace:\n    @classmethod\n    def find(cls):\n        return cls()\n"
+      },
+      "broken": {
+        "uses": [],
+        "misfits": [
+          [
+            "agent.py",
+            "open_here",
+            "Workspace.find",
+            "call",
+            "workspace.py::Workspace.find",
+            "too many",
+            ""
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a dataclass that gained a required field misfits its creation, which takes no self",
+      "from": "codegraph 0.5.0, the graph diff's misfits (amb #1247, #1249, #1251, #1252): under CPython 3.14, the base's known() runs; the head's raises TypeError: Known.__init__() missing 1 required positional argument: 'owed'. Real shape: adk_spec/agent.py:35, Known(living, taken)",
+      "files": {
+        "state.py": "from dataclasses import dataclass, field\n\n\n@dataclass\nclass Known:\n    living: list\n    taken: list\n    kept: list = field(default_factory=list)\n",
+        "agent.py": "from state import Known\n\n\ndef known(living, taken):\n    return Known(living, taken)\n"
+      },
+      "head": {
+        "state.py": "from dataclasses import dataclass, field\n\n\n@dataclass\nclass Known:\n    living: list\n    taken: list\n    owed: list\n    kept: list = field(default_factory=list)\n"
+      },
+      "broken": {
+        "uses": [],
+        "misfits": [
+          [
+            "agent.py",
+            "known",
+            "Known",
+            "call",
+            "state.py::Known",
+            "missing",
+            "owed"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "a call on a declared object that an override still takes is no misfit",
+      "from": "codegraph 0.5.0, the graph diff's misfits (amb #1247, #1249, #1251, #1252): an object declared Rule may be a Strict, whose check still takes the call (a misfit only where it fits none it may run, adk-review's yes in amb #1252); under CPython 3.14 the head's judge(Strict()) runs and judge(Rule()) raises TypeError: Rule.check() takes 3 positional arguments but 5 were given, so which raises turns on the object. Real shape: adk_review/core/rules.py's Rule.check, overridden by each rule (adk_review/judge/rules/named_secrets.py:110)",
+      "files": {
+        "rules.py": "class Rule:\n    def check(self, path, line, number, extra):\n        return False\n\n\nclass Strict(Rule):\n    def check(self, path, line, number, extra):\n        return True\n\n\ndef judge(rule: Rule):\n    return rule.check(\"a.py\", \"x = 1\", 3, 4)\n"
+      },
+      "head": {
+        "rules.py": "class Rule:\n    def check(self, path, line):\n        return False\n\n\nclass Strict(Rule):\n    def check(self, path, line, *rest):\n        return True\n\n\ndef judge(rule: Rule):\n    return rule.check(\"a.py\", \"x = 1\", 3, 4)\n"
+      },
+      "broken": {
+        "uses": [],
+        "misfits": []
+      }
+    },
+    {
+      "name": "a class left abstract by a new abstract method of its base misfits its creation",
+      "from": "codegraph 0.5.0, the graph diff's misfits (amb #1247, #1249, #1251, #1252): under CPython 3.14, the base's make() runs; the head's raises TypeError: Can't instantiate abstract class NamedSecrets without an implementation for abstract method 'explain'. Real shape: adk_review/core/rules.py's Rule(AnyRule(ABC)), and tests/test_rules.py:83, NamedSecrets()",
+      "files": {
+        "rules.py": "from abc import ABC, abstractmethod\n\n\nclass AnyRule(ABC):\n    @abstractmethod\n    def hits(self, files):\n        ...\n\n\nclass Rule(AnyRule):\n    @abstractmethod\n    def check(self, path, line):\n        ...\n\n    def hits(self, files):\n        return [one for one in files if self.check(one, \"\")]\n",
+        "named_secrets.py": "from rules import Rule\n\n\nclass NamedSecrets(Rule):\n    def check(self, path, line):\n        return False\n\n\ndef make():\n    return NamedSecrets()\n"
+      },
+      "head": {
+        "rules.py": "from abc import ABC, abstractmethod\n\n\nclass AnyRule(ABC):\n    @abstractmethod\n    def hits(self, files):\n        ...\n\n\nclass Rule(AnyRule):\n    @abstractmethod\n    def check(self, path, line):\n        ...\n\n    @abstractmethod\n    def explain(self):\n        ...\n\n    def hits(self, files):\n        return [one for one in files if self.check(one, \"\")]\n"
+      },
+      "broken": {
+        "uses": [],
+        "misfits": [
+          [
+            "named_secrets.py",
+            "make",
+            "NamedSecrets",
+            "call",
+            "named_secrets.py::NamedSecrets",
+            "abstract",
+            "explain"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "an import of a name its module binds no way, added by the change, is a missing import",
+      "from": "codegraph 0.5.0, the graph diff's missing imports (amb #1248): under CPython 3.14, the base's import of cli runs; the head's raises ImportError: cannot import name 'outside' from 'paths'. Real shape: adk_spec/workspace/paths.py's inside, imported by name",
+      "files": {
+        "paths.py": "def inside(path):\n    return path\n",
+        "cli.py": "from paths import inside\n"
+      },
+      "head": {
+        "cli.py": "from paths import inside, outside\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "missing_imports": [
+          [
+            "cli.py",
+            "paths",
+            "outside",
+            "outside"
+          ]
+        ]
+      }
+    },
+    {
+      "name": "an import the change breaks by removing its name is broken, never missing as well",
+      "from": "codegraph 0.5.0, the graph diff's missing imports (amb #1248): under CPython 3.14, the base's import of cli runs; the head's raises ImportError: cannot import name 'inside' from 'paths'. The import lost paths.py::inside, which broken_imports says; missing_imports leaves it. Real shape: adk_spec/workspace/paths.py's inside, imported by name",
+      "files": {
+        "paths.py": "def inside(path):\n    return path\n",
+        "cli.py": "from paths import inside\n"
+      },
+      "head": {
+        "paths.py": "def within(path):\n    return path\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [
+          [
+            "cli.py",
+            "paths",
+            "inside",
+            "inside",
+            "paths.py::inside"
+          ]
+        ],
+        "missing_imports": []
+      }
     }
   ]
 }

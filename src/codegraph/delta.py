@@ -57,7 +57,21 @@ followed), nor a module's own, `x: T = 1` at its top, which raises only where it
 round 2 of 0.4.1, CPython 3.14), a class body's still broken, as pydantic evaluates those; and a file the head lists
 unparsed is not known, so none of its definitions is removed and nothing that reached one broken, every answer "at
 least" (`head.unparsed()`), nor one the base lists unparsed added, each at its head path where git moved it (review
-round 2 of 0.4.1)."""
+round 2 of 0.4.1). A limit: the broken-import rule reads the two graphs alone, so a module that binds the name through
+`globals()`, `exec(`, `sys.modules`, a function's `global` or a dunder, which link's guard reads from the files' facts
+for `missing` (codegraph 0.5.0), its definition removed, is read as breaking an import of it.
+
+Since codegraph 0.5.0 (amb #1247, #1249, #1251, #1252, #1248): the head's calls that cannot run what they reach
+(`misfits`, `_Fits`), each signed definition's parameters (`Symbol.params`) against the call's arguments
+(`Use.arguments`) as CPython 3.14 binds them, and a class created that `ABCMeta` leaves abstract; and the head's imports
+of a name their module binds no way (`missing_imports`, status `missing`), one a removed name breaks left to
+`broken_imports`. Each what the base did not hold so, paired as a use or an import is. Never guessed: a call may run
+several definitions (a diamond's, `super()`'s on two bases, one of several classes' members, a dispatching call's
+overrides), and is a misfit only where it fits none, each signed and each what runs; where its record does not say
+whether a method is bound, both readings are taken (`_Fits._receiver`). Checked against CPython 3.14 by tests that run
+each shape, and on the standard library's 321,802 calls: 64 misfits, 63 raising TypeError (its tests of it), one a
+test's `run.print_exception = fake`, a definition replaced from outside its module, which no graph records (a
+limit)."""
 
 from __future__ import annotations
 
@@ -65,10 +79,11 @@ import sys
 from collections import defaultdict
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
+from functools import cache
 from itertools import chain
 from pathlib import PurePosixPath
 
-from .model import LOCALS, Graph, Import, Symbol, Use, _file_of
+from .model import _EVERY_CLASS, LOCALS, Graph, Import, Symbol, Use, _file_of
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -92,6 +107,22 @@ class BrokenImport:
     lost: str
 
 
+@dataclass(frozen=True, slots=True, order=True)
+class Misfit:
+    """A head call that cannot run what it reaches, which the base did not hold so (codegraph 0.5.0, amb #1247, #1249,
+    #1251, #1252): `use`, the head's call; `symbol`, the definition whose signature it misfits, by id (a function, a
+    method, a plain class's `__init__` or `__new__`, the class itself where Python makes its `__init__`, and the class
+    for an abstract one); `why`, as CPython 3.14's TypeError says it, `too many` (positional arguments), `missing` (a
+    required parameter), `unknown keyword`, `twice` (by position and by keyword), `positional-only` (passed by keyword)
+    or `abstract` (a class whose methods are left abstract); `name`, the parameter, the keyword or the method left
+    abstract, empty for `too many`."""
+
+    use: Use
+    symbol: str
+    why: str
+    name: str
+
+
 @dataclass(frozen=True, slots=True)
 class Delta:
     """`diff`'s answer, each tuple sorted: the definitions `removed` and `added`, by id (one moved is one of each);
@@ -99,7 +130,9 @@ class Delta:
     turns on how the code runs, and an import of a name a module's own `__getattr__` may answer, apart; and
     `possibly_broken`, the head's calls no graph resolves named like a removed definition (`Graph.possible_callers`),
     and its uses that lost their definition where a star import or a module's own `__getattr__` may bind the name in
-    its place (`_open`, `_After.asked`), apart again: leads, never breaks."""
+    its place (`_open`, `_After.asked`), apart again: leads, never breaks. Since codegraph 0.5.0 (amb #1247, #1248):
+    `misfits`, the head's calls whose arguments cannot fit what they run (`Misfit`, `_Fits`), and `missing_imports`,
+    the head's imports of a name their module binds no way (status `missing`), each the base did not hold so."""
 
     removed: tuple[Symbol, ...] = ()
     added: tuple[Symbol, ...] = ()
@@ -107,6 +140,8 @@ class Delta:
     broken_imports: tuple[BrokenImport, ...] = ()
     ambiguous: tuple[BrokenUse | BrokenImport, ...] = ()
     possibly_broken: tuple[Use, ...] = ()
+    misfits: tuple[Misfit, ...] = ()
+    missing_imports: tuple[Import, ...] = ()
 
 
 def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> Delta:
@@ -138,6 +173,41 @@ def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> De
         tuple(sorted(imports)),
         (*sorted(maybe_uses), *sorted(maybe_imports)),
         tuple(sorted(leads)),
+        _misfits(base, head, where),
+        _missing(base.imports, head.imports, where, {one.head for one in (*imports, *maybe_imports)}),
+    )
+
+
+def _misfits(base: Graph, head: Graph, moved: Mapping[str, str]) -> tuple[Misfit, ...]:
+    """The head's calls that cannot run what they reach (`_Fits.misfit`), each but one whose base, paired as a use is
+    (`_paired`: by path, user, name and kind, in line order), was a misfit there too: what the change did not make. The
+    base is read only where the head holds one."""
+    after = _Fits(head)
+    found = {
+        one: Misfit(one, *held) for one in head.uses if (held := after.misfit(one)) is not None and after.first(one)
+    }
+    if not found:
+        return ()
+    before = _Fits(base)
+    calls = [one for one in base.uses if one.kind == "call"], [one for one in head.uses if one.kind == "call"]
+    for was, now in _paired(*calls, _use_key, moved):
+        if now in found and before.misfit(was) is not None:
+            del found[now]
+    return tuple(sorted(found.values()))
+
+
+def _missing(
+    base: Sequence[Import], head: Sequence[Import], moved: Mapping[str, str], told: Set[Import]
+) -> tuple[Import, ...]:
+    """The head's imports whose status is `missing` (`from m import name`, m a file here that binds the name no way:
+    ImportError) that the base, paired by path, module, name and the name bound (`_paired`), did not hold `missing`:
+    one the change adds, or changes to a name the module never binds (amb #1248). One it breaks by removing the name is
+    `broken_imports`' (`told`), with what it lost, and not listed twice."""
+    paired = {now: was for was, now in _paired(base, head, _import_key, moved)}
+    return tuple(
+        one
+        for one in head
+        if one.status == "missing" and one not in told and (one not in paired or paired[one].status != "missing")
     )
 
 
@@ -377,6 +447,11 @@ def _use_key(one: Use, path: str) -> Hashable:
     return path, one.user, one.name, one.kind
 
 
+def _call_key(one: Use) -> Hashable:
+    """A call site, its records each a definition it may run: its path, user, line, name, arguments and last line."""
+    return one.path, one.user, one.line, one.name, one.arguments, one.last
+
+
 def _written_key(one: Use, path: str) -> Hashable:
     return path, one.user, one.name
 
@@ -471,3 +546,486 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
             else:
                 (broken if verdict == "broken" else ambiguous).append(make(was, now, lost))
     return broken, ambiguous, leads
+
+
+# Calls that cannot fit what they run (codegraph 0.5.0, amb #1247, #1249, #1251, #1252)
+
+#: The methods Python binds to the class however they are called, as a class method (its data model, CPython 3.14).
+_CLASS_BOUND = frozenset({"__init_subclass__", "__class_getitem__"})
+#: The method Python never binds, a static method: `__new__`, which a class's creation passes the class.
+_STATIC = "__new__"
+_ABC, _ABCMETA = "abc.ABC", "abc.ABCMeta"
+#: The standard library's metaclasses, by their full names as `Graph.open_bases` gives them (`_Fits._on_metaclass`).
+_METACLASSES = frozenset({"type", "builtins.type", "abc.ABCMeta", "enum.EnumType", "enum.EnumMeta"})
+#: The marks of a class whose `__init__` Python makes (sign.py).
+_MAKER_MARKS = frozenset({"dataclass", "namedtuple", "pydantic"})
+
+
+@dataclass(frozen=True, slots=True)
+class _Signature:
+    """A signature as `Symbol.params` writes it, read as CPython binds a call to it: `positional`, each parameter taken
+    by position, and whether it has a default, the first `only` of them by position alone; `rest` where `*args` takes
+    more; `keyword`, those taken by name alone; `extra` where `**kwargs` takes any other name."""
+
+    positional: tuple[tuple[str, bool], ...]
+    only: int
+    rest: bool
+    keyword: tuple[tuple[str, bool], ...]
+    extra: bool
+
+
+@cache
+def _signature(params: tuple[str, ...]) -> _Signature:
+    """`params` read once each, as many definitions share a signature (`self`, `self, x`)."""
+    positional: list[tuple[str, bool]] = []
+    keyword: list[tuple[str, bool]] = []
+    only, rest, extra, starred = 0, False, False, False
+    for one in params:
+        if one == "/":
+            only = len(positional)
+        elif one.startswith("**"):
+            extra = True
+        elif one.startswith("*"):
+            starred, rest = True, one != "*"
+        else:
+            (keyword if starred else positional).append((one.removesuffix("="), one.endswith("=")))
+    return _Signature(tuple(positional), only, rest, tuple(keyword), extra)
+
+
+def _misfit_of(params: tuple[str, ...], arguments: tuple[str, ...], bound: bool) -> tuple[str, str] | None:
+    """Why a call's `arguments` (`Use.arguments`, none `*` or `**`) cannot fit `params`, with the parameter or keyword
+    it names, or None where they fit; `bound` where Python passes the object or the class first. In CPython 3.14's
+    order (`initialize_locals`), each checked by a call that raises TypeError: the keywords in the order written, then
+    too many positional arguments, then the first required parameter not passed, by position before by name alone."""
+    held = _signature(params)
+    given = arguments.count("") + bound
+    named = [one for one in arguments if one]
+    if (found := _keywords(held, named, given)) is not None:
+        return found
+    if given > len(held.positional) and not held.rest:
+        return "too many", ""
+    filled = {name for name, _default in held.positional[:given]}
+    filled |= set(named) & {name for name, _default in (*held.positional[held.only :], *held.keyword)}
+    return next(
+        (
+            ("missing", name)
+            for name, default in (*held.positional, *held.keyword)
+            if not default and name not in filled
+        ),
+        None,
+    )
+
+
+def _keywords(held: _Signature, named: list[str], given: int) -> tuple[str, str] | None:
+    """The first keyword that cannot be taken, as CPython 3.14 reads them in the order written: one no parameter
+    takes by name, where no `**kwargs` takes it, is `positional-only` where any keyword names a parameter taken by
+    position alone (CPython names that one, whichever keyword came first), else `unknown keyword`; one naming a
+    parameter a positional argument filled, `twice`. A positional-only name with `**kwargs` goes in it, its parameter
+    then missing (CPython 3.14: `def f(a, /, **kw)`, `f(a=1)`, missing 'a')."""
+    by_position = {name: at for at, (name, _default) in enumerate(held.positional) if at >= held.only}
+    by_name = by_position.keys() | {name for name, _default in held.keyword}
+    only = {name for name, _default in held.positional[: held.only]}
+    for one in named:
+        if one not in by_name:
+            if held.extra:
+                continue
+            if passed := next((other for other in named if other in only), None):
+                return "positional-only", passed
+            return "unknown keyword", one
+        if by_position.get(one, given) < given:
+            return "twice", one
+    return None
+
+
+class _Fits:
+    """Whether each call of one graph can run what it reaches (`misfit`): its `arguments` against the signature of each
+    definition it may run (`Symbol.params`, where `signed`), bound or not as Python calls it, and a class's creation
+    against what makes its object, or the class left abstract. Never guessed: a call that passes `*` or `**`, a
+    definition unsigned, or one that may not be what runs is none; where a call may run several, it is one only where
+    it fits none."""
+
+    def __init__(self, graph: Graph) -> None:
+        self.graph = graph
+        self.symbols = {one.id: one for one in graph.symbols}
+        self.kinds = graph._kinds
+        self.members: dict[str, list[str]] | None = None
+        #: Each call site's records: a diamond's member (`lookup`'s several), a `super()` member found on two bases,
+        #: is one record a definition, each of one call.
+        self.calls: dict[Hashable, list[Use]] = defaultdict(list)
+        for one in graph.uses:
+            if one.kind == "call":
+                self.calls[_call_key(one)].append(one)
+        self.found: dict[Hashable, tuple[str, str, str] | None] = {}
+        self.abstract: dict[str, str] = {}
+        self.metas: dict[str, bool] = {}
+
+    def first(self, use: Use) -> bool:
+        """Whether a call's record is the first of its call site's, which a misfit is told by."""
+        return self.calls.get(_call_key(use), [use])[0] == use
+
+    def misfit(self, use: Use) -> tuple[str, str, str] | None:
+        """The definition, why and name of a call that cannot run what it reaches, or None, the same for each record of
+        its call site (`_call_key`), read once: each record reaching a definition (`local`), or several classes'
+        members (`ambiguous` with definitions as its candidates); named by the record's own where one, else the first
+        by id. One record of the call reaching nothing here, or a file, makes it none."""
+        if use.kind != "call" or "*" in use.arguments or "**" in use.arguments:
+            return None
+        if (key := _call_key(use)) not in self.found:
+            self.found[key] = self._site(self.calls.get(key, [use]))
+        return self.found[key]
+
+    def _site(self, group: list[Use]) -> tuple[str, str, str] | None:
+        use = group[0]
+        reached: list[str] = []
+        for one in group:
+            if one.status == "local" and one.symbol:
+                reached.append(one.symbol)
+            elif one.status == "ambiguous" and all(held in self.kinds for held in one.candidates):
+                reached += one.candidates
+            else:
+                return None
+        reached = sorted(set(reached))
+        dispatch = any(one.dispatch for one in group)
+        kinds = {self.kinds.get(one) for one in reached}
+        if kinds == {"class"}:
+            return self._made(use, reached[0], dispatch) if len(reached) == 1 else None
+        return self._ran(use, reached, dispatch) if kinds <= {"function", "method"} else None
+
+    # A function's or a method's call
+
+    def _ran(self, use: Use, reached: list[str], dispatch: bool) -> tuple[str, str, str] | None:
+        """A call of functions or methods: a misfit only where it fits none it may run, the reached and, where it
+        dispatches, each override a way leads to (`Graph.overrides`, `_may_run`), each signed; named by the first
+        reached. A member of a `typing.Protocol` class, dispatched, is none: an object of any class holding the members
+        may run it, which no override lists; nor is one on a metaclass's own receiver (`_on_metaclass`). Checked last,
+        as most calls fit: each is what runs (`_first`, and `_super_runs` for `super()`'s)."""
+        receiver = self._receiver(use)
+        found = self._against(reached[0], use, receiver)
+        if not isinstance(found, tuple) or self._on_metaclass(use):
+            return None
+        others = reached[1:]
+        if dispatch:
+            if any("protocol" in self._owner_marks(one) for one in reached):
+                return None
+            others += [other for one in reached for other in self.graph.overrides(one)]
+            others = [one for one in others if one in reached or self.graph._may_run(use.path, one)]
+        if any(not isinstance(self._against(one, use, receiver), tuple) for one in others):
+            return None
+        held = {*reached, *others}
+        if not all(self._first(one, held) for one in held):
+            return None
+        return (reached[0], *found) if not use.name.startswith("super().") or self._super_runs(use, reached) else None
+
+    def _against(self, definition: str, use: Use, receiver: str) -> tuple[str, str] | bool | None:
+        """Why the call misfits a function's or a method's signature, else True where it fits, or None where it is not
+        read: the definition unsigned. Where the record does not say whether a method is bound (`_receiver`), both
+        readings are taken, and it misfits only where neither fits, named by the bound one's why."""
+        one = self.symbols.get(definition)
+        if one is None or not one.signed:
+            return None
+        found = [_misfit_of(one.params, use.arguments, bound) for bound in self._bindings(one, receiver)]
+        return found[0] if all(found) else True
+
+    def _bindings(self, one: Symbol, receiver: str) -> tuple[bool, ...]:
+        """Whether Python passes the object or the class first, for each reading of the call (CPython 3.14): a
+        function, a static method and `__new__`, never; a class method, `__init_subclass__` and `__class_getitem__`,
+        always; any other method, on an object and never through its class (`C.m(obj, x)`), and where the record does
+        not say which, both."""
+        if one.kind == "function":
+            return (False,)
+        name = one.qualname.rpartition(".")[2]
+        if "staticmethod" in one.marks or name == _STATIC:
+            return (False,)
+        if "classmethod" in one.marks or name in _CLASS_BOUND:
+            return (True,)
+        return {"object": (True,), "class": (False,)}.get(receiver, (True, False))
+
+    def _receiver(self, use: Use) -> str:
+        """What a call's method was looked up on, where its record says so: `class` for a bare name, a class body's own
+        function (`helper(x)` in the class's body); `object` for a constructor's object (`C().m`, no dispatch: a
+        declared return dispatches, and may be a class, `-> type[C]`); the user's own receiver or `super()` as the
+        user is bound (`_own`); else empty, not told: the record of `C.m(obj, x)` is that of `obj.m(x)`, `obj = C()`,
+        and `k: type[C]`'s `k.m(obj, x)` that of `obj: C`'s `obj.m(x)` (probed on SCHEMA 4)."""
+        prefix, dot, _name = use.name.rpartition(".")
+        if not dot:
+            return "class"
+        if prefix == "super()":
+            return self._own(use)
+        if prefix.endswith(")"):
+            return "" if use.dispatch else "object"
+        user = self.symbols.get(use.user_id)
+        receiver = user.params[0] if user is not None and user.kind == "method" and user.params else ""
+        return self._own(use) if use.dispatch and prefix == receiver else ""
+
+    def _own(self, use: Use) -> str:
+        """What the user's own first parameter, and `super()` in it, is: the class, in a class method, `__new__`,
+        `__init_subclass__` or `__class_getitem__`; the object, in any other method; read only where the user is
+        signed, so no decorator but those that keep it made it otherwise (a metaclass's static method, a class
+        property), and never in a static method, which has none."""
+        user = self.symbols.get(use.user_id)
+        if user is None or user.kind != "method" or not user.signed or "staticmethod" in user.marks:
+            return ""
+        name = user.qualname.rpartition(".")[2]
+        return "class" if "classmethod" in user.marks or name in (_STATIC, *_CLASS_BOUND) else "object"
+
+    def _owner_marks(self, definition: str) -> tuple[str, ...]:
+        """The marks of the class a method is defined in (`protocol` among them)."""
+        owner = self.symbols.get(_owner(definition))
+        return owner.marks if owner is not None else ()
+
+    def _first(self, definition: str, weighed: Set[str]) -> bool:
+        """Whether a method is what runs for each object that may hold it, among the definitions `weighed`: from its
+        class, and from each class below that inherits it (`lookup`), no base outside the repository is reached but
+        through its class (`_alone`), as one may come first in the method order and define it (CPython 3.14: `class
+        E(Exception, Base)` runs Exception's `__init__`, never Base's), and every other definition `lookup` finds there
+        is weighed too (a mixin's `m` before the method's class, `class X(Mixin, Sub)`, runs in its place). A function
+        is its module's alone."""
+        owner = _owner(definition)
+        name = definition.rpartition(".")[2]
+        seen, todo = {owner}, [owner] if owner else []
+        while todo:
+            here = todo.pop()
+            if definition not in (found := self.graph.lookup(here, name)):
+                continue
+            if not weighed >= set(found) or not self._alone(here, owner):
+                return False
+            fresh = [one for one in self.graph._below.get(here, ()) if one not in seen]
+            seen.update(fresh)
+            todo += fresh
+        return True
+
+    def _super_runs(self, use: Use, reached: list[str]) -> bool:
+        """Whether a `super()` member found up the user's class's bases (`link._Uses._super`) is what Python runs:
+        `super()` takes the next in the object's method order after that class, and the object may be of any class
+        below it. So no base outside is reached from the class but through the definition's class (`_alone`: link
+        reads the bases here alone), and no class below the definition's but off the user's class's own way stands
+        up the bases of the class or of one below it, as C3 would put it between them (CPython 3.14: `class X(U,
+        Mixin)` with `Mixin(O)` runs Mixin's in `U`'s `super()`)."""
+        cls = _owner(use.user_id)
+        if self.kinds.get(cls) != "class":
+            return False
+        mine = {cls, *self._up(cls), *(below := self._all_below(cls))}
+        for definition in reached:
+            owner = _owner(definition)
+            if not owner or not self._alone(cls, owner):
+                return False
+            between = self._all_below(owner) - mine
+            if any(between.intersection(self._up(one)) for one in (cls, *below)):
+                return False
+        return True
+
+    def _all_below(self, cls: str) -> set[str]:
+        """Every class below `cls`, by their bases here."""
+        seen: set[str] = set()
+        todo = [cls]
+        while todo:
+            fresh = [one for one in self.graph._below.get(todo.pop(), ()) if one not in seen]
+            seen.update(fresh)
+            todo += fresh
+        return seen
+
+    def _on_metaclass(self, use: Use) -> bool:
+        """Whether a call is written on the receiver of a method of a metaclass, or `super()` in one: its object is a
+        class, whose own method order Python looks a member up in first, never the metaclass's that link reads
+        (CPython 3.14: `cls.__new__(cls, value)` in `EnumType.__call__` runs the enum's `__new__`). A metaclass is a
+        class here below `type` or the standard library's (`_METACLASSES`, by `open_bases`); one below another
+        library's is not read, a limit."""
+        prefix = use.name.rpartition(".")[0]
+        user = self.symbols.get(use.user_id)
+        if user is None or user.kind != "method" or prefix not in ("super()", *user.params[:1]):
+            return False
+        return bool(_METACLASSES.intersection(self.graph.open_bases(_owner(use.user_id))))
+
+    def _alone(self, cls: str, owner: str, *, made: bool = False) -> bool:
+        """Whether what `owner` defines comes first in `cls`'s method order wherever another class may define it: no
+        base outside the repository is reached from `cls` but through `owner`, and, for what makes an object (`made`),
+        no class on the way is a maker's (a dataclass, a NamedTuple or a pydantic model makes its own `__init__`: one
+        unsigned, its fields not read, may stand before a base's) or decorated (a class decorator may make one). The
+        graph keeps no order of the bases written on one line (`Inherit` records are sorted), so a base outside on any
+        other way is taken as first: a miss, never a misfit."""
+        seen, todo = {cls}, [cls] if cls != owner else []
+        while todo:
+            here = todo.pop()
+            if made and (_MAKER_MARKS & set(self.symbols[here].marks) or self._decorated(here)):
+                return False
+            for target, written in self.graph._bases.get(here, ()):
+                if self.kinds.get(target) != "class":
+                    if target or self.graph._imported_as(_file_of(here), written) not in _EVERY_CLASS:
+                        return False
+                elif target not in seen and target != owner:
+                    seen.add(target)
+                    todo.append(target)
+        return True
+
+    def _decorated(self, cls: str) -> bool:
+        """Whether a class's statement applies a decorator the graph records (Python's own record none)."""
+        return any(use.kind == "decorator" for use in self._header(self.symbols[cls]))
+
+    def _up(self, cls: str) -> list[str]:
+        """A class and every class here up its bases, each once."""
+        found, seen, todo = [cls], {cls}, [cls]
+        while todo:
+            for target, _written in self.graph._bases.get(todo.pop(), ()):
+                if self.kinds.get(target) == "class" and target not in seen:
+                    seen.add(target)
+                    found.append(target)
+                    todo.append(target)
+        return found
+
+    # A class's creation
+
+    def _made(self, use: Use, cls: str, dispatch: bool) -> tuple[str, str, str] | None:
+        """A call creating a class: `abstract` where it is left so (`_abstract`), else a misfit only where the call
+        fits nothing that makes its object (`_makers`), the class's and, where it dispatches (`cls()` in a class
+        method), each class below it a way leads to, as it may be any of them; one not read makes it none. Named by
+        the first maker of the class itself. A class called through `cls()` may be a subclass that is not abstract, so
+        only a class called by itself is read for that (CPython 3.14)."""
+        if not dispatch and (name := self._abstract(cls)):
+            return cls, "abstract", name
+        classes = [cls, *self._under(cls, use.path)] if dispatch else [cls]
+        first: tuple[str, str, str] | None = None
+        for one in classes:
+            if (makers := self._makers(one)) is None:
+                return None
+            for definition, params, bound in makers:
+                if (found := _misfit_of(params, use.arguments, bound)) is None:
+                    return None
+                first = first or (definition, *found)
+        return first
+
+    def _under(self, cls: str, path: str) -> list[str]:
+        """Every class below `cls`, each a way leads to from `path` (`Graph._may_run`), in id order."""
+        return sorted(one for one in self._all_below(cls) if self.graph._may_run(path, one))
+
+    def _makers(self, cls: str) -> list[tuple[str, tuple[str, ...], bool]] | None:
+        """What makes a class's object from a call's arguments, each by its id, its parameters and whether Python
+        passes it the object or the class first: where Python makes its `__init__` (a dataclass, a NamedTuple, a
+        pydantic model, `signed`), the class's own parameters; else each `__init__` and `__new__` its bases here hold
+        (`lookup`), the object or the class dropped, each signed and the one that runs (`_alone`); else the made one of
+        the one class up its bases that has one (a plain subclass of a dataclass or a NamedTuple runs its base's).
+        None where none is read: `object`'s own, as a class outside may take the arguments, and wherever a metaclass
+        but `abc.ABCMeta` may make the call otherwise (`_plain_headers`)."""
+        one = self.symbols[cls]
+        if one.signed:
+            return [(cls, one.params, False)]
+        up = self._up(cls)
+        if not self._plain_headers(up):
+            return None
+        if found := [*self.graph.lookup(cls, "__init__"), *self.graph.lookup(cls, _STATIC)]:
+            if not all(self.symbols[held].signed and self._alone(cls, _owner(held), made=True) for held in found):
+                return None
+            return [(held, self.symbols[held].params, True) for held in found]
+        made = [here for here in up[1:] if self.symbols[here].signed]
+        if len(made) != 1 or not self._alone(cls, made[0], made=True):
+            return None
+        return [(made[0], self.symbols[made[0]].params, False)]
+
+    def _plain_headers(self, classes: list[str]) -> bool:
+        """Whether no class here among `classes` may name a metaclass that makes its call otherwise: each name its
+        statement reads (a `read` by the class from its first decorator to its colon: a keyword's value, a base's
+        subscript) is a variable here (a `TypeVar`), a class here with no base outside, so no metaclass, or
+        `abc.ABCMeta` by its import's full name. The graph holds no record of a metaclass beyond that read, so a
+        generic base's argument from outside (`Base[Decimal]`) leaves it unread too: a miss, never a misfit."""
+        for here in classes:
+            one = self.symbols[here]
+            for read in self._header(one):
+                if read.kind != "read":
+                    continue
+                kind = self.kinds.get(read.symbol)
+                if read.status == "local" and (
+                    kind == "variable" or (kind == "class" and not self.graph.open_bases(read.symbol))
+                ):
+                    continue
+                if read.status != "external" or self.graph._imported_as(one.path, read.name) != _ABCMETA:
+                    return False
+        return True
+
+    def _header(self, one: Symbol) -> list[Use]:
+        """The uses a definition's statement makes, from its first decorator to its colon: its decorators, its bases,
+        a class's keywords and its bases' subscripts."""
+        return [use for use in self.graph._by_user.get(one.id, ()) if one.first <= use.line <= one.head]
+
+    # An abstract class
+
+    def _abstract(self, cls: str) -> str:
+        """The first method, by name, a class is left abstract by, as CPython 3.14's `ABCMeta` reads it, or empty: only
+        a class whose bases are all here but `abc.ABC`, whose metaclass is `abc.ABCMeta` (that base, or a class up its
+        bases whose statement reads it, `metaclass=ABCMeta`: `abstractmethod` alone enforces nothing), with no
+        `__new__` here, which may make no object of it, and no other metaclass (`_plain_headers`). A class's abstract
+        names are those of its own body marked abstract, and each of a base's that `getattr` still finds abstract; a
+        base that is no `ABCMeta` class has none (CPython 3.14: an abstract method of a plain mixin is never
+        enforced). Each class's bases first, by an explicit stack."""
+        if (held := self.abstract.get(cls)) is None:
+            held = self.abstract[cls] = self._left_abstract(cls)
+        return held
+
+    def _left_abstract(self, cls: str) -> str:
+        """`_abstract`'s reading, each name once: a name is left abstract where every definition `getattr` may find
+        for it (`lookup`) is marked abstract and one of them is an `ABCMeta` class's, whose `__abstractmethods__` passes
+        it down; each class on the way, below that one, is an `ABCMeta` class too, and finds what the class finds, so
+        holds it as well, as CPython makes the names class by class. One marked abstract only in a plain mixin is never
+        enforced; one of several that is not marked makes the name concrete (a miss, never a misfit)."""
+        if set(self.graph.open_bases(cls)) - {_ABC} or self.graph.lookup(cls, _STATIC):
+            return ""
+        up = self._up(cls)
+        if not any(map(self._abc, up)) or not self._plain_headers(up):
+            return ""
+        marked = sorted(
+            {name for one in up for name in self._members_of(one) if self._marked_abstract(f"{one}.{name}")}
+        )
+        for name in marked:
+            found = self.graph.lookup(cls, name)
+            if found and all(map(self._marked_abstract, found)) and any(self._meta(_owner(one)) for one in found):
+                return name
+        return ""
+
+    def _meta(self, cls: str) -> bool:
+        """Whether a class's metaclass is `abc.ABCMeta`: one up its bases makes it so (`_abc`)."""
+        if (held := self.metas.get(cls)) is None:
+            held = self.metas[cls] = any(map(self._abc, self._up(cls)))
+        return held
+
+    def _abc(self, cls: str) -> bool:
+        """Whether a class makes `abc.ABCMeta` its metaclass itself, its bases' read apart (`_left_abstract`): `abc.ABC`
+        among its own bases, by its import's full name, or its statement reading `abc.ABCMeta` (`metaclass=ABCMeta`)."""
+        path = _file_of(cls)
+        if any(
+            not target and self.graph._imported_as(path, written) == _ABC
+            for target, written in self.graph._bases.get(cls, ())
+        ):
+            return True
+        return any(
+            read.kind == "read" and read.status == "external" and self.graph._imported_as(path, read.name) == _ABCMETA
+            for read in self._header(self.symbols[cls])
+        )
+
+    def _members_of(self, cls: str) -> list[str]:
+        """The names a class defines itself, by its id."""
+        if self.members is None:
+            self.members = defaultdict(list)
+            for one in self.graph.symbols:
+                if self.kinds.get(owner := _owner(one.id)) == "class":
+                    self.members[owner].append(one.qualname.rpartition(".")[2])
+        return self.members.get(cls, [])
+
+    def _marked_abstract(self, definition: str) -> bool:
+        """Whether a definition is abstract as Python reads it: marked so (`abc.abstractmethod`, by its file's
+        bindings), and decorated with nothing that may make something else of it: signed, or each decorator the graph
+        records (Python's own record none, `property`) one of the standard library's that `Symbol.marks` reads
+        (`abc`'s, `functools`' `cached_property`)."""
+        one = self.symbols.get(definition)
+        if one is None or "abstract" not in one.marks:
+            return False
+        return one.signed or all(
+            self.graph._imported_as(one.path, use.name) in _MARKED
+            for use in self._header(one)
+            if use.kind == "decorator"
+        )
+
+
+#: The decorators of the standard library that `Symbol.marks` reads and that leave an abstract method abstract
+#: (`property`, Python's own, is recorded as no use).
+_MARKED = frozenset(
+    {"abc.abstractmethod", "abc.abstractproperty", "abc.abstractclassmethod", "abc.abstractstaticmethod"}
+    | {"functools.cached_property", "typing.override"}
+)

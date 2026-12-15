@@ -392,6 +392,36 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   `go` renamed, stays broken (AttributeError). And each use read from outside a module whose own `__getattr__` may
   answer the name it lost, `m.old()` or `old()` bound by `from m import old`, as `calendar.January` still answers after
   its rename to `JANUARY`; a bare `old()` inside that module never asks it, and stays broken (NameError).
+- `misfits` (0.5.0): `Misfit(use, symbol, why, name)`, each head call whose arguments no signed definition it may run
+  takes (`Symbol.params`), so CPython raises TypeError: `use` the head's call, `symbol` the definition it misfits (a
+  function, a method, a plain class's `__init__` or `__new__`, the class itself where Python makes its `__init__` or
+  where it is left abstract), `why` and `name` as CPython 3.14 reads the call, keywords first in the order written,
+  then positional arguments, then the parameters not passed: `too many` (positional arguments, no `*args`; `name`
+  empty), `unknown keyword` (no `**kwargs`), `positional-only` (passed by keyword), `twice` (by position and by
+  keyword), `missing` (a required parameter), or `abstract` (`name` the method left abstract). A call that passes `*x`
+  or `**x` is none. Python binds a method as it is called: a function, a static method and `__new__` never, a class
+  method, `__init_subclass__` and `__class_getitem__` always, any other method on an object (`self.m(x)`, `C().m(x)`)
+  and never through its class (`C.m(obj, x)`); a class's creation drops its `__init__`'s `self`, a dataclass's,
+  NamedTuple's or pydantic model's made `__init__` taken as it is, a plain subclass of one running its base's. Where a
+  call's record does not say whether its method is bound (the record of `C.m(obj, x)` is that of `obj.m(x)` with `obj =
+  C()`, and `k: type[C]`'s `k.m(obj, x)` that of `obj: C`'s `obj.m(x)`), both are read, and it misfits only where
+  neither fits: a call that passes one positional argument too many there is missed, a limit. A call that may run
+  several definitions (a diamond's, `super()`'s on two bases, one of several classes' members, a dispatching call's
+  overrides a way leads to) misfits only where it fits none of them, each signed, named by the first by id; a
+  `typing.Protocol`'s member called on a declared object is none, as an object of any class holding the members may
+  stand for it. A class created by itself is `abstract` where `ABCMeta` would refuse it: its bases all here but
+  `abc.ABC`, or its statement or a base's reading `abc.ABCMeta` (`metaclass=ABCMeta`; `abstractmethod` alone enforces
+  nothing), and a method marked abstract left so up its bases (an abstract method of a plain mixin is never
+  enforced); `cls()` in a class method may make a subclass that is not, and is none. Never guessed: a definition is
+  read only where it is what runs, no base outside the repository, maker or decorated class standing on another way up
+  the bases (a graph keeps no order of the bases written on one line: `class E(Exception, Base)` runs Exception's
+  `__init__`), no metaclass named in a class statement, never on a metaclass's own receiver, and for `super()` no
+  class below the definition's off the caller's class's own way, which C3 may put between them. One the base held a
+  misfit too, paired as uses are, is not the change's.
+- `missing_imports` (0.5.0): each head `Import` of status `missing` (`from m import name`, m a file here that binds the
+  name no way: ImportError) the base did not hold so, paired by path, module, name and the name bound: one the change
+  adds, or changes to a name the module never binds. One the change breaks by removing the name is in
+  `broken_imports`, with what it lost, and never listed twice.
 
 ```python
 from codegraph import diff
@@ -419,6 +449,17 @@ five tried raising in CPython 3.14; two more of what code calls past (the attrib
 `Workspace.graphs`) broke 19 calls, found through that pairing alone. A plain read of a renamed attribute
 (`workspace.graphs[repo]`) was not found then, as the head kept no record of a member no class holds; it keeps one now
 (review round 2 of 0.4.1), and the field's rename at develop's afa31db breaks 13 such reads beside its 15 calls.
+
+Misfits and missing imports, measured for 0.5.0: 50 commits of adk-spec's and adk-review's history, each against its
+parent with git's renames, gave none, as each change was finished in its commit. 39 signatures changed by hand in their
+trees (a required parameter dropped, or a keyword-only one added) misfit 119 of their 122 calls, and nothing else; the
+three left are a method whose binding the record does not say, one argument too many (the limit above); 20 sampled each
+raised TypeError, its why's, under CPython 3.14. Read at one graph, every call of adk-spec, adk-review, codegraph and
+site-packages fits; 64 of the standard library's do not, each shape raising as said under CPython 3.14, 63 in its own
+tests of TypeError (`A().method_two_args("x", "y", x="oops")`) or skipped ones, and one false: idlelib's test sets
+`run.print_exception = fake` before calling it with an argument, a definition replaced from outside its module, which
+the graph keeps no record of (a limit). The asyncio transports' `super().__init__(extra, loop)`, a mixin's `__init__`
+first in their method order, and `EnumType.__call__`'s `cls.__new__(cls, value)`, the enum's own, are none.
 
 ### What a change reaches: `impact`
 
@@ -534,7 +575,14 @@ These shapes hold from one release to the next:
   opaque, handed back to `build` alone and kept by path, text and `VERSION`.
 - `diff(base, head, moved=None) -> Delta`, and `Delta`'s `broken_uses`, `broken_imports` and `ambiguous`: tuples of
   `BrokenUse` and `BrokenImport`, each of `base` and `head` (the record at each side, a `Use` or an `Import`) and
-  `lost` (the definition's id or the file's path the base reached).
+  `lost` (the definition's id or the file's path the base reached); since 0.5.0 (amb #1247-#1252, #1248) `misfits`, a
+  tuple of `Misfit(use, symbol, why, name)`, `why` one of `too many`, `missing`, `unknown keyword`, `twice`,
+  `positional-only` and `abstract`, and `missing_imports`, a tuple of `Import`, each with a default, so a `Delta` built
+  by keyword still builds. Limits, named: a candidate set, and a dispatching call's overrides, hold this project's
+  classes alone, so an override outside the project (a plugin's subclass) is not weighed; a method whose binding a
+  call's record does not say is read both ways, so one positional argument too many is missed there; a definition
+  replaced from outside its module (`module.f = fake` in a test) is read as defined; a metaclass outside the standard
+  library's, on a receiver, is not read.
 - `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False, kinds=None) -> Impact`, `changed`
   mapping a path to `Changed(base, head)`, each a tuple of `(first, last)`; and `Impact`'s `changed` (`Touched(side,
   id)`), `users` (`User(side, definition, hops, via)`, `via` a tuple of `UseStep(user, line, used, name, kind, through,
@@ -558,9 +606,11 @@ These shapes hold from one release to the next:
   the base's made method; a base outside whose own metaclass makes methods otherwise, and a definition another module
   replaces by assignment (sse_starlette's `Server.handle_exit = ...` of uvicorn's), are not read; `missing` reads a
   module's names by its own statements and text alone, so a helper elsewhere that writes them by its `__name__` (but
-  enum's) is not read; diff's broken-import rule keeps the same blind spot as a limit; a name re-exported through a
-  module here is no mark, and a top-level file here named as a standard-library module (the standard library's own
-  graph) answers for it, so its decorators make none.
+  enum's) is not read; diff's broken-import rule, read from the two graphs alone, keeps the blind spot the guard
+  closes for `missing` (a module that binds the name through `globals()`, `exec(`, `sys.modules`, a function's
+  `global` or a dunder, its definition removed, is read as breaking an import of it), a limit; a name re-exported
+  through a module here is no mark, and a top-level file here named as a standard-library module (the standard
+  library's own graph) answers for it, so its decorators make none.
 - The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch,
   arguments, last)`, with `user_id`, a `fixture` use a request by a parameter, a `usefixtures` mark or (0.5.0, amb #1247, #1249)
   `request.getfixturevalue` of a literal name, a use's `candidates` each a file the graph lists or else a definition's

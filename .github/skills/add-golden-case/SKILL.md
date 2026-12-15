@@ -22,7 +22,8 @@ description: Add or change a case in tests/golden/resolution.json, the resolutio
    - `callers`: per definition id, `sorted({one.user_id for one in graph.callers(id, tests=True)})`;
    - `head` and `broken`, for what a change breaks (`codegraph.diff`): `head` the files after it, null for one deleted;
      `moved`, where git moved a file, its base path to its head path, as `git diff -M --name-status` gives it;
-     `broken` the lists `diff` gives that the case checks, `uses`, `imports`, `ambiguous` and `possibly`, as
+     `broken` the lists `diff` gives that the case checks, `uses`, `imports`, `ambiguous`, `possibly`, `misfits` and
+     `missing_imports`, as
      `.github/instructions/golden.instructions.md` writes them; run the entry on both trees, the base running and the
      head raising, or running where nothing breaks;
    - `callees`: per definition id, `sorted({held for one in graph.callees(id) for held in (one.symbol, *one.candidates)

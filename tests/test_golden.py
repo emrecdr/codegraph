@@ -46,7 +46,9 @@ def _breaks_as_told(case: dict, base: Graph) -> None:
     """A case of the graph diff (amb #1179-#1181): `head` gives the files after a change, a text by path, null for a
     file deleted, each other file as `files` holds it; `moved`, where given, each base path git moved and its head path
     (amb #1182); `broken` holds the lists `diff(base, head, moved)` must give, each record by the head's fields and
-    what it lost, the possibly broken by their path, user, name and line."""
+    what it lost, the possibly broken by their path, user, name and line, and since codegraph 0.5.0 (amb #1247-#1252)
+    each misfit by its call's fields, the definition it misfits, why and the name it gives, and each missing import by
+    its fields."""
     after = {path: text for path, text in {**case["files"], **case["head"]}.items() if text is not None}
     delta = diff(base, build(after, commit="head", config=case.get("config")), case.get("moved"))
     found = {
@@ -54,6 +56,8 @@ def _breaks_as_told(case: dict, base: Graph) -> None:
         "imports": [[*_written(one.head)[1:], one.lost] for one in delta.broken_imports],
         "ambiguous": [[*_written(one.head), one.lost] for one in delta.ambiguous],
         "possibly": [[one.path, one.user, one.name, one.line] for one in delta.possibly_broken],
+        "misfits": [[*_written(one.use)[1:], one.symbol, one.why, one.name] for one in delta.misfits],
+        "missing_imports": [_written(one)[1:] for one in delta.missing_imports],
     }
     for name, rows in case["broken"].items():
         assert found[name] == rows, name

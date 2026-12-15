@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1351 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1373 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -148,7 +148,20 @@ local variable's, or in its signature, which 3.14 defers (review round 3 of 0.4.
 `functools.singledispatch`'s `register` and a framework that reads a signature evaluate it), nor a module's own
 variable's (`x: T = 1`), which raises only where the module's `__annotations__` are read, a class body's still broken
 (review round 2 of 0.4.1); and a file the head lists unparsed removes nothing, nor one the base lists so adds any, at
-its head path where git moved it (review round 2 of 0.4.1).
+its head path where git moved it (review round 2 of 0.4.1). Since codegraph 0.5.0 (amb #1247-#1252, #1248):
+`misfits`, each head call no signed definition it may run takes (`Misfit(use, symbol, why, name)`, `delta._Fits`), why
+in CPython 3.14's order and words (`too many`, `missing`, `unknown keyword`, `twice`, `positional-only`) or `abstract`
+(a class created by itself, its bases all here but `abc.ABC` or its statement reading `abc.ABCMeta`, left abstract as
+`ABCMeta` reads it), never a call passing `*` or `**`, a call site's several records one call (`_call_key`), with each
+override a dispatching call may run a misfit only where it fits none (each signed, named by the first by id), never a
+Protocol's member dispatched; bound as Python binds (a function, a static method and `__new__` never, a class method
+always, another method on an object, never through its class), where the record does not say which (`_receiver`: the
+record of `C.m(obj, x)` is that of `obj.m(x)`) both ways, a misfit only where neither fits (a limit: one positional
+argument too many is missed there); a creation drops `__init__`'s or `__new__`'s first parameter; only where the
+definition is what runs (`_alone`, `_plain_headers`, `_on_metaclass`, `_super_runs`); and `missing_imports`, each head
+import of status `missing` the base did not hold so, one the change breaks by removing the name left to
+`broken_imports`. Each what the base did not hold so, paired as uses and imports are. A named limit: a definition
+replaced from outside its module (a test's `module.f = fake`) is read as defined (the standard library's one of 64).
 
 sign.py says how a definition is called (codegraph 0.5.0, SCHEMA 4, item 3, amb #1247/#1249/#1251/#1252; the owner's
 approvals of 2026-12-15): `Symbol.params` (as Python writes them, names only, `/` and a bare `*` kept), `signed`

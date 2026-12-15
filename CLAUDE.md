@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1351 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1373 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -215,6 +215,30 @@ only where the module's `__annotations__` are read, a class body's still broken 
 the head lists unparsed removes nothing, nor one the base lists so adds any, at its head path where git moved it (review
 round 2 of 0.4.1).
 
+Since codegraph 0.5.0 (amb #1247, #1249, #1251, #1252, #1248), `Delta.misfits` and `missing_imports`, each what the base
+did not hold so. A misfit (`Misfit(use, symbol, why, name)`, `delta._Fits`) is a head call whose `arguments` no signed
+definition it may run takes (`Symbol.params`), named in CPython 3.14's order (`initialize_locals`: keywords as written,
+then too many, then the first required one missing): `too many`, `missing`, `unknown keyword`, `twice`,
+`positional-only`, or `abstract`, a class created by itself whose bases are all here but `abc.ABC`, or whose statement
+reads `abc.ABCMeta` (`metaclass=ABCMeta`), left abstract as `ABCMeta` reads it (a plain mixin's abstract method is never
+enforced); paired as uses are, one the base held a misfit is not the change's. Never a call passing `*` or `**`; a call
+site's records are one call (`_call_key`: a diamond's or `super()`'s several definitions), and with each override a
+dispatching call may run (a way leading to a test file's, `_may_run`) it is a misfit only where it fits none, each
+signed, named by the first by id; a `typing.Protocol`'s member dispatched is none. Bound: a function, a static method
+and `__new__` never, a class method, `__init_subclass__` and `__class_getitem__` always, another method on an object and
+never through its class, as the record says it (`_Fits._receiver`: a class body's bare name; `X().m` with no dispatch;
+the user's own receiver or `super()`, by the user's marks), elsewhere both ways and a misfit only where neither fits, as
+the record of `C.m(obj, x)` is that of `obj.m(x)` and `k: type[C]`'s that of `obj: C`'s (a limit: one positional
+argument too many is missed there). A class's creation drops its `__init__`'s or `__new__`'s first parameter, a `signed`
+class's made one taken as it is, a plain subclass of one running its base's. Each only where the definition is what
+runs: no base outside, maker or decorated class on another way up the bases (`_alone`: `Inherit` keeps no order of the
+bases on one line), no metaclass read in a class statement (`_plain_headers`) nor on a metaclass's own receiver
+(`_on_metaclass`), and for `super()` no class below the definition's off the user's class's way (`_super_runs`, C3).
+Missing imports: each head import of status `missing` the base did not hold so, paired by path, module, name and bound;
+one the change breaks by removing the name stays `broken_imports`', with its `lost`. Measured: no misfit in adk-spec,
+adk-review, codegraph or site-packages; 64 in the standard library, 63 raising (its tests of TypeError), one a test's
+`run.print_exception = fake` (a named limit: a definition replaced from outside its module is read as defined).
+
 reach.py's `impact(base, head, changed, *, depth, budget, moved, tests, kinds) -> Impact` says what a change reaches,
 from the same two graphs and the lines the change changes on each side (`Changed(base, head)`, `(first, last)` pairs by
 the file's head path): adk-review's code map (codegraph 0.5.0, item 2, amb #1214/#1215), pure, outside the stored graph.
@@ -258,7 +282,8 @@ the ids its calls reach directly, as `callees` gives them): adk-review's ask, ke
 `from` names a real call. A fixture's request is a call: its `callers` are the tests and fixtures requesting it, each
 case checked with pytest's `--fixtures-per-test`. A case may also give `head` (the files after a change, null for one
 deleted), `moved` (base path to head path, as git's rename detection gives it) and `broken` (the lists `diff(base,
-head)` gives, only those it checks: `uses`, `imports`, `ambiguous`, `possibly`), each checked against CPython 3.14 or
+head)` gives, only those it checks: `uses`, `imports`, `ambiguous`, `possibly`, and since 0.5.0 `misfits` and
+`missing_imports`), each checked against CPython 3.14 or
 pytest: the base runs, the head raises, or runs where nothing breaks. A case may give `reads` too (per user id, per name
 as written, each `[status, reached]` of its uses of that name, `reached` the definition's id, else the file, else
 empty): a patch's target, checked by patching it under CPython.

@@ -23,7 +23,9 @@ difference between the two is a finding for both, never a test to loosen on one 
   where a file moved (base path to head path, as git's rename detection gives it, passed as `diff`'s `moved`, amb #1182)
   and `broken` (what `diff(base, head, moved)` gives, holding only the lists the case checks: `uses` `[path, user, name,
   kind, lost]` and `imports` `[path, module, name, bound, lost]`, each by the head's record, `ambiguous` the same after
-  `"use"` or `"import"`, and `possibly` `[path, user, name, line]`; the base checked to run and the head to raise, or to
+  `"use"` or `"import"`, `possibly` `[path, user, name, line]`, and since codegraph 0.5.0 (amb #1247-#1252, #1248)
+  `misfits` `[path, user, name, kind, symbol, why, name]`, the head's call, the definition it misfits, why and the name
+  it gives, and `missing_imports` `[path, module, name, bound]`; the base checked to run and the head to raise, or to
   run where nothing breaks). A call case's `from`
   names a real call it stands for: repository, file and line. adk-review's runner reads the keys it knows, so a new
   key breaks none of it. A fixture request is a call too: a fixture case is checked with pytest's own
