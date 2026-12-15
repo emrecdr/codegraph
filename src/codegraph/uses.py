@@ -49,7 +49,7 @@ import ast
 import builtins
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -256,6 +256,9 @@ class _Walk:
         #: The names a function declares `global` and binds: the module's, once the function runs (`walk`).
         self.modules: dict[str, tuple[str, ...]] = {}
         self.stars = False
+        #: The names the module's top binds to a `fixture(...)` call given no function (`_fixture_call`): a decorator of
+        #: such a name makes a fixture (`_fixture`), as pytest_facts' `_marks` reads it.
+        self.stored: set[str] = set()
         self.nodes: list[ast.AST] = []
         self.scopes: list[_Scope] = []
         self.users: list[str] = []
@@ -409,7 +412,7 @@ class _Walk:
             return []
         called = not body.yields and not isinstance(node, ast.AsyncFunctionDef)
         found = [RawType(qualname, line, *held)] if called else []
-        return [*found, RawType(f"{qualname}{FIXTURE_VALUE}", line, *held)] if _fixture(node) else found
+        return [*found, RawType(f"{qualname}{FIXTURE_VALUE}", line, *held)] if _fixture(node, self.stored) else found
 
     def _singleton(self, scope: _Scope, node: ast.stmt | None, name: str) -> list[RawType]:
         """`ENGINE = Engine()` at a module's top, as Graphify guards it (codegraph 0.5.0, item 1): the constructor a
@@ -630,6 +633,8 @@ class _Walk:
                 self.given += (scope, _SINGLETON, ",".join(names), node, node.lineno)
             if isinstance(node, ast.Assign) and (parts := _module_of(node.value)) is not None:
                 self.modules.update((one.id, parts) for one in targets if isinstance(one, ast.Name))
+            if isinstance(node, ast.Assign) and _fixture_call(node.value):
+                self.stored.update(one.id for one in targets if isinstance(one, ast.Name))
         users = dict.fromkeys(self._qualname(scope, one, user) for one in names) if names else {user: None}
         for one in users if len(users) <= SHARED else (user,):
             self._push([node.value], scope, one, False)
@@ -930,7 +935,7 @@ class _Walk:
             and (found := self._classed(head, chain, list(map(_as_builtin, ways)), call)) is not _UNCLASSED
         ):
             return found
-        if kinds == {"param"} and len(chain) > 1 and _requests(binder, head[0], ways):  # pytest's value
+        if kinds == {"param"} and len(chain) > 1 and _requests(binder, head[0], ways, self.stored):  # pytest's value
             return RawUse(*head, "parameter", chain[:1], members=chain[1:], dispatch=True)
         if not call:
             return None
@@ -2119,20 +2124,33 @@ def _imported(head: _Head, chain: tuple[str, ...], ways: list[_How]) -> RawUse:
     return RawUse(*head, "import", chain, at=lines.pop()) if len(lines) == 1 else RawUse(*head, "local")
 
 
-def _requests(binder: _Scope, user: str, ways: list[_How]) -> bool:
+def _requests(binder: _Scope, user: str, ways: list[_How], stored: Collection[str]) -> bool:
     """Whether a parameter may be a pytest fixture's request, its value the fixture's (`link._Uses._requested`): one
     binding, a parameter of the user's own function, a test's (`test*`) or a fixture's. A lambda's or an inner
     function's parameter is never one."""
     node = binder.node
     if node is None or len(ways) != 1 or node.name != user.rpartition(".")[2]:
         return False
-    return node.name.startswith("test") or _fixture(node)
+    return node.name.startswith("test") or _fixture(node, stored)
 
 
-def _fixture(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Whether a decorator may make the function a pytest fixture, `@pytest.fixture` or `@fixture(...)`, by its name:
-    `link` tells which are (`_Fixtures`)."""
-    return any(_last(one.func if isinstance(one, ast.Call) else one) == "fixture" for one in node.decorator_list)
+def _fixture(node: ast.FunctionDef | ast.AsyncFunctionDef, stored: Collection[str]) -> bool:
+    """Whether a decorator may make the function a pytest fixture, by its name, as `_marks` reads one: `@pytest.fixture`
+    or `@fixture(...)`, or a name the module's top binds to a `fixture(...)` call given no function (`stored`:
+    `module_fixture = pytest.fixture(scope="module")`, then `@module_fixture`; review round 1 of 0.5.0, the simplify
+    pass: by the last name alone, such a fixture's parameters were no requests). `link` tells which are
+    (`_Fixtures`)."""
+    return any(
+        _last(one.func if isinstance(one, ast.Call) else one) == "fixture"
+        or (isinstance(one, ast.Name) and one.id in stored)
+        for one in node.decorator_list
+    )
+
+
+def _fixture_call(value: ast.expr | None) -> bool:
+    """Whether a value is a `fixture(...)` call given no function, which makes a fixture of the function it decorates
+    where a name the module binds it to is applied (`_bind`, `_Walk.stored`); `fixture(f)` makes one of no decorator."""
+    return isinstance(value, ast.Call) and _last(value.func) == "fixture" and not value.args
 
 
 def _without_none(held: list[ast.expr], *, quoted: bool) -> ast.expr | None:
@@ -2429,8 +2447,7 @@ def _bind(node: ast.Assign | ast.AnnAssign, named: dict[str, ast.Call]) -> None:
     value = node.value
     if not isinstance(node, ast.Assign) or not isinstance(value, ast.Call):
         return
-    last = _last(value.func)
-    if last in ("usefixtures", "parametrize") or (last == "fixture" and not value.args):
+    if _last(value.func) in ("usefixtures", "parametrize") or _fixture_call(value):
         named.update({one.id: value for one in node.targets if isinstance(one, ast.Name)})
 
 

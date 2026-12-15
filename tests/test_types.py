@@ -832,3 +832,16 @@ def test_a_module_s_own_dict_subscripted_is_read_as_its_plain_name_is() -> None:
         ("d.items", "m.py::dict.items"),
         ("e.items", "m.py::dict.items"),
     ]
+
+
+def test_a_fixture_a_stored_fixture_call_marks_types_and_requests_as_any() -> None:
+    """Review round 1 of 0.5.0, the simplify pass's drift: `module_fixture = pytest.fixture(scope="module")` then
+    `@module_fixture` makes a fixture (pytest 9.2's `--fixtures-per-test` lists it), which `_marks` reads; its own
+    parameters request fixtures and its declared return types a test's parameter, as `@pytest.fixture`'s do."""
+    conftest = (
+        "module_fixture = pytest.fixture(scope='module')\n"
+        "@module_fixture\ndef store() -> Store:\n    return Store()\n"
+        "@module_fixture\ndef service(store) -> str:\n    store.save()\n    return 'saved'\n"
+    )
+    g = fixtures(conftest, "def test_save(store, service):\n    store.save()\n")
+    assert sorted(one.user for one in g.callers("app/store.py::Store.save", tests=True)) == ["service", "test_save"]
