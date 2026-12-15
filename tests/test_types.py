@@ -554,3 +554,109 @@ def test_a_value_of_a_class_outside_the_repository_reaches_outside() -> None:
         ("APP.get", "external"),
         ("self.app.get", "external"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("code", "called"),
+    [
+        ("def use(bills: list[Billing]):\n    for bill in bills:\n        bill.charge(1)\n", True),
+        (
+            "from collections.abc import Sequence\ndef use(bills: Sequence[Billing]):\n    for bill in bills:\n"
+            "        bill.charge(1)\n",
+            True,
+        ),
+        (
+            "from collections.abc import Iterable\ndef use(bills: Iterable[Billing] | None):\n    for bill in bills:\n"
+            "        bill.charge(1)\n",
+            True,
+        ),
+        ("def use(bills: set[Billing]):\n    for bill in bills:\n        bill.charge(1)\n", True),
+        ("def use(bills: tuple[Billing, ...]):\n    for bill in bills:\n        bill.charge(1)\n", True),
+        ("def use(bills: dict[Billing, int]):\n    for bill in bills:\n        bill.charge(1)\n", True),
+        ("def use(bills: dict[str, Billing]):\n    for bill in bills.values():\n        bill.charge(1)\n", True),
+        ("def use(bills: dict[str, Billing]):\n    for name, bill in bills.items():\n        bill.charge(1)\n", True),
+        ("def use():\n    bills: list[Billing] = []\n    for bill in bills:\n        bill.charge(1)\n", True),
+        ("def use(bills: dict[str, Billing]):\n    for bill in bills:\n        bill.charge(1)\n", False),
+        ("def use(bills: tuple[Billing, Other]):\n    for bill in bills:\n        bill.charge(1)\n", False),
+        ("def use(bills: list[Billing | Other]):\n    for bill in bills:\n        bill.charge(1)\n", False),
+        ("def use(bills):\n    for bill in bills:\n        bill.charge(1)\n", False),
+        (
+            "def use(bills: list[Billing], others):\n    bills = others\n    for bill in bills:\n"
+            "        bill.charge(1)\n",
+            False,
+        ),
+        (
+            "def use(bills: list[Billing]):\n    for bill in bills:\n        pass\n    bill = Other()\n"
+            "    bill.charge(1)\n",
+            False,
+        ),
+    ],
+    ids=[
+        "a list",
+        "a Sequence",
+        "an Iterable or None",
+        "a set",
+        "a tuple of one class",
+        "a dict's keys",
+        "a dict's values",
+        "a dict's items",
+        "a declared local",
+        "a dict's keys of another class",
+        "a tuple of two classes",
+        "a list of two classes",
+        "an undeclared iterable",
+        "an iterable bound again",
+        "a loop's target bound again after it",
+    ],
+)
+def test_a_loop_over_a_declared_container_types_its_target(code: str, called: bool) -> None:
+    """codegraph 0.5.0, item 1: `for x in xs` where `xs` is declared `list[T]`, `Sequence[T]`, `Iterable[T]`, `set[T]`,
+    `tuple[T, ...]` or `dict[K, V]` (its keys; `.values()`, `.items()` too) gives `x` the class `T`, a subclass's object
+    maybe; where the bindings that reach the loop give another, two classes or none, it has none."""
+    g = shop(f"from shop.billing import Billing\nclass Other:\n    def charge(self, n):\n        pass\n{code}")
+    assert bool(calling(g)) is called
+
+
+@pytest.mark.parametrize(
+    ("code", "called"),
+    [
+        (
+            "class Session:\n    def __enter__(self) -> Billing:\n        return Billing()\n"
+            "    def __exit__(self, *args):\n        pass\ndef use():\n    with Session() as bill:\n"
+            "        bill.charge(1)\n",
+            True,
+        ),
+        (
+            "from typing import Self\nclass Session(Billing):\n    def __enter__(self) -> Self:\n        return self\n"
+            "    def __exit__(self, *args):\n        pass\ndef use(made: Session):\n    with made as bill:\n"
+            "        bill.charge(1)\n",
+            True,
+        ),
+        (
+            "class Session:\n    def __enter__(self):\n        return Billing()\n"
+            "    def __exit__(self, *args):\n        pass\ndef use():\n    with Session() as bill:\n"
+            "        bill.charge(1)\n",
+            False,
+        ),
+        ("def use(path):\n    with open(path) as bill:\n        bill.charge(1)\n", False),
+        (
+            "class Session:\n    def __enter__(self) -> Billing:\n        return Billing()\n"
+            "    def __exit__(self, *args):\n        pass\n    async def __aenter__(self):\n        return None\n"
+            "    async def __aexit__(self, *args):\n        pass\nasync def use():\n    async with Session() as bill:\n"
+            "        bill.charge(1)\n",
+            False,
+        ),
+    ],
+    ids=[
+        "a declared __enter__",
+        "Self on a declared object",
+        "an undeclared __enter__",
+        "an outside context manager",
+        "an async with, which runs __aenter__",
+    ],
+)
+def test_a_with_s_target_is_of_the_class_its_context_manager_s_enter_declares(code: str, called: bool) -> None:
+    """codegraph 0.5.0, item 1: `with obj as x` gives `x` the class `obj`'s class declares `__enter__` returns, `obj`
+    a constructor's object or a declared one; an `__enter__` with no annotation, or one outside, gives none."""
+    g = shop(f"from shop.billing import Billing\n{code}")
+    assert bool(calling(g)) is called

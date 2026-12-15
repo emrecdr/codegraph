@@ -120,6 +120,7 @@ from .model import (
     stem_of,
     tested_name,
 )
+from .uses import _ENTERING as ENTERING
 from .uses import BUILTIN, FIXTURE_VALUE, NO_IDENTIFIER, PATCHING, RawRequest, RawType, RawUse
 from .uses import PARTS as PARTS_READ
 
@@ -1183,6 +1184,8 @@ class _Uses:
         self.attributes: dict[tuple[str, str, bool], _Typed] = {}
         self.passed: list[tuple[str, int]] = []
         self.made: dict[str, bool] = {}  # whether a class's `__new__` is defined here, by its id (`_on`)
+        #: Each class a `RawType` names, by the file and what it reads (`_class_of`): many name one class.
+        self.classes: dict[tuple, _Typed] = {}
 
     def rows(self, facts: Sequence[FileFacts]) -> set[tuple]:
         """Every use, once, each a tuple of its fields, which `link` sorts and then makes a `Use`, as a dataclass orders
@@ -1484,6 +1487,14 @@ class _Uses:
         cls, dispatch = typed
         if cls.startswith(_OUTSIDE_CLASS):
             return [_OUTSIDE]
+        if (
+            members[0] in ENTERING
+        ):  # what the object's `__enter__` (`__aenter__`) declares it returns: a `with`'s target
+            name = members[0].removesuffix("()")
+            entered = [one for one in self.graph.lookup(cls, name) if self.kinds.get(one) in _CALLABLE]
+            if len(entered) != 1 or len(members) < 2 or (held := self._value(entered[0])) is None:
+                return [] if read else [_NOWHERE]
+            return self._on(held, members[1:], strict=strict, read=read)
         if not dispatch and (made := self.made.get(cls)) is None:
             made = self.made[cls] = bool(self.graph.lookup(cls, "__new__"))
         dispatch = dispatch or bool(made)
@@ -1560,8 +1571,17 @@ class _Uses:
         the file's import spells it (two classes outside agree only where they are spelled the same)."""
         if one.root == "unknown":
             return None
+        key = (path, one.root, one.chain, one.at, one.exact)
+        if key not in self.classes:
+            self.classes[key] = None  # a class whose reading rests on itself is none
+            self.classes[key] = self._class_read(path, one)
+        return self.classes[key]
+
+    def _class_read(self, path: str, one: RawType) -> tuple[str, bool] | None:
+        if (root := one.root) == "unknown":
+            return None
         kept, self.passed = self.passed, []
-        reached = self._reach(path, RawUse("", one.line, "", "annotation", one.root, one.chain, at=one.at))
+        reached = self._reach(path, RawUse("", one.line, "", "annotation", root, one.chain, at=one.at))
         self.passed = kept
         if len(reached) != 1:
             return None

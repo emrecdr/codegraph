@@ -3311,6 +3311,32 @@
           ]
         }
       }
+    },
+    {
+      "name": "a loop over a declared container gives its target the container's element class, a dict's keys, values or items too, and a with's target the class its context manager's __enter__ declares",
+      "from": "codegraph 0.5.0, item 1 (amb #1214/#1215): under CPython 3.14, each (6), values (11), pairs (16) and entered (26) run Billing.charge on what list[Billing], dict[str, Billing]'s values and items, and Session.__enter__ -> Billing give; keys iterates str keys, no class here; untyped (31) runs the method of whatever it is given, so no class the code declares types it and its call stays unresolved (at least). Real call: adk-review's code, a loop over a parameter declared list[Finding]",
+      "files": {
+        "billing.py": "class Billing:\n    def charge(self, n):\n        return \"billing\"\n\n\nclass Other:\n    def charge(self, n):\n        return \"other\"\n\n\nclass Session:\n    def __enter__(self) -> Billing:\n        return Billing()\n\n    def __exit__(self, *args):\n        return None\n",
+        "use.py": "from billing import Billing, Session\n\n\ndef each(bills: list[Billing]):\n    for bill in bills:\n        bill.charge(1)\n\n\ndef values(bills: dict[str, Billing]):\n    for bill in bills.values():\n        bill.charge(2)\n\n\ndef pairs(bills: dict[str, Billing]):\n    for name, bill in bills.items():\n        bill.charge(3)\n\n\ndef keys(bills: dict[str, Billing]):\n    for bill in bills:\n        bill.upper()\n\n\ndef entered():\n    with Session() as bill:\n        return bill.charge(4)\n\n\ndef untyped(bills):\n    for bill in bills:\n        bill.charge(5)\n"
+      },
+      "callers": {
+        "billing.py::Billing.charge": [
+          "use.py::each",
+          "use.py::entered",
+          "use.py::pairs",
+          "use.py::values"
+        ]
+      },
+      "reads": {
+        "use.py::untyped": {
+          "bill.charge": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }

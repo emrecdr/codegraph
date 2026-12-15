@@ -181,6 +181,13 @@ class _Scope:
     flow: _Flow | None = None
     #: Whether the function's own code yields, so that its call gives a generator, whatever its annotation says.
     yields: bool = False
+    #: `owner`'s parts, made once a method's scope asks (`_Walk._received`): `self.m` is a load in most methods.
+    parts: tuple[str, ...] = ()
+    #: The names whose bindings no flow reads, as none of them may give a class another does not (`_Walk._reaching`).
+    settled: set[str] | None = None
+    #: Where a function's body's loads start in `_Walk.named`: they follow one another, its nested definitions' among
+    #: them, as the walk takes the body whole once its statement is read.
+    start: int = 0
 
 
 class _Walk:
@@ -214,8 +221,6 @@ class _Walk:
         self.loads: list[tuple] = []
         #: The module's assignments that stand at its top, under no condition, by identity (a singleton's, `_types`).
         self.tops: set[int] = set()
-        #: The loads of each function whose bindings `_Flow` may read, made at the first that asks (`_loads_of`).
-        self.grouped: dict[_Scope, list[ast.Name]] | None = None
         #: Each dotted name loaded, one tuple a name however often it is loaded: a module names the same few many times.
         self.chains: dict[tuple[str, ...], tuple[str, ...]] = {}
         self.uses: list[RawUse] = []
@@ -253,6 +258,10 @@ class _Walk:
             ast.NamedExpr: self._walrus,
             ast.Yield: self._yield,
             ast.YieldFrom: self._yield,
+            ast.For: self._for,
+            ast.AsyncFor: self._for,
+            ast.With: self._with,
+            ast.AsyncWith: self._with,
             ast.ExceptHandler: self._captured,
             ast.MatchAs: self._captured,
             ast.MatchStar: self._captured,
@@ -360,7 +369,7 @@ class _Walk:
         """A local's class, where every binding that reaches the value gives one (`_typed`), read where each was
         written; `unknown` for any other."""
         where, binder = self._where(scope, value.id, line)
-        if where != "local" or (typed := _typed(self._reaching(binder, value.id, value))) is None:
+        if where != "local" or (typed := _typed(self._resolved(self._reaching(binder, value.id, value)))) is None:
             return _UNKNOWN_TYPE
         chain, places, dispatch = typed
         roots = {self._type(one, chain, at) for one, at in places}
@@ -377,7 +386,6 @@ class _Walk:
         walk, and the tree it held, waited for a collection, which scanned every one kept so: the standard library's
         extraction took 13.4 s, 11.9 s once the tree was let go, and develop's 10.9 s (measured for 0.5.0)."""
         self.named = []
-        self.grouped = None
         self.handlers = {}
         for one in self.functions:
             one.node = one.flow = None
@@ -451,6 +459,7 @@ class _Walk:
         self._push([one.annotation for one in every if one is not None], outer, qualname, True)
         self._push([node.returns], outer, qualname, True)
         self._push(node.body, body, qualname, False)
+        body.start = len(self.named)  # the body is walked next, its loads from here on (`_loads_of`)
         if node.returns is not None and qualname != user:  # the module's own, as `_qualname` names: its return's class
             self.given += (body, _RETURNS, qualname, node, node.lineno)
 
@@ -607,21 +616,24 @@ class _Walk:
         self._one(root, scope, user, False)
 
     def _call(self, node: ast.Call, scope: _Scope, user: str, typed: bool) -> None:
+        """A call: its callee reached, and where its callee's last name says so (asked once, as every call asks it),
+        a member `getattr` reads, a module `import_module` imports, or a patch's target."""
         func, arguments = node.func, list(node.args)
-        if (held := _getattr(func)) is not None:  # `getattr(x, "m")(...)`: the member the string names, called
+        last = _last(func)
+        if type(func) is ast.Call and (held := _getattr(func)) is not None:  # `getattr(x, "m")(...)`, called
             chain, rest = held
             self._load(scope, chain, node.lineno, "call", user, ".".join(chain), call=True)
             self._push(rest, scope, user, False)
         else:
             self._reach(func, scope, user, "call")
-        if (held := _getattr(node)) is not None:  # `getattr(x, "m")`: the member the string names, read
+        if last in _GETTERS and (held := _getattr(node)) is not None:  # `getattr(x, "m")`: the member, read
             chain, rest = held
             self._load(scope, chain, node.lineno, "read", user, ".".join(chain), call=False)
             arguments = []
             self._push(rest, scope, user, False)
-        elif _last(func) in _IMPORTERS and arguments and (named := _dotted_text(arguments[0])):
+        elif last in _IMPORTERS and arguments and (named := _dotted_text(arguments[0])):
             self.uses.append(RawUse(user, node.lineno, named, "import", "string", tuple(named.split("."))[:PARTS]))
-        if (patched := _patch_target(node)) is not None:
+        if last in _PATCH_LAST and (patched := _patch_target(node)) is not None:
             self.loads.append((2, scope, *patched, node.lineno, user))
         self._push([*arguments, *(one.value for one in node.keywords)], scope, user, typed)
 
@@ -654,6 +666,24 @@ class _Walk:
             self._push([one.target, *one.ifs, one.iter if index else None], inner, user, typed)
         held = [node.key, node.value] if isinstance(node, ast.DictComp) else [getattr(node, "elt", None)]
         self._push(held, inner, user, typed)
+
+    def _for(self, node: ast.For | ast.AsyncFor, scope: _Scope, user: str, _typed: bool) -> None:
+        """A loop: each name its target binds, with its way (`_target_hows`), then its iterable, the objects its target
+        sets members of, its body and its `else`."""
+        for name, how in _target_hows(node, scope):
+            self._bind(scope, name.id, how, name.lineno)
+        target = node.target
+        rest = [] if isinstance(target, ast.Name) else [one for one in _leaves([target]) if type(one) is not ast.Name]
+        self._push([node.iter, *rest, *node.body, *node.orelse], scope, user, False)
+
+    def _with(self, node: ast.With | ast.AsyncWith, scope: _Scope, user: str, _typed: bool) -> None:
+        """A `with`: each name its items bind, with its way (`_target_hows`), then their context managers, the objects
+        they set members of, and its body."""
+        for name, how in _target_hows(node, scope):
+            self._bind(scope, name.id, how, name.lineno)
+        targets = [one.optional_vars for one in node.items if one.optional_vars is not None]
+        rest = [one for one in _leaves(targets) if not isinstance(one, ast.Name)]
+        self._push([*(one.context_expr for one in node.items), *rest, *node.body], scope, user, False)
 
     def _yield(self, node: ast.Yield | ast.YieldFrom, scope: _Scope, user: str, typed: bool) -> None:
         """A `yield` makes the function around it a generator's (`_Scope.yields`), and what it holds is read."""
@@ -751,8 +781,18 @@ class _Walk:
         import, its object (`self`), a declared or a constructed type's object; else, where called, unresolved by why;
         a local's own read, or its own function's call, is no use. Where no binding reaches it, it raises as it runs
         (`UnboundLocalError`), and reaches nothing."""
-        if (ways := self._ways(binder, chain, call, node)) is None:
+        ways = binder.names[chain[0]]
+        if len(ways) == 1 and ways[0][0] != "item":  # bound once, as most names are: a read of its value is no use
+            if len(chain) == 1 and not call and ways[0][0] != "import":
+                return None
+        elif (ways := self._ways(binder, chain, call, node)) is None:
             return None
+        return self._by_ways(head, chain, binder, call, ways)
+
+    def _by_ways(
+        self, head: _Head, chain: tuple[str, ...], binder: _Scope, call: bool, ways: list[_How]
+    ) -> RawUse | None:
+        """A load of a local, by the ways of the bindings that may reach it (`_local`)."""
         if not ways:
             return RawUse(*head, "local") if call else None
         kinds = {how[0] for how in ways}
@@ -775,19 +815,52 @@ class _Walk:
     def _received(self, head: _Head, chain: tuple[str, ...], binder: _Scope, call: bool) -> RawUse | None:
         """A member of a method's object (`self.m`), or, in a class method or `__new__`, its class called (`cls()`): a
         member of the method's class, or a subclass's; any other call of it unresolved."""
+        if binder.owner and not binder.parts:
+            binder.parts = tuple(binder.owner.split("."))
         if binder.owner and len(chain) > 1:
-            return RawUse(*head, "own", tuple(binder.owner.split(".")), members=chain[1:], dispatch=True)
+            return RawUse(*head, "own", binder.parts, members=chain[1:], dispatch=True)
         if binder.makes and call:
-            return RawUse(*head, "own", tuple(binder.owner.split(".")), dispatch=True)
+            return RawUse(*head, "own", binder.parts, dispatch=True)
         return RawUse(*head, "local") if call else None
 
     def _ways(self, binder: _Scope, chain: tuple[str, ...], call: bool, node: ast.AST | None) -> list[_How] | None:
         """The ways of the bindings that may reach a load of `chain`; None for a local's own value read, as most loads
         are, which is no use unless an import binds it."""
-        ways = binder.names[chain[0]]
-        if len(ways) > 1 and (ways := self._at_load(ways, binder, chain, call, node)) is None:
+        ways: list[_How] | None = binder.names[chain[0]]
+        if ways is not None and len(ways) == 1 and ways[0][0] != "item":  # bound once, as most names are
+            return None if len(chain) == 1 and not call and ways[0][0] != "import" else ways
+        if ways is not None and len(ways) > 1:
+            ways = self._at_load(ways, binder, chain, call, node)
+        if ways is None or (ways and len(chain) == 1 and not call and ways[0][0] != "import"):
             return None
-        return None if ways and len(chain) == 1 and not call and ways[0][0] != "import" else ways
+        return self._resolved(ways)
+
+    def _resolved(self, ways: list[_How], depth: int = 0) -> list[_How]:
+        """`ways`, each of a loop's or a `with`'s target read for the class it gives (`_element`)."""
+        if len(ways) == 1:  # as most are
+            return [self._element(ways[0], depth)] if ways[0][0] == "item" else ways
+        return [self._element(how, depth) if how[0] == "item" else how for how in ways]
+
+    def _element(self, how: _How, depth: int) -> _How:
+        """The way a loop's or a `with`'s target is bound, read from the bindings that reach its iterable or context
+        manager, a name (codegraph 0.5.0, item 1): an element of the one container class they declare (`list[T]`,
+        `dict[K, V]`'s keys, values or items), or what the one class they give declares `__enter__` returns
+        (`_ENTERING`, read in `link`); any other, a way of no class. A loop over a loop's target is read as deep as
+        `_ITEMS`."""
+        _kind, source, part, scope = how
+        where, binder = self._where(scope, source.id, source.lineno)
+        if depth >= _ITEMS or where != "local":
+            return _OTHER
+        ways = self._resolved(self._reaching(binder, source.id, source), depth + 1)
+        if part in _ENTERING:
+            typed = _typed(ways)
+            if typed is None or len(typed[1]) != 1:
+                return _OTHER
+            chain, ((at, line),), dispatch = typed
+            return ("typed" if dispatch else "made", (*chain, part), at, line)
+        found = {_element_of(one, part) for one in ways}
+        held = found.pop() if len(found) == 1 else None
+        return ("typed", *held) if held is not None else _OTHER
 
     def _at_load(
         self, ways: list[_How], binder: _Scope, chain: tuple[str, ...], call: bool, node: ast.AST | None
@@ -804,39 +877,55 @@ class _Walk:
         binds it two ways that may say two things; every way where the load is none `_Flow` reads (a closure's, which
         runs after any binding; a lambda's; an annotation's), or the name is one it cannot read alike (`_Flow.sure`)."""
         ways = binder.names[name]
-        if node is None or binder.node is None:
+        if node is None or binder.node is None or (binder.settled is not None and name in binder.settled):
             return ways
         if binder.flow is None:
-            if not _may_differ(ways):
+            if not _may_differ([_OTHER if self._hopeless(how) else how for how in ways]):
+                binder.settled = (binder.settled or set()) | {name}
                 return ways
             binder.flow = _Flow(binder.node, binder, self._loads_of(binder))
         found = binder.flow.reaching(name, node)
         return ways if found is None else found
 
+    def _hopeless(self, how: _How) -> bool:
+        """Whether a binding is a call whose result is of no class read here whatever reaches the call: a member of an
+        object a local names (`x = x.strip()`), as no type is read of such a call (`_type`). Bound so and otherwise
+        only so, a name answers every load alike, and no flow is read for it: a third of the standard library's flows
+        were of such names (measured for 0.5.0)."""
+        if how[0] != "made" or len(how[1]) < 2:
+            return False
+        where, binder = self._where(how[2], how[1][0], how[3])
+        kinds = {one[0] for one in binder.names.get(how[1][0], ())} if where == "local" else {"import"}
+        return not kinds & {"import", "receiver", "module"}
+
     def _loads_of(self, binder: _Scope) -> list[ast.Name]:
         """The names `binder`'s code loads where they run, its comprehensions' among them, never a lambda's or an
-        annotation's: gathered at the first function whose bindings are read, for each that may be (`_may_differ`), from
-        the loads kept by the walk. Kept a list a function as the walk ran, they made the collector run more: the
-        standard library's extraction took 0.4 s more (measured for 0.5.0)."""
-        if self.grouped is None:
-            self.grouped = {}
-            held, reads = self.named, {}
-            for scope, kind, node in zip(held[0::8], held[3::8], held[7::8], strict=True):
-                if node is None or kind == "annotation":
-                    continue
-                while scope.kind == "comprehension" and scope.parent is not None:
-                    scope = scope.parent
-                if (read := reads.get(scope)) is None:
-                    read = reads[scope] = scope.node is not None and any(map(_may_differ, scope.names.values()))
-                if read:
-                    self.grouped.setdefault(scope, []).append(node)
-        return self.grouped.get(binder, [])
+        annotation's, read from the loads its body's walk kept, from `_Scope.start` to the first of no scope in it: a
+        list a function, kept as the walk ran, made the collector run more (the standard library's extraction took 0.4 s
+        more, measured for 0.5.0), and one pass over every load of the module took 0.05 s more on it."""
+        held = self.named
+        found: list[ast.Name] = []
+        for at in range(binder.start, len(held), 8):
+            scope = inner = held[at]
+            while inner is not None and inner is not binder:
+                inner = inner.parent
+            if inner is None:
+                break
+            while scope.kind == "comprehension" and scope.parent is not None:
+                scope = scope.parent
+            node = held[at + 7]
+            if scope is binder and node is not None and held[at + 3] != "annotation":
+                found.append(node)
+        return found
 
     def _object(
         self, head: _Head, chain: tuple, places: tuple, dispatch: bool, members: tuple, call: bool
     ) -> RawUse | None:
         """A member of an object of the class `chain` names, read at each place it was written, `(scope, line)`: where
-        two of them read it as two classes (a name the function binds again between), it is of none."""
+        two of them read it as two classes (a name the function binds again between), it is of none. A chain that ends
+        `_ENTERED` names what that class's `__enter__` returns, read in `link` as its first member."""
+        while chain and chain[-1] in _ENTERING:
+            chain, members = chain[:-1], (chain[-1], *members)
         roots = {self._type(scope, chain, line) for scope, line in places}
         root = roots.pop() if len(roots) == 1 else None
         if root is None:
@@ -958,15 +1047,22 @@ def _nothing(*_args: object) -> None:
 
 
 def _declared_how(argument: ast.arg, scope: _Scope) -> _How:
-    """A parameter's way: of a declared type, or of none."""
+    """A parameter's way: of a declared type, or of none; a declared container's kept with its annotation, for a loop
+    over it (`_element_of`)."""
     declared = _declared(argument.annotation)
-    return ("typed", declared, scope, argument.lineno) if declared else ("param",)
+    if declared:
+        return ("typed", declared, scope, argument.lineno)
+    if _container(argument.annotation) is not None:
+        return ("param", "contains", argument.annotation, scope, argument.lineno)
+    return ("param",)
 
 
 def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scope) -> _How:
     """A function's assignment to a name: a declared type, a constructor's object, or any other value."""
     if isinstance(node, ast.AnnAssign) and (declared := _declared(node.annotation)):
         return ("typed", declared, scope, node.lineno)
+    if isinstance(node, ast.AnnAssign) and _container(node.annotation) is not None:
+        return ("other", "contains", node.annotation, scope, node.lineno)
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value is None:
         return _NONE
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and (callee := _chain(node.value.func)):
@@ -999,6 +1095,22 @@ def _typed(ways: list[_How]) -> tuple[tuple[str, ...], tuple[tuple[_Scope, int],
 FIXTURE_VALUE = ".<fixture>"
 #: The generators' types whose first argument is what a generator yields: what pytest passes from a yield fixture.
 _YIELDING = frozenset({"Iterator", "Iterable", "Generator", "AsyncIterator", "AsyncIterable", "AsyncGenerator"})
+#: The containers a loop over which gives its element (`_element_of`), and the mappings, whose keys it gives, or values.
+_SEQUENCES = frozenset(
+    {"list", "List", "Sequence", "MutableSequence", "Iterable", "Iterator", "Collection", "set", "Set", "frozenset"}
+    | {"FrozenSet", "AbstractSet", "MutableSet", "deque", "Deque"}
+)
+_MAPPINGS = frozenset({"dict", "Dict", "Mapping", "MutableMapping", "defaultdict", "DefaultDict", "OrderedDict"})
+
+
+#: What follows a class's name in a chain for what its object's `__enter__` returns, or its `__aenter__` (an `async
+#: with`'s): no name can be either. `link` reads the method of that name past the parentheses.
+_ENTERED = "__enter__()"
+_AENTERED = "__aenter__()"
+_ENTERING = frozenset({_ENTERED, _AENTERED})
+#: How deep a loop's target is read through loops over loops' targets (`_Walk._element`).
+_ITEMS = 8
+_OTHER: _How = ("other",)
 #: How a function binds a name to None: no class, so a call on it raises (`_typed` reads past it).
 _NONE: _How = ("none",)
 #: `_Walk.given`'s name of the object for a function's return, and for a module's singleton: no name can be either.
@@ -1013,7 +1125,7 @@ _CLASSED = frozenset({"typed", "made", "module"})
 
 #: The ways of binding a name that say what its value is: where a name is bound so and another way too, which of them
 #: reach a load is read (`_Flow`); any set of the other ways gives no class, so none is read for them.
-_RESOLVING = frozenset({"import", "receiver", "typed", "made", "module", "def"})
+_RESOLVING = frozenset({"import", "receiver", "typed", "made", "module", "def", "item"})
 #: How a name a function's inner function binds `nonlocal` is bound in the function: by it, whenever it is called.
 _ELSEWHERE: _How = ("other",)
 
@@ -1417,8 +1529,10 @@ def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
             ]
             unpacked = [one for target in targets if not isinstance(target, ast.Name) for one in _names(target)]
             return found + [(one.id, one, ("other",)) for one in unpacked]
-        case ast.For() | ast.AsyncFor() | ast.With() | ast.AsyncWith() | ast.Delete():
-            return [(one.id, one, ("other",)) for one in _names_bound(node)]
+        case ast.For() | ast.AsyncFor() | ast.With() | ast.AsyncWith():
+            return [(one.id, one, how) for one, how in _target_hows(node, scope)]
+        case ast.Delete():
+            return [(one.id, one, ("other",)) for target in node.targets for one in _names(target)]
         case ast.Import() | ast.ImportFrom():
             return [(_bound_name(node, one), one, ("import", node.lineno)) for one in node.names if one.name != "*"]
         case ast.FunctionDef() | ast.AsyncFunctionDef() | ast.ClassDef():
@@ -1430,16 +1544,6 @@ def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
         case ast.match_case():
             return [(name, one, ("other",)) for one in ast.walk(node.pattern) if (name := _captured(one))]
     return []
-
-
-def _names_bound(node: ast.For | ast.AsyncFor | ast.With | ast.AsyncWith | ast.Delete) -> list[ast.Name]:
-    if isinstance(node, ast.Delete):
-        targets = node.targets
-    elif isinstance(node, ast.With | ast.AsyncWith):
-        targets = [one.optional_vars for one in node.items if one.optional_vars is not None]
-    else:
-        targets = [node.target]
-    return [one for target in targets for one in _names(target)]
 
 
 def _bound_name(node: ast.Import | ast.ImportFrom, alias: ast.alias) -> str:
@@ -1529,6 +1633,92 @@ def _yielded(node: ast.expr | None) -> tuple[str, ...] | None:
         return None
     held = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
     return _declared(held[0]) if held else None
+
+
+def _target_hows(node: ast.For | ast.AsyncFor | ast.With | ast.AsyncWith, scope: _Scope) -> list[tuple[ast.Name, _How]]:
+    """Each name a loop's or a `with`'s target binds, with its way: in a function, a target that is a name, or a pair
+    of names over `.items()`, is bound to an element of its iterable, or to what its context manager's `__enter__`
+    returns, a way read where a load asks (`_Walk._element`); any other `other`. `_Flow` finds them so too."""
+    if isinstance(node, ast.With | ast.AsyncWith):
+        found: list[tuple[ast.Name, _How]] = []
+        for item in node.items:
+            if item.optional_vars is not None:
+                named = isinstance(item.optional_vars, ast.Name) and scope.kind == "function"
+                marker = _AENTERED if isinstance(node, ast.AsyncWith) else _ENTERED
+                how = _entered(item.context_expr, scope, marker) if named else _OTHER
+                found += [(one, how) for one in _names(item.optional_vars)]
+        return found
+    names = [node.target] if isinstance(node.target, ast.Name) else _names(node.target)
+    source, part = _iterable(node.iter) if scope.kind == "function" else (None, "")
+    if source is None:
+        return [(one, _OTHER) for one in names]
+    if part != "items":
+        return [(node.target, ("item", source, part, scope))] if isinstance(node.target, ast.Name) else _others(names)
+    pair = isinstance(node.target, ast.Tuple) and len(node.target.elts) == 2 and len(names) == 2
+    return (
+        [(names[0], ("item", source, "keys", scope)), (names[1], ("item", source, "values", scope))]
+        if pair
+        else (_others(names))
+    )
+
+
+def _others(names: list[ast.Name]) -> list[tuple[ast.Name, _How]]:
+    return [(one, _OTHER) for one in names]
+
+
+def _iterable(node: ast.expr) -> tuple[ast.Name | None, str]:
+    """What a loop iterates, where a name holds it: the name itself (`iter`), or its `.keys()`, `.values()` or
+    `.items()`."""
+    if isinstance(node, ast.Name):
+        return node, "iter"
+    called = isinstance(node, ast.Call) and not node.args and not node.keywords
+    func = node.func if isinstance(node, ast.Call) else None
+    if called and isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
+        return (func.value, func.attr) if func.attr in ("keys", "values", "items") else (None, "")
+    return None, ""
+
+
+def _entered(node: ast.expr, scope: _Scope, marker: str) -> _How:
+    """The way a `with`'s target is bound by its context manager: a constructor's object's `__enter__`'s return, or
+    an `async with`'s `__aenter__`'s (`marker` after the class's name), or a name's object's, read where a load asks;
+    any other `other`."""
+    if isinstance(node, ast.Call) and (callee := _chain(node.func)) is not None:
+        return ("made", (*callee, marker), scope, node.lineno)
+    return ("item", node, marker, scope) if isinstance(node, ast.Name) else _OTHER
+
+
+def _container(node: ast.expr | None) -> ast.Subscript | None:
+    """A declared container, `list[T]` or `dict[K, V]` and their kin, past a string, `| None` and `Optional`."""
+    for _ in range(PARTS):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            node = _expression(node.value)
+        elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            node = _without_none([node.left, node.right])
+        elif isinstance(node, ast.Subscript) and _last(node.value) == "Optional":
+            node = node.slice
+        else:
+            break
+    if isinstance(node, ast.Subscript) and _last(node.value) in _SEQUENCES | _MAPPINGS | {"tuple", "Tuple"}:
+        return node
+    return None
+
+
+def _element_of(how: _How, part: str) -> tuple | None:
+    """The class, the scope and the line of an element a binding's declared container holds (`_container`): a
+    sequence's or a set's, a `tuple[T, ...]`'s, a mapping's key (`iter`, `keys`) or value (`values`)."""
+    if len(how) < 5 or how[1] != "contains" or (node := _container(how[2])) is None:
+        return None
+    held = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
+    kind = _last(node.value)
+    if kind in _MAPPINGS and len(held) == 2:
+        chosen = held[1] if part == "values" else held[0] if part in ("iter", "keys") else None
+    elif kind in ("tuple", "Tuple"):
+        ellipsis = len(held) == 2 and isinstance(held[1], ast.Constant) and held[1].value is Ellipsis
+        chosen = held[0] if ellipsis and part == "iter" else None
+    else:
+        chosen = held[0] if len(held) == 1 and part == "iter" else None
+    chain = _declared(chosen) if chosen is not None else None
+    return (chain, how[3], how[4]) if chain else None
 
 
 def _imported(head: _Head, chain: tuple[str, ...], ways: list[_How]) -> RawUse:
