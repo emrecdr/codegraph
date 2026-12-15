@@ -528,9 +528,10 @@ Its `Impact` holds sorted tuples:
   plain one, or a class maker's whose parameters take the field) is followed, and its creators listed too, `via`'s
   `used` the class created. The class is not made changed, so its other users are not swept in, and the field's
   readers stay its users. One the change changes too is none, one in a test file only with `tests`, one both sides
-  find listed once, the head's, by its first call; source before tests, listed whole. Limits, named: a subclass with
-  its own `__init__` is not followed, though its `super().__init__(...)` breaks too, as that call reaches no
-  definition (the made `__init__` is none); a class created another way (`dataclasses.replace`, `model_validate`,
+  find listed once, the head's; a definition once for each class it creates, by its first call of it (`u()` creating
+  `A(...)` and `B(...)`, a field of each changed, is listed twice); source before tests, listed whole. Limits, named: a
+  subclass with its own `__init__` is not followed, though its `super().__init__(...)` breaks too, as that call reaches
+  no definition (the made `__init__` is none); a class created another way (`dataclasses.replace`, `model_validate`,
   `_make`) is not read.
 - What it is at least of: `unresolved`, at each step from the first, the calls no graph resolves that may run what the
   step before reached (`possible_callers`), but those in code listed already; `cut`, at each depth from the first, the

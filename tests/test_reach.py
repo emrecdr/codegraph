@@ -467,3 +467,20 @@ def test_within_reads_a_whole_added_file_in_one_pass() -> None:
     found = within(g, (one.id for one in symbols))
     assert time.perf_counter() - started < 5.0
     assert len(found) == 24000
+
+
+def test_a_definition_creating_two_classes_whose_fields_changed_is_listed_with_each_call() -> None:
+    """Review round 1 of 0.5.0 (finding 3): `u()` creates both `A(...)` and `B(...)`, and a field of each changed; both
+    calls may break, so `creators` holds one entry per definition and class created, each its own call, not the
+    definition once with whichever call came first."""
+    lib = (
+        "from dataclasses import dataclass\n\n\n@dataclass\nclass A:\n    a: int\n\n\n"
+        "@dataclass\nclass B:\n    b: int\n"
+    )
+    files = {"lib.py": lib, "app.py": "from lib import A, B\n\n\ndef u():\n    return A(1), B(2)\n"}
+    g = graph(files)
+    found = impact(g, g, {"lib.py": Changed(((6, 6), (11, 11)), ((6, 6), (11, 11)))})
+    assert found.creators == (
+        creation("app.py::u", 5, "lib.py::A", "A"),
+        creation("app.py::u", 5, "lib.py::B", "B"),
+    )

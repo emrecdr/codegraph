@@ -353,19 +353,21 @@ def _created(
     heads: _Read, bases: _Read, touched: Collection[Touched], changed: Set[str], tests: bool
 ) -> tuple[User, ...]:
     """Who creates each class whose field a changed line is in (`_maker_of`): each definition holding a call of the
-    class or of a subclass that takes the field (`_taking`), at one step, its `via` that call, the first by line where
-    it holds several (adk-review, amb #1234 rank 4, #1247, #1249: a field made required breaks `Outcome('t')`). Only
+    class or of a subclass that takes the field (`_taking`), at one step, its `via` that call, once for each class it
+    creates, by the first such call where it holds several (adk-review, amb #1234 rank 4, #1247, #1249: a field made
+    required breaks `Outcome('t')`; review round 1 of 0.5.0: one entry a definition kept `A(...)` and lost `B(...)`,
+    where a field of each changed). Only
     the definitions the lines are in, as for `overrides`, so the class is not made changed and the field's readers stay
     its users; one the change changes too is none, one in a test file only where `tests`, one both sides find listed
     once, the head's; source before tests, listed whole, as a creation that may break is never cut. `changed`, as
     `_overridden` reads it."""
     reads = {"head": heads, "base": bases}
-    found: dict[str, User] = {}
+    found: dict[tuple[str, str], User] = {}
     for one in sorted(touched, key=lambda one: (one.side != "head", one.id)):
         read = reads[one.side]
         for call, made in read.creations(one.id):
-            key = read.at_head(call.user_id)
-            if key in changed or (not tests and read.test(call.user_id)):
+            key = (read.at_head(call.user_id), read.at_head(made))
+            if key[0] in changed or (not tests and read.test(call.user_id)):
                 continue
             creator = User(one.side, call.user_id, 1, (as_step(ref_of(call, made), made),))
             if key not in found or (found[key].side == creator.side and creator.via < found[key].via):
