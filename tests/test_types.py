@@ -791,3 +791,44 @@ def base_text() -> str:
         f"{NOTIFY}def notify(flag, items):\n    if flag:\n        n = Email()\n    else:\n        n = Sms()\n"
         "    n.send()\n"
     )
+
+
+@pytest.mark.parametrize(
+    "declared",
+    [
+        "dict[str, int]",
+        "list[int]",
+        "set[int]",
+        "frozenset[int]",
+        "tuple[int, ...]",
+        "Optional[dict[str, int]]",
+        "dict[str, int] | None",
+        "'list[int]'",
+    ],
+)
+def test_a_builtin_container_s_subscript_is_read_as_the_builtin_itself(declared: str) -> None:
+    """`d: dict[str, int]` is a `dict` as `d: dict` is: its members are Python's own, no use (an outside audit of item
+    1, the lead's probe on 6567b51: the subscript's were kept unresolved), as a parameter or a variable; a loop over it
+    still reads its element's class. A module's own `dict` is read as the plain name is, its class's."""
+    code = (
+        "from typing import Optional\nclass Repo:\n    def save(self):\n        pass\n"
+        f"def f(d: {declared}, e: {declared.replace('int', 'Repo')}):\n    d.items()\n    d.copy\n"
+        f"    x: {declared} = d\n    x.copy()\n    for r in e:\n        r.save()\n"
+    )
+    g = graph({"m.py": code})
+    assert [(one.name, one.status) for one in g.uses if one.name.split(".")[0] in ("d", "x")] == []
+    # a dict's loop gives its keys, `str`'s: Python's own too
+    assert [one.symbol for one in g.uses if one.name == "r.save"] == ([] if "dict" in declared else ["m.py::Repo.save"])
+
+
+def test_a_module_s_own_dict_subscripted_is_read_as_its_plain_name_is() -> None:
+    """A class the module names `dict` is read where `dict[...]` declares a value, as `d: dict` reads it."""
+    code = (
+        "class dict:\n    def items(self):\n        pass\n"
+        "def f(d: dict, e: dict[str, int]):\n    d.items()\n    e.items()\n"
+    )
+    g = graph({"m.py": code})
+    assert [(one.name, one.symbol) for one in g.uses if one.name.endswith(".items")] == [
+        ("d.items", "m.py::dict.items"),
+        ("e.items", "m.py::dict.items"),
+    ]

@@ -818,7 +818,10 @@ class _Walk:
             return None
         if len(chain) > 1 and (parts := _module_bound(ways)) is not None:
             return RawUse(*head, "dynamic", (*parts, *chain[1:])[:PARTS], at=len(parts))
-        if len(chain) > 1 and (found := self._classed(head, chain, ways, call)) is not _UNCLASSED:
+        if (
+            len(chain) > 1
+            and (found := self._classed(head, chain, list(map(_as_builtin, ways)), call)) is not _UNCLASSED
+        ):
             return found
         if kinds == {"param"} and len(chain) > 1 and _requests(binder, head[0], ways):  # pytest's value
             return RawUse(*head, "parameter", chain[:1], members=chain[1:], dispatch=True)
@@ -1746,6 +1749,22 @@ def _container(node: ast.expr | None) -> ast.Subscript | None:
     if isinstance(node, ast.Subscript) and _last(node.value) in _SEQUENCES | _MAPPINGS | {"tuple", "Tuple"}:
         return node
     return None
+
+
+#: The builtin containers whose subscript is read as the builtin itself (`_as_builtin`).
+_BUILTIN_CONTAINERS = frozenset({"dict", "list", "set", "frozenset", "tuple"})
+
+
+def _as_builtin(how: _How) -> _How:
+    """A binding of a builtin container's subscript, `dict[str, int]`, read for its object's members as one of the
+    builtin, `dict`, as a plain annotation of it is (`_declared`): Python's own, no use, or a module's own `dict`'s
+    member where it binds the name (an outside audit of item 1, the lead's probe on 6567b51: the subscript's members
+    were kept unresolved). Its container stays the binding's way, for a loop over it (`_element_of`)."""
+    if len(how) != 5 or how[1] != "contains" or (node := _container(how[2])) is None:
+        return how
+    if not isinstance(node.value, ast.Name) or node.value.id not in _BUILTIN_CONTAINERS:
+        return how
+    return ("typed", (node.value.id,), how[3], how[4])
 
 
 def _element_of(how: _How, part: str) -> tuple | None:
