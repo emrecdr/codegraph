@@ -293,8 +293,9 @@ def test_a_name_import_module_may_not_bind_to_one_module_stays_as_it_was() -> No
     """Never guess, as amb #1176 asked: a name bound twice (two bindings in a function that may both reach the call,
     at the module's top, or again by a function's `global`), to a name that is no literal, to a relative name, or
     beside a star import that may bind it again, reads as it did; and `__import__("app.plugins")` is none of this
-    rule's, as CPython returns the top package `app`. A binding a later one replaces reaches no call (codegraph 0.5.0,
-    amb #1226): CPython runs `app.other`'s `handler` in `replaced`."""
+    rule's, as CPython returns the top package `app`: its result is no type of Python's own, so its member's call is
+    kept, unresolved (codegraph 0.5.0; 0.4.1 dropped it). A binding a later one replaces reaches no call (codegraph
+    0.5.0, amb #1226): CPython runs `app.other`'s `handler` in `replaced`."""
     files = {
         "app/__init__.py": "",
         "app/plugins.py": "def handler():\n    pass\n",
@@ -346,6 +347,7 @@ def test_a_name_import_module_may_not_bind_to_one_module_stays_as_it_was() -> No
         ("run.py", "given", 14, "call", "external", ""),
         ("run.py", "relative", 17, "call", "external", ""),
         ("run.py", "replaced", 11, "call", "local", "app/other.py::handler"),
+        ("run.py", "top_package", 20, "call", "unresolved", ""),
         ("run.py", "twice", 7, "call", "external", ""),
         ("star.py", "", 4, "call", "unresolved", ""),
         ("star.py", "", 4, "read", "local", "star.py::plugins"),

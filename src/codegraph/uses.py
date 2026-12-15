@@ -976,8 +976,8 @@ class _Walk:
         root = roots.pop() if len(roots) == 1 else None
         if root is None:
             return RawUse(*head, "local") if call else None
-        if isinstance(root, str):  # a builtin type's, Python's own
-            return None
+        if isinstance(root, str):  # a builtin's: Python's own type's object no use, any other builtin's result unknown
+            return None if _own(chain, declared=dispatch) else RawUse(*head, "local") if call else None
         held, at = root
         return RawUse(*head, held[0], held[1], members=members, dispatch=dispatch, at=at)
 
@@ -1086,6 +1086,29 @@ def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType]]:
 
 #: What `_Walk._classed` gives where no binding's class, nor several, is read: no `RawUse`, and never one a walk makes.
 _UNCLASSED = RawUse("", 0, "", "read", "local")
+#: Python's own types: a builtin class whose object's members are Python's code. Never `object`, `type` or `super`:
+#: an object of `object` may be any class's, one of `type` is a class, and `super()`'s members are its bases'.
+_OWN = frozenset(name for name in dir(builtins) if isinstance(getattr(builtins, name), type)) - {
+    "object",
+    "type",
+    "super",
+}
+#: The builtin functions whose result is of a type of Python's own, as CPython 3.14 documents it: an `io` object, a
+#: new list, an int, a str, a bool, a dict (`vars(o)`, an object's `__dict__`) or a code object. Any other builtin
+#: function's result (`next(it)`, `getattr(o, "a")`, `max(items)`, `type(o)`) may be an object of a class here.
+_OWN_RESULTS = frozenset(
+    {"open", "sorted", "dir", "len", "hash", "id", "ord", "chr", "hex", "oct", "bin", "ascii", "input", "callable"}
+    | {"isinstance", "issubclass", "hasattr", "all", "any", "globals", "locals", "compile", "vars", "repr", "format"}
+)
+
+
+def _own(chain: tuple[str, ...], *, declared: bool) -> bool:
+    """Whether a value a builtin's name gives is of a type of Python's own: declared or made by one of its types, or
+    by one of their class methods (`dict.fromkeys`), or a call of a builtin function `_OWN_RESULTS` names. 0.4.1 read
+    every builtin's so, and dropped `x = next(it); x.run()`, a call that may run a method here."""
+    return chain[0] in _OWN or (not declared and len(chain) == 1 and chain[0] in _OWN_RESULTS)
+
+
 #: `RawType`'s root, chain, `at` and `exact` for a value of no class read here.
 _UNKNOWN_TYPE: _Given = ("unknown", (), 0, False)
 
