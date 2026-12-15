@@ -254,7 +254,6 @@ class _Walk:
         #: assignment binds to `importlib.import_module` of a literal, with the module's parts (`_loaded`).
         self.again: set[str] = set()
         #: The names a function declares `global` and binds: the module's, once the function runs (`walk`).
-        self.declared: set[str] = set()
         self.modules: dict[str, tuple[str, ...]] = {}
         self.stars = False
         self.nodes: list[ast.AST] = []
@@ -333,7 +332,6 @@ class _Walk:
             handler(node, scopes.pop(), users.pop(), typed.pop())
         for one in self.functions:  # a name a function declares `global` and binds is the module's
             bound = {name for name, how in one.declared.items() if how == "global" and name in one.names}
-            self.declared |= bound
             self.top |= bound
             self.loose |= bound
             self.again |= bound
@@ -1202,10 +1200,12 @@ class _Walk:
 
 def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType], tuple[str, ...]]:
     """The uses of a parsed file, each by the definition whose code it stands in, the classes its definitions' values
-    are of (`RawType`), and the names its functions declare `global` and bind, sorted (`FileFacts.declared`)."""
+    are of (`RawType`), and the names the module's top binds only as its code runs, sorted (`FileFacts.loose`): a
+    loop's, a `with`'s, an exception's, a match capture's or a walrus's target, and a name a function declares `global`
+    and binds, none by a definition, an assignment or an import."""
     walker = _Walk()
     found = walker.walk(tree)
-    return found, walker.types, tuple(sorted(walker.declared))
+    return found, walker.types, tuple(sorted(walker.loose))
 
 
 #: What `_Walk._classed` gives where no binding's class, nor several, is read: no `RawUse`, and never one a walk makes.
@@ -1891,12 +1891,12 @@ def _declared(node: ast.expr | None) -> tuple[str, ...] | None:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             node = _expression(node.value)
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-            node = _without_none([node.left, node.right])
+            node = _without_none([node.left, node.right], quoted=False)
         elif isinstance(node, ast.Subscript) and _last(node.value) in ("Optional", "type", "Type"):
             itself = itself or _last(node.value) != "Optional"
             node = node.slice
         elif isinstance(node, ast.Subscript) and _last(node.value) == "Union":
-            node = _without_none(node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice])
+            node = _without_none(node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice], quoted=True)
         else:
             chain = _chain(node) if node is not None else None
             return (*chain, CLASS_OF) if chain and itself else chain
@@ -1998,7 +1998,7 @@ def _container(node: ast.expr | None) -> ast.Subscript | None:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             node = _expression(node.value)
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
-            node = _without_none([node.left, node.right])
+            node = _without_none([node.left, node.right], quoted=False)
         elif isinstance(node, ast.Subscript) and _last(node.value) == "Optional":
             node = node.slice
         else:
@@ -2135,10 +2135,19 @@ def _fixture(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return any(_last(one.func if isinstance(one, ast.Call) else one) == "fixture" for one in node.decorator_list)
 
 
-def _without_none(held: list[ast.expr]) -> ast.expr | None:
-    """The one type of a union with None, or None where it holds another."""
-    rest = [one for one in held if not (isinstance(one, ast.Constant) and one.value is None)]
+def _without_none(held: list[ast.expr], *, quoted: bool) -> ast.expr | None:
+    """The one type of a union with None (`is_none`), or None where it holds another."""
+    rest = [one for one in held if not is_none(one, quoted=quoted)]
     return rest[0] if len(rest) == 1 else None
+
+
+def is_none(node: ast.expr, *, quoted: bool) -> bool:
+    """Whether a union's member is None: the constant, and, `quoted` in `Optional[...]` or `Union[...]`, whose members
+    typing evaluates as forward references, the string "None" (CPython 3.14: `typing.get_type_hints` gives `int | None`
+    for `Union[int, "None"]`); never beside a bar, `X | "None"`, which raises TypeError where it is evaluated (pydantic
+    2.14 refuses the class). One rule for a declared type here and sign.py's `_optional` (review round 1 of 0.5.0: the
+    two read a quoted None apart)."""
+    return isinstance(node, ast.Constant) and (node.value is None or (quoted and node.value == "None"))
 
 
 def _expression(text: str) -> ast.expr | None:

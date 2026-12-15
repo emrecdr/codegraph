@@ -491,7 +491,7 @@ SIGNED = (
 def test_a_record_of_a_file_with_every_fact_of_how_a_definition_is_called_reads_back_as_extract_gives_it() -> None:
     """codegraph 0.5.0 (SCHEMA 4): a definition's parameters, its decorators', a class's fields' and configuration's
     shapes (`RawShape`, `RawCall`, `RawField`), a call's arguments and last line, and whether a module may bind names by
-    no statement (`dynamic`, `declared`) come back from the cache's JSON as `extract` gives them."""
+    no statement (`dynamic`, `loose`) come back from the cache's JSON as `extract` gives them."""
     one = record("m.py", SIGNED)
     assert one.facts == extract("m.py", SIGNED)
     facts = one.facts
@@ -512,5 +512,5 @@ def test_a_record_of_a_file_with_every_fact_of_how_a_definition_is_called_reads_
         "**kw",
     )
     assert any(use.arguments == ("", "*", "k", "**") for use in facts.uses)
-    assert facts.dynamic and facts.declared == ("seen",)
+    assert facts.dynamic and facts.loose == ("seen",)
     assert read("m.py", json.loads(json.dumps(written(one)))) == one

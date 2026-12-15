@@ -543,7 +543,9 @@ def test_library_code_s_own_root_holds_a_dotted_name_s_first_part_over_another_r
     files = {"shop/__init__.py": "", "other/shop/repo.py": "", "a.py": "", "lib/a/b.py": "", "pkg/__init__.py": ""}
     held = _imports(graph({**files, "pkg/m.py": "from shop import repo\nimport shop.repo\nimport a.b\n"}), "pkg/m.py")
     assert [(one.status, one.target) for one in held] == [
-        ("missing", "shop/__init__.py"),  # ImportError: the package binds no `repo` (codegraph 0.5.0)
+        # ImportError, as the package binds no `repo`; never `missing`, as an unlisted submodule may answer it (review
+        # round 1 of 0.5.0)
+        ("local", "shop/__init__.py"),
         ("external", ""),
         ("external", ""),
     ]
@@ -619,7 +621,8 @@ def test_a_dotted_name_s_first_part_beside_a_script_is_the_one_python_imports(im
         importer: "from shop import repo\nimport shop.repo\n",
     }
     held, dotted = _imports(graph(files), importer)
-    assert (held.status, held.target) == ("missing", target)  # the package binds no `repo` (codegraph 0.5.0)
+    # the package binds no `repo`, but an unlisted submodule may answer it: never `missing` (review round 1 of 0.5.0)
+    assert (held.status, held.target) == ("local", target)
     assert dotted.target == ("" if target.endswith("__init__.py") else target)
 
 
@@ -954,3 +957,47 @@ def test_a_base_through_a_missing_import_reaches_nothing_as_any_base_reaching_a_
     that reaches a module's file alone as unresolved."""
     g = graph({"lib.py": "x = 1\n", "user.py": "from lib import Gone\nclass C(Gone):\n    pass\n"})
     assert [(one.kind, one.status) for one in g.uses if one.user == "C"] == [("base", "unresolved")]
+
+
+@pytest.mark.parametrize(
+    ("files", "importer"),
+    [
+        ({"pkg/__init__.py": "x = 1\n", "user.py": "from pkg import _speedups\n"}, "user.py"),
+        ({"pkg/__init__.py": "from . import _speedups\n"}, "pkg/__init__.py"),
+        ({"m.pyi": "def a() -> int: ...\n", "user.py": "from m import b\n"}, "user.py"),
+        (
+            {
+                "loopmod.py": "import os\nfor VALUE in (1, 2):\n    pass\nwith open(os.devnull) as HANDLE:\n    pass\n"
+                "match 3:\n    case CAP:\n        pass\nif (W := 5):\n    pass\n",
+                "user.py": "from loopmod import VALUE, HANDLE, CAP, W\n",
+            },
+            "user.py",
+        ),
+        (
+            {
+                "pkg/__init__.py": "",
+                "pkg/_lazy.py": "def __getattr__(name):\n    return name.upper()\n",
+                "pkg/mod.py": "from ._lazy import __getattr__\n",
+                "user.py": "from pkg.mod import anything\n",
+            },
+            "user.py",
+        ),
+    ],
+    ids=[
+        "a package's submodule",
+        "a package's own",
+        "a stub",
+        "a loop, a with, a capture, a walrus",
+        "an imported getattr",
+    ],
+)
+def test_a_name_a_module_may_bind_by_what_no_statement_here_reads_is_never_missing(
+    files: dict[str, str], importer: str
+) -> None:
+    """Review round 1 of 0.5.0, each run under CPython 3.14: a package's `__init__.py`, as Python then tries the name
+    as its submodule, which a file the caller does not list may answer (`_speedups` compiled, present as a `.pyc`
+    alone, runs); a stub, `.pyi`, whose compiled module may define more (`from m import b` runs); a name a loop, a
+    `with`, a match capture or a walrus binds at the module's top (`2 True`, `3 5`); a module whose `__getattr__` an
+    import binds (`ANYTHING`). Each stays as it was, reaching its file and no definition."""
+    statuses = [one.status for one in _imports(graph(files), importer)]
+    assert statuses and set(statuses) == {"local"}

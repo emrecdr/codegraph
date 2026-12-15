@@ -5,6 +5,7 @@ makes of it (`marks`). Each signed case's parameters are CPython 3.14's own: the
 
 from __future__ import annotations
 
+import ast
 import inspect
 import sys
 import types
@@ -12,7 +13,7 @@ import types
 import pytest
 from conftest import graph
 
-from codegraph import Graph, Symbol
+from codegraph import Graph, Symbol, sign
 
 
 def _symbol(g: Graph, qualname: str, path: str = "m.py") -> Symbol:
@@ -468,3 +469,11 @@ def test_a_method_of_a_class_another_metaclass_makes_is_unsigned_abcmeta_s_is_no
     g = graph({"m.py": text})
     held = {name: _symbol(g, name).signed for name in ("Lexer.analyse_text", "Codes.__new__", "Shape.area")}
     assert held == {"Lexer.analyse_text": False, "Codes.__new__": False, "Shape.area": True}
+
+
+def test_a_quoted_none_admits_none_in_a_union_never_beside_a_bar() -> None:
+    """Review round 1 of 0.5.0, one rule with uses.py's `_declared`: a pydantic field `Union[int, "None"]` with no
+    default reads as defaulted, as `Optional` does (pydantic 2.14 requires it: a missed break, never a false one);
+    `int | "None"` is no union with None, as evaluating it raises TypeError (pydantic refuses the class)."""
+    assert sign._optional(ast.parse("x: Union[int, 'None']").body[0].annotation)  # type: ignore[attr-defined]
+    assert not sign._optional(ast.parse("x: int | 'None'").body[0].annotation)  # type: ignore[attr-defined]

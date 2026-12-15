@@ -54,7 +54,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
 from .model import _EVERY_CLASS, _MAKER_MARKS, _STDLIB, Symbol, _owner, _param_name, _private, _spelled
-from .uses import BUILTIN, _blocks, _dotted, _expression, _last
+from .uses import BUILTIN, _blocks, _dotted, _expression, _last, is_none
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -286,24 +286,21 @@ def _field(node: ast.AnnAssign, name: str, nested: bool) -> RawField:
 
 
 def _optional(node: ast.expr) -> bool:
-    """Whether an annotation admits None as written: `X | None`, `Optional[X]`, `Union[X, None]`. By the name alone, as
-    it only lets a field go unpassed, so a misread one misses a break, never makes one."""
+    """Whether an annotation admits None as written: `X | None`, `Optional[X]`, `Union[X, None]`, each member read as a
+    declared type here reads it (uses.py's `is_none`: `Union[X, "None"]` too, never `X | "None"`). By the name alone,
+    as it only lets a field go unpassed, so a misread one misses a break, never makes one."""
     if isinstance(node, ast.Subscript):
         last = _last(node.value)
         held = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
-        return last == "Optional" or (last == "Union" and any(map(_none, held)))
+        return last == "Optional" or (last == "Union" and any(is_none(one, quoted=True) for one in held))
     stack = [node]
     while stack:
         one = stack.pop()
         if isinstance(one, ast.BinOp) and isinstance(one.op, ast.BitOr):
             stack += [one.left, one.right]
-        elif _none(one):
+        elif is_none(one, quoted=False):
             return True
     return False
-
-
-def _none(node: ast.expr) -> bool:
-    return isinstance(node, ast.Constant) and node.value in (None, "None")
 
 
 def _wrapper(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:

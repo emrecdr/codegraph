@@ -195,7 +195,7 @@ def _missing(index: _Index, graph: Graph) -> tuple[Import, ...]:
     as it was."""
     return tuple(
         replace(one, status="missing")
-        if _looked_up(index, one) and graph._binds_not(one.target, one.name) and not _may_bind(index, one, graph._kinds)
+        if _looked_up(index, one) and graph._binds_not(one.target, one.name) and not _may_bind(index, one, graph)
         else one
         for one in graph.imports
     )
@@ -210,17 +210,25 @@ def _looked_up(index: _Index, one: Import) -> bool:
     return index.one(one.path, len(one.module) - len(module), _dotted(module), one.line) == ("local", one.target)
 
 
-def _may_bind(index: _Index, one: Import, ids: Mapping[str, str]) -> bool:
+def _may_bind(index: _Index, one: Import, graph: Graph) -> bool:
     """Whether the module an import names may bind its name by what `_binds_not` does not read: its own `__getattr__`
-    (PEP 562); a write to its globals, `globals().update(...)`, `exec(...)` or itself replaced in `sys.modules`, or a
-    function's `global` of the name (`FileFacts.dynamic`, `declared`); or a module's own attribute, a dunder, every
-    module's `__file__` and `__doc__` among them. The refinement of 2026-12-15, measured against CPython 3.14: of 35
-    imports of the standard library `_binds_not` alone read as `missing`, about 30 run (`from re import IGNORECASE`,
-    `from inspect import CO_COROUTINE`, `from multiprocessing import get_context`, `from hashlib import sha512`, `from
-    mimetypes import types_map`, `from email import __file__`)."""
+    (PEP 562), defined or imported; a write to its globals, `globals().update(...)`, `exec(...)` or itself replaced in
+    `sys.modules` (`FileFacts.dynamic`); a loop's, a `with`'s, an exception's, a match capture's or a walrus's target at
+    its top, or a function's `global` of the name (`FileFacts.loose`); a module's own attribute, a dunder, every
+    module's `__file__` and `__doc__` among them; and a module that may answer more than it holds: a package's
+    `__init__.py`, as Python then tries the name as its submodule, which a file the caller does not list may be (a
+    compiled extension, a generated `_version.py`), and a stub, `.pyi`, whose compiled module may define more. The
+    refinement of 2026-12-15, measured against CPython 3.14: of 35 imports of the standard library `_binds_not` alone
+    read as `missing`, about 30 run (`from re import IGNORECASE`, `from inspect import CO_COROUTINE`, `from
+    multiprocessing import get_context`, `from hashlib import sha512`, `from mimetypes import types_map`, `from email
+    import __file__`); review round 1 of 0.5.0, each run under CPython 3.14: `_speedups` present as a `.pyc` alone, a
+    stub's undeclared `b`, a loop's `VALUE`, and a name `from ._lazy import __getattr__` answers."""
     held = index.facts[one.target]
-    dunder = one.name.startswith("__") and one.name.endswith("__")
-    return dunder or held.dynamic or one.name in held.declared or f"{one.target}::__getattr__" in ids
+    if (one.name.startswith("__") and one.name.endswith("__")) or held.dynamic or one.name in held.loose:
+        return True
+    if one.target.endswith(".pyi") or stem_of(one.target) == "__init__":
+        return True
+    return f"{one.target}::__getattr__" in graph._kinds or (one.target, "__getattr__") in graph._bound_at_top
 
 
 def _settled(graph: Graph, rows: set[tuple], held: set[tuple], ways: Iterable[tuple]) -> set[tuple]:

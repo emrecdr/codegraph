@@ -146,12 +146,14 @@ class FileFacts:
     #: (codegraph 0.5.0, item 3): only those that say anything, by qualified name, in the order of `symbols`.
     shapes: tuple[RawShape, ...] = ()
     #: Whether the module may bind names at its top as it runs, by no statement read (its text names one of
-    #: `_DYNAMIC`), and the names its functions declare `global` and bind (uses.py's walk): `link` reads an import of
-    #: a name such a module may bind as never `missing` (codegraph 0.5.0, item 11: CPython 3.14 runs `from re import
-    #: IGNORECASE`, which `@enum.global_enum` binds, and `from mimetypes import types_map`, set by `init()` through
-    #: `global`). A mention in a comment or a string costs an answer, never makes a wrong one.
+    #: `_DYNAMIC`), and the names its top binds only as its code runs (uses.py's walk: a loop's, a `with`'s, an
+    #: exception's, a match capture's or a walrus's target, a function's `global`): `link` reads an import of a name
+    #: such a module may bind as never `missing` (codegraph 0.5.0, item 11: CPython 3.14 runs `from re import
+    #: IGNORECASE`, which `@enum.global_enum` binds, `from mimetypes import types_map`, set by `init()` through
+    #: `global`, and, review round 1 of 0.5.0, a loop's `VALUE`). A mention in a comment or a string costs an answer,
+    #: never makes a wrong one; an exception's name, deleted as its handler ends, costs one too.
     dynamic: bool = False
-    declared: tuple[str, ...] = ()
+    loose: tuple[str, ...] = ()
 
 
 def extract(path: str, text: str) -> FileFacts:
@@ -195,7 +197,7 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
     extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
     edits = path_edits(path, tree) if "sys.path" in text else ()
-    used, typed, declared = walk(tree)
+    used, typed, loose = walk(tree)
     uses = _by_definitions(used, walker.symbols, unique=True)
     pytest = "fixture" in text or "def test" in text or "parametrize" in text
     dynamic = _DYNAMIC.search(text) is not None
@@ -212,7 +214,7 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
         values=tuple(dict.fromkeys(values)),
         shapes=walker.shapes(),
         dynamic=dynamic,
-        declared=declared,
+        loose=loose,
     )
 
 

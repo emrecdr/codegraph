@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1389 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1396 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -176,10 +176,16 @@ end) come from uses.py (`_arguments`, `_Shape`, kept by place in the walk's load
 line are two records. The status `missing`: `from m import name` where m is a file here that binds the name no way by
 diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
 `FileFacts.dynamic`, a text naming `globals()`, `vars()`, `locals()`, `exec(`, `sys.modules`, enum's `global_enum` or
-`_convert_`, `FileFacts.declared`, the names its functions declare `global` and bind, or a dunder); never under
+`_convert_`, `FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
+match capture's or a walrus's target and a function's `global`, an imported `__getattr__`, or a dunder); never where m
+is a package's `__init__.py`, whose submodule a file not listed may be, or a stub, `.pyi`; never under
 `TYPE_CHECKING`; `target` m's file and no `symbol`, counted by `importers` (`Import.local`), a use through it `missing`
 too, a base through it unresolved. Measured against CPython 3.14: by `_binds_not` alone about 30 of the standard
-library's 35 ran; with the guard each one left in the standard library and site-packages raises. delta reads it as
+library's 35 ran; review round 1 of 0.5.0 found four more shapes that run (a compiled submodule, a stub's compiled
+module, a loop's target, an imported `__getattr__`), and none of the standard library, site-packages, adk-spec or
+adk-review is `missing` now. A quoted `"None"` is None in `Optional[...]` and `Union[...]`, never beside a bar
+(`uses.is_none`, one rule for a declared type and a pydantic field: `typing.get_type_hints` reads `Union[X, "None"]` as
+`X | None`, and `X | "None"` raises TypeError). delta reads it as
 reaching nothing in place of what was lost; codegraph_rag as reaching its file, its import edge saying so in words.
 
 delta.py compares two graphs of one repository, before and after a change (`diff(base, head) -> Delta`, adk-review's

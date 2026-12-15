@@ -1117,3 +1117,25 @@ def test_protocol_callers_are_the_calls_through_a_protocol_a_class_meets_by_its_
     assert g.protocol_callers("shapes.py::Sized.size") == ()
     assert g.protocol_callers("shapes.py::Named.size") == ()
     assert g.protocol_callers("shapes.py::Box.__init__") == ()
+
+
+def test_a_quoted_none_in_a_union_is_none_as_typing_reads_it_and_none_in_a_bar_union() -> None:
+    """Review round 1 of 0.5.0 (one rule with sign.py's `_optional`): `Union[Repo, "None"]` is `Repo | None`, as
+    `typing.get_type_hints` evaluates a union's members as forward references (CPython 3.14), so a parameter declared
+    so is a `Repo`; `Repo | "None"` raises TypeError where evaluated, and declares no class."""
+    text = (
+        "from typing import Union\n"
+        "class Repo:\n    def save(self): pass\n"
+        "def kept(r: Union[Repo, 'None']):\n    r.save()\n"
+        "def bar(r: 'Repo | \"None\"'):\n    r.save()\n"
+        "def plain(r):\n    r.save()\n"
+    )
+    g = graph({"m.py": text})
+    assert [(one.status, one.symbol) for one in g.uses if one.user == "kept" and one.kind == "call"] == [
+        ("local", "m.py::Repo.save")
+    ]
+    calls = {
+        user: [(one.status, one.symbol) for one in g.uses if one.user == user and one.kind == "call"]
+        for user in ("bar", "plain")
+    }
+    assert calls["bar"] == calls["plain"] == [("unresolved", "")]  # as an undeclared parameter's

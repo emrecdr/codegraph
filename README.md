@@ -243,9 +243,14 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   too where its leading parts are packages here (`pkg.fast._native`, compiled); `lazy` inside a function,
   `type_checking` under `TYPE_CHECKING`; or `missing` (0.5.0): `from m import name` where m is a file here that binds
   `name` no way, so Python runs m and raises ImportError, `target` m's file and no `symbol`, its importers counting it
-  as before. Never where m may bind the name otherwise: a star import, its own `__getattr__`, a folder of the name, a
-  write to its globals (`globals()`, `vars()`, `exec(`, `sys.modules`, enum's `global_enum` and `_convert_` named in
-  its text), a function's `global` of the name, or a dunder (`__file__`); and never under `TYPE_CHECKING`.
+  as before. Never where m may bind the name otherwise: a star import, its own `__getattr__`, defined or imported, a
+  folder of the name, a write to its globals (`globals()`, `vars()`, `exec(`, `sys.modules`, enum's `global_enum` and
+  `_convert_` named in its text), a loop's, a `with`'s, an exception's, a match capture's or a walrus's target at its
+  top, a function's `global` of the name, or a dunder (`__file__`); never where m may answer more than its file holds,
+  a package's `__init__.py` (Python then tries the name as its submodule, which a compiled or generated file the
+  caller does not list may be) or a stub, `.pyi`; and never under `TYPE_CHECKING` (review round 1 of 0.5.0: so the
+  standard library's, site-packages' and adk-spec's imports read `missing` before, each of a package's name, are
+  not).
 - `Inherit(symbol, line, base, target)`: a class's base as written (`namedtuple()` for a call, `<expression>` for
   anything else no name writes), `target` its definition's id where resolved.
 - `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
