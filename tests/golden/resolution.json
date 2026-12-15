@@ -4150,6 +4150,76 @@
           ]
         ]
       }
+    },
+    {
+      "name": "a parameter pytest_generate_tests may fill is of no class, the call through it unresolved, its fixture's class never",
+      "from": "review round 1 of 0.5.0 (adk-review's ask, the fixture typing of item 1): conftest.py's `client` fixture declares `-> Client`, and its `pytest_generate_tests` calls `metafunc.parametrize(\"client\", [Fake()])`; pytest 9.2 passes the test Fake(), so `client.get()` runs Fake.get, never Client.get. A hook may parametrize any name, so the parameter is of no class: the call stays unresolved, a lead. Real call: pytest's own docs' `pytest_generate_tests` parametrizing a fixture's name",
+      "files": {
+        "app.py": "class Client:\n    def get(self):\n        return 'Client'\n\n\nclass Fake:\n    def get(self):\n        return 'Fake'\n",
+        "conftest.py": "import pytest\nfrom app import Client, Fake\n\n\n@pytest.fixture\ndef client() -> Client:\n    return Client()\n\n\ndef pytest_generate_tests(metafunc):\n    if 'client' in metafunc.fixturenames:\n        metafunc.parametrize('client', [Fake()])\n",
+        "test_one.py": "def test_get(client):\n    assert client.get() == 'Fake'\n"
+      },
+      "callers": {
+        "app.py::Client.get": []
+      },
+      "reads": {
+        "test_one.py::test_get": {
+          "client.get": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "a fixture a stored fixture call marks requests the fixtures its parameters name and types them as any fixture's",
+      "from": "review round 1 of 0.5.0, the simplify pass's drift: `module_fixture = pytest.fixture(scope='module')`, then `@module_fixture`, makes a fixture; pytest 9.2's --fixtures-per-test lists `client` and `service` for the test, `service` requests `client`, and `client.get()` in `service` and in the test runs Client.get, and applying `@module_fixture` calls the stored marker, a callee of `service`. Real call: a conftest.py that stores `pytest.fixture(scope=\"session\")` for its many session fixtures",
+      "files": {
+        "app.py": "class Client:\n    def get(self):\n        return 'Client'\n\n\nclass Fake:\n    def get(self):\n        return 'Fake'\n",
+        "conftest.py": "import pytest\nfrom app import Client\n\nmodule_fixture = pytest.fixture(scope='module')\n\n\n@module_fixture\ndef client() -> Client:\n    return Client()\n\n\n@module_fixture\ndef service(client) -> str:\n    return client.get()\n",
+        "test_four.py": "def test_service(service, client):\n    assert service == 'Client'\n    assert client.get() == 'Client'\n"
+      },
+      "callers": {
+        "app.py::Client.get": [
+          "conftest.py::service",
+          "test_four.py::test_service"
+        ],
+        "conftest.py::client": [
+          "conftest.py::service",
+          "test_four.py::test_service"
+        ]
+      },
+      "callees": {
+        "conftest.py::service": [
+          "app.py::Client.get",
+          "conftest.py::client",
+          "conftest.py::module_fixture"
+        ]
+      }
+    },
+    {
+      "name": "a fixture a plain module defines is weighed by each test module that imports it, a parametrize of its parameter's name there leaving it of no class",
+      "from": "review round 2 of 0.5.0, finding 1: helpers.py defines `client() -> Client` and `service(client)`, test_x.py imports both by name and parametrizes `client` with Fake() on a test requesting `service`; pytest 9.2 passes it Fake(), so `client.get()` in `service` runs Fake.get. The fixture serves each file that reaches its own by imports, so the parameter is of no class there. Real call: a tests/helpers.py of shared fixtures imported by name into test modules",
+      "files": {
+        "app.py": "class Client:\n    def get(self):\n        return 'Client'\n\n\nclass Fake:\n    def get(self):\n        return 'Fake'\n",
+        "helpers.py": "import pytest\nfrom app import Client\n\n\n@pytest.fixture\ndef client() -> Client:\n    return Client()\n\n\n@pytest.fixture\ndef service(client):\n    return client.get()\n",
+        "test_x.py": "import pytest\nfrom app import Fake\nfrom helpers import client, service\n\n\n@pytest.mark.parametrize('client', [Fake()])\ndef test_a(service):\n    assert service == 'Fake'\n"
+      },
+      "callers": {
+        "app.py::Client.get": []
+      },
+      "reads": {
+        "helpers.py::service": {
+          "client.get": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }
