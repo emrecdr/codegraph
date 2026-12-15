@@ -39,3 +39,20 @@ def test_a_builtin_function_whose_result_python_documents_as_its_own_gives_no_us
         "    v = vars(p)\n    v.items()\n"
     )
     assert calls(code) == []
+
+
+def test_a_definition_an_object_s_class_is_read_through_is_read_where_the_object_is_made() -> None:
+    """`x = self.repo.make()`, `make` declaring `-> Job`: the line that makes `x` reads `self.repo`; `x.run()` calls
+    `Job.run` and reads nothing else (item 1 read `self.repo` again at each use of `x`, named `x`: 721 such reads over
+    the standard library, site-packages and five repositories)."""
+    code = (
+        "class Repo:\n    def make(self) -> Job:\n        return Job()\n"
+        "class Holder:\n    def __init__(self):\n        self.repo = Repo()\n"
+        "    def go(self):\n        x = self.repo.make()\n        x.run()\n"
+    )
+    g = graph({"m.py": JOB + code})
+    assert sorted((one.line, one.name, one.kind, one.symbol) for one in g.uses if one.user == "Holder.go") == [
+        (11, "self.repo", "read", "m.py::Holder.repo"),
+        (11, "self.repo.make", "call", "m.py::Repo.make"),
+        (12, "x.run", "call", "m.py::Job.run"),
+    ]

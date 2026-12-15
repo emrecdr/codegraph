@@ -1488,7 +1488,11 @@ class _Uses:
         base is outside, it is outside, as Python may find it there; a member every object holds (`_EVERY_OBJECT`), no
         base outside, is no use, as it was."""
         nowhere = [] if read else [_NOWHERE]
+        # the class is read where the object was made or declared, by its own uses there: a definition its name
+        # passes through (`self.repo` of `x = self.repo.make()`) is no read of this use's
+        kept, self.passed = self.passed, []
         classes = self._walk(place)
+        self.passed = kept
         if len(classes) != 1 or classes[0][0] != "local":
             kept = [one for one in classes[:1] if one[0] in ("external", "ambiguous") and not _past(one)]
             return kept or (nowhere if classes else [])
