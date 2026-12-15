@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1137 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1158 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -49,17 +49,18 @@ path:
 1. `extract(path, text)` (extract.py): one file alone gives `FileFacts`: symbols (a method's `self.x` attributes among
    them), imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where built from
    `__file__` (syspath.py), the names each definition's code uses with where Python's scopes bind them, the classes it
-   declares or makes its definitions' values of (`RawType`), and the pytest fixtures it defines and requests (uses.py). A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)`
-   is every step after the parse, for a caller that parsed already (codegraph_rag); `build`'s `extracted` takes facts a
-   caller kept as they are. A new fact goes in `facts_of`. `facts_of` and `FileFacts` are public (adk-review, amb
-   #1179-#1181), a `FileFacts` opaque, handed back to `build` alone; `extract` stays in its module, as exported it would
-   hide `codegraph.extract`, which codegraph_rag's records hash. Every parse of a file's text, codegraph's and
-   codegraph_rag's, is `extract._parsed`: in a notebook kept as Python source (first line `# Databricks notebook
-   source`, or a `# %%` cell, as adk-review's `core/text.py` tells one), each line the parser refuses that opens with
-   `%` or `!` is set aside (a comment at the margin, `pass` in a block, every line keeping its number) and the text
-   parsed again, adk-review's `core/blast.py` rule exactly (codegraph 0.5.0, amb #1214/#1215); a `%` or `!=` that
-   continues an expression, and a line in a string, parse and stay; past `_ASIDE_CHARS` of parsing (about a second) it
-   is unparsed. Limits: `files = !ls` and a `%%` cell magic's body leave a notebook unparsed, as in adk-review.
+   declares or makes its definitions' values of (`RawType`), and the pytest fixtures it defines and requests (uses.py).
+   A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)` is every step after the parse, for a caller
+   that parsed already (codegraph_rag); `build`'s `extracted` takes facts a caller kept as they are. A new fact goes in
+   `facts_of`. `facts_of` and `FileFacts` are public (adk-review, amb #1179-#1181), a `FileFacts` opaque, handed back to
+   `build` alone; `extract` stays in its module, as exported it would hide `codegraph.extract`, which codegraph_rag's
+   records hash. Every parse of a file's text, codegraph's and codegraph_rag's, is `extract._parsed`: in a notebook kept
+   as Python source (first line `# Databricks notebook source`, or a `# %%` cell, as adk-review's `core/text.py` tells
+   one), each line the parser refuses that opens with `%` or `!` is set aside (a comment at the margin, `pass` in a
+   block, every line keeping its number) and the text parsed again, adk-review's `core/blast.py` rule exactly (codegraph
+   0.5.0, amb #1214/#1215); a `%` or `!=` that continues an expression, and a line in a string, parse and stay; past
+   `_ASIDE_CHARS` of parsing (about a second) it is unparsed. Limits: `files = !ls` and a `%%` cell magic's body leave a
+   notebook unparsed, as in adk-review.
 2. `link(facts, commit, tests, roots)` (link.py): resolves each import to a file (and the packages on the way, to a
    module outside too where its leading parts are packages here) and, through re-exports, to a definition; resolves
    bases; derives `Covers`; resolves each use through the same machinery and `Graph.lookup` (`_Uses`). `roots` are
@@ -184,7 +185,11 @@ by patching it under CPython.
   0.5.0, item 1, amb #1223-#1226): declared, constructed, `self`, `cls`, `super()`, an attribute every declaration and
   `self.x =` of its classes agree on, a function's declared return, a fixture's declared value, a module's object one
   constructor makes once at its top (Graphify's guards), a loop's element of a declared container, a `with`'s target by
-  `__enter__`; two classes, or a value of no class read here, give none; never a call or a type past a class
+  `__enter__`; where each binding gives a declared class but not one, `ambiguous` between each class's member as
+  `lookup` gives it, their definition ids its `candidates` (an ambiguous import's are files), dispatching to each
+  candidate's overrides where a subclass's object may be one's, `local` where they are one, a class lacking the member
+  adding none (amb #1234/#1240; limits: a candidate set holds this project's classes alone, and a member past an
+  attribute of each class is untyped); a value of no class read here gives none; never a call or a type past a class
   (`Model.model_validate()`'s result); a
   name bound once to `import_module` of a literal is the module it names, read on as an import's binding (amb #1176). A
   call past a function, a variable, a method or a class whose rest no class here defines reads it and calls what no
@@ -192,10 +197,11 @@ by patching it under CPython.
   where its callee is: `patch` bound by a helper here, a local `mock.py`, two imports that differ or beside a star that
   may bind it, and `monkeypatch` or `mocker` a fixture here answers, patch nothing.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
-- Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks
-  (extract.py, uses.py; `_Flow` a function's blocks, a loop's body once), a declared type and a callee unwound with loops, and a `sys.path` edit's folder one step at
-  a time (syspath.py); the uses' walk makes few objects the garbage collector counts (its stack four lists, each load
-  one tuple), as its collections scan the whole tree, and breaks its own reference cycles as it ends (`_release`).
+- Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks (extract.py,
+  uses.py; `_Flow` a function's blocks, a loop's body once), a declared type and a callee unwound with loops, and a
+  `sys.path` edit's folder one step at a time (syspath.py); the uses' walk makes few objects the garbage collector
+  counts (its stack four lists, each load one tuple), as its collections scan the whole tree, and breaks its own
+  reference cycles as it ends (`_release`).
 
 ## codegraph_rag: its own invariants
 

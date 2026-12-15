@@ -1206,7 +1206,7 @@ class _Uses:
             return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", base, (), False)]  # `Inherit`'s
         read = raw.kind == "read" and bool(raw.members) and not raw.patcher and raw.root != "super"
         user = raw.user if raw.root == "parameter" else ""  # a request is the user's own (`_requested`)
-        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, bool(raw.patcher), read, user)
+        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, bool(raw.patcher), read, user, raw.classes)
         if (held := self.done.get(key)) is None:
             self.passed = []
             held = self.done[key] = (tuple(self._reach(path, raw, read=read)), tuple(self.passed))
@@ -1248,6 +1248,8 @@ class _Uses:
                 return [self._module_named(path, raw.chain)]
             case "parameter" if raw.members:
                 return self._requested(path, raw, read=read)
+            case "candidates":
+                return self._among(path, raw, read=read)
             case _:
                 return [_NOWHERE]
         if place is None:
@@ -1271,6 +1273,25 @@ class _Uses:
                 return self._loaded(path, raw.chain, raw.at)
             case _:  # a patch's target, by its dotted string
                 return self._patched(path, raw.chain)
+
+    def _among(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
+        """A member of an object of one of several classes (uses.py's `candidates`, adk-review's ask, amb #1234, its
+        yes on the shape in #1240; codegraph 0.5.0): `members` read on each class as on an object of it (`_on`), then
+        joined (`_between`). The object is of no class known, as it was, where one class is none here, or where a
+        class's reading goes past an attribute's value or stops at a definition with parts left (`n.billing.charge()`,
+        `n.cache.clear()`): two readings of one name are not joined part by part (none in the corpus of 0.5.0)."""
+        kept = self.passed
+        held: list[list[_Reach]] = []
+        for one in raw.classes:
+            self.passed = []
+            typed = self._class_of(path, one)
+            answer = [] if typed is None else self._on(typed, raw.members, strict=False, read=read)
+            if typed is None or self.passed or any(_past(reached) for reached in answer):
+                self.passed = kept
+                return [] if read else [_NOWHERE]
+            held.append(answer)
+        self.passed = kept
+        return _between(held)
 
     def _requested(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
         """A member of a test's or a fixture's parameter pytest fills with a fixture's value (codegraph 0.5.0, item 1):
@@ -1682,6 +1703,25 @@ def _as_inherited(base: str | None, reached: tuple[_Reach, ...]) -> tuple[_Reach
 
 #: A use's kind, status and target where it reads a definition: what `_Uses.of` writes before the definition's id.
 _READ = ("read", "local", "")
+
+
+def _between(held: list[list[_Reach]]) -> list[_Reach]:
+    """What a member reaches on an object of one of several classes, each class's answer in `held`: every definition
+    they reach, `ambiguous` between two or more, a "may" as an import two files answer is, else `local` (one class's
+    method inherited by each). A class whose object lacks the member, no base outside, raises there (CPython 3.14:
+    AttributeError) and adds none. Where no class here holds it, today's rule: outside where a class's answer is
+    outside, else the first's (unresolved). It dispatches where a subclass's object may be any class's (a declared
+    type, not a constructor's): each candidate's overrides may run. A candidate set holds this project's classes
+    alone: where one class here holds the member, an outside class's answer beside it is not kept."""
+    reached = [one for each in held for one in each if one[0] == "local" and one[2]]
+    symbols = sorted({one[2] for one in reached})
+    dispatch = any(one[4] for one in reached)
+    if len(symbols) > 1:
+        return [("ambiguous", "", "", tuple(symbols), dispatch)]
+    if symbols:
+        return [("local", "", symbols[0], (), dispatch)]
+    outside = [one for each in held for one in each if one[0] == "external"]
+    return outside[:1] or held[0]
 
 
 def _written_up_to(name: str, left: int) -> str:

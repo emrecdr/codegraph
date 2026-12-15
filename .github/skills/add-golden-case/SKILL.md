@@ -25,9 +25,10 @@ description: Add or change a case in tests/golden/resolution.json, the resolutio
      `broken` the lists `diff` gives that the case checks, `uses`, `imports`, `ambiguous` and `possibly`, as
      `.github/instructions/golden.instructions.md` writes them; run the entry on both trees, the base running and the
      head raising, or running where nothing breaks;
-   - `callees`: per definition id, `sorted({one.symbol for one in graph.callees(id) if one.symbol})`. A fixture's
-     request is a call: its `callers` are the tests and fixtures requesting it, a test module's path where an autouse
-     fixture runs for its tests;
+   - `callees`: per definition id, `sorted({held for one in graph.callees(id) for held in (one.symbol, *one.candidates)
+     if held in ids})`, `ids` the graph's definitions' (an ambiguous call reaches each candidate, codegraph 0.5.0). A
+     fixture's request is a call: its `callers` are the tests and fixtures requesting it, a test module's path where an
+     autouse fixture runs for its tests;
    - `reads`: per user id, per name as written, `[status, reached]` of each of its uses of that name, sorted, as
      `sorted({(one.status, one.symbol or one.target) for one in graph.uses if (one.user_id, one.name) == (user,
      name)})` gives them: a patch's target (`mock.patch("a.b.c")`), checked by patching it under CPython 3.14 and

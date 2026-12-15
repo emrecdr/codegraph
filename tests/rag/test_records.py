@@ -99,6 +99,7 @@ USING = (
     "        from util import helper\n        helper()\n        self.save()\n        super().save()\n"
     "        r.save()\n        Repo().save()\n        job.go()\n        job()[0]()\n        len(job)\n"
     "        for y in job:\n            y.go()\n        importlib.import_module('a.b')\n"
+    "        if job:\n            c = A()\n        else:\n            c = Repo()\n        c.save()\n"
     "@pytest.fixture(name='db', autouse=True)\ndef make_db(tmp_path):\n    return tmp_path\n"
     "@pytest.mark.parametrize('n', [1])\n@pytest.mark.usefixtures('db')\ndef test_it(make_db, n):\n    pass\n"
     "@pytest.mark.parametrize('k', [2])\nclass TestK:\n    pass\n"
@@ -113,7 +114,19 @@ def test_a_record_of_a_file_with_every_kind_of_use_reads_back_as_extract_gives_i
     one = record("m.py", USING)
     assert one.facts == extract("m.py", USING)
     roots = {use.root for use in one.facts.uses}
-    assert roots == {"module", "builtin", "import", "own", "super", "string", "parameter", "local", "expression"}
+    assert roots == {
+        "module",
+        "builtin",
+        "import",
+        "own",
+        "super",
+        "string",
+        "parameter",
+        "local",
+        "expression",
+        "candidates",
+    }
+    assert any(use.classes for use in one.facts.uses)  # an object of one of several classes (codegraph 0.5.0)
     assert any(use.members and use.dispatch for use in one.facts.uses) and any(use.at for use in one.facts.uses)
     assert one.facts.fixtures and {request.mark for request in one.facts.requests} == {"", "pytest.mark.usefixtures"}
     assert one.facts.values == (RawValue("TestK", "k"),)

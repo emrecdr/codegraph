@@ -6,10 +6,11 @@ from __future__ import annotations
 import pytest
 from conftest import graph
 
-from codegraph import Graph
+from codegraph import Graph, diff
 
 BILLING = "class Billing:\n    def charge(self, n):\n        return n\n"
 CHARGE = "shop/billing.py::Billing.charge"
+OTHER = "shop/use.py::Other.charge"
 
 
 def calling(g: Graph, symbol: str = CHARGE) -> list[tuple[str, int]]:
@@ -83,28 +84,40 @@ def test_a_declared_parameter_bound_again_types_no_use_the_new_binding_reaches(r
 
 
 @pytest.mark.parametrize(
-    ("body", "called"),
+    ("body", "reached"),
     [
-        ("for bill in others:\n        pass\n    bill.charge(1)", []),
-        ("if others:\n        bill = Other()\n    bill.charge(1)", []),
-        ("if others:\n        bill = Other()\n    else:\n        bill = Billing()\n    bill.charge(1)", []),
-        ("if others:\n        bill = Billing()\n    bill.charge(1)", [3]),
-        ("if others:\n        return\n    else:\n        bill = Other()\n    bill.charge(1)", []),
-        ("if others:\n        bill = Other()\n        return\n    bill.charge(1)", [4]),
-        ("try:\n        others()\n    except Exception:\n        bill = Other()\n    bill.charge(1)", []),
-        ("try:\n        others()\n    except Exception:\n        pass\n    bill.charge(1)", [5]),
-        ("try:\n        bill = Other()\n    finally:\n        pass\n    bill.charge(1)", []),
-        ("while others:\n        bill.charge(1)\n        bill = Other()", []),
-        ("while others:\n        bill.charge(1)\n        if (bill := others):\n            pass", []),
-        ("for one in others:\n        bill = Other()\n        break\n    bill.charge(1)", []),
-        ("for one in others:\n        bill.charge(1)\n        bill = Billing()", [2]),
+        ("for bill in others:\n        pass\n    bill.charge(1)", ("unresolved", "")),
+        ("if others:\n        bill = Other()\n    bill.charge(1)", ("ambiguous", (CHARGE, OTHER))),
+        (
+            "if others:\n        bill = Other()\n    else:\n        bill = Billing()\n    bill.charge(1)",
+            ("ambiguous", (CHARGE, OTHER)),
+        ),
+        ("if others:\n        bill = Billing()\n    bill.charge(1)", ("local", CHARGE)),
+        ("if others:\n        return\n    else:\n        bill = Other()\n    bill.charge(1)", ("local", OTHER)),
+        ("if others:\n        bill = Other()\n        return\n    bill.charge(1)", ("local", CHARGE)),
+        (
+            "try:\n        others()\n    except Exception:\n        bill = Other()\n    bill.charge(1)",
+            ("ambiguous", (CHARGE, OTHER)),
+        ),
+        ("try:\n        others()\n    except Exception:\n        pass\n    bill.charge(1)", ("local", CHARGE)),
+        ("try:\n        bill = Other()\n    finally:\n        pass\n    bill.charge(1)", ("local", OTHER)),
+        ("while others:\n        bill.charge(1)\n        bill = Other()", ("ambiguous", (CHARGE, OTHER))),
+        ("while others:\n        bill.charge(1)\n        if (bill := others):\n            pass", ("unresolved", "")),
+        (
+            "for one in others:\n        bill = Other()\n        break\n    bill.charge(1)",
+            ("ambiguous", (CHARGE, OTHER)),
+        ),
+        ("for one in others:\n        bill.charge(1)\n        bill = Billing()", ("local", CHARGE)),
         (
             "for one in others:\n        try:\n            break\n        finally:\n            bill = Other()\n"
             "    bill.charge(1)",
-            [],
+            ("ambiguous", (CHARGE, OTHER)),
         ),
-        ("bill = Other()\n    with others:\n        bill = Billing()\n    bill.charge(1)", []),
-        ("[bill.charge(1) for one in others if (bill := one)]", []),
+        (
+            "bill = Other()\n    with others:\n        bill = Billing()\n    bill.charge(1)",
+            ("ambiguous", (CHARGE, OTHER)),
+        ),
+        ("[bill.charge(1) for one in others if (bill := one)]", ("unresolved", "")),
     ],
     ids=[
         "after a loop with no rebinding",
@@ -126,16 +139,19 @@ def test_a_declared_parameter_bound_again_types_no_use_the_new_binding_reaches(r
     ],
 )
 def test_a_use_where_two_bindings_may_reach_is_typed_only_where_both_give_one_class(
-    body: str, called: list[int]
+    body: str, reached: tuple[str, str | tuple[str, ...]]
 ) -> None:
-    """Every binding that may reach a use must give the same declared class (amb #1226): the parameter's, and the
-    branch's, the loop's, the handler's; a branch that returns, or a loop's break, passes its own on; an exception
-    may leave a try's body, or a `with`'s whose context manager swallows it, at any line."""
+    """Every binding that may reach a use must give the same declared class for the use to be of it (amb #1226): the
+    parameter's, and the branch's, the loop's, the handler's; a branch that returns, or a loop's break, passes its own
+    on; an exception may leave a try's body, or a `with`'s whose context manager swallows it, at any line. Where each
+    gives a declared class but two are given, the call is ambiguous between their methods (adk-review's ask, amb
+    #1234); where one gives none, it is unresolved."""
     g = shop(
         f"from shop.billing import Billing\nclass Other:\n    def charge(self, n):\n        pass\n"
         f"def f(bill: Billing, others):\n    {body}\n"
     )
-    assert calling(g) == [("shop/use.py", 5 + line) for line in called]
+    (call,) = [one for one in g.uses if one.name == "bill.charge" and one.kind == "call"]
+    assert (call.status, call.candidates or call.symbol) == reached
 
 
 def test_a_name_an_inner_function_binds_nonlocal_is_typed_by_no_binding() -> None:
@@ -660,3 +676,118 @@ def test_a_with_s_target_is_of_the_class_its_context_manager_s_enter_declares(co
     a constructor's object or a declared one; an `__enter__` with no annotation, or one outside, gives none."""
     g = shop(f"from shop.billing import Billing\n{code}")
     assert bool(calling(g)) is called
+
+
+NOTIFY = (
+    "from lib import Outside, Remote\n"
+    "class Base:\n    def send(self):\n        pass\n"
+    "class Email:\n    def send(self):\n        pass\n    kind = 'email'\n"
+    "class Sms:\n    def send(self):\n        pass\n    kind = 'sms'\n"
+    "class Pager(Base):\n    pass\n"
+    "class Fax(Base):\n    pass\n"
+    "class Mute:\n    pass\n"
+    "class Relay(Remote):\n    pass\n"
+    "class Out:\n    billing: Email\n"
+    "class Back:\n    billing: Email\n"
+    "def make():\n    return Email()\n"
+)
+
+
+def notified(first: str, second: str, use: str = "n.send()") -> Graph:
+    """n.py's classes, and `notify` binding `n` to `first` on one branch and `second` on the other before `use`."""
+    return graph(
+        {
+            "n.py": f"{NOTIFY}def notify(flag, items):\n    if flag:\n        n = {first}\n    else:\n"
+            f"        n = {second}\n    {use}\n"
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "status", "reached"),
+    [
+        ("Email()", "Sms()", "ambiguous", ("n.py::Email.send", "n.py::Sms.send")),
+        ("Pager()", "Fax()", "local", "n.py::Base.send"),
+        ("Email()", "Mute()", "local", "n.py::Email.send"),
+        ("Email()", "None", "local", "n.py::Email.send"),
+        ("Email()", "make()", "unresolved", ""),
+        ("Email()", "items", "unresolved", ""),
+        ("Mute()", "Mute()", "unresolved", ""),
+        ("Outside()", "Remote()", "external", ""),
+        ("Email()", "Relay()", "local", "n.py::Email.send"),
+        ("Out()", "Back()", "unresolved", ""),
+    ],
+    ids=[
+        "two classes, each with its own method",
+        "two classes whose method is one inherited definition",
+        "a class that lacks the method, whose object raises",
+        "None beside one class",
+        "a function's undeclared result beside a class",
+        "a parameter beside a class",
+        "no class with the method",
+        "two classes outside",
+        "a class here beside one whose base outside may hold the method, a limit",
+        "past an attribute of each class, a limit",
+    ],
+)
+def test_a_member_of_an_object_two_declared_classes_may_make_is_ambiguous_between_their_members(
+    first: str, second: str, status: str, reached: str | tuple[str, ...]
+) -> None:
+    """adk-review's ask (amb #1234, its yes on the shape in #1240; codegraph 0.5.0, item 1): where every binding that
+    may reach a use gives a declared class, but not one class, the member is each class's member as `lookup` gives
+    it, `ambiguous` between two or more definitions, a "may" as an import two files answer is; one definition, `local`.
+    A class that lacks the member adds none, its object raising there (CPython 3.14: AttributeError); any binding of no
+    declared class leaves the use untyped, as agreed (amb #1226). Named limits: a candidate set holds this project's
+    classes alone, so a class whose base outside may define the member adds nothing beside one here that does; and a
+    member past an attribute of each class (`n.billing.send()`) is not joined part by part, the use untyped (none in
+    the corpus of 0.5.0)."""
+    use = "n.billing.send()" if "Out" in first else "n.send()"
+    (call,) = [one for one in notified(first, second, use).uses if one.name == use[:-2] and one.kind == "call"]
+    assert (call.status, call.candidates or call.symbol) == (status, reached)
+
+
+def test_callers_list_a_call_whose_candidates_hold_the_definition() -> None:
+    """A call ambiguous between two methods may run either: each method's `callers` lists it, as a dispatch's override
+    is listed, and `uses_of` and `used_by` too; the read of a class variable is ambiguous so as well."""
+    g = notified("Email()", "Sms()", "n.send()\n    n.kind")
+    for method in ("n.py::Email.send", "n.py::Sms.send"):
+        assert [(one.user, one.line) for one in g.callers(method)] == [("notify", 32)]
+        assert g.used_by(method) == ("n.py::notify",)
+    (read,) = [one for one in g.uses if one.name == "n.kind"]
+    assert (read.kind, read.status, read.candidates) == ("read", "ambiguous", ("n.py::Email.kind", "n.py::Sms.kind"))
+    assert Graph.from_json(g.to_json()) == g
+
+
+def test_a_use_ambiguous_between_declared_classes_dispatches_to_each_candidate_s_overrides() -> None:
+    """Where a subclass's object may be one of the classes (a parameter's declared type, not a constructor's), the use
+    dispatches as a declared type's use does: each override of each candidate may run (CPython 3.14: `notify(Loud())`
+    runs `Loud.send`), and its `callers` list the call."""
+    g = graph(
+        {
+            "n.py": "class Email:\n    def send(self):\n        pass\nclass Loud(Email):\n    def send(self):\n"
+            "        pass\nclass Sms:\n    def send(self):\n        pass\ndef notify(n: Email, flag):\n    if flag:\n"
+            "        n = Sms()\n    n.send()\n"
+        }
+    )
+    (call,) = [one for one in g.uses if one.name == "n.send"]
+    assert (call.status, call.candidates, call.dispatch) == ("ambiguous", ("n.py::Email.send", "n.py::Sms.send"), True)
+    assert [one.line for one in g.callers("n.py::Loud.send")] == [13]
+    assert g.used_by("n.py::Loud.send") == ("n.py::notify",)
+    assert Graph.from_json(g.to_json()) == g
+
+
+def test_a_candidate_a_change_removes_is_an_ambiguous_use_never_a_broken_one() -> None:
+    """`diff`: a use ambiguous between two methods, one of them renamed, lists that candidate apart, in `ambiguous`,
+    never broken, as Python may run the other (CPython 3.14: the Email branch runs `send`)."""
+    base = notified("Email()", "Sms()")
+    head = graph({"n.py": base_text().replace("class Sms:\n    def send", "class Sms:\n    def post")})
+    delta = diff(base, head)
+    assert delta.broken_uses == ()
+    assert [(one.head.name, one.lost) for one in delta.ambiguous] == [("n.send", "n.py::Sms.send")]
+
+
+def base_text() -> str:
+    return (
+        f"{NOTIFY}def notify(flag, items):\n    if flag:\n        n = Email()\n    else:\n        n = Sms()\n"
+        "    n.send()\n"
+    )

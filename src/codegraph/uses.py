@@ -63,7 +63,18 @@ from .model import UseKind
 #: or call, a `local` bound otherwise (a function's result, a loop, two ways), an `expression` that is no name (a call's
 #: result, a subscript, a lambda).
 Root = Literal[
-    "module", "builtin", "import", "own", "super", "string", "dynamic", "patch", "parameter", "local", "expression"
+    "module",
+    "builtin",
+    "import",
+    "own",
+    "super",
+    "string",
+    "dynamic",
+    "patch",
+    "parameter",
+    "local",
+    "expression",
+    "candidates",
 ]
 #: Where the class a definition's value is of is named (`RawType`): as a use's first name is bound, or `unknown`, a
 #: value of no class read here.
@@ -132,6 +143,9 @@ class RawUse:
     at: int = 0
     patcher: tuple[str, ...] = ()
     lenient: bool = False
+    #: Where root is `candidates`: each class an object the bindings that reach it may be of, as `RawType`s with no
+    #: owner, `members` read on each in `link` (`_Uses._among`; adk-review's ask, amb #1234, codegraph 0.5.0).
+    classes: tuple[RawType, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -804,13 +818,42 @@ class _Walk:
             return None
         if len(chain) > 1 and (parts := _module_bound(ways)) is not None:
             return RawUse(*head, "dynamic", (*parts, *chain[1:])[:PARTS], at=len(parts))
-        if len(chain) > 1 and (typed := _typed(ways)) is not None:
-            return self._object(head, *typed, chain[1:], call)
+        if len(chain) > 1 and (found := self._classed(head, chain, ways, call)) is not _UNCLASSED:
+            return found
         if kinds == {"param"} and len(chain) > 1 and _requests(binder, head[0], ways):  # pytest's value
             return RawUse(*head, "parameter", chain[:1], members=chain[1:], dispatch=True)
         if not call:
             return None
         return RawUse(*head, "parameter" if kinds <= {"param"} else "local")
+
+    def _classed(self, head: _Head, chain: tuple[str, ...], ways: list[_How], call: bool) -> RawUse | None:
+        """A member of an object of the class every binding that reaches it gives (`_typed`), or, where each gives a
+        declared class but they give two or more, of each (`_classes`); `_UNCLASSED` where any gives none."""
+        if (typed := _typed(ways)) is not None:
+            return self._object(head, *typed, chain[1:], call)
+        if classes := self._classes(ways):
+            return RawUse(*head, "candidates", members=chain[1:][:PARTS], classes=classes)
+        return _UNCLASSED
+
+    def _classes(self, ways: list[_How]) -> tuple[RawType, ...]:
+        """The classes an object may be of where every binding that reaches it gives a declared class, but not one
+        (adk-review's ask, amb #1234, its yes on the shape in #1240; codegraph 0.5.0): `n = Email()` on one branch,
+        `n = Sms()` on the other, each read where it was written, as `RawType`s with no owner, in the order bound. None
+        where any binding is neither a declaration nor a call (an undeclared parameter, a loop's target, a module's
+        object: untyped, as agreed in amb #1226), or names what no import or definition binds (a builtin); `link` leaves
+        the use untyped where one names no class here (`_Uses._among`: an undeclared function's result)."""
+        ways = [how for how in ways if how != _NONE]
+        if any(how[0] not in ("typed", "made") or how[1][-1] in _ENTERING for how in ways):
+            return ()
+        if len({how[1] for how in ways}) < 2:
+            return ()
+        found: dict[tuple, RawType] = {}
+        for kind, chain, scope, line, *_rest in ways:
+            if not isinstance(root := self._type(scope, chain, line), tuple):
+                return ()
+            (base, held), at = root
+            found.setdefault((base, held, at, kind == "made"), RawType("", line, base, held, at, kind == "made"))
+        return tuple(found.values()) if len(found) > 1 else ()
 
     def _received(self, head: _Head, chain: tuple[str, ...], binder: _Scope, call: bool) -> RawUse | None:
         """A member of a method's object (`self.m`), or, in a class method or `__new__`, its class called (`cls()`): a
@@ -1038,6 +1081,8 @@ def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType]]:
     return found, walker.types
 
 
+#: What `_Walk._classed` gives where no binding's class, nor several, is read: no `RawUse`, and never one a walk makes.
+_UNCLASSED = RawUse("", 0, "", "read", "local")
 #: `RawType`'s root, chain, `at` and `exact` for a value of no class read here.
 _UNKNOWN_TYPE: _Given = ("unknown", (), 0, False)
 

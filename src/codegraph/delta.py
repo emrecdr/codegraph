@@ -436,8 +436,9 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
     for was, now in pairs:
         if after.unevaluated(now):
             continue
-        if was.status == "ambiguous":
-            ambiguous += [make(was, now, one) for one in was.candidates if after.gone(one, definition=False)]
+        if was.status == "ambiguous":  # a candidate is a file the head lists, else a definition's id (codegraph 0.5.0)
+            gone = [one for one in was.candidates if after.gone(one, definition=one not in after.files)]
+            ambiguous += [make(was, now, one) for one in gone]
             continue
         definition = bool(was.symbol)
         lost = was.symbol or was.target

@@ -233,19 +233,20 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   anything else no name writes), `target` its definition's id where resolved.
 - `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
 - `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch)`: a name a definition's code uses,
-  `user` its qualified name (empty for the module's own code; `user_id` is the definition's id, or the path), `name`
-  as written (`self.run`, `Repo().save`, `super().step`, `job.items[].run` for a callee that is no name), `kind`
-  `call`, `read`, `base`, `decorator`, `annotation`, `import` (a module a string names) or `fixture` (a pytest fixture
-  a test or a fixture requests); `status` as an import's, `local` reaching `symbol` (the deepest definition the name
-  reaches) or `target` (a file reached as a module), `candidates` where `ambiguous`; `dispatch` where it is a member of
-  an object a subclass may make, so each of `overrides(symbol)` may run instead (one in a test file where a way leads
-  its object to the use, as `callers` reads it). A call or a decorator whose name goes
-  on past the definition it reaches (`f.cache_clear()`, `self.writer.run()`) is two records: a `read` of it, and the
-  call, `unresolved` (`external` past a class with a base outside); where its value's class is read (below), the read
-  is by the name written up to it (`self.writer`) and the call reaches that class's member. A patch's target is a `read` by the name as
-  written (`mock.patch("app.db.save")`, `patch.object(Repo, "save")`, `monkeypatch.setattr(Repo, "save", fake)`),
-  `unresolved` where renamed, and no use where the patch says `create=True` or `raising=False` and only the target's
-  last part is missing, as it then runs.
+  `user` its qualified name (empty for the module's own code; `user_id` is the definition's id, or the path), `name` as
+  written (`self.run`, `Repo().save`, `super().step`, `job.items[].run` for a callee that is no name), `kind` `call`,
+  `read`, `base`, `decorator`, `annotation`, `import` (a module a string names) or `fixture` (a pytest fixture a test or
+  a fixture requests); `status` as an import's, `local` reaching `symbol` (the deepest definition the name reaches) or
+  `target` (a file reached as a module), `candidates` where `ambiguous`: each file an ambiguous import answers, or each
+  definition a member of an object of one of several classes may be (below); `dispatch` where it is a member of an
+  object a subclass may make, so each of `overrides(symbol)`, or of each candidate's, may run instead (one in a test
+  file where a way leads its object to the use, as `callers` reads it). A call or a decorator whose name goes on past
+  the definition it reaches (`f.cache_clear()`, `self.writer.run()`) is two records: a `read` of it, and the call,
+  `unresolved` (`external` past a class with a base outside); where its value's class is read (below), the read is by
+  the name written up to it (`self.writer`) and the call reaches that class's member. A patch's target is a `read` by
+  the name as written (`mock.patch("app.db.save")`, `patch.object(Repo, "save")`, `monkeypatch.setattr(Repo, "save",
+  fake)`), `unresolved` where renamed, and no use where the patch says `create=True` or `raising=False` and only the
+  target's last part is missing, as it then runs.
 
 `graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
 reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in
@@ -342,8 +343,9 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   or a framework's handler, evaluates it, and is not followed, so such a break may be missed, never one added. Nor is a
   module's own variable's, `x: T = 1` or a bare `w: T` at its top: it raises only where the module's `__annotations__`
   are read (`typing.get_type_hints`); a class body's still is, as pydantic and others evaluate those.
-- `ambiguous`: such records whose base or head is ambiguous, a candidate or the reach gone, uses first: apart, never
-  broken, as which file a run takes turns on how the code runs; and an import of a name the module it lost holds no
+- `ambiguous`: such records whose base or head is ambiguous, a candidate (a file, or a definition an object of one of
+  several classes may run) or the reach gone, uses first: apart, never broken, as which a run takes turns on how the
+  code runs; and an import of a name the module it lost holds no
   more where that module's own `__getattr__` (PEP 562) may answer it, as what it returns is not read.
 - `possibly_broken`: the head's calls no graph resolves named like a removed definition (`possible_callers`), and each
   use that lost its definition in a file where a star import may bind any name (one from outside the repository, from
@@ -364,19 +366,19 @@ for one in delta.broken_uses:
 
 Several uses of one key in a definition pair up in line order, one the head adds past the base's count with the base's
 last. A call written past the definition it reaches (`self.writer.run()`, `a.f.cache_clear()`) is a read of that
-definition and a call resolved nowhere, or, where the value's class is read, a read written up to it (`self.writer`)
-and a call of that class's member; where the change removes the definition, the head keeps the call alone, so the
-base's read pairs with the head's call written the same, or past it, by the same user, and its break is found. Never guessed: a head
-record that reaches a definition still there is not broken, as Python may run that one; a file the head lists unparsed
-is not known, so none of its definitions is removed, nor one the base lists unparsed added, each at its head path where
-git moved it. Measured: 10-15 ms for codegraph's own tree (0.4.0's 3b19aae against develop); a median of 13 ms over
-adk-review's history, about 20 ms for its largest change, 345 definitions removed. Over all 956 commits of codegraph's
-and adk-review's history, each with git's renames as `moved`, nothing broken, as each rename was finished in its commit:
-2,384 uses and imports whose definition or module moved reached it at its new place (1,659 of them in the 31 files git
-moved, matched through the map alone), and 13 calls were possibly broken, none of the five checked by hand in fact (a
-method moved up to its base, a name another class or pathlib shares). Three renames made by hand in codegraph's tree
-without their callers (`Graph.lookup`, `words_of`, `syspath.py` moved) broke 18 uses and 8 imports, each of the five
-tried raising in CPython 3.14; two more of what code calls past (the attribute `_Uses.graph`, the field
+definition and a call resolved nowhere, or, where the value's class is read, a read written up to it (`self.writer`) and
+a call of that class's member; where the change removes the definition, the head keeps the call alone, so the base's
+read pairs with the head's call written the same, or past it, by the same user, and its break is found. Never guessed: a
+head record that reaches a definition still there is not broken, as Python may run that one; a file the head lists
+unparsed is not known, so none of its definitions is removed, nor one the base lists unparsed added, each at its head
+path where git moved it. Measured: 10-15 ms for codegraph's own tree (0.4.0's 3b19aae against develop); a median of 13
+ms over adk-review's history, about 20 ms for its largest change, 345 definitions removed. Over all 956 commits of
+codegraph's and adk-review's history, each with git's renames as `moved`, nothing broken, as each rename was finished in
+its commit: 2,384 uses and imports whose definition or module moved reached it at its new place (1,659 of them in the 31
+files git moved, matched through the map alone), and 13 calls were possibly broken, none of the five checked by hand in
+fact (a method moved up to its base, a name another class or pathlib shares). Three renames made by hand in codegraph's
+tree without their callers (`Graph.lookup`, `words_of`, `syspath.py` moved) broke 18 uses and 8 imports, each of the
+five tried raising in CPython 3.14; two more of what code calls past (the attribute `_Uses.graph`, the field
 `Workspace.graphs`) broke 19 calls, found through that pairing alone. A plain read of a renamed attribute
 (`workspace.graphs[repo]`) was not found then, as the head kept no record of a member no class holds; it keeps one now
 (review round 2 of 0.4.1), and the field's rename at develop's afa31db breaks 13 such reads beside its 15 calls.
@@ -496,7 +498,10 @@ These shapes hold from one release to the next:
 - `Graph.off_path() -> tuple[OffPath, ...]`, each `OffPath(path, line, module, files)`: an import outside, by its path,
   line and module as written, and `files`, sorted, the files here that would answer it, were their folder on the path.
 - The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch)`, with
-  `user_id`; `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy,
+  `user_id`, a use's `candidates` each a file the graph lists or else a definition's id (0.5.0: a member of an object
+  of one of several classes, `dispatch` then each candidate's overrides; the same fields, `SCHEMA` 3; a limit: a
+  candidate set holds this project's classes alone, so a member a class outside may hold beside one here is none of
+  them); `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy,
   type_checking)`; `Symbol(path, qualname, kind, first, head, last)`, with `id`.
 - adk-spec's: `codegraph.extract.PYTHON` (`(".py", ".pyi")`), `codegraph.model.stem_of(path)`,
   `codegraph.model.module_parts(path)` and `codegraph.words.words_of(text)`.
@@ -564,47 +569,52 @@ class body's are read by the body alone, a comprehension, a lambda and type para
 its imports are, never by a name matched across files: a name of the module, an import's (`from x import f`, `import
 a.b`, `import a.b as c`, a function's own import), through re-exports, packages and submodules; a member of `self` or
 `cls` as `lookup` gives it for the method's class, of `super()` for its bases; a member of an object whose class the
-code declares or makes, read from the bindings that may reach the use, each giving the same (a parameter declared
-`Repo` and bound again by a loop is no `Repo` in it, after it, or past an `if` that rebinds it; a declaration with no
-value binds nothing; None is no class): declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's
+code declares or makes, read from the bindings that may reach the use, each giving the same (a parameter declared `Repo`
+and bound again by a loop is no `Repo` in it, after it, or past an `if` that rebinds it; a declaration with no value
+binds nothing; None is no class): declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's
 annotation), made by the class (`r = Repo()`, `Repo().save()`), an attribute every class-body declaration, dataclass
 field and `self.x = ...` of its classes agree on (`self.repo.save()`), a function's or a method's declared return
-(`make().save()`, `-> Self`; never a generator's or a coroutine's call), a pytest fixture's declared return or yield
-for the test requesting it (`Iterator[Repo]`; pytest's own fixture's object is outside), a module's object one bare
+(`make().save()`, `-> Self`; never a generator's or a coroutine's call), a pytest fixture's declared return or yield for
+the test requesting it (`Iterator[Repo]`; pytest's own fixture's object is outside), a module's object one bare
 constructor makes once at its top (`REPO = Repo()`, bound once, under no condition), a loop's element of a declared
 container (`for r in repos` over `list[Repo]`, a dict's keys, `.values()`, `.items()`) and a `with`'s target by its
-context manager's declared `__enter__`; two classes, or a value of no class read here, give none; never by a call past
-it (`Repo.load()`, a classmethod's or an outside factory's undeclared result, is of no class here); a module `importlib.import_module("a.b")` or `__import__` names, and a name bound once to
-`import_module("a.b")`, a function's local or the module's own, as that module (CPython's answer); a member `getattr(x,
-"m")` names; a patch's target, a `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`,
-`monkeypatch.setattr("a.b.c", value)` or `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the
-longest module, then its names and members), or of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m",
-value)` or `monkeypatch.delattr(x, "m")` names, read as any member is, where `unittest.mock` or the `mock` package binds
-the callee by every import of it, or pytest passes its own `monkeypatch` or pytest-mock's `mocker`: a patch reads its
-target and replaces it, never calls it, and one a module binds no way, or a class here does not define, is kept,
-`unresolved`, as entering the patch raises AttributeError (CPython 3.14), unless the patch is told to make it or let
-it be (`create=True`, `raising=False`): it then runs, and is no use, where only the target's last part is missing.
-Past a function or a variable a name stops there where its value's class is not read as above, so a use reaches the
-deepest definition it can. A member no class here defines is
-outside the repository where a base is, as Python finds it there; unresolved otherwise. A call or a decorator whose name
-goes on past the definition it reaches (`f.cache_clear()`, `logger.info()`, `self.writer.run()`,
-`Model.model_validate()`, `@app.get("/")`) reads that definition and calls what no graph resolves, so it is never among
-the definition's callers, nor a call of a class's `__init__`. A call of what cannot be known (an untyped parameter's
-member, a local bound otherwise, a callee that is no name) is kept, `unresolved`, by its name as written, so `callees`
-is "at least"; a builtin's call, a literal's method (`", ".join`) and a local's own value are no use, as they reach no
-code here. Calling a class runs its `__init__` and `__new__`, which `callers` reads; a call that dispatches may run each
-override (`self.step()` in a base, a subclass's `step`), one in a test file only where its object may come: where a
-file reaches both the call's file and the test file, by imports (a module a string imports among them) and fixture
-requests, on through each, each file reaching itself. So a fake runs for a call in its own file, one that imports it or
-requests a fixture that does, the base's own code its test subclasses (`self.unknown_decl()` in `_markupbase`, a test's
-`EventCollector`), and code a test hands it to (`save(Fake())`); never for a contract test no way joins to another
-test file's fake (task-service's `repo.add(...)`, adk-review's one wrong caller of 40 sampled). Where the call's side or
-the fake's reaches a file not parsed or a fixture request no fixture here answers (a plugin's, one `pytest_plugins`
-names), it may be handed anything, and every override stays. On the standard library, 68,382 of 88,794 such dispatches
-go, 2,635 of library code's 2,640 stay. `possible_callers` lists apart, as leads, never callers, the
-calls resolved nowhere whose name as written ends in the definition's (the class's for its `__init__` or `__new__`), in
-its own file, each file that reaches it by imports (on through each, an import taking another definition of its file
-alone not counted) and each file holding one of its callers: `def load(r): r.get_user()` in a file that imports `Repo`.
+context manager's declared `__enter__`; where each binding gives a declared class but not one (`n = Email()` on one
+branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it: `ambiguous` between two definitions
+or more, their ids its `candidates`, a "may" answer as an import two files answer is, each a call's `callers` list, or
+`local` where they are one (a method each inherits), a class whose object lacks the member adding none (it raises
+there), and where none here holds it, outside where a class is outside, else unresolved; a value of no class read here
+gives none, nor does a member past an attribute of each class (`n.billing.charge()`, none in the corpus); never by a
+call past it (`Repo.load()`, a classmethod's or an outside factory's undeclared result, is of no class here); a module
+`importlib.import_module("a.b")` or `__import__` names, and a name bound once to `import_module("a.b")`, a function's
+local or the module's own, as that module (CPython's answer); a member `getattr(x, "m")` names; a patch's target, a
+`read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
+`monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members), or
+of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names, read
+as any member is, where `unittest.mock` or the `mock` package binds the callee by every import of it, or pytest passes
+its own `monkeypatch` or pytest-mock's `mocker`: a patch reads its target and replaces it, never calls it, and one a
+module binds no way, or a class here does not define, is kept, `unresolved`, as entering the patch raises AttributeError
+(CPython 3.14), unless the patch is told to make it or let it be (`create=True`, `raising=False`): it then runs, and is
+no use, where only the target's last part is missing. Past a function or a variable a name stops there where its value's
+class is not read as above, so a use reaches the deepest definition it can. A member no class here defines is outside
+the repository where a base is, as Python finds it there; unresolved otherwise. A call or a decorator whose name goes on
+past the definition it reaches (`f.cache_clear()`, `logger.info()`, `self.writer.run()`, `Model.model_validate()`,
+`@app.get("/")`) reads that definition and calls what no graph resolves, so it is never among the definition's callers,
+nor a call of a class's `__init__`. A call of what cannot be known (an untyped parameter's member, a local bound
+otherwise, a callee that is no name) is kept, `unresolved`, by its name as written, so `callees` is "at least"; a
+builtin's call, a literal's method (`", ".join`) and a local's own value are no use, as they reach no code here. Calling
+a class runs its `__init__` and `__new__`, which `callers` reads; a call that dispatches may run each override
+(`self.step()` in a base, a subclass's `step`), one in a test file only where its object may come: where a file reaches
+both the call's file and the test file, by imports (a module a string imports among them) and fixture requests, on
+through each, each file reaching itself. So a fake runs for a call in its own file, one that imports it or requests a
+fixture that does, the base's own code its test subclasses (`self.unknown_decl()` in `_markupbase`, a test's
+`EventCollector`), and code a test hands it to (`save(Fake())`); never for a contract test no way joins to another test
+file's fake (task-service's `repo.add(...)`, adk-review's one wrong caller of 40 sampled). Where the call's side or the
+fake's reaches a file not parsed or a fixture request no fixture here answers (a plugin's, one `pytest_plugins` names),
+it may be handed anything, and every override stays. On the standard library, 68,382 of 88,794 such dispatches go, 2,635
+of library code's 2,640 stay. `possible_callers` lists apart, as leads, never callers, the calls resolved nowhere whose
+name as written ends in the definition's (the class's for its `__init__` or `__new__`), in its own file, each file that
+reaches it by imports (on through each, an import taking another definition of its file alone not counted) and each file
+holding one of its callers: `def load(r): r.get_user()` in a file that imports `Repo`.
 
 Measured at HEAD (December 2026) on codegraph, adk-spec and adk-review, built with no configuration: of the call sites
 that can reach repository code (all but the 17-33% outside it; codegraph's tests read its `src` package as outside with
@@ -616,7 +626,9 @@ object a function returns (3-5%: a function's declared return type is not read),
 call past the definition it reaches (2-4%). A build takes about twice as long as with no uses, and its JSON is 4-7 times
 the size. 0.5.0 reads the classes above, item 1: of all call sites, those resolved nowhere fell from 35.3% to 30.0% on
 adk-review, 31.7% to 21.5% on adk-spec and 27.8% to 24.6% on codegraph (most to code outside, pytest's fixtures'
-objects among them), and the standard library's build took 2-4% longer.
+objects among them), and the standard library's build took 2-4% longer. Several declared classes for one name as
+candidates resolved 44 calls of the standard library, site-packages and five repositories that were resolved nowhere:
+11 ambiguous, 18 to one definition and 15 outside.
 
 ### pytest fixtures
 

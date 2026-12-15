@@ -29,8 +29,11 @@ def test_a_golden_case_resolves_as_both_tools_agree(case: dict) -> None:
             assert list(g.lookup(cls, name)) == found, (cls, name)
     for symbol, callers in case.get("callers", {}).items():
         assert sorted({one.user_id for one in g.callers(symbol, tests=True)}) == callers, symbol
+    ids = {one.id for one in g.symbols}
     for user, callees in case.get("callees", {}).items():
-        assert sorted({one.symbol for one in g.callees(user) if one.symbol}) == callees, user
+        # an ambiguous call reaches each candidate, where they are definitions (codegraph 0.5.0)
+        reached = {held for one in g.callees(user) for held in (one.symbol, *one.candidates) if held in ids}
+        assert sorted(reached) == callees, user
     for user, names in case.get("reads", {}).items():
         for name, found in names.items():
             held = {(one.status, one.symbol or one.target) for one in g.uses if (one.user_id, one.name) == (user, name)}

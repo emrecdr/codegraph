@@ -76,7 +76,10 @@ applyTo: "src/codegraph/**/*.py"
   none so too (`make().run`); a string is read only where it is a dotted name, and only as a module
   `import_module` imports, a member `getattr` reads, or a patch's target.
 - Never guess. Where Python's answer depends on what runs first, or two answers stand, the answer is unknown (`""`,
-  `link._UNKNOWN`, `ambiguous` with `candidates`), never one picked. `diff` (delta.py) calls a record broken only where
+  `link._UNKNOWN`, `ambiguous` with `candidates`), never one picked. A use's `candidates` are files for an ambiguous
+  import, definition ids for a member of an object of one of several declared classes (codegraph 0.5.0, amb #1234):
+  every reader tells the two apart by whether the graph lists the candidate as a file (`model._named`, `_uses_hold`,
+  `delta._judged`), and reads a definition candidate as it reads a symbol (`Graph._runs`, `callers`). `diff` (delta.py) calls a record broken only where
   Python raises, each rule a golden case run in CPython at both sides; what may not raise is `ambiguous` or a lead.
 - `impact` (reach.py, codegraph 0.5.0, item 2, amb #1214/#1215) holds no text: a changed line is mapped to the
   innermost definition holding it on its own side's graph, a line outside every one to its file, so a comment or a

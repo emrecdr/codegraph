@@ -520,3 +520,24 @@ def test_possible_callers_inside_a_repository_are_codegraph_s_own(tmp_path: Path
         assert [(one.user, one.line, one.name) for one in listed] == [
             (f"solo/{one.user_id}", one.line, one.name) for one in core
         ]
+
+
+def test_a_call_on_an_object_of_one_of_two_classes_is_an_ambiguous_caller_of_each_method(tmp_path: Path) -> None:
+    """codegraph 0.5.0 (adk-review's ask, amb #1234): `n.send()`, `n` a parameter declared `Email` rebound to an `Sms`
+    on one branch, may run either method, or an override of `Email.send` where the object is a subclass's: codegraph's
+    use is ambiguous between the two and dispatches, and each method's `callers` here, the override's among them, lists
+    the call by an ambiguous step, a "may" answer, with a finding that says so."""
+    code = (
+        "class Email:\n    def send(self):\n        pass\n\n\n"
+        "class Loud(Email):\n    def send(self):\n        pass\n\n\n"
+        "class Sms:\n    def send(self):\n        pass\n\n\n"
+        "def notify(n: Email, flag):\n    if flag:\n        n = Sms()\n    n.send()\n"
+    )
+    repo(tmp_path, "r", {"pyproject.toml": '[project]\nname = "r"\n', "pkg/__init__.py": "", "pkg/n.py": code})
+    workspace = Workspace.open(tmp_path)
+    for method in ("r/pkg/n.py::Email.send", "r/pkg/n.py::Loud.send", "r/pkg/n.py::Sms.send"):
+        found = callers(workspace, method)
+        assert [(one.definition, [step.ambiguous for step in one.via]) for one in found.callers] == [
+            ("r/pkg/n.py::notify", [True])
+        ]
+        assert [one.kind for one in found.unknown if one.kind == "ambiguous"] == ["ambiguous"]

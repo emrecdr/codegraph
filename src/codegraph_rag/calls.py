@@ -157,11 +157,14 @@ class UseIndex:
         use the links keep, `own` empty); and what it may run besides, but in the repository `own`, its graph's to
         answer: an override in a test file once the workspace's ways say one leads its object to the use."""
         reached = self._direct(one, prefix, into=not own)
-        for end, overriding in self._runs(reached[0], one.kind == "call", one.dispatch) if one.symbol else ():
-            if own and end.startswith(own):
-                continue
-            ref = Ref(*self._at(one, prefix), end, reached[0], one.dispatch)
-            (self._waiting if overriding and file_of(end) in self._tests else self.into[end]).append(ref)
+        # each definition a use reaches, its symbol or a candidate (an object of one of several classes, codegraph
+        # 0.5.0); an ambiguous import's candidates are files, which run nothing besides
+        for start in reached if one.symbol or one.status == "ambiguous" else ():
+            for end, overriding in self._runs(start, one.kind == "call", one.dispatch):
+                if own and end.startswith(own):
+                    continue
+                ref = Ref(*self._at(one, prefix), end, start, one.dispatch)
+                (self._waiting if overriding and file_of(end) in self._tests else self.into[end]).append(ref)
 
     def _direct(self, one: Use, prefix: str, *, into: bool = True) -> list[str]:
         """What a use reaches directly, by workspace ids, kept in `out` (and in `into` where `into`); a call no graph

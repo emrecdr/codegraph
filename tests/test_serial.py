@@ -189,6 +189,8 @@ def _swap(g, name: str, **changes):
         (lambda g: _swap(g, "os.getcwd", symbol="app/core.py::Engine"), "status"),
         (lambda g: _swap(g, "os.getcwd", dispatch=True), "status"),
         (lambda g: _swap(g, "utils.f", candidates=("utils.py",)), "status"),
+        (lambda g: _swap(g, "utils.f", dispatch=True), "status"),
+        (lambda g: _swap(g, "utils.f", candidates=("app/core.py::Engine.run", "app/core.py::Nope")), "definitions"),
         (lambda g: replace(g, uses=g.uses[::-1]), "not in the order"),
     ],
     ids=[
@@ -200,6 +202,8 @@ def _swap(g, name: str, **changes):
         "a use outside the repository naming a definition",
         "a use outside the repository that dispatches",
         "an ambiguous use with one candidate",
+        "an ambiguous use between files that dispatches",
+        "an ambiguous use between definitions, one there is not",
         "uses out of order",
     ],
 )

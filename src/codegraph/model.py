@@ -291,8 +291,12 @@ class Graph:
         only from a file a way leads its object to (`_Ways`, 0.5.0). Tests left apart unless `tests`. A call whose name
         goes on past `symbol`, `f.cache_clear()`, is none: it reads `symbol` (`used_by`), and
         calls what no graph resolves. "At least": a call resolved nowhere may be one too (`callees` lists those)."""
-        # A use with no symbol is among `_uses_into`'s by the file it reaches, never a call of a definition.
-        calls = (one for one in self._uses_into.get(symbol, ()) if one.symbol and one.kind in _CALLS)
+        # Under a definition's id, `_uses_into` holds the uses that reach it as one: by their symbol, as what it may
+        # run, or among their candidates (an object of one of several classes, codegraph 0.5.0); under a file's path,
+        # those that reach the file, none a call of a definition.
+        if symbol not in self._kinds:
+            return ()
+        calls = (one for one in self._uses_into.get(symbol, ()) if one.kind in _CALLS)
         return tuple(sorted(one for one in calls if tests or one.path not in self._tests))
 
     def possible_callers(self, symbol: str, *, tests: bool = False) -> tuple[Use, ...]:
@@ -439,7 +443,7 @@ class Graph:
         known = {one.path for one in graph.files if listable(one.path)}
         if not all(listable(one.path) for one in graph.files if one.parsed):
             raise ValueError("a file the graph parsed is at a path git never lists")
-        if stray := next((one for one in _named(graph) if one and one not in known), None):
+        if stray := next((one for one in _named(graph, known) if one and one not in known), None):
             raise ValueError(f"the graph names {stray!r}, none of its files at a path git lists")
         _as_written(graph)
         return graph
@@ -458,18 +462,25 @@ class Graph:
         `callers` those of them that call a definition, each list in `Use`'s order, as the graph's are."""
         into: dict[str, list[Use]] = {}
         for one in self.uses:
-            reached = self._runs(one) if one.symbol else {one.target, *one.candidates} - {""}
+            reached = self._runs(one) if one.symbol or one.candidates else {one.target} - {""}
             for held in reached:
                 into.setdefault(held, []).append(one)
         return into
 
     def _runs(self, one: Use) -> set[str]:
-        """What a use reaching a definition may run or read: the definition, each override where it dispatches, and a
-        class's `__init__` and `__new__` where it calls the class. An override in a test file only where the use's
-        file and it may meet (`_Ways`): a test's fake is no dispatch target of a call no way leads it to."""
-        found = {one.symbol}
-        if one.kind == "call" and self._kinds.get(one.symbol) == "class":
-            found |= {made for name in _MAKERS for made in self.lookup(one.symbol, name)}
+        """What a use reaching a definition, or its candidates, may run or read: each, each override where it
+        dispatches, and a class's `__init__` and `__new__` where it calls the class. An override in a test file only
+        where the use's file and it may meet (`_Ways`): a test's fake is no dispatch target of a call no way leads it
+        to. An ambiguous import's candidates are files: none is a class, nor dispatches (`_uses_hold`)."""
+        found = {one.symbol} if one.symbol else set(one.candidates)
+        if one.kind == "call":
+            found |= {
+                made
+                for held in tuple(found)
+                if self._kinds.get(held) == "class"
+                for name in _MAKERS
+                for made in self.lookup(held, name)
+            }
         if one.dispatch:
             found |= {
                 other for held in tuple(found) for other in self.overrides(held) if self._may_run(one.path, other)
@@ -860,11 +871,14 @@ def _uses_hold(graph: Graph, ids: set[str], read: set[str]) -> None:
     """Each use by a definition the graph holds, or its module's own code, on a file it read, at a line from 1, reaching
     a definition it holds, its status agreeing with what it reaches as `_agrees_use` reads it. A use names what a tool
     reads, as a definition does: one another hand wrote is held to what `link` makes (the audit of v0.2.5's rule)."""
-    named = chain((one.user_id for one in graph.uses if one.user), (one.symbol for one in graph.uses))
+    files = {one.path for one in graph.files}
+    candidates = (held for one in graph.uses for held in one.candidates if held not in files)  # a definition's id
+    named = chain((one.user_id for one in graph.uses if one.user), (one.symbol for one in graph.uses), candidates)
     _held((one.path for one in graph.uses), read, named, ids)
     if any(one.line < 1 for one in graph.uses):
         raise ValueError("a use's line is not from 1")
-    if stray := next((one for one in graph.uses if not _agrees_use(one)), None):
+    dispatching = (one for one in graph.uses if one.dispatch and not files.isdisjoint(one.candidates))
+    if stray := next((one for one in graph.uses if not _agrees_use(one)), None) or next(dispatching, None):
         raise ValueError(f"a use's status, {stray.status!r}, disagrees with what it reaches")
 
 
@@ -878,14 +892,15 @@ def _held(owners: Iterable[str], read: set[str], named: Iterable[str], ids: set[
 
 def _agrees_use(one: Use) -> bool:
     """A use's status as `link` gives it: a definition or a file, never both, where local, and a dispatch only to a
-    definition; two candidates or more, and nothing else, where ambiguous; nothing where it reaches nothing here."""
+    definition; two candidates or more, and nothing else, where ambiguous, a dispatch only where they are definitions
+    (`_uses_hold`: an object of one of several classes, codegraph 0.5.0); nothing where it reaches nothing here."""
     match one.status:
         case "local":
             return (
                 bool(one.target) != bool(one.symbol) and not one.candidates and (bool(one.symbol) or not one.dispatch)
             )
         case "ambiguous":
-            return len(one.candidates) >= 2 and not (one.target or one.symbol or one.dispatch)
+            return len(one.candidates) >= 2 and not (one.target or one.symbol)
         case _:
             return not (one.candidates or one.target or one.symbol or one.dispatch)
 
@@ -905,14 +920,20 @@ def _agrees(one: Import) -> bool:
             return not (one.candidates or one.target or one.symbol or one.packages)
 
 
-def _named(graph: Graph) -> Iterator[str]:
-    """Every path the graph's records name, a definition's id by its own."""
+def _named(graph: Graph, known: set[str]) -> Iterator[str]:
+    """Every path the graph's records name, a definition's id by its own. A use's candidate is a file where the graph
+    lists it as one (git may list `d/a::b.py`), else a definition's id (an object of one of several classes, codegraph
+    0.5.0)."""
     for name, naming in _NAMING.items():
         for one in getattr(graph, name):
             for field in naming:
                 value = getattr(one, field)
+                ids = (name, field) in _IDS
                 for held in value if isinstance(value, tuple) else (value,):
-                    yield (_file_of(held) or held) if (name, field) in _IDS else held
+                    if ids or ((name, field) == ("uses", "candidates") and held not in known):
+                        yield _file_of(held) or held
+                    else:
+                        yield held
 
 
 def _spelled(one: Import) -> str:
