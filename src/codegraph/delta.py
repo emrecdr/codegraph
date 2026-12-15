@@ -389,15 +389,36 @@ def _paired[R: (Use, Import)](
 
 def _reads_called(base: Sequence[Use], head: Sequence[Use], moved: Mapping[str, str]) -> Iterator[tuple[Use, Use]]:
     """Each base `read` whose key (`_use_key`) the head holds no record of, with the head's call or decorator of the
-    same path, user and name as written, in line order (`_paired`). The graph makes a read and a call of one expression
-    written past the definition it reaches (`self.writer.run()`, `a.f.cache_clear()`: a read of `writer` or `f`, and the
-    call, resolved nowhere); where that definition is gone the read is no more, the call on an object whose class lacks
-    the member making none, or the call stops at the module, and the call stays. The pairing is exact: the two are
-    written the same, by the same user; a read the head still holds pairs with it alone."""
+    same path, user and name as written, or the head's use written past it, in line order. The graph makes a read and a
+    call of one expression written past the definition it reaches (`self.writer.run()`, `a.f.cache_clear()`: a read of
+    `writer` or `f`, and the call, resolved nowhere); and where it reaches a member of the value's class, a read of the
+    definition by the name written up to it (`self.writer`, beside `self.writer.run()`, codegraph 0.5.0, item 1).
+    Where that definition is gone the read is no more, the call on an object whose class lacks the member making none,
+    or the call stops at the module, and the call stays. The pairing is exact: the two are written the same, or the
+    head's past the read's name, by the same user; a read the head still holds pairs with it alone."""
     held = {_use_key(one, one.path) for one in head}
     reads = [one for one in base if one.kind == "read" and _use_key(one, moved.get(one.path, one.path)) not in held]
-    calls = [one for one in head if one.kind in _CALLED]
-    return _paired(reads, calls, _written_key, moved) if reads else iter(())
+    if not reads:
+        return
+    waiting: dict[Hashable, list[Use]] = defaultdict(list)
+    for one in reads:
+        waiting[_written_key(one, moved.get(one.path, one.path))].append(one)
+    seen: dict[Hashable, int] = defaultdict(int)
+    for one in head:
+        for name in _written_past(one):
+            if those := waiting.get(at := (one.path, one.user, name)):
+                yield those[min(seen[at], len(those) - 1)], one
+                seen[at] += 1
+
+
+def _written_past(one: Use) -> list[str]:
+    """The names a base read pairs a head use by (`_reads_called`): a call's or a decorator's own, and each name it is
+    written past, `self.writer` and `self` of `self.writer.run`; a read's, each it is written past."""
+    if one.kind not in _CALLED and one.kind != "read":
+        return []
+    parts = one.name.split(".")
+    past = [".".join(parts[:cut]) for cut in range(len(parts) - 1, 0, -1)]
+    return [one.name, *past] if one.kind in _CALLED else past
 
 
 def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](

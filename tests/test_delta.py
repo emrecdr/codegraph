@@ -243,11 +243,15 @@ def test_a_function_renamed_whose_attribute_is_still_called_past_it_is_a_broken_
 
 
 def test_a_call_past_a_definition_that_still_exists_is_not_broken_and_no_read_pairs_across_names() -> None:
-    """The read pairs only with the call written the same, by the same user: where the definition is still there the
-    read pairs with the head's own read, and nothing is broken; a call of another name, or another user's, takes no
-    base read."""
+    """The read pairs only with the call written the same, or past it, by the same user: where the definition is still
+    there the read pairs with the head's own read, and nothing is broken; a call of another name, or another user's,
+    takes no base read. The method renamed is a break of the call alone: `self.writer = Writer()` in every method that
+    sets it gives the attribute its class (codegraph 0.5.0, item 1), whose `run` is gone (CPython 3.14:
+    AttributeError: 'Writer' object has no attribute 'run')."""
     renamed_method = WRITER.replace("    def run(self)", "    def start(self)")
-    assert diff(*changed({"a.py": WRITER}, {"a.py": renamed_method})).broken_uses == ()
+    assert uses_of(diff(*changed({"a.py": WRITER}, {"a.py": renamed_method}))) == [
+        ("a.py", "A.go", "self.writer.run", 11, 11, "a.py::Writer.run")
+    ]
     elsewhere = WRITER.replace("self.writer = ", "self.out = ").replace("self.writer.run()", "self.out.run()")
     assert diff(*changed({"a.py": WRITER}, {"a.py": elsewhere})).broken_uses == ()
     moved_user = WRITER.replace("self.writer = ", "self.out = ").replace("def go(self)", "def went(self)")

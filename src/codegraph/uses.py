@@ -65,6 +65,9 @@ from .model import UseKind
 Root = Literal[
     "module", "builtin", "import", "own", "super", "string", "dynamic", "patch", "parameter", "local", "expression"
 ]
+#: Where the class a definition's value is of is named (`RawType`): as a use's first name is bound, or `unknown`, a
+#: value of no class read here.
+TypeRoot = Literal["module", "builtin", "import", "own", "dynamic", "unknown"]
 #: A callee or a dotted name is read from its first parts this many, as `link` reads a module's and indexes a path by
 #: its last (`link.PARTS_READ`): measured by adk-review, 100 files 1,000 folders deep took 20 s and 432 MB to index
 #: with every tail of every path a key.
@@ -129,6 +132,23 @@ class RawUse:
     at: int = 0
     patcher: tuple[str, ...] = ()
     lenient: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class RawType:
+    """A class the code declares or makes a definition's value of (codegraph 0.5.0, item 1, amb #1214/#1215): the value
+    of `owner`, a qualified name (an attribute a method sets on its object, a class's variable), is an object of the
+    class `chain` names, read where `root` binds its first name as a use's is (`at` as `RawUse`'s); `exact` where a
+    constructor made it, so no subclass's object is it, else declared. `unknown` where the value is of no class read
+    here: a function's result, a literal, an untyped parameter, a loop's target. `link` gives the definition a class
+    only where every such record of it gives the same one (`_Uses._agreed`): exactly one class, or none."""
+
+    owner: str
+    line: int
+    root: TypeRoot
+    chain: tuple[str, ...] = ()
+    at: int = 0
+    exact: bool = False
 
 
 #: A use's user, line, name as written and kind: what each of a load's records starts with.
@@ -197,6 +217,11 @@ class _Walk:
         #: The body of each of the module's own definitions with a parameter named as a fixture that patches
         #: (`PATCHING`), by its qualified name: a patch by that fixture is read only there.
         self.bodies: dict[_Scope, str] = {}
+        #: Each value a definition is given, to read for its class once the scopes are known (`_types`), five entries
+        #: each, flat as `named` is: the scope it is given in, the object's name (a method's receiver, empty for a class
+        #: body's own name), the name it is given to, the statement, and the line; the statement None where the value
+        #: is of no class read here.
+        self.given: list = []
         self.handlers: dict[type, Callable[..., None]] = {
             ast.FunctionDef: self._function,
             ast.AsyncFunctionDef: self._function,
@@ -247,17 +272,69 @@ class _Walk:
         found = [one for at in range(0, len(held), 8) if (one := self._named(*held[at : at + 8])) is not None]
         resolve = (self._super, self._made, self._patch)
         found += [one for tag, *rest in self.loads if (one := resolve[tag](*rest)) is not None]
+        self.types = self._types()
         self._release()
         return list(dict.fromkeys([*found, *self.uses]))
 
+    def _types(self) -> list[RawType]:
+        """The class each value a definition is given is of (`given`): a class body's name's, and an attribute's a
+        method sets on its object (`self.x = ...`, `cls.x = ...`); a value of None is none, as a call on it raises."""
+        found: list[RawType] = []
+        held = self.given
+        for scope, name, member, node, line in zip(*(held[at::5] for at in range(5)), strict=True):
+            if name:
+                where, binder = self._where(scope, name, line)
+                ways = binder.names.get(name, ()) if where == "local" else ()
+                if not binder.owner or not ways or any(how[0] != "receiver" for how in ways):
+                    continue
+                owner = f"{binder.owner}.{member}"
+            else:
+                owner = f"{scope.owner}.{member}"
+            if (held := self._given(scope, node, line)) is not None:
+                found.append(RawType(owner, line, *held))
+        return list(dict.fromkeys(found))
+
+    def _given(self, scope: _Scope, node: ast.stmt | None, line: int) -> tuple | None:
+        """`RawType`'s root, chain, `at` and `exact` for the value a statement gives: its declared type (`x: T = ...`),
+        a constructor's object, a local's class where every binding that reaches it gives one; `unknown` for any
+        other; None for None."""
+        if isinstance(node, ast.AnnAssign):
+            return self._class_named(scope, _declared(node.annotation), line, exact=False)
+        value = node.value if isinstance(node, ast.Assign) else None
+        if isinstance(value, ast.Constant) and value.value is None:
+            return None
+        if isinstance(value, ast.Call) and (callee := _chain(value.func)) is not None:
+            return self._class_named(scope, callee, line, exact=True)
+        if isinstance(value, ast.Name) and scope.kind == "function":
+            return self._local_class(scope, value, line)
+        return _UNKNOWN_TYPE
+
+    def _local_class(self, scope: _Scope, value: ast.Name, line: int) -> tuple:
+        """A local's class, where every binding that reaches the value gives one (`_typed`), read where each was
+        written; `unknown` for any other."""
+        where, binder = self._where(scope, value.id, line)
+        if where != "local" or (typed := _typed(self._reaching(binder, value.id, value))) is None:
+            return _UNKNOWN_TYPE
+        chain, places, dispatch = typed
+        roots = {self._type(one, chain, at) for one, at in places}
+        root = roots.pop() if len(roots) == 1 else None
+        return (*root[0], root[1], not dispatch) if isinstance(root, tuple) else _UNKNOWN_TYPE
+
+    def _class_named(self, scope: _Scope, chain: tuple[str, ...] | None, line: int, *, exact: bool) -> tuple:
+        root = self._type(scope, chain, line) if chain else None
+        return (*root[0], root[1], exact) if isinstance(root, tuple) else _UNKNOWN_TYPE
+
     def _release(self) -> None:
-        """Let go of the file's tree: a walk is freed by the garbage collector alone (its handlers are its own bound
-        methods), and a tree it held stayed until a collection, which scanned each one kept so: the standard library's
-        extraction took 13.4 s, 11.9 s once let go, and develop's 10.9 s (measured for 0.5.0)."""
+        """Let go of the walk's cycles, so that it is freed as soon as the walk returns, never left to the garbage
+        collector: its handlers are its own bound methods, and a function's ways hold its scope. Left so, each file's
+        walk, and the tree it held, waited for a collection, which scanned every one kept so: the standard library's
+        extraction took 13.4 s, 11.9 s once the tree was let go, and develop's 10.9 s (measured for 0.5.0)."""
         self.named = []
         self.grouped = None
+        self.handlers = {}
         for one in self.functions:
             one.node = one.flow = None
+            one.names = {}
 
     def _one(self, node: ast.AST, scope: _Scope, user: str, typed: bool) -> None:
         self.nodes.append(node)
@@ -380,16 +457,16 @@ class _Walk:
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
         annotation = node.annotation if isinstance(node, ast.AnnAssign) else None
         if scope.kind not in ("module", "class"):
-            for one in targets:
-                if isinstance(one, ast.Name):
-                    self._bind(scope, one.id, _assigned_how(node, scope), node.lineno)
-                else:
-                    self._one(one, scope, user, False)
+            self._assign_local(node, targets, scope, user)
             self._push([node.value], scope, user, False)
             self._push([annotation], scope, user, True)
             return
         self._push(targets, scope, user, False)  # each name bound, an attribute's or a subscript's object read
         names = [one.id for target in targets for one in _names(target)]
+        if scope.kind == "class" and scope.owner:  # a class body's own name: its declared class, or its value's
+            for one in targets:
+                if isinstance(one, ast.Name):
+                    self.given += (scope, "", one.id, node, node.lineno)
         if scope.kind == "module":
             self.defined.update(names)
             if isinstance(node, ast.Assign) and (parts := _module_of(node.value)) is not None:
@@ -398,6 +475,20 @@ class _Walk:
         for one in users if len(users) <= SHARED else (user,):
             self._push([node.value], scope, one, False)
             self._push([annotation], scope, one, True)
+
+    def _assign_local(
+        self, node: ast.Assign | ast.AnnAssign | ast.AugAssign, targets: list[ast.expr], scope: _Scope, user: str
+    ) -> None:
+        """A function's assignment: each name it binds keeps how, and each attribute it sets on an object by name
+        (`self.x = ...`) the value it is given (`given`); any other target is walked, its object read."""
+        for one in targets:
+            if isinstance(one, ast.Name):
+                self._bind(scope, one.id, _assigned_how(node, scope), node.lineno)
+            elif isinstance(one, ast.Attribute) and isinstance(one.value, ast.Name):
+                self.given += (scope, one.value.id, one.attr, node, node.lineno)
+                self._one(one.value, scope, user, False)
+            else:
+                self._one(one, scope, user, False)
 
     def _alias(self, node: ast.TypeAlias, scope: _Scope, user: str, _typed: bool) -> None:
         self._bind(scope, node.name.id, ("def",), node.lineno)
@@ -436,8 +527,10 @@ class _Walk:
     def _attribute(self, node: ast.Attribute, scope: _Scope, user: str, typed: bool) -> None:
         if isinstance(node.ctx, ast.Load):
             self._reach(node, scope, user, "annotation" if typed else "read")
-        else:
-            self._one(node.value, scope, user, False)
+            return
+        if isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name):  # unpacked, a loop's, a `with`'s
+            self.given += (scope, node.value.id, node.attr, None, node.lineno)
+        self._one(node.value, scope, user, False)
 
     def _reach(self, node: ast.expr, scope: _Scope, user: str, kind: UseKind) -> None:
         """A name, or a member chain read or called: from a name, a dotted name; from `super()`, the bases' member; from
@@ -599,19 +692,19 @@ class _Walk:
         import, its object (`self`), a declared or a constructed type's object; else, where called, unresolved by why;
         a local's own read, or its own function's call, is no use. Where no binding reaches it, it raises as it runs
         (`UnboundLocalError`), and reaches nothing."""
-        ways = self._at_load(binder, chain, call, node)
-        if ways is None:
-            return None
+        ways = binder.names[chain[0]]
+        if len(ways) > 1:  # bound once, as most names are, the one binding is all that may reach
+            ways = self._at_load(ways, binder, chain, call, node)
         if not ways:
-            return RawUse(*head, "local") if call else None
+            return RawUse(*head, "local") if call and ways is not None else None
+        if len(chain) == 1 and not call and ways[0][0] != "import":  # a local's own value read, as most loads are
+            return None
         kinds = {how[0] for how in ways}
         if kinds == {"import"}:
             lines = {how[1] for how in ways}
             return RawUse(*head, "import", chain, at=lines.pop()) if len(lines) == 1 else RawUse(*head, "local")
-        if kinds == {"receiver"} and binder.owner and len(chain) > 1:
-            return RawUse(*head, "own", tuple(binder.owner.split(".")), members=chain[1:], dispatch=True)
-        if kinds == {"receiver"} and binder.makes and call:
-            return RawUse(*head, "own", tuple(binder.owner.split(".")), dispatch=True)
+        if kinds == {"receiver"}:
+            return self._received(head, chain, binder, call)
         if kinds <= {"def"}:
             return None
         if len(chain) > 1 and (parts := _module_bound(ways)) is not None:
@@ -622,25 +715,35 @@ class _Walk:
             return None
         return RawUse(*head, "parameter" if kinds <= {"param"} else "local")
 
-    def _at_load(self, binder: _Scope, chain: tuple[str, ...], call: bool, node: ast.AST | None) -> list[_How] | None:
-        """The ways of the bindings that may reach a load of `chain` (`_reaching`); None for a local's own value read,
-        as most loads are, which is no use unless an import binds it, and is never read for its bindings unless one
-        may."""
-        ways = binder.names[chain[0]]
-        read = len(chain) == 1 and not call
-        if read and (ways[0][0] != "import" if len(ways) == 1 else all(how[0] != "import" for how in ways)):
+    def _received(self, head: _Head, chain: tuple[str, ...], binder: _Scope, call: bool) -> RawUse | None:
+        """A member of a method's object (`self.m`), or, in a class method or `__new__`, its class called (`cls()`): a
+        member of the method's class, or a subclass's; any other call of it unresolved."""
+        if binder.owner and len(chain) > 1:
+            return RawUse(*head, "own", tuple(binder.owner.split(".")), members=chain[1:], dispatch=True)
+        if binder.makes and call:
+            return RawUse(*head, "own", tuple(binder.owner.split(".")), dispatch=True)
+        return RawUse(*head, "local") if call else None
+
+    def _at_load(
+        self, ways: list[_How], binder: _Scope, chain: tuple[str, ...], call: bool, node: ast.AST | None
+    ) -> list[_How] | None:
+        """The ways of the bindings that may reach a load of `chain` (`_reaching`), `ways` the name's every way; None
+        for a local's own value read, which is no use unless an import binds it, and is never read for its bindings
+        unless one may."""
+        if len(chain) == 1 and not call and all(how[0] != "import" for how in ways):
             return None
-        ways = self._reaching(binder, chain[0], node)
-        return None if read and ways and ways[0][0] != "import" else ways
+        return self._reaching(binder, chain[0], node)
 
     def _reaching(self, binder: _Scope, name: str, node: ast.AST | None) -> list[_How]:
         """The ways of `binder`'s bindings of `name` that may reach the load at `node` (`_Flow`), where the function
         binds it two ways that may say two things; every way where the load is none `_Flow` reads (a closure's, which
         runs after any binding; a lambda's; an annotation's), or the name is one it cannot read alike (`_Flow.sure`)."""
         ways = binder.names[name]
-        if node is None or binder.node is None or len(ways) < 2:
+        if node is None or binder.node is None:
             return ways
         if binder.flow is None:
+            if not _may_differ(ways):
+                return ways
             binder.flow = _Flow(binder.node, binder, self._loads_of(binder))
         found = binder.flow.reaching(name, node)
         return ways if found is None else found
@@ -653,10 +756,9 @@ class _Walk:
         if self.grouped is None:
             self.grouped = {}
             held, reads = self.named, {}
-            for at in range(7, len(held), 8):
-                if (node := held[at]) is None or held[at - 4] == "annotation":
+            for scope, kind, node in zip(held[0::8], held[3::8], held[7::8], strict=True):
+                if node is None or kind == "annotation":
                     continue
-                scope = held[at - 7]
                 while scope.kind == "comprehension" and scope.parent is not None:
                     scope = scope.parent
                 if (read := reads.get(scope)) is None:
@@ -771,9 +873,16 @@ class _Walk:
         return "module", self.module
 
 
-def walk(tree: ast.Module) -> list[RawUse]:
-    """The uses of a parsed file, each by the definition whose code it stands in."""
-    return _Walk().walk(tree)
+def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType]]:
+    """The uses of a parsed file, each by the definition whose code it stands in, and the classes its definitions'
+    values are of (`RawType`)."""
+    walker = _Walk()
+    found = walker.walk(tree)
+    return found, walker.types
+
+
+#: `RawType`'s root, chain, `at` and `exact` for a value of no class read here.
+_UNKNOWN_TYPE = ("unknown", (), 0, False)
 
 
 def _nothing(*_args: object) -> None:
@@ -804,6 +913,9 @@ def _typed(ways: list[_How]) -> tuple[tuple[str, ...], tuple[tuple[_Scope, int],
     None where any binding gives another class or none: a declared parameter bound again by a loop types no use the
     loop's binding reaches (adk-review, amb #1223: a type checker's reading, the one declared type whatever else binds
     the name, made `for bill in others: bill.charge()` a caller of `Billing.charge`)."""
+    if len(ways) == 1:  # as most are
+        how = ways[0]
+        return (how[1], ((how[2], how[3]),), how[0] == "typed") if how[0] in _CLASSED else None
     if any(how[0] not in _CLASSED for how in ways) or len({how[1] for how in ways}) != 1:
         return None
     places = tuple(dict.fromkeys((how[2], how[3]) for how in ways))

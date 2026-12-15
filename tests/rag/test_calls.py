@@ -405,14 +405,16 @@ def test_a_call_through_an_attribute_or_a_module_s_object_is_a_possible_call_nev
     module's object, read as calls of them, so `callers` of `Agent.run_async` neither listed them nor counted them, and
     `callees` of the calling method named the attribute. codegraph reads them now as reads of what they reach and calls
     no graph resolves: each is a possible call of the method, named like it, and counted in what `callees` is at least
-    of."""
+    of, where nothing the code declares gives the value's class (a function's result, unannotated; a constructor's
+    object gives one, codegraph 0.5.0, item 1)."""
     code = (
-        "from pkg.agent import AGENT, Agent\n\n\n"
-        "class Orch:\n    def __init__(self):\n        self.writer = Agent()\n\n"
+        "from pkg.agent import AGENT, Agent, make\n\n\n"
+        "class Orch:\n    def __init__(self):\n        self.writer = make()\n\n"
         "    def by_attribute(self):\n        self.writer.run_async()\n\n\n"
         "def by_singleton():\n    AGENT.run_async()\n"
     )
-    agent = "class Agent:\n    def run_async(self):\n        pass\n\n\nAGENT = Agent()\n"
+    agent = "class Agent:\n    def run_async(self):\n        pass\n\n\ndef make():\n    return Agent()\n\n\n"
+    agent += "AGENT = make()\n"
     files = {"pyproject.toml": '[project]\nname = "r"\n', "pkg/__init__.py": "", "pkg/agent.py": agent}
     repo(tmp_path, "r", files | {"pkg/orch.py": code})
     workspace = Workspace.open(tmp_path)

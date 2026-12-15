@@ -226,3 +226,115 @@ def test_a_function_read_for_its_bindings_reads_every_kind_of_statement() -> Non
         "    bill = others\n"
     )
     assert calling(g) == [("shop/use.py", 6), ("shop/use.py", 13)]
+
+
+CHECKOUT = """from shop.billing import Billing
+
+
+def pay(cents):
+    bill = Billing()
+    return bill.charge(cents)
+
+
+def quick(cents):
+    return Billing().charge(cents)
+
+
+class Cart:
+    def __init__(self):
+        self.billing = Billing()
+
+    def close(self, cents):
+        return self.billing.charge(cents)
+
+
+def unknown(thing):
+    return thing.charge(1)
+"""
+
+
+def test_an_attribute_every_method_sets_to_one_class_types_its_method_s_call() -> None:
+    """adk-review's shapes (amb #1223): `self.billing = Billing()` in `__init__`, the one method that sets it, types
+    `self.billing.charge` in `close` (line 18), beside a constructor's local and object; an untyped parameter's call is
+    none. The attribute is still read where it is passed (`self.billing`)."""
+    g = graph({"shop/__init__.py": "", "shop/billing.py": BILLING, "shop/checkout.py": CHECKOUT})
+    assert calling(g) == [("shop/checkout.py", 6), ("shop/checkout.py", 10), ("shop/checkout.py", 18)]
+    (read,) = [one for one in g.uses if one.symbol == "shop/checkout.py::Cart.billing"]
+    assert (read.line, read.name, read.kind, read.user) == (18, "self.billing", "read", "Cart.close")
+
+
+@pytest.mark.parametrize(
+    ("holder", "called"),
+    [
+        ("class Cart:\n    billing: Billing\n", True),
+        ("from dataclasses import dataclass, field\n@dataclass\nclass Cart:\n    billing: Billing = field()\n", True),
+        ("class Cart:\n    billing: 'Billing | None' = None\n", True),
+        ("class Cart:\n    def __init__(self, billing: Billing):\n        self.billing = billing\n", True),
+        (
+            "class Cart:\n    def __init__(self):\n        self.billing = None\n    def open(self):\n"
+            "        self.billing = Billing()\n",
+            True,
+        ),
+        (
+            "class Cart:\n    def __init__(self):\n        self.billing = Billing()\n    def reset(self):\n"
+            "        self.billing = Other()\n",
+            False,
+        ),
+        ("class Cart:\n    billing: Billing\n    def reset(self):\n        self.billing = Other()\n", False),
+        ("class Cart:\n    def __init__(self, billing):\n        self.billing = billing\n", False),
+        ("class Cart:\n    def __init__(self):\n        self.billing = make()\n", False),
+        ("class Cart:\n    def __init__(self):\n        self.billing, self.n = Billing(), 1\n", False),
+        ("class Cart:\n    def __init__(self, many):\n        for self.billing in many:\n            pass\n", False),
+        (
+            "class Base:\n    def reset(self):\n        self.billing = Other()\nclass Cart(Base):\n"
+            "    def __init__(self):\n        self.billing = Billing()\n",
+            False,
+        ),
+        (
+            "class Cart:\n    def __init__(self):\n        self.billing = Billing()\nclass Sub(Cart):\n"
+            "    def __init__(self):\n        self.billing = Other()\n",
+            False,
+        ),
+    ],
+    ids=[
+        "a class body's annotation",
+        "a dataclass field",
+        "a class body's string annotation of one class or None",
+        "a declared parameter set on the object",
+        "None, then one class",
+        "two classes in two methods",
+        "an annotation and another class",
+        "an untyped parameter set on the object",
+        "a function's result",
+        "a tuple unpacked",
+        "a loop's target",
+        "another class a base's method sets",
+        "another class a subclass's method sets",
+    ],
+)
+def test_an_attribute_s_class_is_read_only_where_every_assignment_and_declaration_gives_it(
+    holder: str, called: bool
+) -> None:
+    """A class body's annotation, a dataclass field, or every assignment to `self.x` in the methods of the class, of
+    the classes above it, and of those below it (its object may be one of theirs) gives the class of `obj.x`; two
+    classes, or a value of no class read here, give none (codegraph 0.5.0, item 1: exactly one class, or none). None
+    is no class: a call on it raises."""
+    g = shop(
+        "from shop.billing import Billing\nclass Other:\n    def charge(self, n):\n        pass\ndef make():\n"
+        f"    return Billing()\n{holder}def use(cart: Cart):\n    cart.billing.charge(1)\n"
+    )
+    assert bool(calling(g)) is called
+
+
+def test_a_constructor_s_object_of_a_class_whose_new_is_defined_here_may_be_a_subclass_s() -> None:
+    """A hand check of item 1 (codegraph 0.5.0): anyio's `Event()` runs `Event.__new__`, which returns its backend's
+    subclass, so `Event.set` is not what runs; its call dispatches to each override (CPython 3.14, anyio 4)."""
+    g = shop(
+        "class Event:\n    def __new__(cls):\n        return Backend.__new__(Backend)\n"
+        "    def set(self):\n        pass\n"
+        "class Backend(Event):\n    def set(self):\n        pass\n"
+        "class Holder:\n    def __init__(self):\n        self.event = Event()\n    def go(self):\n"
+        "        self.event.set()\n"
+        "def made():\n    event = Event()\n    event.set()\n"
+    )
+    assert sorted(one.user for one in g.callers("shop/use.py::Backend.set")) == ["Holder.go", "made"]

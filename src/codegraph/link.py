@@ -120,7 +120,7 @@ from .model import (
     stem_of,
     tested_name,
 )
-from .uses import BUILTIN, NO_IDENTIFIER, PATCHING, RawRequest, RawUse
+from .uses import BUILTIN, NO_IDENTIFIER, PATCHING, RawRequest, RawType, RawUse
 from .uses import PARTS as PARTS_READ
 
 #: How many modules a name is looked for in, through re-exports, before an import stops at the file it names.
@@ -1112,6 +1112,9 @@ _NOWHERE: _Reach = ("unresolved", "", "", (), False)
 #: 4,959 reads kept otherwise in the standard library, site-packages and five repositories, review round 2 of 0.4.1).
 _EVERY_OBJECT = frozenset(dir(object)) | {"__dict__", "__module__", "__weakref__"}
 _OUTSIDE: _Reach = ("external", "", "", (), False)
+#: What `_Uses._value` and `_attribute` give: a class's id (one outside the repository by an empty id, `_class_of`) and
+#: whether a subclass's object may be it, or None.
+_Typed = tuple[str, bool] | None
 
 
 class _Uses:
@@ -1164,7 +1167,18 @@ class _Uses:
         # collector run more than develop's whole build did (measured for 0.4.0).
         self.binders: dict[str, dict[tuple[int, str], list[Import]]] = {}
         self.raws: dict[str, dict[tuple[int, str], RawImport]] = {}
-        self.done: dict[tuple, tuple[_Reach, ...]] = {}
+        self.done: dict[tuple, tuple[tuple[_Reach, ...], tuple[tuple[str, int], ...]]] = {}
+        #: The classes each definition's value is declared or made of, by its id (uses.py's `RawType`), and what
+        #: `_value` and `_attribute` made of them; each definition a use passes through to a member of its value's
+        #: class, with how many parts of the use's name are left past it (`of`).
+        self.typed: dict[str, list[tuple[str, RawType]]] = {}
+        for path, held in index.facts.items():
+            for one in held.types:
+                self.typed.setdefault(f"{path}::{one.owner}", []).append((path, one))
+        self.values: dict[str, _Typed] = {}
+        self.attributes: dict[tuple[str, str, bool], _Typed] = {}
+        self.passed: list[tuple[str, int]] = []
+        self.made: dict[str, bool] = {}  # whether a class's `__new__` is defined here, by its id (`_on`)
 
     def rows(self, facts: Sequence[FileFacts]) -> set[tuple]:
         """Every use, once, each a tuple of its fields, which `link` sorts and then makes a `Use`, as a dataclass orders
@@ -1185,8 +1199,10 @@ class _Uses:
             return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", base, (), False)]  # `Inherit`'s
         read = raw.kind == "read" and bool(raw.members) and not raw.patcher and raw.root != "super"
         key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, bool(raw.patcher), read)
-        if (reached := self.done.get(key)) is None:
-            reached = self.done[key] = tuple(self._reach(path, raw, read=read))
+        if (held := self.done.get(key)) is None:
+            self.passed = []
+            held = self.done[key] = (tuple(self._reach(path, raw, read=read)), tuple(self.passed))
+        reached, passed = held
         if raw.kind == "base":
             reached = _as_inherited(base, reached)
         elif raw.members and raw.kind != "call" and not read:  # an object's member no class here is known to hold,
@@ -1196,6 +1212,9 @@ class _Uses:
         if len(rows) < len(reached):
             past = [one for one in reached if _past(one)]
             rows += [(*head, *self._target(one)) for one in past] if raw.patcher else _past_rows(head, past)
+        # each definition passed to its value's member is read, by the name written up to it: `self.billing` beside
+        # `self.billing.charge()`, so that two reads of one name never stand for two definitions
+        rows += [(*head[:3], _written_up_to(raw.name, left), *_READ, one, (), False) for one, left in passed]
         return self._let_be(path, raw, rows) if raw.lenient else rows
 
     def _let_be(self, path: str, raw: RawUse, rows: list[tuple]) -> list[tuple]:
@@ -1320,7 +1339,7 @@ class _Uses:
                 return ("definition", held, chain[cut:])
         return _NOWHERE
 
-    def _walk(self, place: _Place | _Reach, *, strict: bool = False) -> list[_Reach]:
+    def _walk(self, place: _Place | _Reach, *, strict: bool = False, read: bool = False) -> list[_Reach]:
         """A place's parts read on: a module's, then a definition's, to the deepest reached; `strict` for a patch's
         target (`_in_module`)."""
         for _ in range(PARTS_READ + 1):  # each step reads a part, and a chain holds `PARTS_READ`
@@ -1328,7 +1347,7 @@ class _Uses:
                 return [place]
             how, here, rest = place
             if how == "definition":
-                return self._members(here, rest)
+                return self._members(here, rest, strict=strict, read=read)
             if not rest or not self.index.facts[here].file.parsed:
                 return [("local", here, "", (), False)]
             place = self._in_module(here, rest, strict=strict)
@@ -1351,12 +1370,26 @@ class _Uses:
             return _NOWHERE  # `mock.patch` creates a builtin's name on a module, `"pkg.mod.open"`
         return ("local", path, "", (), False)
 
-    def _members(self, here: str, rest: tuple[str, ...], dispatch: bool = False) -> list[_Reach]:
+    def _members(
+        self,
+        here: str,
+        rest: tuple[str, ...],
+        dispatch: bool = False,
+        *,
+        strict: bool = False,
+        read: bool = False,
+        valued: bool = True,
+    ) -> list[_Reach]:
         """A definition's parts read as a class's members, as `lookup` finds them, to the deepest reached: past a
         function or a variable, or a member no class here defines, the definition itself, the parts left past it
         (`_stop`); a diamond's several, each. `dispatch`, an object's member's (`_object`), stays where the use stops
-        at `here` itself, as a subclass's object may hold its own."""
+        at `here` itself, as a subclass's object may hold its own. Past a variable whose value is of one class
+        (`_value`), the rest are that object's members (`_on`), and the variable is read (`passed`); not `valued`, an
+        object's attribute `here` is, whose class `_attribute` read already."""
         for at, part in enumerate(rest):
+            if (at or valued) and self.kinds.get(here) == "variable" and (typed := self._value(here)) is not None:
+                self.passed.append((here, len(rest) - at))
+                return self._on(typed, rest[at:], strict=strict, read=read)
             if self.kinds.get(here) != "class" or not (found := self.graph.lookup(here, part)):
                 return [self._stop(here, dispatch and not at, past=True)]
             if len(found) > 1 or at == len(rest) - 1:
@@ -1409,12 +1442,103 @@ class _Uses:
         cls = classes[0][2]
         if self.kinds.get(cls) != "class":
             return nowhere
+        return self._on((cls, dispatch), members, strict=strict, read=read)
+
+    def _on(self, typed: tuple[str, bool], members: tuple[str, ...], *, strict: bool, read: bool) -> list[_Reach]:
+        """`members` read on an object of the class `typed` names, a subclass's where it dispatches: `lookup`'s on
+        it, then read on; outside the repository where the class is (an empty id, `_class_of`). Past an attribute or
+        a class's variable whose value's class every assignment and declaration of it agree on (`_attribute`), the
+        rest are that object's, and the attribute is read (`passed`). Each step reads a part, so at most
+        `PARTS_READ` deep. A constructor's object of a class whose `__new__` is defined here, its own or a base's, may
+        be a subclass's: anyio's `Event()` returns its backend's `Event` (codegraph 0.5.0, a hand check of item 1)."""
+        cls, dispatch = typed
+        if not cls:
+            return [_OUTSIDE]
+        if not dispatch and (made := self.made.get(cls)) is None:
+            made = self.made[cls] = bool(self.graph.lookup(cls, "__new__"))
+        dispatch = dispatch or bool(made)
         if not (found := self.graph.lookup(cls, members[0])):
             if strict:
                 return [self._stop(cls, False, past=True)]
             reached = self._outside(cls)
             return [] if read and reached == _NOWHERE and members[0] in _EVERY_OBJECT else [reached]
-        return [held for one in found for held in self._members(one, members[1:], dispatch)]
+        variable = len(found) == 1 and len(members) > 1 and self.kinds.get(found[0]) == "variable"
+        if variable and (held := self._attribute(cls, members[0], dispatch)) is not None:
+            self.passed.append((found[0], len(members) - 1))
+            return self._on(held, members[1:], strict=strict, read=read)
+        return [held for one in found for held in self._members(one, members[1:], dispatch, valued=False)]
+
+    # What class a definition's value is of (codegraph 0.5.0, item 1, amb #1214/#1215)
+
+    def _value(self, symbol: str) -> tuple[str, bool] | None:
+        """The one class every declaration and assignment of `symbol`'s value gives (a variable's, a class's), and
+        whether a subclass's object may be it; None where none gives one, or two classes are given, or one is of no
+        class read here (`RawType`'s `unknown`). A value whose class rests on itself is of none."""
+        if symbol not in self.values:
+            self.values[symbol] = None
+            self.values[symbol] = self._agreed(self.typed.get(symbol, []))
+        return self.values[symbol]
+
+    def _attribute(self, cls: str, name: str, dispatch: bool) -> tuple[str, bool] | None:
+        """The one class an attribute `name` of an object of `cls` is of: every declaration and assignment of it in the
+        class, the classes above it (whose methods run on it) and, where a subclass's object may be it, the classes
+        below and theirs above agree (amb #1214/#1215: `self.x = Foo()` gives Foo where every method assigning it
+        assigns Foo). An attribute a function outside the classes sets (`cart.billing = ...`) is not read: a limit."""
+        key = (cls, name, dispatch)
+        if key not in self.attributes:
+            self.attributes[key] = None
+            held = self._up([cls, *(self._down(cls) if dispatch else ())])
+            self.attributes[key] = self._agreed([one for each in held for one in self.typed.get(f"{each}.{name}", [])])
+        return self.attributes[key]
+
+    def _up(self, classes: list[str]) -> list[str]:
+        """`classes` and every class above them here, in order, once each."""
+        found: dict[str, None] = {}
+        todo = list(reversed(classes))
+        while todo:
+            if (one := todo.pop()) not in found:
+                found[one] = None
+                todo += [target for target, _written in self.graph._bases.get(one, ()) if target]
+        return list(found)
+
+    def _down(self, cls: str) -> list[str]:
+        """Every class below `cls` here, in order, once each."""
+        found: dict[str, None] = {}
+        todo = [cls]
+        while todo:
+            for below in self.graph._below.get(todo.pop(), ()):
+                if below not in found:
+                    found[below] = None
+                    todo.append(below)
+        return list(found)
+
+    def _agreed(self, given: list[tuple[str, RawType]]) -> tuple[str, bool] | None:
+        """The one class all of `given` name, and whether a subclass's object may be it (any declared); None where
+        none is given, or any names none or another (amb #1214/#1215: exactly one class, or none)."""
+        classes: set[str] = set()
+        dispatch = False
+        for path, one in given:
+            if (held := self._class_of(path, one)) is None:
+                return None
+            classes.add(held[0])
+            dispatch |= held[1]
+        return (classes.pop(), dispatch) if len(classes) == 1 else None
+
+    def _class_of(self, path: str, one: RawType) -> tuple[str, bool] | None:
+        """The class a `RawType` names, read as a use's name is from where it was written, and whether a subclass's
+        object may be it: a class here by its id, one outside the repository by an empty id and its name, as the
+        file's import spells it (two classes outside agree only where they are spelled the same)."""
+        if one.root == "unknown":
+            return None
+        kept, self.passed = self.passed, []
+        reached = self._reach(path, RawUse("", one.line, "", "annotation", one.root, one.chain, at=one.at))
+        self.passed = kept
+        if len(reached) != 1:
+            return None
+        status, _target, symbol, _candidates, _dispatch = reached[0]
+        if status == "external":
+            return f"\0{self.graph._imported_as(path, '.'.join(one.chain))}", not one.exact
+        return (symbol, not one.exact) if status == "local" and self.kinds.get(symbol) == "class" else None
 
     def _super(self, path: str, chain: tuple[str, ...], members: tuple[str, ...]) -> list[_Reach]:
         """`super().m` in a method: `lookup`'s answer on each base of the method's class here, read on."""
@@ -1502,6 +1626,15 @@ def _as_inherited(base: str | None, reached: tuple[_Reach, ...]) -> tuple[_Reach
         return reached
     # `Inherit` found no definition: none is read, whether the base's name ends at one or goes on past it
     return tuple(_NOWHERE if one[0] == "local" or _past(one) else one for one in reached[:1])
+
+
+#: A use's kind, status and target where it reads a definition: what `_Uses.of` writes before the definition's id.
+_READ = ("read", "local", "")
+
+
+def _written_up_to(name: str, left: int) -> str:
+    """A use's name as written, without its last `left` parts: `self.billing` of `self.billing.charge`."""
+    return name.rsplit(".", left)[0]
 
 
 def _past(one: _Reach) -> bool:

@@ -24,7 +24,19 @@ from .syspath import PathEdit, path_edits
 
 # `EXPRESSION` and `_blocks` are read from here too: CLAUDE.md names the first, codegraph_rag's clones.py imports
 # the second.
-from .uses import EXPRESSION, RawFixture, RawRequest, RawUse, RawValue, _blocks, _leaves, _names, pytest_facts, walk
+from .uses import (
+    EXPRESSION,
+    RawFixture,
+    RawRequest,
+    RawType,
+    RawUse,
+    RawValue,
+    _blocks,
+    _leaves,
+    _names,
+    pytest_facts,
+    walk,
+)
 
 PYTHON = (".py", ".pyi")
 Scope = Literal["module", "class", "function"]
@@ -104,6 +116,8 @@ class FileFacts:
     extends_path: bool = False
     #: What each definition's code uses, as written, for `link` to resolve (uses.py).
     uses: tuple[RawUse, ...] = ()
+    #: The classes the file declares or makes its definitions' values of, for `link` to read (uses.py's `RawType`).
+    types: tuple[RawType, ...] = ()
     #: pytest's fixtures the file may define, the fixtures its functions may request, and the values its classes'
     #: `parametrize` marks give, as written (uses.py): read only where its text names a fixture, defines a `test`
     #: function or names `parametrize`, as a class's mark reaches the classes below it, in any file.
@@ -153,7 +167,8 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
     extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
     edits = path_edits(path, tree) if "sys.path" in text else ()
-    uses = _by_definitions(walk(tree), walker.symbols)
+    used, typed = walk(tree)
+    uses = _by_definitions(used, walker.symbols)
     pytest = "fixture" in text or "def test" in text or "parametrize" in text
     fixtures, requests, values = pytest_facts(tree) if pytest else ([], [], [])
     return FileFacts(
@@ -162,6 +177,7 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
         path_edits=edits,
         extends_path=extends,
         uses=uses,
+        types=tuple(typed),
         fixtures=tuple(fixtures),
         requests=_by_definitions(requests, walker.symbols),
         values=tuple(dict.fromkeys(values)),
