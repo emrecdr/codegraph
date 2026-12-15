@@ -29,6 +29,7 @@ from codegraph import Graph, Use
 from codegraph.model import _CALLS as CALLS  # the kinds of use that run what they reach: codegraph's `callers`' own
 from codegraph.model import _MAKERS as MAKERS  # the methods a call of a class runs, as codegraph's `callers` reads them
 from codegraph.model import _MAY_NAME_FILE as MAY_NAME_FILE  # the statuses of a record that may reach a file here
+from codegraph.model import _WAYS as WAYS  # the kinds of use that are ways: `_Ways.add`'s own
 from codegraph.model import (
     _called_name,  # the last part of a call's name, by which `possible_callers` matches it
     _private,  # a name Python mangles by its class: codegraph's `lookup` and `overrides`' rule
@@ -286,11 +287,12 @@ def _ways(workspace: Workspace, crossed: set[tuple[str, str, int, str, str]]) ->
     for repo, graph in sorted(workspace.graphs.items()):
         prefix = f"{repo}/"
         ways.unknown(f"{prefix}{one.path}" for one in graph.files if not one.parsed)
-        for one in graph.uses:
-            if (f"{prefix}{one.path}", one.user, one.line, one.name, one.kind) not in crossed:
+        for one in graph.uses:  # a use of another kind adds no way: asked first, as most uses are calls
+            if one.kind in WAYS and (f"{prefix}{one.path}", one.user, one.line, one.name, one.kind) not in crossed:
                 ways.add(one, prefix)
     for one in workspace.uses:
-        ways.add(one)
+        if one.kind in WAYS:
+            ways.add(one)
     return ways
 
 

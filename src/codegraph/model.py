@@ -911,7 +911,8 @@ class _Ways:
         ways = cls({file: [importer for importer, _taken in held] for file, held in graph._reaching.items()})
         ways.unknown(one.path for one in graph.files if not one.parsed)
         for one in uses:
-            ways.add(one)
+            if one.kind in _WAYS:  # any other adds nothing: asked first, as most uses are calls
+                ways.add(one)
         return ways
 
     def unknown(self, files: Iterable[str]) -> None:
@@ -921,7 +922,7 @@ class _Ways:
     def add(self, one: Use, prefix: str = "") -> None:
         """A use's way, beside its file's imports, its paths under `prefix`: the file of the fixture a request
         reaches, and a module a string imports; a fixture request no fixture here answers makes its file's ways
-        unknown."""
+        unknown. A use of any other kind (`_WAYS`) adds nothing."""
         if one.kind == "fixture" and not one.symbol:
             self._lost.add(f"{prefix}{one.path}")
         elif one.kind == "fixture" or (one.kind == "import" and one.status in ("local", "ambiguous")):
@@ -1018,6 +1019,9 @@ _CHOICES = {
     name: frozenset(get_args(held))
     for name, held in (("Kind", Kind), ("Status", Status), ("Via", Via), ("UseKind", UseKind), ("On", On))
 }
+#: The kinds of use that are a way a test file's object may come by (`_Ways.add`): a fixture's request, and a module a
+#: string imports.
+_WAYS = frozenset({"fixture", "import"})
 #: The statuses of a record that names a file here it reaches: `local`, and `missing`, whose file Python runs first.
 _NAMES_FILE = frozenset({"local", "missing"})
 #: Those, and `ambiguous`, each of whose candidates is a file here it may reach: the import graph's (`_reaching`,

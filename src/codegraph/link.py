@@ -107,6 +107,7 @@ from .model import (
     _CALLS,
     _EVERY_CLASS,
     _STDLIB,
+    _WAYS,
     LOCALS,
     Covers,
     File,
@@ -176,7 +177,11 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
         early = _Uses(index, graph, _Fixtures(index, graph, facts))
         graph = replace(graph, inherits=tuple(sorted([*inherits, *(early.inherit(*one) for one in local)])))
     fixtures = _Fixtures(index, graph, facts)
-    rows = _settled(graph, _Uses(index, graph, fixtures).rows(facts) | fixtures.rows(facts))
+    uses = _Uses(index, graph, fixtures)
+    rows = uses.rows(facts)
+    requests = fixtures.rows(facts)  # each a fixture's request, a way as a module a string imports is
+    rows |= requests
+    rows = _settled(graph, rows, uses.held, [*requests, *uses.ways])
     symbols = Signs(index, graph, rows, fixtures._mro).symbols()
     return replace(graph, symbols=symbols, uses=tuple(Use(*row) for row in sorted(rows)))
 
@@ -218,21 +223,24 @@ def _may_bind(index: _Index, one: Import, ids: Mapping[str, str]) -> bool:
     return dunder or held.dynamic or one.name in held.declared or f"{one.target}::__getattr__" in ids
 
 
-def _settled(graph: Graph, rows: set[tuple]) -> set[tuple]:
+def _settled(graph: Graph, rows: set[tuple], held: set[tuple], ways: Iterable[tuple]) -> set[tuple]:
     """Each call of a member of an object declared a builtin that only a test file's subclass of it defines
     (`_Uses._python`): kept, unresolved, where a way leads that class's object to the call, as a test file's override
     is weighed for a dispatching call (`model._Ways`, `Graph._may_run`); else Python's own, no use. The ways are the
     imports' and the uses' (a fixture request, a module a string imports), so they are read once every use is made.
     codegraph's own tests/rag/test_concurrency.py holds a `SlowDict(dict)` in a test function, which, counted
     everywhere, kept 112 of codegraph's calls of `items()` and `values()` unresolved (the lead's measurement of
-    0.5.0's classes inside functions)."""
-    held = {one for one in rows if one[6] == _GUARD}
+    0.5.0's classes inside functions). `held` are the guarded rows and `ways` the rows of the fixtures' requests and of
+    the modules strings import, each as `_Uses.rows` and `_Fixtures.rows` made them: no scan of every row finds them
+    again (the efficiency review of 0.5.0: 0.11 s of the standard library's link). `rows` is changed in place."""
     if not held:
         return rows
-    ways = _Ways.of(graph, (Use(*one) for one in rows if one[4] in ("fixture", "import")))
+    found = _Ways.of(graph, (Use(*one) for one in ways))
     # its arguments and last line kept, past the five fields a reach holds (codegraph 0.5.0, SCHEMA 4)
-    kept = {one[:5] + _NOWHERE + one[10:] for one in held if any(ways.meet(one[0], home) for home in one[8])}
-    return (rows - held) | kept
+    kept = {one[:5] + _NOWHERE + one[10:] for one in held if any(found.meet(one[0], home) for home in one[8])}
+    rows -= held
+    rows |= kept
+    return rows
 
 
 class _Index:
@@ -1202,6 +1210,8 @@ _OWN_REACH: _Reach = ("unresolved", "\1", "", (), False)
 #: `candidates` are those files, and the call is kept only where a way leads one's object to it (`_settled`).
 _GUARD = "\0"
 _GUARDED: _Reach = ("unresolved", _GUARD, "", (), False)
+#: The targets of the two marks, which `_Uses.of` reads a use's reach again for.
+_MARKED = (_GUARD, _OWN_REACH[1])
 #: The kinds of definition whose call gives what their declared return names (`_Uses._value`).
 _CALLABLE = frozenset({"function", "method"})
 #: What `_Uses._value` and `_attribute` give: a class's id (one outside the repository by its name after
@@ -1273,7 +1283,7 @@ class _Uses:
         # collector run more than develop's whole build did (measured for 0.4.0).
         self.binders: dict[str, dict[tuple[int, str], list[Import]]] = {}
         self.raws: dict[str, dict[tuple[int, str], RawImport]] = {}
-        self.done: dict[tuple, tuple[tuple[_Reach, ...], tuple[tuple[str, int], ...], str]] = {}
+        self.done: dict[tuple, tuple[tuple[_Reach, ...], tuple[tuple[str, int], ...], str, bool]] = {}
         #: Each file's uses of a base, by user, line and name, for `inherit`.
         self.base_uses: dict[str, dict[tuple[str, int, str], RawUse]] = {}
         #: The classes each definition's value is declared or made of, by its id (uses.py's `RawType`), and what
@@ -1295,6 +1305,11 @@ class _Uses:
         #: once `of` has read a use, what its call's `Use.on` is.
         self.on = ""
         self.told = ""
+        #: Whether the use `of` read last may make a guarded row (`_python`), and, once `rows` has run, its guarded
+        #: rows and those of a module a string imports, the ways `_settled` reads beside the fixtures' requests.
+        self.marked = False
+        self.held: set[tuple] = set()
+        self.ways: list[tuple] = []
 
     def inherit(self, path: str, base: RawBase) -> Inherit:
         """A base of a class made in a function (extract.py's `outer.<locals>.Cls`): what the base's use reaches
@@ -1325,13 +1340,25 @@ class _Uses:
         its last name was looked up on (`on`), on a call reaching a definition alone (codegraph 0.5.0, amb #1271)."""
         found: set[tuple] = set()
         for one in facts:
+            path = one.file.path
             for raw in one.uses:
-                rows = self.of(one.file.path, raw)
-                on = self.told if raw.kind == "call" else ""
-                found.update(
-                    (*row, raw.arguments if row[4] == "call" else (), raw.last or raw.line, self._told(row, on))
-                    for row in rows
-                )
+                rows = self.of(path, raw)
+                last = raw.last or raw.line
+                if raw.kind != "call":  # each row of its kind, or a read: no arguments, no `on`
+                    made = [(*row, (), last, "") for row in rows]
+                else:
+                    on, arguments = self.told, raw.arguments
+                    made = [
+                        (*row, arguments, last, self._told(row, on) if on else "")
+                        if row[4] == "call"
+                        else (*row, (), last, "")
+                        for row in rows
+                    ]
+                found.update(made)
+                if self.marked:
+                    self.held.update(row for row in made if row[6] == _GUARD)
+                if raw.kind in _WAYS:
+                    self.ways += made
         return found
 
     def _told(self, row: tuple, on: str) -> str:
@@ -1350,7 +1377,7 @@ class _Uses:
         use only where its callee is a patch (`_patches`), and one that a module binds no way, or a class here does not
         define, is kept, unresolved (`_walk`'s `strict`): a target renamed is what a comparison of two graphs looks
         for (amb #1180)."""
-        self.told = ""
+        self.told, self.marked = "", False
         if raw.patcher and not self._patches(path, raw):
             return []
         base = self.bases.get(f"{path}::{raw.user}\0{raw.line}\0{raw.name}") if raw.kind == "base" else None
@@ -1358,13 +1385,15 @@ class _Uses:
             return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", base, (), False)]  # `Inherit`'s
         read = raw.kind == "read" and bool(raw.members) and not raw.patcher and raw.root != "super"
         user = raw.user if raw.root == "parameter" else ""  # a request is the user's own (`_requested`)
-        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, bool(raw.patcher), read, user, raw.classes)
-        key += (raw.on,)
+        patched = bool(raw.patcher)
+        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, patched, read, user, raw.classes, raw.on)
         if (held := self.done.get(key)) is None:
             self.passed, self.on = [], ""
-            held = self.done[key] = (tuple(self._reach(path, raw, read=read)), tuple(self.passed), self.on)
-        reached, passed, on = held
-        if any(one[1] in (_GUARD, _OWN_REACH[1]) for one in reached):  # Python's own: no use; guarded, a call kept
+            reached = tuple(self._reach(path, raw, read=read))
+            guarded = any(one[1] in _MARKED for one in reached)  # asked once a key, as `reached` is
+            held = self.done[key] = (reached, tuple(self.passed), self.on, guarded)
+        reached, passed, on, guarded = held
+        if guarded:  # Python's own: no use; guarded, a call kept
             calls = raw.kind in _CALLS  # (`_python`), or where a test file's class is, weighed by `_settled`
             reached = tuple(
                 _NOWHERE if one == _GUARDED else one
@@ -1382,9 +1411,10 @@ class _Uses:
             rows += [(*head, *self._target(one)) for one in past] if raw.patcher else _past_rows(head, past)
         # each definition passed to its value's member is read, by the name written up to it: `self.billing` beside
         # `self.billing.charge()`, so that two reads of one name never stand for two definitions
-        rows += [(*head[:3], _written_up_to(raw.name, left), *_READ, one, (), False) for one, left in passed]
+        if passed:
+            rows += [(*head[:3], _written_up_to(raw.name, left), *_READ, one, (), False) for one, left in passed]
         rows = self._let_be(path, raw, rows) if raw.lenient else rows
-        self.told = on
+        self.told, self.marked = on, guarded
         return rows
 
     def _let_be(self, path: str, raw: RawUse, rows: list[tuple]) -> list[tuple]:
