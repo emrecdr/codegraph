@@ -16,10 +16,16 @@ from test_calls import LOOSE, ORDER, ORDERS, PAGE, REPORT, SUMMARY, TOTAL, billi
 from test_clones import workspace as copies
 
 from codegraph_rag import (
+    Callees,
     Callers,
+    ChangedFile,
     Clone,
     CloneGroup,
+    Connections,
+    DiffImpact,
     Duplicates,
+    Edge,
+    Group,
     Groups,
     Impact,
     PossibleCall,
@@ -81,6 +87,65 @@ def test_each_list_is_cut_on_its_own_and_says_how_to_ask_for_the_rest() -> None:
     assert "r/p.py:1 h00: x.g, may be r/a.py::g" in text and "r/m.py::f010" not in text
     paged = render.callers(found, render.Page(limit=10, offset=95))
     assert "... 95 before these (offset 95)" in paged and "r/m.py::f095" in paged and "r/m.py::f094" not in paged
+
+
+#: What every page of an answer still says it is at least of.
+SAID = "m.py (syntax error at line 16)"
+
+
+def _second_pages() -> dict[str, str]:
+    """Each paged answer at offset 40, each list in it long enough to reach there but the at-least's, of one finding."""
+    many = tuple(
+        Affected(f"r/m.py::f{n:03}", 1, (UseStep(f"r/m.py::f{n:03}", n + 1, "r/a.py::g", "g", "call"),))
+        for n in range(100)
+    )
+    long = tuple(Reached(f"r/m{n:03}.py", 1, (Step(f"r/m{n:03}.py", 1, "r/a.py"),)) for n in range(100))
+    found = Impact(("r/a.py",), (RepoImpact("r", "changed", "the change is made here", long, ()),), UNPARSED)
+    imports = (Group("imports", True, tuple(Edge("r/a.py", f"r/m{n:03}.py", 1) for n in range(100))),)
+    clones = tuple(Clone(f"big/m.py::f{n}", f"big/n.py::f{n}", "exact", 1.0) for n in range(100))
+    copied = tuple(CloneGroup("exact", 5, (f"big/m{n:04}.py::f", f"big/n{n:04}.py::f")) for n in range(100))
+    changed = (
+        ChangedFile("r/gone.py", "deleted", left="deleted"),
+        *(ChangedFile(f"r/m{n:03}.py", "M") for n in range(9)),
+    )
+    page = render.Page(limit=30, offset=40)
+    return {
+        "callers": render.callers(Callers("r/a.py::g", "definition", False, False, many, (), UNPARSED), page),
+        "callees": render.callees(Callees("r/a.py::g", "definition", False, False, many, UNPARSED), page),
+        "connections": render.connections(Connections("r/a.py", "file", imports, UNPARSED), page),
+        "impact": render.impact(found, page),
+        "diff": render.diff(DiffImpact("r", "a" * 40, "", changed, found), page),
+        "duplicates": render.duplicates(Duplicates("big/m.py", 100, clones, (), UNPARSED), page),
+        "duplicate_groups": render.groups(Groups(copied, UNPARSED), page),
+    }
+
+
+def _part(text: str, heading: str) -> str:
+    """The part of an answer under `heading`, up to the blank line that ends it."""
+    return text.split(f"{heading}", 1)[1].split("\n\n", 1)[0]
+
+
+@pytest.mark.parametrize(
+    "answer", ["callers", "callees", "connections", "impact", "diff", "duplicates", "duplicate_groups"]
+)
+def test_every_page_of_an_answer_says_what_it_is_at_least_of(answer: str) -> None:
+    """The principal audit of 2026-12-15, validated: one offset paged every list, the at-least's too, so a second page
+    read "At least: ... / ... 1 before these (offset 40)", the findings gone; and the diff's files not followed, its own
+    at-least, likewise. Where the offset passes the end of such a list, the list starts from 0 again."""
+    text = _second_pages()[answer]
+    at_least = _part(text, "At least")
+    assert SAID in at_least and "before these" not in at_least
+    if answer == "diff":
+        assert _part(text, "Not followed").strip() == ":\n  r/gone.py (deleted)"
+
+
+def test_a_long_at_least_list_stays_pageable() -> None:
+    """Started from 0 again only where the offset passes its end: a long list of findings still pages."""
+    many = tuple(
+        Finding("ambiguous", f"r/m{n:03}.py", 1, "may import r/a.py, one of several answers") for n in range(50)
+    )
+    text = render.callees(Callees("r/a.py::g", "definition", False, False, (), many), render.Page(limit=30, offset=40))
+    assert "... 40 before these (offset 40)" in text and "r/m040.py:1" in text and "r/m039.py:1" not in text
 
 
 def test_impact_shows_the_changed_repository_first_then_the_soonest_and_every_test_to_run_before_a_long_list() -> None:

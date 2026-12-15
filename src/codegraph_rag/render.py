@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from typing import Any
 
 from codegraph.extract import PYTHON
@@ -116,6 +116,14 @@ def _paged(lines: Sequence[str], page: Page, indent: str) -> list[str]:
     head = [f"{indent}... {before} before these (offset {page.offset})"] if before else []
     more = f"+{after} more: ask with offset {page.offset + page.limit}, a larger limit, or a narrower question"
     return head + shown + ([f"{indent}{more}"] if after else [])
+
+
+def _kept(lines: Sequence[str], page: Page) -> Page:
+    """The page of a list that says what an answer is at least of (its findings, or the files a diff does not follow):
+    from 0 again where the offset passes its end, so every page of an answer says it, and a long one still pages. One
+    offset pages every list, and a second page read "At least: ... / ... 1 before these (offset 40)", the findings
+    gone (the principal audit of 2026-12-15, validated)."""
+    return page if page.offset < len(lines) else replace(page, offset=0)
 
 
 def _listed(label: str, lines: Sequence[str], page: Page) -> list[str]:
@@ -455,14 +463,12 @@ def _how(how: str, score: float) -> str:
 
 def _at_least(unknown: Sequence[Finding], verb: str, page: Page) -> list[str]:
     """What an answer is "at least" of, under its heading, where there is any: what it could not `verb`; first in
-    every answer, after its counts, and cut on its own (`Page`), so its own length never pushes out the answer."""
+    every answer, after its counts, and cut on its own (`Page`), so its own length never pushes out the answer, and
+    shown on every page (`_kept`)."""
     if not unknown:
         return []
-    return [
-        "",
-        f"At least: what this answer could not {verb}",
-        *_paged([f"- {said(one)}" for one in unknown], page, ""),
-    ]
+    lines = [f"- {said(one)}" for one in unknown]
+    return ["", f"At least: what this answer could not {verb}", *_paged(lines, _kept(lines, page), "")]
 
 
 def _chain(via: Sequence[Step]) -> str:
@@ -524,14 +530,15 @@ def _maybe(ambiguous: bool) -> str:
 
 def diff(found: DiffImpact, page: Page = PAGE) -> str:
     """A diff's answer (`query.impact_of_diff`): what it compared; the files it does not follow first, as the answer is
-    at least of them, then those followed whole, each with why, and the definitions that narrow the rest, each list
-    paged on its own (`Page`); then `impact`'s own answer, paged alike. Each path git's diff names, and the name a
-    renamed file had, is written escaped (`escaped`): git lists a name `discover` never reads, one an answer cannot
-    print as it is (an outside report on 0.4.1; not UTF-8, it stopped the MCP server), which JSON escapes itself."""
+    at least of them, on every page (`_kept`), then those followed whole, each with why, and the definitions that
+    narrow the rest, each list paged on its own (`Page`); then `impact`'s own answer, paged alike. Each path git's
+    diff names, and the name a renamed file had, is written escaped (`escaped`): git lists a name `discover` never
+    reads, one an answer cannot print as it is (an outside report on 0.4.1; not UTF-8, it stopped the MCP server),
+    which JSON escapes itself."""
     against = f"{found.base[:12]}..{found.head[:12]}" if found.head else f"the working tree against {found.base[:12]}"
     lines = [f"The diff of {found.repo}: {against}, {len(found.files)} file(s) changed."]
     left = [f"  {escaped(one.file)} ({one.left})" for one in found.files if one.left]
-    lines += _listed("Not followed", left, page)
+    lines += _listed("Not followed", left, _kept(left, page))
     whole = [f"  {escaped(one.file)} ({escaped(one.whole)})" for one in found.files if one.whole]
     lines += _listed("Followed whole", whole, page)
     given = [f"  {name}" for one in found.files if not (one.left or one.whole) for name in one.definitions]

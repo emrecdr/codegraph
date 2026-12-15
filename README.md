@@ -763,7 +763,7 @@ from an index on a release. What crosses repositories is found by codegraph's ow
 two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency on is a
 finding, never a link. Every answer says what it is "at least" of, first, after its counts. Each list of an answer in
 text shows its first 30 lines and counts the rest, paged with `limit` and `offset` (`--limit`, `--offset`), so a long
-list never pushes out the next; JSON holds every record whole.
+list never pushes out the next, and what the answer is at least of shows on every page; JSON holds every record whole.
 
 ### `impact`
 
