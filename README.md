@@ -572,9 +572,12 @@ a.b`, `import a.b as c`, a function's own import), through re-exports, packages 
 code declares or makes, read from the bindings that may reach the use, each giving the same (a parameter declared `Repo`
 and bound again by a loop is no `Repo` in it, after it, or past an `if` that rebinds it; a declaration with no value
 binds nothing; None is no class): declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's
-annotation), made by the class (`r = Repo()`, `Repo().save()`), an attribute every class-body declaration, dataclass
-field and `self.x = ...` of its classes agree on (`self.repo.save()`), a function's or a method's declared return
-(`make().save()`, `-> Self`; never a generator's or a coroutine's call), a pytest fixture's declared return or yield for
+annotation; a builtin's, `d: dict` or `d: dict[str, int]`, is Python's own, no use), made by the class (`r = Repo()`,
+`Repo().save()`), an attribute every class-body declaration, dataclass field and `self.x = ...` of its classes agree on
+(`self.repo.save()`), a function's declared return, and a method's called on `self`, `cls` or its class by name
+(`make().save()`, `self.load().save()`, `Repo.load().save()`, `-> Self`; never a generator's or a coroutine's call; a
+limit: a method's called on any other object, a declared or a constructed one's, is not read, so `b.step().go()` on `b:
+B` stays unresolved, 0-2 calls a repository, measured), a pytest fixture's declared return or yield for
 the test requesting it (`Iterator[Repo]`; pytest's own fixture's object is outside), a module's object one bare
 constructor makes once at its top (`REPO = Repo()`, bound once, under no condition), a loop's element of a declared
 container (`for r in repos` over `list[Repo]`, a dict's keys, `.values()`, `.items()`) and a `with`'s target by its
@@ -628,7 +631,8 @@ the size. 0.5.0 reads the classes above, item 1: of all call sites, those resolv
 adk-review, 31.7% to 21.5% on adk-spec and 27.8% to 24.6% on codegraph (most to code outside, pytest's fixtures'
 objects among them), and the standard library's build took 2-4% longer. Several declared classes for one name as
 candidates resolved 44 calls of the standard library, site-packages and five repositories that were resolved nowhere:
-11 ambiguous, 18 to one definition and 15 outside.
+11 ambiguous, 18 to one definition and 15 outside. A builtin container's subscript read as the builtin made 1,920
+calls of its methods no use, those resolved nowhere then 22.1% on codegraph, 20.9% on adk-spec and 28.9% on adk-review.
 
 ### pytest fixtures
 

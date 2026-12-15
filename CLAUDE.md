@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1158 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1167 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -245,30 +245,33 @@ empty): a patch's target, checked by patching it under CPython.
   (`Optional` and `X | None` among them; None is no class, as a call on it raises), the class's constructor (one whose
   `__new__` is defined here may give a subclass's object), `self`/`cls`, `super()`; an attribute every declaration and
   `self.x =` of the class, the classes above it and, where a subclass's object may be it, those below agree on
-  (`uses.RawType`, `link._Uses._attribute`); a function's declared return (`-> T`, `-> Self`), never a generator's or a
-  coroutine's call; a fixture's declared return or yield, for the test or fixture requesting it (pytest's own fixture's
-  object is outside); a module's object one bare constructor makes once at its top, bound once, under no condition, with
-  no `global` or star import that may bind it again (Graphify's guards); a loop's element of a declared container
-  (`list[T]`, `dict[K, V]`'s keys, values, items) and a `with`'s target by its context manager's declared `__enter__`.
-  Where each binding gives a declared class but not one (`n = Email()` on one branch, `n = Sms()` on the other), the
-  member is each class's as `lookup` gives it (`uses._Walk._classes`, `link._Uses._among`, `link._between`; adk-review's
-  ask, amb #1234, its yes on the shape in #1240): `ambiguous` between two definitions or more, their ids its
-  `candidates` (an ambiguous import's are files: `from_json` reads a candidate the graph lists as a file as one, else as
-  a definition's id), dispatching to each candidate's overrides where a subclass's object may be one's, and each a
-  call's `callers` list it; `local` where they are one definition; a class whose object lacks the member adds none, as
-  it raises there; where none here holds it, outside where a class is, else unresolved; `diff` lists a candidate gone in
-  `ambiguous`, never broken. Same fields, `SCHEMA` 3. Limits, named: a candidate set holds this project's classes alone
-  (a member a class outside may hold beside one here is none of them); a member past an attribute of each class, or a
-  stop with parts left (`n.billing.charge()`, `n.cache.clear()`), is not joined part by part, the use untyped (none in
-  the corpus of 0.5.0). A value of no class read here gives none; an assignment from outside the class or the module
-  (`cart.billing = ...`, a test's patch) is not read, a limit; never through a call or a type that goes past a class
-  (`Model.model_validate()`'s result, `x: Model.Missing`), which is of no class here. A name bound once, by assignment,
-  to `import_module` of a literal, a function's local or at the module's top, is the module the string names, read on as
-  an import's binding (amb #1176; `__import__`, a relative name, a name bound twice or beside a star, as before). A call
-  past a function, a variable, a method or a class whose rest no class here defines reads it and calls what no graph
-  resolves, never it, where no class of its value is read as above; where one is, the rest is that object's, and the
-  definition passed is read by the name written up to it (`self.writer` beside `self.writer.run()`), which `diff` pairs
-  with a head's use written past it. The signal is where the walk stops with parts left, never names compared after:
+  (`uses.RawType`, `link._Uses._attribute`); a function's declared return, and a method's called on `self`, `cls` or its
+  class by name (`-> T`, `-> Self`), never a generator's or a coroutine's call (a limit: a method's called on any other
+  object, `b.step().go()` on `b: B`, is not read, 0-2 calls a repository, measured); a builtin container's subscript
+  (`d: dict[str, int]`) is the builtin, Python's own, no use, as `d: dict` is (`uses._as_builtin`); a fixture's declared
+  return or yield, for the test or fixture requesting it (pytest's own fixture's object is outside); a module's object
+  one bare constructor makes once at its top, bound once, under no condition, with no `global` or star import that may
+  bind it again (Graphify's guards); a loop's element of a declared container (`list[T]`, `dict[K, V]`'s keys, values,
+  items) and a `with`'s target by its context manager's declared `__enter__`. Where each binding gives a declared class
+  but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it
+  (`uses._Walk._classes`, `link._Uses._among`, `link._between`; adk-review's ask, amb #1234, its yes on the shape in
+  #1240): `ambiguous` between two definitions or more, their ids its `candidates` (an ambiguous import's are files:
+  `from_json` reads a candidate the graph lists as a file as one, else as a definition's id), dispatching to each
+  candidate's overrides where a subclass's object may be one's, and each a call's `callers` list it; `local` where they
+  are one definition; a class whose object lacks the member adds none, as it raises there; where none here holds it,
+  outside where a class is, else unresolved; `diff` lists a candidate gone in `ambiguous`, never broken. Same fields,
+  `SCHEMA` 3. Limits, named: a candidate set holds this project's classes alone (a member a class outside may hold
+  beside one here is none of them); a member past an attribute of each class, or a stop with parts left
+  (`n.billing.charge()`, `n.cache.clear()`), is not joined part by part, the use untyped (none in the corpus of 0.5.0).
+  A value of no class read here gives none; an assignment from outside the class or the module (`cart.billing = ...`, a
+  test's patch) is not read, a limit; never through a call or a type that goes past a class (`Model.model_validate()`'s
+  result, `x: Model.Missing`), which is of no class here. A name bound once, by assignment, to `import_module` of a
+  literal, a function's local or at the module's top, is the module the string names, read on as an import's binding
+  (amb #1176; `__import__`, a relative name, a name bound twice or beside a star, as before). A call past a function, a
+  variable, a method or a class whose rest no class here defines reads it and calls what no graph resolves, never it,
+  where no class of its value is read as above; where one is, the rest is that object's, and the definition passed is
+  read by the name written up to it (`self.writer` beside `self.writer.run()`), which `diff` pairs with a head's use
+  written past it. The signal is where the walk stops with parts left, never names compared after:
   `self.compress.compress` goes past an attribute named as its method. A patch is one only where its callee is: `patch`
   bound by a helper here, by a local `mock.py`, by two imports that differ or beside a star that may bind it, and
   `monkeypatch` or `mocker` a fixture here answers, patch nothing.

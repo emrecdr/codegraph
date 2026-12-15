@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1158 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1167 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -183,7 +183,8 @@ by patching it under CPython.
   object's known class lacks, review round 2 of 0.4.1); an object's member only where its class is one the
   code declares or makes, read from the bindings that may reach the use, each giving the same (`uses._Flow`, codegraph
   0.5.0, item 1, amb #1223-#1226): declared, constructed, `self`, `cls`, `super()`, an attribute every declaration and
-  `self.x =` of its classes agree on, a function's declared return, a fixture's declared value, a module's object one
+  `self.x =` of its classes agree on, a function's declared return and a method's on `self`, `cls` or its class by
+  name (not on another object: a limit), a fixture's declared value, a module's object one
   constructor makes once at its top (Graphify's guards), a loop's element of a declared container, a `with`'s target by
   `__enter__`; where each binding gives a declared class but not one, `ambiguous` between each class's member as
   `lookup` gives it, their definition ids its `candidates` (an ambiguous import's are files), dispatching to each
