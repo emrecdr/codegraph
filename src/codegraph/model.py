@@ -1113,7 +1113,9 @@ def _as_written(graph: Graph) -> None:
     _on_read_files(graph, ids, read)
     if any(not 1 <= one.first <= one.head <= one.last for one in graph.symbols):
         raise ValueError("a definition's lines are not in order, each from 1")
-    if stray := next((one for one in graph.symbols if not _signed_as_written(one)), None):
+    # each parameter as written matched once, not once a definition: a record is read again only where one does not
+    written = all(map(_PARAM.fullmatch, {held for one in graph.symbols for held in one.params}))
+    if stray := next((one for one in graph.symbols if not _signed_as_written(one, matched=written)), None):
         raise ValueError(f"{stray.id!r}'s parameters or marks are not as this library writes them")
     if any(one.line < 1 for one in chain(graph.imports, graph.inherits)):
         raise ValueError("an import's or a base's line is not from 1")
@@ -1148,7 +1150,7 @@ def _uses_hold(graph: Graph, ids: set[str], read: set[str]) -> None:
     _held((one.path for one in graph.uses), read, named, ids)
     if any(one.line < 1 or 0 < one.last < one.line for one in graph.uses):
         raise ValueError("a use's line is not from 1, or its last line is before it")
-    if any(not _called_as_written(one) for one in graph.uses):
+    if not _called_as_written(graph.uses):
         raise ValueError("a use's arguments are not as this library writes them, or on no call")
     if any(one.on and not _on_as_written(one, files) for one in graph.uses):
         raise ValueError("a use says what its name was looked up on, and is no call reaching a definition")
@@ -1157,13 +1159,14 @@ def _uses_hold(graph: Graph, ids: set[str], read: set[str]) -> None:
         raise ValueError(f"a use's status, {stray.status!r}, disagrees with what it reaches")
 
 
-def _signed_as_written(one: Symbol) -> bool:
+def _signed_as_written(one: Symbol, *, matched: bool = False) -> bool:
     """A definition's `params`, `signed` and `marks` as sign.py gives them: parameters and `signed` only on a function,
-    a method or a class, each parameter as Python writes one, a `/` and a bare `*` or `*args` once each, `**kwargs` only
-    last; marks among `MARKS`, sorted, each once (codegraph 0.5.0)."""
+    a method or a class, each parameter as Python writes one (`_PARAM`, unless every parameter of the graph is
+    `matched` already), a `/` and a bare `*` or `*args` once each, `**kwargs` only last; marks among `MARKS`, sorted,
+    each once (codegraph 0.5.0)."""
     if one.kind == "variable" and (one.params or one.signed):
         return False
-    if not all(_PARAM.fullmatch(held) for held in one.params):
+    if not matched and not all(_PARAM.fullmatch(held) for held in one.params):
         return False
     starred = [held for held in one.params if held.startswith("*") and not held.startswith("**")]
     keywords = [at for at, held in enumerate(one.params) if held.startswith("**")]
@@ -1172,9 +1175,16 @@ def _signed_as_written(one: Symbol) -> bool:
     return set(one.marks) <= MARKS and list(one.marks) == sorted(set(one.marks))
 
 
-def _called_as_written(one: Use) -> bool:
-    """A use's `arguments` as `link` gives them: on a call alone, each positional, a keyword's name, `*` or `**`."""
-    return not one.arguments or (one.kind == "call" and all(_ARGUMENT.fullmatch(held) for held in one.arguments))
+def _called_as_written(uses: Iterable[Use]) -> bool:
+    """The uses' `arguments` as `link` gives them: on a call alone, each positional, a keyword's name, `*` or `**`,
+    each argument as written matched once (`_ARGUMENT`), not once a call (the efficiency review of 0.5.0)."""
+    written: set[str] = set()
+    for one in uses:
+        if one.arguments:
+            if one.kind != "call":
+                return False
+            written.update(one.arguments)
+    return all(map(_ARGUMENT.fullmatch, written))
 
 
 def _on_as_written(one: Use, files: set[str]) -> bool:
