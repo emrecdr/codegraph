@@ -316,7 +316,7 @@ def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str
     for one in workspace.links:
         if one.kind == "imports":
             named = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
-            yield one.source, one.line, named, set(one.packages), one.symbol, bool(one.candidates), False
+            yield one.source, one.line, named, set(one.packages), one.symbol, bool(one.candidates), one.missing
 
 
 def _built(

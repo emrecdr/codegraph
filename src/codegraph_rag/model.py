@@ -80,7 +80,8 @@ class Link:
     the consumer, `target` the file it imports (or the base class) in another; `symbol` the definition an import
     reaches through re-exports, where known; where two or more files answer, `candidates` holds each and `target` is
     empty, as codegraph never picks between them; `packages`, the `__init__.py` files Python runs on the way, so a
-    change to one reaches the import (the code review of 0.3.0)."""
+    change to one reaches the import (the code review of 0.3.0); `missing`, where the import is codegraph 0.5.0's
+    `missing`, of a name the target binds no way (review round 1 of 0.5.0: the link kept the file and lost it)."""
 
     kind: LinkKind
     source: str
@@ -89,6 +90,7 @@ class Link:
     symbol: str = ""
     candidates: tuple[str, ...] = ()
     packages: tuple[str, ...] = ()
+    missing: bool = False
 
 
 @dataclass(frozen=True, slots=True, order=True)

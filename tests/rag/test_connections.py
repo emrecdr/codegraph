@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from rag_helpers import SHARED, editable, repo, write
+from rag_helpers import SHARED, editable, repo, service, write
 
 from codegraph_rag import Connections, Edge, Group, Workspace, connections, context, impact, query, render
 from codegraph_rag.model import Finding, name_of
@@ -240,3 +240,23 @@ def test_an_import_of_a_name_its_module_binds_no_way_says_so_both_ways(tmp_path:
     assert ends(out) == [("solo/user.py", "solo/lib.py", 1, "", said)]
     assert ends(back) == [("solo/lib.py", "solo/user.py", 1, "", said)]
     assert f"-> solo/lib.py, {said}" in render.connections(connections(workspace, "solo/user.py"))
+
+
+def test_an_import_of_a_name_another_repository_s_module_binds_no_way_says_so_both_ways(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.0 (finding 2): codegraph 0.5.0's `missing` across repositories. The consumer's build with
+    its dependencies finds `from shared.models import gone` reaching shared's models.py, which binds `gone` no way; the
+    link kept the file and lost the status, so the edge said nothing of the ImportError Python raises there."""
+    repo(tmp_path, "shared", SHARED)
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    files["service/bad.py"] = "from shared.models import gone\n"
+    repo(tmp_path, "service", files)
+    workspace = Workspace.open(tmp_path)
+    said = "a name it binds no way, ImportError"
+    out = by_group(connections(workspace, "service/service/bad.py"))["imports"]
+    back = by_group(connections(workspace, "shared/src/shared/models.py"))["imported by"]
+    assert ends(out) == [
+        ("service/service/bad.py", "shared/src/shared/__init__.py", 1, "", "runs it on the way"),
+        ("service/service/bad.py", "shared/src/shared/models.py", 1, "", said),
+    ]
+    assert ("shared/src/shared/models.py", "service/service/bad.py", 1, "", said) in ends(back)
