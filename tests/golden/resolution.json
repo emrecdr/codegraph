@@ -3089,6 +3089,64 @@
           "tests/contract/test_repository.py::test_add"
         ]
       }
+    },
+    {
+      "name": "a local's class is read only from the bindings that may reach its use: a loop's binding, or one a later binding replaces, never types a call",
+      "from": "adk-review tests/test_measures.py, TestCallsIntoAChangedMethod (amb #1223, the rule agreed in amb #1226): under CPython 3.14, lines 8, 12 and 19 run Billing.charge whatever `others` holds; lines 14, 21 and 27 run the method of whatever `others` holds, Billing's or another class's, so no class the code declares types them and their calls stay unresolved (at least). A parameter declared Billing and bound again by a loop typed line 14 as a caller; a constructor's binding beside a loop's typed lines 8 and 19 as none. Real call: adk-review adk_review/collect/change.py, a declared parameter rebound by a loop",
+      "files": {
+        "shop/__init__.py": "",
+        "shop/billing.py": "class Billing:\n    def charge(self, n):\n        return n\n",
+        "shop/use.py": "from shop.billing import Billing\n\n\ndef before(others):\n    for bill in others:\n        pass\n    bill = Billing()\n    return bill.charge(11)\n\n\ndef typed(bill: Billing, others):\n    bill.charge(12)\n    for bill in others:\n        bill.charge(14)\n\n\ndef pairs(others):\n    bill = Billing()\n    bill.charge(13)\n    for i, bill in enumerate(others):\n        bill.charge(15)\n\n\ndef after_loop(bill: Billing, others):\n    for bill in others:\n        pass\n    bill.charge(16)\n"
+      },
+      "callers": {
+        "shop/billing.py::Billing.charge": [
+          "shop/use.py::before",
+          "shop/use.py::pairs",
+          "shop/use.py::typed"
+        ]
+      },
+      "reads": {
+        "shop/use.py::before": {
+          "bill.charge": [
+            [
+              "local",
+              "shop/billing.py::Billing.charge"
+            ]
+          ]
+        },
+        "shop/use.py::typed": {
+          "bill.charge": [
+            [
+              "local",
+              "shop/billing.py::Billing.charge"
+            ],
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        },
+        "shop/use.py::pairs": {
+          "bill.charge": [
+            [
+              "local",
+              "shop/billing.py::Billing.charge"
+            ],
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        },
+        "shop/use.py::after_loop": {
+          "bill.charge": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }

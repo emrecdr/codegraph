@@ -290,16 +290,24 @@ def test_a_name_bound_to_import_module_of_a_literal_reaches_the_module_it_names(
 
 
 def test_a_name_import_module_may_not_bind_to_one_module_stays_as_it_was() -> None:
-    """Never guess, as amb #1176 asked: a name bound twice (in a function, at the module's top, or again by a function's
-    `global`), to a name that is no literal, to a relative name, or beside a star import that may bind it again, reads
-    as it did; and `__import__("app.plugins")` is none of this rule's, as CPython returns the top package `app`."""
+    """Never guess, as amb #1176 asked: a name bound twice (two bindings in a function that may both reach the call,
+    at the module's top, or again by a function's `global`), to a name that is no literal, to a relative name, or
+    beside a star import that may bind it again, reads as it did; and `__import__("app.plugins")` is none of this
+    rule's, as CPython returns the top package `app`. A binding a later one replaces reaches no call (codegraph 0.5.0,
+    amb #1226): CPython runs `app.other`'s `handler` in `replaced`."""
     files = {
         "app/__init__.py": "",
         "app/plugins.py": "def handler():\n    pass\n",
         "app/other.py": "def handler():\n    pass\n",
         "run.py": (
             "import importlib\n"
-            "def twice():\n"
+            "def twice(flag):\n"
+            "    if flag:\n"
+            "        mod = importlib.import_module('app.plugins')\n"
+            "    else:\n"
+            "        mod = importlib.import_module('app.other')\n"
+            "    mod.handler()\n"
+            "def replaced():\n"
             "    mod = importlib.import_module('app.plugins')\n"
             "    mod = importlib.import_module('app.other')\n"
             "    mod.handler()\n"
@@ -335,13 +343,15 @@ def test_a_name_import_module_may_not_bind_to_one_module_stays_as_it_was() -> No
         ("again.py", "", 5, "read", "local", "again.py::plugins"),
         ("rebound.py", "go", 7, "call", "unresolved", ""),
         ("rebound.py", "go", 7, "read", "local", "rebound.py::plugins"),
-        ("run.py", "given", 8, "call", "external", ""),
-        ("run.py", "relative", 11, "call", "external", ""),
-        ("run.py", "twice", 5, "call", "external", ""),
+        ("run.py", "given", 14, "call", "external", ""),
+        ("run.py", "relative", 17, "call", "external", ""),
+        ("run.py", "replaced", 11, "call", "local", "app/other.py::handler"),
+        ("run.py", "twice", 7, "call", "external", ""),
         ("star.py", "", 4, "call", "unresolved", ""),
         ("star.py", "", 4, "read", "local", "star.py::plugins"),
     ]
-    assert g.callers("app/plugins.py::handler") == g.callers("app/other.py::handler") == ()
+    assert g.callers("app/plugins.py::handler") == ()
+    assert [one.user_id for one in g.callers("app/other.py::handler")] == ["run.py::replaced"]
 
 
 def test_a_decorator_a_signature_a_base_a_variable_s_value_and_the_module_s_own_code_each_use_their_names() -> None:
