@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1031 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1137 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -56,8 +56,8 @@ uv run ruff check . && uv run ruff format --check . \
 
 1. **`extract(path, text)`** in extract.py: one file alone → `FileFacts` (symbols, an attribute a method sets on its
    object among them, imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where
-   built from `__file__`, syspath.py, the names each definition's code uses, with where Python's scopes bind them, and
-   the pytest fixtures it defines and requests, uses.py). It depends on nothing but the path and text, so a caller may
+   built from `__file__`, syspath.py, the names each definition's code uses, with where Python's scopes bind them, the
+   classes it declares or makes its definitions' values of, and the pytest fixtures it defines and requests, uses.py). It depends on nothing but the path and text, so a caller may
    cache it by path, text and `VERSION`, never by text alone: each definition's id holds its path. It does **not**
    decide whether a file is a test; that is kept out of the facts on purpose. `facts_of(path, text, tree)` is its every
    step after the parse, for a caller that parsed the file already (codegraph_rag, which reads its words from the same
@@ -237,14 +237,26 @@ empty): a patch's target, checked by patching it under CPython.
   two ways is asked of the imports that run alone (`_runs`); where it leads is followed through all. A use is never
   resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not reach stays
   `unresolved` (a call of it kept, by its name as written, and a read of a member the object's class here lacks, no base
-  outside: review round 2 of 0.4.1), and a member of an object only where the object's class is declared (a parameter's
-  or a variable's annotation, `Optional` and `X | None` among them), made by the class's constructor, `self`/`cls`, or
-  `super()`; never through a call or a type that goes past a class (`Model.model_validate()`'s result,
+  outside: review round 2 of 0.4.1), and a member of an object only where the object's class is one the code declares or makes,
+  read from the bindings that may reach the use, each giving the same class (`uses._Flow`, codegraph 0.5.0, item 1, amb
+  #1214/#1215/#1223-#1226: a parameter bound again by a loop types no use the loop's binding reaches; a declaration with
+  no value binds nothing; a `nonlocal` name no binding types): a parameter's or a variable's annotation (`Optional` and
+  `X | None` among them; None is no class, as a call on it raises), the class's constructor (one whose `__new__` is
+  defined here may give a subclass's object), `self`/`cls`, `super()`; an attribute every declaration and `self.x =`
+  of the class, the classes above it and, where a subclass's object may be it, those below agree on (`uses.RawType`,
+  `link._Uses._attribute`); a function's declared return (`-> T`, `-> Self`), never a generator's or a coroutine's
+  call; a fixture's declared return or yield, for the test or fixture requesting it (pytest's own fixture's object is
+  outside); a module's object one bare constructor makes once at its top, bound once, under no condition, with no
+  `global` or star import that may bind it again (Graphify's guards); a loop's element of a declared container
+  (`list[T]`, `dict[K, V]`'s keys, values, items) and a `with`'s target by its context manager's declared `__enter__`.
+  Two classes, or a value of no class read here, give none; an assignment from outside the class or the module
+  (`cart.billing = ...`, a test's patch) is not read, a limit; never through a call or a type that goes past a class (`Model.model_validate()`'s result,
   `x: Model.Missing`), which is of no class here. A name bound once, by assignment, to `import_module` of a literal, a
   function's local or at the module's top, is the module the string names, read on as an import's binding (amb #1176;
   `__import__`, a relative name, a name bound twice or beside a star, as before). A call past a function, a variable, a
-  method or a class whose rest no class here defines reads it and calls what no graph resolves, never it: a value's type
-  is not followed. The signal is where the walk stops with parts left, never names compared after:
+  method or a class whose rest no class here defines reads it and calls what no graph resolves, never it, where no class
+  of its value is read as above; where one is, the rest is that object's, and the definition passed is read by the name
+  written up to it (`self.writer` beside `self.writer.run()`), which `diff` pairs with a head's use written past it. The signal is where the walk stops with parts left, never names compared after:
   `self.compress.compress` goes past an attribute named as its method. A patch is one only where its callee is: `patch`
   bound by a helper here, by a local `mock.py`, by two imports that differ or beside a star that may bind it, and
   `monkeypatch` or `mocker` a fixture here answers, patch nothing.
@@ -254,14 +266,17 @@ empty): a patch's target, checked by patching it under CPython.
   `<codegraph>`, not by `catch_warnings`, which changes state for the whole process. The filter is put first at every
   parse: one installed once is missing from a caller's own filters under `-X context_aware_warnings`.
 - **No recursion over input**: extract.py walks statements, and uses.py statements and expressions, each with an
-  explicit stack; a declared type and a callee are unwound with loops, a callee's written name from its last
+  explicit stack, and `_Flow` a function's blocks with a stack of steps, a loop's body once (the bindings it holds,
+  never a turn followed again, as 100 levels of loops parse); `link._Uses._on` reads a member chain past an attribute
+  a step a part, `PARTS_READ` deep at most; a declared type and a callee are unwound with loops, a callee's written name from its last
   `uses.PARTS` parts; syspath.py, only for a file whose text names `sys.path`, unwinds an edit's folder one step at a
   time, `_STEPS` at most. `RecursionError` or `MemoryError` from `ast.parse` makes the file unparsed. The limits
   (`PARTS_READ`, the timed tests in test_golden.py) come from adk-review's measurements, and the star imports' from
   the audit of v0.2: `_follow` keeps each answer by module, name and depth, so names passed on star to star are
   looked for once each. The uses' walk keeps its stack as four lists and each load as one tuple: each object it
   makes is one the garbage collector counts, and its collections scan the file's whole tree (a tuple, a generator
-  and a closure a node made 100,000 calls take 2.65 s, 0.53 s with no collection); a library may not turn it off.
+  and a closure a node made 100,000 calls take 2.65 s, 0.53 s with no collection); a library may not turn it off. A
+  walk breaks its own reference cycles as it ends (`_Walk._release`), so it and its tree are freed at once.
 
 ## codegraph_rag
 

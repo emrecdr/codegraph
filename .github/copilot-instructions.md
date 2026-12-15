@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1031 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1137 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -48,8 +48,8 @@ path:
 
 1. `extract(path, text)` (extract.py): one file alone gives `FileFacts`: symbols (a method's `self.x` attributes among
    them), imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where built from
-   `__file__` (syspath.py), the names each definition's code uses with where Python's scopes bind them, and the pytest
-   fixtures it defines and requests (uses.py). A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)`
+   `__file__` (syspath.py), the names each definition's code uses with where Python's scopes bind them, the classes it
+   declares or makes its definitions' values of (`RawType`), and the pytest fixtures it defines and requests (uses.py). A cache keys it by path, text and `VERSION`. `facts_of(path, text, tree)`
    is every step after the parse, for a caller that parsed already (codegraph_rag); `build`'s `extracted` takes facts a
    caller kept as they are. A new fact goes in `facts_of`. `facts_of` and `FileFacts` are public (adk-review, amb
    #1179-#1181), a `FileFacts` opaque, handed back to `build` alone; `extract` stays in its module, as exported it would
@@ -179,8 +179,13 @@ by patching it under CPython.
   every answer means "at least". Whether a name is bound two ways is asked of the imports that run alone (`_runs`);
   where it leads is followed through all of them. A use is never resolved by a name matched across files: what scopes,
   imports and `lookup` do not reach stays `unresolved` (a call kept by its name as written, and a read of a member the
-  object's known class lacks, review round 2 of 0.4.1); an object's member only where its class is declared,
-  constructed, `self`, `cls` or `super()`, never a call or a type past a class (`Model.model_validate()`'s result); a
+  object's known class lacks, review round 2 of 0.4.1); an object's member only where its class is one the
+  code declares or makes, read from the bindings that may reach the use, each giving the same (`uses._Flow`, codegraph
+  0.5.0, item 1, amb #1223-#1226): declared, constructed, `self`, `cls`, `super()`, an attribute every declaration and
+  `self.x =` of its classes agree on, a function's declared return, a fixture's declared value, a module's object one
+  constructor makes once at its top (Graphify's guards), a loop's element of a declared container, a `with`'s target by
+  `__enter__`; two classes, or a value of no class read here, give none; never a call or a type past a class
+  (`Model.model_validate()`'s result); a
   name bound once to `import_module` of a literal is the module it names, read on as an import's binding (amb #1176). A
   call past a function, a variable, a method or a class whose rest no class here defines reads it and calls what no
   graph resolves, the signal taken where the walk stops with parts left, never by names compared. A patch is one only
@@ -188,9 +193,9 @@ by patching it under CPython.
   may bind it, and `monkeypatch` or `mocker` a fixture here answers, patch nothing.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks
-  (extract.py, uses.py), a declared type and a callee unwound with loops, and a `sys.path` edit's folder one step at
+  (extract.py, uses.py; `_Flow` a function's blocks, a loop's body once), a declared type and a callee unwound with loops, and a `sys.path` edit's folder one step at
   a time (syspath.py); the uses' walk makes few objects the garbage collector counts (its stack four lists, each load
-  one tuple), as its collections scan the whole tree.
+  one tuple), as its collections scan the whole tree, and breaks its own reference cycles as it ends (`_release`).
 
 ## codegraph_rag: its own invariants
 

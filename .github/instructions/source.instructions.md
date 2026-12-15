@@ -31,6 +31,16 @@ applyTo: "src/codegraph/**/*.py"
   `_reaching` reads them, a module a string imports and the file of each fixture requested; an unparsed file or an
   unresolved fixture request on either side keeps it. codegraph_rag builds the same `_Ways` across repositories: a new
   way goes in `_Ways.add`, for both.
+- A local's class is read from the bindings that may reach the use, each giving the same (`uses._Flow`, codegraph
+  0.5.0, item 1, amb #1223-#1226): a function's blocks read in the order Python runs them, a loop's body, a `try`'s
+  handlers and what follows a `with` reached by every binding they hold (`_region`), a walrus and a capture adding
+  themselves; a declaration with no value binds nothing; a `nonlocal` name no binding types; Python's bindings found
+  again by statements and read only where they are exactly those the walk found (`sure`). No flow is read for a name
+  whose ways cannot differ (`_may_differ`, `_hopeless`): measure a change to it on the standard library's build. The
+  classes a value is declared or made of are `RawType`s (an attribute's, a class's or a module's variable's, a
+  function's return, a fixture's value), each `unknown` where no class is read, agreed in `link` (`_agreed`): exactly
+  one class, or none. A definition passed on the way to its value's member is read by the name written up to it
+  (`_written_up_to`), so two reads of one name never stand for two definitions, and `delta._reads_called` pairs it.
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
   `unresolved`, a call kept by its name as written, and a read of a member an object's known class (`self`/`cls`, a
   declared type, a constructor's object) lacks, no base outside (`link._Uses._object`'s `read`, review round 2 of
