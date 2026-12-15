@@ -843,18 +843,21 @@ a definition asked by name is read whatever it is.
 `impact` given definitions adds, beside the answer by file, which stays as it was, the answer by definition: the
 definitions that may run or use a changed one (a class's methods, and the attributes a changed method sets, change with
 it), transitively and across repositories, each with its chain, and the tests that reach them (each that calls or uses
-one, or imports its file taking one or the module whole). A call no graph resolves is never a caller: counted in what
-the answer is at least of, and, where its name as written ends in a changed definition's and its file is one either
-answer lists, listed apart as a possible caller, to check; one elsewhere is counted, as an object passed in may run the
-definition there too. Replayed on 223 commits of codegraph, adk-spec and adk-review that change a function's or a
-method's body (the changed definitions those whose lines the diff touches), against the files and tests the commit or
-its next three changed: the answer by definition lists 3.2, 4.5 and 7.6 code files where the answer by file lists 8.1,
-10.2 and 24.1, and 7.5, 21.7 and 7.6 tests where it lists 9.9, 30.3 and 11.6, at about its precision; it holds 0.09-0.16
-fewer of the changed tests and 0.15-0.49 fewer of the changed code files (codegraph's the most: a file there that
-imports any module runs the package, which imports every module). 97% of the code files it leaves out hold no use of the
-code the change runs that a graph resolves, and no unresolved call named like it: they change with it as one piece of
-work; of the tests it leaves out in adk-review, 30 of 48 reach it through a call no graph resolves. It says what runs
-the change, and never replaces the answer by file.
+one, or imports its file taking one or the module whole); and apart, each method that overrides a changed one, in this
+repository or another, which a call dispatching to it may run instead (a test file's only where such a call may meet it,
+codegraph's rule for a test's fakes): a lead to check that each still agrees, never a user, its count beside the others
+(`RepoImpact.overrides`, each an `Override(changed, override, line)`). A call no graph resolves is never a caller:
+counted in what the answer is at least of, and, where its name as written ends in a changed definition's and its file is
+one either answer lists, listed apart as a possible caller, to check; one elsewhere is counted, as an object passed in
+may run the definition there too. Replayed on 223 commits of codegraph, adk-spec and adk-review that change a function's
+or a method's body (the changed definitions those whose lines the diff touches), against the files and tests the commit
+or its next three changed: the answer by definition lists 3.2, 4.5 and 7.6 code files where the answer by file lists
+8.1, 10.2 and 24.1, and 7.5, 21.7 and 7.6 tests where it lists 9.9, 30.3 and 11.6, at about its precision; it holds
+0.09-0.16 fewer of the changed tests and 0.15-0.49 fewer of the changed code files (codegraph's the most: a file there
+that imports any module runs the package, which imports every module). 97% of the code files it leaves out hold no use
+of the code the change runs that a graph resolves, and no unresolved call named like it: they change with it as one
+piece of work; of the tests it leaves out in adk-review, 30 of 48 reach it through a call no graph resolves. It says
+what runs the change, and never replaces the answer by file.
 
 ### `impact` from a diff
 

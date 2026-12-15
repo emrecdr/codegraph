@@ -128,6 +128,21 @@ class RepoImpact:
     definitions: tuple[Affected, ...] = ()
     definition_tests: tuple[str, ...] = ()
     possible: tuple[PossibleCall, ...] = ()
+    #: Given changed definitions, apart again: each method here that overrides a changed one (`_overridden`), which a
+    #: call dispatching to it may run instead, source before tests: a lead to check, never a user.
+    overrides: tuple[Override, ...] = ()
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Override:
+    """A method that overrides a changed one, by ids, across repositories: `changed`, the changed method; `override`,
+    the definition of its name in a class below its own (`UseIndex.overrides`, the rule connections' "overridden in"
+    reads), at its first `line`, which a call dispatching to `changed` may run instead. codegraph's `reach.Override`,
+    read on the workspace, where no side is asked (the principal audit of 2026-12-15, validated)."""
+
+    changed: str
+    override: str
+    line: int
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -230,7 +245,7 @@ def impact(
         listed = {*changed, *(one.file for one in files), *tests, *(one.rpartition(":")[0] for one in mentioned)}
         together = _changed_with(workspace, repo, changes.get(repo, ()), listed)
         repos.append(
-            RepoImpact(repo, reach, why, files, tests, mentioned, documents, together, *level.get(repo, ((), (), ())))
+            RepoImpact(repo, reach, why, files, tests, mentioned, documents, together, *level.get(repo, _NO_LEVEL))
         )
     repos += _mentioned_alone(workspace, changes, installed, by_repo.keys() | changes.keys() | level.keys(), commit)
     repos.sort(key=lambda one: one.repo)
@@ -449,9 +464,10 @@ def _repos_of(workspace: Workspace, subject: Subject) -> tuple[set[str], set[str
     return repos, {name for name, held in dependencies(workspace.pins).items() if held & repos}
 
 
-#: The answer by definition in one repository: its definitions, its tests and its possible calls, as `RepoImpact` holds
-#: them.
-_Level = tuple[tuple[Affected, ...], tuple[str, ...], tuple[PossibleCall, ...]]
+#: The answer by definition in one repository: its definitions, its tests, its possible calls and the overrides of a
+#: changed method, as `RepoImpact` holds them.
+_Level = tuple[tuple[Affected, ...], tuple[str, ...], tuple[PossibleCall, ...], tuple[Override, ...]]
+_NO_LEVEL: _Level = ((), (), (), ())
 
 
 def _by_definition(
@@ -479,7 +495,9 @@ def _by_definition(
     tested = {file for one in found.values() if _is_test(workspace, file := _file(workspace, one.definition))}
     tested |= _tests_by_definition(workspace, {_file(workspace, one) for one in affected}, affected)
     listed, far = possible(index, starts, {*scope, *(_file(workspace, one) for one in found), *tested})
-    held: dict[str, tuple[list[Affected], list[str], list[PossibleCall]]] = defaultdict(lambda: ([], [], []))
+    held: dict[str, tuple[list[Affected], list[str], list[PossibleCall], list[Override]]] = defaultdict(
+        lambda: ([], [], [], [])
+    )
     origins: dict[str, set[str]] = defaultdict(set)
     for one in found.values():
         origins[repo_of(one.definition)].add(repo_of(one.via[0].used))
@@ -490,9 +508,41 @@ def _by_definition(
     for call in listed:
         if call.user not in starts:
             held[repo_of(call.user)][2].append(call)
-    level = {repo: (tuple(sorted(a)), tuple(sorted(b)), tuple(sorted(c))) for repo, (a, b, c) in held.items()}
+    for over in _overridden(workspace, named):
+        held[repo_of(over.override)][3].append(over)
+        origins[repo_of(over.override)].add(repo_of(over.changed))
+    level = {
+        repo: (tuple(sorted(a)), tuple(sorted(b)), tuple(sorted(c)), tuple(d)) for repo, (a, b, c, d) in held.items()
+    }
     then = "an object passed in may run a changed definition there too"
     return level, dict(origins), elsewhere(far, "files the change does not reach", then)
+
+
+def _overridden(workspace: Workspace, named: Collection[str]) -> list[Override]:
+    """Each override of a changed method, across repositories (`UseIndex.overrides`): what a call dispatching to the
+    method may run instead, so a review sees whether each still agrees, as codegraph's `impact` lists them
+    (`reach.Override`; adk-review, amb #1247, #1249); this package's impact named the dispatching call's user, never the
+    override (the principal audit of 2026-12-15, validated). Of the methods named alone, never those `_inside` adds (a
+    class's decorator changed would list each override of each of its methods); one the change changes too is none;
+    one in a test file only where a call dispatching to the method may meet it, codegraph's `_Ways`, as `UseIndex`
+    keeps such an override among what a use may run (`_dispatched`). Source before tests, then by ids."""
+    index = workspace.calls
+    found = [
+        Override(changed, other, held.first)
+        for changed in sorted(named)
+        if index.kinds.get(changed) == "method"
+        for other in index.overrides(changed)
+        if other not in named
+        and (file_of(other) not in workspace.tests or _dispatched(index, changed, other))
+        and (held := _symbol(workspace, other)) is not None
+    ]
+    return sorted(found, key=lambda one: (file_of(one.override) in workspace.tests, one))
+
+
+def _dispatched(index: UseIndex, changed: str, override: str) -> bool:
+    """Whether a call dispatching to `changed` may run `override`, as `UseIndex.into` keeps it: an override in a test
+    file only where codegraph's `_Ways` say one file reaches both the call's file and the override's."""
+    return any(ref.dispatch and ref.through == changed for ref in index.into.get(override, ()))
 
 
 def _inside(workspace: Workspace, named: set[str]) -> set[str]:

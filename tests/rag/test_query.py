@@ -25,6 +25,7 @@ from codegraph_rag import (
     impact,
     link,
     path,
+    query,
     render,
 )
 from codegraph_rag import workspace as workspace_module
@@ -868,3 +869,68 @@ def test_between_two_equally_short_chains_path_takes_the_one_with_fewer_ambiguou
         Step("demo/tests/test_a.py", 2, "demo/x/z_clean.py"),
         Step("demo/x/z_clean.py", 1, "demo/x/target.py"),
     )
+
+
+#: A method a change changes, a class below its own overriding it, a call that dispatches to it, and two test files'
+#: overrides: one handed to that call, which may run in its place, and one no code that dispatches to it may meet.
+OVERRIDDEN = {
+    "pkg/__init__.py": "",
+    "pkg/base.py": "class Base:\n    def run(self):\n        return 1\n",
+    "pkg/sub.py": "from pkg.base import Base\n\n\nclass Sub(Base):\n    def run(self):\n        return 2\n",
+    "pkg/use.py": "from pkg.base import Base\n\n\ndef go(b: Base):\n    return b.run()\n",
+    "tests/test_go.py": (
+        "from pkg.base import Base\nfrom pkg.use import go\n\n\n"
+        "class Fake(Base):\n    def run(self):\n        return 3\n\n\n"
+        "def test_go():\n    assert go(Fake()) == 3\n"
+    ),
+    "tests/test_lone.py": "from pkg.base import Base\n\n\nclass Lone(Base):\n    def run(self):\n        return 4\n",
+}
+
+
+def test_impact_lists_apart_the_methods_that_override_a_changed_one(tmp_path: Path) -> None:
+    """The principal audit of 2026-12-15, validated: codegraph's `impact` lists each override of a changed method
+    (`reach.Override`, adk-review's ask, amb #1247), and this package's impact named `go`, whose call dispatches to
+    `Base.run`, but not `Sub.run`, which that call may run instead. Read from `UseIndex.overrides`, as connections'
+    "overridden in" is; a test file's only where a call dispatching to the method may meet it (codegraph's `_Ways`,
+    as `calls` keeps it): `Fake`, handed to `go`, is one, `Lone` none. Listed apart, never as users."""
+    repo(tmp_path, "alpha", OVERRIDDEN)
+    workspace = Workspace.open(tmp_path)
+    found = impact(workspace, {"alpha": ["pkg/base.py"]}, symbols=["pkg/base.py::Base.run"])
+    (alpha,) = found.repos
+    assert alpha.overrides == (
+        query.Override("alpha/pkg/base.py::Base.run", "alpha/pkg/sub.py::Sub.run", 5),
+        query.Override("alpha/pkg/base.py::Base.run", "alpha/tests/test_go.py::Fake.run", 6),
+    )
+    assert "alpha/pkg/sub.py::Sub.run" not in {one.definition for one in alpha.definitions}
+    text = render.impact(found)
+    assert f"  {render.OVERRIDES}:\n    alpha/pkg/sub.py:5 Sub.run, overrides alpha/pkg/base.py::Base.run\n" in text
+    assert "2 override(s)" in text and "Lone" not in text
+    assert json.loads(render.as_json(found))["repos"][0]["overrides"][0]["override"] == "alpha/pkg/sub.py::Sub.run"
+    both = impact(
+        workspace, {"alpha": ["pkg/base.py", "pkg/sub.py"]}, symbols=["pkg/base.py::Base.run", "pkg/sub.py::Sub.run"]
+    )
+    assert [one.override for one in both.repos[0].overrides] == ["alpha/tests/test_go.py::Fake.run"]
+
+
+def test_an_override_in_another_repository_is_listed_under_it(tmp_path: Path) -> None:
+    """Across repositories, as `UseIndex.overrides` reads the links' bases: a consumer's subclass overriding a changed
+    method of its dependency is listed in the consumer's answer."""
+    editable(tmp_path)
+    write(
+        tmp_path / "service",
+        {
+            "service/orders.py": (
+                "from shared import Order\n\n\nclass Big(Order):\n    def total(self):\n        return 1\n"
+            )
+        },
+    )
+    git(tmp_path / "service", "add", "-A")
+    git(tmp_path / "service", "commit", "-q", "-m", "an override")
+    found = impact(
+        Workspace.open(tmp_path), {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order.total"]
+    )
+    by_repo = {one.repo: one for one in found.repos}
+    assert by_repo["service"].overrides == (
+        query.Override("shared/src/shared/models.py::Order.total", "service/service/orders.py::Big.total", 5),
+    )
+    assert by_repo["shared"].overrides == ()

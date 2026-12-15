@@ -87,6 +87,9 @@ DOCS = "documents that name a changed definition or file (check them)"
 CALLING_TESTS = "tests that call or use them (the tests to run are by file)"
 #: The label of the calls no graph resolves that are named like a definition asked of: leads, never callers.
 POSSIBLE = "possible callers: calls that resolve to no definition, named like it (check them)"
+#: The label of the methods that override a changed one: a call dispatching to it may run one instead, so each is a
+#: lead to check, never a user (the principal audit of 2026-12-15, validated; codegraph's `reach.Override`).
+OVERRIDES = "overrides of a changed method: a call dispatching to it may run one instead (check each still agrees)"
 #: What a search that found nothing says: word search finds what the code says.
 NOTHING = "Nothing found. Try the names the code may use: a function's, a class's, a module's."
 
@@ -229,18 +232,22 @@ def _counted(repo: RepoImpact, found: Impact) -> str:
     if not found.symbols:
         return counted
     by = f"{len(repo.definitions)} definition(s), {len(repo.definition_tests)} test(s)"
-    return f"{counted}; by definition: {by}, {len(repo.possible)} possible caller(s)"
+    by += f", {len(repo.possible)} possible caller(s)"
+    return f"{counted}; by definition: {by}" + (f", {len(repo.overrides)} override(s)" if repo.overrides else "")
 
 
 def _by_definition(repo: RepoImpact, page: Page) -> list[str]:
     """A repository's answer by definition, nearest first, before its answer by file: narrower, so a long answer cut
     at its end keeps it. Its headings say it is the call graph's, never the tests to run, as replayed on history
-    (`query._by_definition`)."""
+    (`query._by_definition`); the possible callers and the overrides of a changed method last, each under its own
+    label, leads never users."""
     used = [f"    {one.definition}, {one.hops} use(s) away: {_uses(one, page)}" for one in _nearest(repo.definitions)]
     label = "by definition, what may run or use a changed one (calls; the files to check are by file)"
     lines = _section(label, used, page)
     lines += _section(CALLING_TESTS, [f"    {one}" for one in repo.definition_tests], page)
-    return lines + _section(POSSIBLE, [_possible(one, "    ") for one in repo.possible], page)
+    lines += _section(POSSIBLE, [_possible(one, "    ") for one in repo.possible], page)
+    overrides = [f"    {_place(one.override, one.line, '')}, overrides {one.changed}" for one in repo.overrides]
+    return lines + _section(OVERRIDES, overrides, page)
 
 
 def callers(found: Callers, page: Page = PAGE) -> str:

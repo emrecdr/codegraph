@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1167 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1185 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -369,11 +369,14 @@ empty): a patch's target, checked by patching it under CPython.
   codegraph's rule (`model._written_as`, `_called_name`, `Graph.possible_callers`'), never a copy here; which files are
   looked in is this package's. `impact` given definitions adds, beside the answer by file (kept as it was), the
   definitions that may run or use them, transitively and across repositories, with each chain, and the tests that reach
-  them: narrower than the answer by file, and never in its place, as replayed on history (`query._by_definition`).
-  The walk (`calls.walk`, for `callers` and the answer by definition), the records it makes (`Ref`, `UseStep`) and
-  `impact_of_diff`'s mapping (`code_lines`, `innermost`, `_inside`'s `within`) are codegraph's (`codegraph.reach`, which
-  its `impact` reads), never a copy (`tests/rag/test_boundaries.py`; codegraph 0.5.0, item 2: the answers were
-  byte-identical when they moved).
+  them: narrower than the answer by file, and never in its place, as replayed on history (`query._by_definition`); and,
+  apart, each method that overrides a changed one, which a call dispatching to it may run instead, across repositories
+  (`query._overridden`: `UseIndex.overrides`, connections' "overridden in" rule; a test file's only where codegraph's
+  `_Ways` let a dispatching call meet it, as `UseIndex` keeps it; codegraph's `reach.Override`, the principal audit of
+  2026-12-15, validated), a lead never a user. The walk (`calls.walk`, for `callers` and the answer by definition), the
+  records it makes (`Ref`, `UseStep`) and `impact_of_diff`'s mapping (`code_lines`, `innermost`, `_inside`'s `within`)
+  are codegraph's (`codegraph.reach`, which its `impact` reads), never a copy (`tests/rag/test_boundaries.py`; codegraph
+  0.5.0, item 2: the answers were byte-identical when they moved).
 - **Every answer says what it is at least of, first** (`render.py`), after its counts. Each list of an answer in text is
   cut on its own (`render.Page`: `limit` lines from `offset`, `LINES` unless asked), the rest counted with how to ask
   for it, so no list pushes another out before `bounded`'s last cut at `LIMIT`; the at-least list, and a diff's files

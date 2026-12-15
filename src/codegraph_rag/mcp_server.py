@@ -78,15 +78,14 @@ connections lists every connection of a file, definition, folder or repository, 
 repositories (imports with the definition each takes, importers, tests, bases, subclasses, overrides, calls, callers,
 uses); callers says who calls a definition, directly or on through its callers, each with its chain, and apart who
 reads it as a value; callees says what it calls, directly or on down; impact given changed definitions says, beside
-the files, the definitions that may run or use them; impact_of_diff reads the change from git's diff (the
-uncommitted work, or a range of commits) and answers as impact, by the definitions its changed lines touch;
-workspace lists the
-repositories, their dependencies and what could not be followed; duplicates, duplicate_groups and similar_code give
-copies of code and code like a definition, as leads with scores, never as links. Every answer says what it is at least
-of: a call that resolves to no definition is counted there, and named like the definition asked of, listed as a
-possible caller, never as a caller. Each list of an answer shows its first lines and counts the rest: ask again with
-offset (and limit) for more, or narrow the question (max_depth, groups, within). Ids are repo/path and
-repo/path::Name."""
+the files, the definitions that may run or use them and the methods overriding them; impact_of_diff reads the change
+from git's diff (the uncommitted work, or a range of commits) and answers as impact, by the definitions its changed
+lines touch; workspace lists the repositories, their dependencies and what could not be followed; duplicates,
+duplicate_groups and similar_code give copies of code and code like a definition, as leads with scores, never as links.
+Every answer says what it is at least of: a call that resolves to no definition is counted there, and named like the
+definition asked of, listed as a possible caller, never as a caller. Each list of an answer shows its first lines and
+counts the rest: ask again with offset (and limit) for more, or narrow the question (max_depth, groups, within). Ids are
+repo/path and repo/path::Name."""
 
 
 #: How the two search tools match, for the agent choosing its words (Anthropic's guidance on writing tools for agents:
@@ -148,7 +147,8 @@ def build_server(root: Path) -> MCPServer:
         "first, and the "
         "documents that name the changed code; and, apart, the files its history says usually change with it."
         " Given changed definitions, also the definitions that may run or use them, with each chain and their"
-        " tests, and the calls no graph resolves named like them, as possible callers: what runs the change, "
+        " tests, the calls no graph resolves named like them, as possible callers, and the methods overriding a"
+        " changed one, which a dispatching call may run instead: what runs the change, "
         "never the tests to run, which are the answer by file's (it holds 0.09-0.16 more of them, replayed on"
         " history). The answer is at least of the files not parsed, the imports that may go another way, the "
         "imports read as outside that a file here would answer (a lead to configure), and the calls no graph "
