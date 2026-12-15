@@ -55,6 +55,7 @@ from typing import Literal, NamedTuple, get_args
 
 from .extract import PYTHON
 from .model import (
+    _EVERY_CLASS,
     _MAKER_MARKS,
     _MAKERS,
     Graph,
@@ -393,10 +394,10 @@ def _maker_of(graph: Graph, field: str) -> str:
 
 def _taking(graph: Graph, cls: str, name: str) -> list[str]:
     """`cls` and each class below it here whose creation passes the field `name` to the `__init__` Python makes, on
-    through each such class: one that makes no `__init__` of its own (no `__init__` or `__new__` of its own and no
-    class maker's mark: it takes its base's), or one a class maker signs whose parameters hold the field (a dataclass
-    below takes its bases' fields first). A class below that defines its own `__init__`, or that no rule signs, is
-    none: it creates the class by its own code, which a call of it does not show."""
+    through each such class: one whose method order runs a made `__init__` taking the field first (`_passes_on`: a
+    plain subclass takes its base's, a dataclass below takes its bases' fields first). A class below that defines its
+    own `__init__`, or another way to one, or that no rule signs, is none: it creates the class by its own code, which
+    a call of it does not show."""
     found = [cls]
     todo = [cls]
     while todo:
@@ -408,12 +409,39 @@ def _taking(graph: Graph, cls: str, name: str) -> list[str]:
 
 
 def _passes_on(graph: Graph, cls: str, name: str) -> bool:
-    """Whether a call of the class `cls`, below a class maker's, passes the field `name` to a made `__init__`."""
-    if (symbol := graph._by_id.get(cls)) is None:
-        return False
-    if _MAKER_MARKS.intersection(symbol.marks):
-        return symbol.signed and name in set(map(_param_name, symbol.params))
-    return all(f"{cls}.{own}" not in graph._kinds for own in _MAKERS)
+    """Whether a call of the class `cls`, below a class maker's, runs a made `__init__` that takes the field `name`, as
+    CPython 3.14 runs the first `__init__` up the class's method order: walked up its bases here, each way ends at a
+    class maker's (a dataclass, a NamedTuple, a pydantic model), whose made `__init__` stands before every class above
+    it (`PlainOverRoot` over `@dataclass OverRoot(Root)` runs the made one, never `Root.__init__`), signed and taking
+    the field. None where a class on the way defines its own `__init__` or `__new__`, has a base outside, which may,
+    or a decorator, which may make one: `class MixinFirst(Mixin, DC)` runs `Mixin.__init__` (review round 1 of 0.5.0:
+    read through its own class alone, it was listed). The graph keeps no order of bases written on one line, so
+    `class DCFirst(DC, Mixin)`, which CPython runs through `DC`, is left out too: a miss, never a guess."""
+    reached, seen, todo = False, {cls}, [cls]
+    while todo:
+        if (symbol := graph._by_id.get(here := todo.pop())) is None:
+            return False
+        if _MAKER_MARKS.intersection(symbol.marks):
+            if not (symbol.signed and name in set(map(_param_name, symbol.params))):
+                return False
+            reached = True
+            continue
+        if any(f"{here}.{own}" in graph._kinds for own in _MAKERS) or _decorated(graph, symbol):
+            return False
+        for target, written in graph._bases.get(here, ()):
+            if graph._kinds.get(target) == "class":
+                if target not in seen:
+                    seen.add(target)
+                    todo.append(target)
+            elif target or graph._imported_as(_file_of(here), written) not in _EVERY_CLASS:
+                return False
+    return reached
+
+
+def _decorated(graph: Graph, symbol: Symbol) -> bool:
+    """Whether a class's statement applies a decorator the graph records (Python's own record none), as delta reads it:
+    one may make an `__init__`."""
+    return any(use.kind == "decorator" and use.line <= symbol.head for use in graph._by_user.get(symbol.id, ()))
 
 
 def _tested(heads: _Read, bases: _Read) -> tuple[str, ...]:

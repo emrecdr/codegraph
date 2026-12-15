@@ -507,3 +507,38 @@ def test_a_test_file_s_override_is_listed_only_where_a_dispatching_call_may_run_
     base, head = changed(files, {"lib.py": files["lib.py"].replace("return 1", "return 10")})
     found = impact(base, head, {"lib.py": Changed(((3, 3),), ((3, 3),))}, tests=True)
     assert found.overrides == (FAST, FAKE)
+
+
+#: Classes below a dataclass, as CPython 3.14 creates each from `X('t')`: `Plain` and `DCFirst` run `DC`'s made
+#: `__init__`, `MixinFirst` runs `Mixin`'s (first in its method order), `PlainOverRoot` runs `OverRoot`'s made one,
+#: which stands before `Root.__init__`.
+SHAPES = (
+    "from dataclasses import dataclass\n\n\nclass Mixin:\n    def __init__(self, *args, **kwargs):\n"
+    "        self.mixed = True\n\n\nclass Root:\n    def __init__(self):\n        self.rooted = True\n\n\n"
+    "@dataclass\nclass DC:\n    status: str\n\n\nclass Plain(DC):\n    pass\n\n\nclass MixinFirst(Mixin, DC):\n"
+    "    pass\n\n\nclass DCFirst(DC, Mixin):\n    pass\n\n\n@dataclass\nclass OverRoot(Root):\n    status: str\n\n\n"
+    "class PlainOverRoot(OverRoot):\n    pass\n\n\nfrom attrs import define\n\n\n"
+    "@define\nclass Decorated(DC):\n    pass\n\n\nclass Outside(DC, Exception):\n    pass\n"
+)
+MADE = ("DC", "Plain", "MixinFirst", "DCFirst", "OverRoot", "PlainOverRoot", "Decorated", "Outside")
+
+
+def test_creators_follow_the_init_cpython_runs_up_a_subclass_s_method_order() -> None:
+    """Review round 1 of 0.5.0 (finding 6): a class below a dataclass passes its creation's arguments to the made
+    `__init__` only where that runs, the first up its method order: a subclass whose other base defines `__init__`
+    (`MixinFirst`) runs that one, and `MixinFirst('t')` runs after a required field is added (CPython 3.14), so it is
+    no creator's class; one over a dataclass over a plain `__init__` (`PlainOverRoot`) runs the made one, which stands
+    before it. The graph keeps no order of bases written on one line, so `DCFirst`, which CPython runs through `DC`,
+    reads as `MixinFirst` does: left out, a limit named, never a guess; so is a class whose decorator may make its own
+    `__init__` (attrs' `define` does) or whose base outside may define one, as delta reads them."""
+    app = f"from lib import {', '.join(MADE)}\n" + "".join(f"\n\ndef make_{n}():\n    return {n}('t')\n" for n in MADE)
+    head = SHAPES.replace("    status: str\n", "    status: str\n    code: int\n")
+    base, after = graph({"lib.py": SHAPES, "app.py": app}), graph({"lib.py": head, "app.py": app})
+    code = tuple((n + 1, n + 1) for n, line in enumerate(head.splitlines()) if line.strip() == "code: int")
+    found = impact(base, after, {"lib.py": Changed((), code)})
+    assert [(one.definition, one.via[0].used) for one in found.creators] == [
+        ("app.py::make_DC", "lib.py::DC"),
+        ("app.py::make_OverRoot", "lib.py::OverRoot"),
+        ("app.py::make_Plain", "lib.py::Plain"),
+        ("app.py::make_PlainOverRoot", "lib.py::PlainOverRoot"),
+    ]

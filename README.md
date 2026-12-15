@@ -524,17 +524,21 @@ Its `Impact` holds sorted tuples:
   codegraph_rag's rule too, as `callers` reads the ways), and one both sides find is listed once, the head's; source
   before tests.
 - `creators`: `User(side, definition, 1, via)`, for each changed field of a signed dataclass, NamedTuple or pydantic
-  model (a variable in its body that `changed` holds, never an attribute a method sets), each definition holding a
-  call that creates the class, its `via` that call: a field is a parameter of the `__init__` Python makes, so adding a
-  required one breaks `Outcome("t")` (TypeError, CPython 3.14). A subclass here that makes no `__init__` of its own (a
-  plain one, or a class maker's whose parameters take the field) is followed, and its creators listed too, `via`'s
-  `used` the class created. The class is not made changed, so its other users are not swept in, and the field's
-  readers stay its users. One the change changes too is none, one in a test file only with `tests`, one both sides
-  find listed once, the head's; a definition once for each class it creates, by its first call of it (`u()` creating
-  `A(...)` and `B(...)`, a field of each changed, is listed twice); source before tests, listed whole. Limits, named: a
-  subclass with its own `__init__` is not followed, though its `super().__init__(...)` breaks too, as that call reaches
-  no definition (the made `__init__` is none); a class created another way (`dataclasses.replace`, `model_validate`,
-  `_make`) is not read.
+  model (a variable in its body that `changed` holds, never an attribute a method sets), each definition holding a call
+  that creates the class, its `via` that call: a field is a parameter of the `__init__` Python makes, so adding a
+  required one breaks `Outcome("t")` (TypeError, CPython 3.14). A subclass here whose creation runs a made `__init__`
+  that takes the field, as CPython runs the first up its method order, is followed, and its creators listed too, `via`'s
+  `used` the class created: walked up its bases, each way ends at a class maker's taking the field (a dataclass over a
+  plain base's `__init__` makes its own, which stands before it), with no `__init__` or `__new__` of its own on the way,
+  no base outside and no class decorator, any of which may run or make another (`class MixinFirst(Mixin, DC)` runs
+  `Mixin.__init__`). The class is not made changed, so its other users are not swept in, and the field's readers stay
+  its users. One the change changes too is none, one in a test file only with `tests`, one both sides find listed once,
+  the head's; a definition once for each class it creates, by its first call of it (`u()` creating `A(...)` and
+  `B(...)`, a field of each changed, is listed twice); source before tests, listed whole. Limits, named: the graph keeps
+  no order of bases written on one line, so `class DCFirst(DC, Mixin)`, which CPython runs through `DC`, is left out as
+  `MixinFirst` is; a subclass with its own `__init__` is not followed, though its `super().__init__(...)` breaks too, as
+  that call reaches no definition (the made `__init__` is none); a class created another way (`dataclasses.replace`,
+  `model_validate`, `_make`) is not read.
 - What it is at least of: `unresolved`, at each step from the first, the calls no graph resolves that may run what the
   step before reached (`possible_callers`), but those in code listed already; `cut`, at each depth from the first, the
   users the budget left out; and `unparsed`, the files not parsed on a side read.
