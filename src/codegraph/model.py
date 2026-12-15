@@ -25,7 +25,7 @@ Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
 #: one file here, which is never guessed between, or nowhere a relative import names; or `missing`, `from m import
 #: name` where m is a file here that binds `name` no way, so Python runs m and raises ImportError (codegraph 0.5.0, item
-#: 11, amb #1247/#1248: diff's own rule, `delta._After._binds_not`).
+#: 11, amb #1247/#1248: diff's own rule, `Graph._binds_not`).
 Status = Literal["local", "external", "ambiguous", "unresolved", "missing"]
 Via = Literal["imports", "name"]
 #: How a definition's code uses a name: calls it, reads it, names it as a base, a decorator or in an annotation,
@@ -406,7 +406,7 @@ class Graph:
             for one in self.imports
             if one.status == "external"
             and not one.packages
-            and one.module.partition(".")[0] not in sys.stdlib_module_names
+            and one.module.partition(".")[0] not in _STDLIB
             and (files := self._answering.get(tuple(one.module.split("."))))
         }
         return tuple(sorted(found))
@@ -438,22 +438,35 @@ class Graph:
         return {}
 
     def _overrides(self, symbol: str) -> tuple[str, ...]:
-        """`overrides`' walk: down from the method's class, each class below it once."""
+        """`overrides`' walk: down from the method's class, each class below it once (`_subclasses`)."""
         path, _, qualname = symbol.rpartition("::")
         owner, _, name = qualname.rpartition(".")
         if not owner or _private(name):
             return ()
-        found: set[str] = set()
-        seen: set[str] = set()
-        todo = [f"{path}::{owner}"]
-        while todo:
-            for below in self._below.get(todo.pop(), ()):
-                if below not in seen:
-                    seen.add(below)
-                    todo.append(below)
-                    if (member := f"{below}.{name}") in self._kinds:
-                        found.add(member)
-        return tuple(sorted(found))
+        below = self._subclasses(f"{path}::{owner}")
+        return tuple(sorted(member for one in below if (member := f"{one}.{name}") in self._kinds))
+
+    def _subclasses(self, cls: str) -> tuple[str, ...]:
+        """Every class below `cls` here, by the bases each resolves to, once each, in the order a walk down finds them
+        (each class's own below it in `Inherit` order, depth first). Found once a class (`_subclassed`): `overrides`,
+        delta's fits of a call and link's attribute types each walked down the same classes their own way (the
+        simplify pass over 0.5.0)."""
+        if (held := self._subclassed.get(cls)) is None:
+            found: dict[str, None] = {}
+            todo = [cls]
+            while todo:
+                for below in self._below.get(todo.pop(), ()):
+                    if below not in found:
+                        found[below] = None
+                        todo.append(below)
+            held = self._subclassed[cls] = tuple(found)
+        return held
+
+    @cached_property
+    def _subclassed(self) -> dict[str, tuple[str, ...]]:
+        """Each class asked of `_subclasses`, and the classes below it, kept as found, fixed by the graph, so two
+        threads that find one find the same."""
+        return {}
 
     def used_by(self, target: str, *, tests: bool = False, transitive: bool = False) -> tuple[str, ...]:
         """The definitions whose code uses `target` in any way, by their ids, a module's own code by its path: a
@@ -746,6 +759,36 @@ class Graph:
                 binders.setdefault((one.path, one.bound), []).append(one)
         return binders
 
+    def _binds_not(self, module: str, name: str) -> bool:
+        """Whether the file `module` binds `name` no way: read, with no definition, import or star import of it that
+        runs at its top (`_bound_at_top`), and, for a package's `__init__.py`, no folder of the name beside it, a
+        namespace package that may answer. diff's rule for a name a change removes (`delta._After`), and link's for an
+        import `missing` (codegraph 0.5.0, item 11, amb #1247/#1248), which it asks before any import is so, as it reads
+        no import's status. The graph reaches such a module where it binds the name two ways, not at all, or was not
+        read (`link._Uses`): only "not at all" is a break."""
+        if module not in self._parsed or f"{module}::{name}" in self._kinds:
+            return False
+        if (module, name) in self._bound_at_top or (module, "*") in self._bound_at_top:
+            return False
+        held = PurePosixPath(module)
+        return held.name != "__init__.py" or str(held.parent / name) not in self._folders
+
+    @cached_property
+    def _bound_at_top(self) -> frozenset[tuple[str, str]]:
+        """Each file and each name an import that runs as the module is imported binds, `*` a star import's: never one
+        under `TYPE_CHECKING`, nor a function's (review round 3 of 0.4.1, CPython 3.14: ImportError), as delta's `_open`
+        reads stars."""
+        return frozenset((one.path, one.bound) for one in self.imports if not (one.lazy or one.type_checking))
+
+    @cached_property
+    def _parsed(self) -> frozenset[str]:
+        return frozenset(one.path for one in self.files if one.parsed)
+
+    @cached_property
+    def _folders(self) -> frozenset[str]:
+        """Each folder that holds a file listed, at any depth, `.` for the top."""
+        return frozenset(str(folder) for one in self.files for folder in PurePosixPath(one.path).parents)
+
     @cached_property
     def _takes(self) -> dict[str, set[str]]:
         """Each file, and the files whose imports take a definition it holds, whichever file they name."""
@@ -952,6 +995,9 @@ MARKS = frozenset(
     {"property", "cached_property", "staticmethod", "classmethod", "abstract", "overload", "dataclass"}
     | {"namedtuple", "pydantic", "protocol"}
 )
+#: The marks of a class whose `__init__` Python makes from its fields, so that a call creating it passes each field
+#: (sign.py: `dataclasses.dataclass`, a `typing.NamedTuple` base, a pydantic model); delta's fits and reach's fields.
+_MAKER_MARKS = frozenset({"dataclass", "namedtuple", "pydantic"})
 #: A parameter as `Symbol.params` writes it: a marker, `/` or a bare `*`, or a name, `*` or `**` before it, `=` after
 #: one with a default.
 _PARAM = re.compile(r"/|\*|\*\*?[^\W\d]\w*|[^\W\d]\w*=?")
@@ -960,6 +1006,8 @@ _ARGUMENT = re.compile(r"|\*\*?|[^\W\d]\w*")
 _DRIVE = re.compile(r"[A-Za-z]:")
 #: `object`, as written or by the module's import, which open_bases never names.
 _EVERY_CLASS = frozenset({"object", "builtins.object"})
+#: The standard library's top modules, the same on every platform (`sys.stdlib_module_names`).
+_STDLIB = frozenset(sys.stdlib_module_names)
 
 
 def listable(path: str) -> bool:

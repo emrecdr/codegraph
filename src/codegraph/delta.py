@@ -75,7 +75,6 @@ fake`, a definition replaced from outside its module, which no graph records (a 
 
 from __future__ import annotations
 
-import sys
 from collections import defaultdict
 from collections.abc import Callable, Hashable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
@@ -83,7 +82,7 @@ from functools import cache
 from itertools import chain
 from pathlib import PurePosixPath
 
-from .model import _EVERY_CLASS, LOCALS, Graph, Import, Symbol, Use, _file_of
+from .model import _EVERY_CLASS, _MAKER_MARKS, _STDLIB, LOCALS, Graph, Import, Symbol, Use, _file_of
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -216,15 +215,10 @@ class _After:
     reaches nothing in its place."""
 
     def __init__(self, head: Graph, moved: Mapping[str, str]) -> None:
+        self.head = head
         self.moved = moved
         self.ids = head._kinds
         self.files = {one.path: one for one in head.files}
-        # Only an import that runs as the module is imported binds its name for an importer: never one under
-        # `TYPE_CHECKING`, nor a function's (review round 3 of 0.4.1, CPython 3.14: ImportError), as `_open` reads
-        # stars.
-        runs = [one for one in head.imports if not (one.lazy or one.type_checking)]
-        self.binds = {(one.path, one.bound) for one in runs if one.name != "*"}
-        self.stars = {one.path for one in runs if one.name == "*"}
         #: Each name an import that may run binds to a module here it reaches no definition in, with that module.
         self.through = {
             (one.path, one.bound, one.target)
@@ -232,7 +226,6 @@ class _After:
             if one.status == "local" and not one.symbol and one.name != "*" and not one.type_checking
         }
         self.open = _open(head)
-        self.folders = {str(folder) for one in head.files for folder in PurePosixPath(one.path).parents}
 
     def moved_here(self, symbol: Symbol) -> bool:
         """Whether a definition the change removed by id is held at its file's head path, where git moved the file: a
@@ -341,26 +334,18 @@ class _After:
 
     def _binds_not(self, module: str, lost: str, *, definition: bool) -> bool:
         """Whether `module` is the one `lost` was looked up in, its definition's file or, for a module, its package's
-        `__init__.py`, at its head path where the change moved it, and binds its name no way: read, with no definition,
-        import or star import of it that runs at its top (`binds`, `stars`), and, for a package, no folder of the name,
-        a namespace package that may answer.
-        The graph reaches such a module where it binds the name two ways, not at all, or was not read (`link._Uses`):
-        only "not at all" is a break."""
+        `__init__.py`, at its head path where the change moved it, and binds its name no way (`Graph._binds_not`)."""
         held = _looked_up_in(lost, definition=definition)
         if held is None or self.moved.get(held[0], held[0]) != module:
             return False
-        name = held[1]
-        file = self.files.get(module)
-        unbound = file is not None and file.parsed and f"{module}::{name}" not in self.ids
-        unbound = unbound and (module, name) not in self.binds and module not in self.stars
-        return unbound and (PurePosixPath(module).name != "__init__.py" or _beside(module, name) not in self.folders)
+        return self.head._binds_not(module, held[1])
 
 
 def _standard(one: Import) -> bool:
     """Whether an import outside the repository names the standard library's module: its top name is one
     (`sys.stdlib_module_names`, the same on every platform), and no package here is on its way, which would shadow it,
     `email/__init__.py` making `email.custom` a submodule of that folder alone."""
-    return not one.packages and one.module.partition(".")[0] in sys.stdlib_module_names
+    return not one.packages and one.module.partition(".")[0] in _STDLIB
 
 
 def _open(head: Graph) -> frozenset[str]:
@@ -436,11 +421,6 @@ def _looked_up_in(lost: str, *, definition: bool) -> tuple[str, str] | None:
     if str(module.parent) == ".":
         return None
     return str(module.parent / "__init__.py"), module.stem
-
-
-def _beside(module: str, name: str) -> str:
-    """The folder `name` beside a package's `__init__.py`, where a namespace package of that name would be."""
-    return str(PurePosixPath(module).parent / name)
 
 
 def _use_key(one: Use, path: str) -> Hashable:
@@ -557,8 +537,6 @@ _STATIC = "__new__"
 _ABC, _ABCMETA = "abc.ABC", "abc.ABCMeta"
 #: The standard library's metaclasses, by their full names as `Graph.open_bases` gives them (`_Fits._on_metaclass`).
 _METACLASSES = frozenset({"type", "builtins.type", "abc.ABCMeta", "enum.EnumType", "enum.EnumMeta"})
-#: The marks of a class whose `__init__` Python makes (sign.py).
-_MAKER_MARKS = frozenset({"dataclass", "namedtuple", "pydantic"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -779,25 +757,15 @@ class _Fits:
         cls = _owner(use.user_id)
         if self.kinds.get(cls) != "class":
             return False
-        mine = {cls, *self._up(cls), *(below := self._all_below(cls))}
+        mine = {cls, *self._up(cls), *(below := self.graph._subclasses(cls))}
         for definition in reached:
             owner = _owner(definition)
             if not owner or not self._alone(cls, owner):
                 return False
-            between = self._all_below(owner) - mine
+            between = set(self.graph._subclasses(owner)) - mine
             if any(between.intersection(self._up(one)) for one in (cls, *below)):
                 return False
         return True
-
-    def _all_below(self, cls: str) -> set[str]:
-        """Every class below `cls`, by their bases here."""
-        seen: set[str] = set()
-        todo = [cls]
-        while todo:
-            fresh = [one for one in self.graph._below.get(todo.pop(), ()) if one not in seen]
-            seen.update(fresh)
-            todo += fresh
-        return seen
 
     def _on_metaclass(self, use: Use) -> bool:
         """Whether a call is written on the receiver of a method of a metaclass, or `super()` in one: its object is a
@@ -870,7 +838,7 @@ class _Fits:
 
     def _under(self, cls: str, path: str) -> list[str]:
         """Every class below `cls`, each a way leads to from `path` (`Graph._may_run`), in id order."""
-        return sorted(one for one in self._all_below(cls) if self.graph._may_run(path, one))
+        return sorted(one for one in self.graph._subclasses(cls) if self.graph._may_run(path, one))
 
     def _makers(self, cls: str) -> list[tuple[str, tuple[str, ...], bool]] | None:
         """What makes a class's object from a call's arguments, each by its id, its parameters and whether Python

@@ -53,7 +53,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Protocol
 
-from .model import Symbol, _spelled
+from .model import _EVERY_CLASS, _MAKER_MARKS, _STDLIB, Symbol, _spelled
 from .uses import BUILTIN, _blocks, _chain, _expression, _last
 
 if TYPE_CHECKING:
@@ -97,14 +97,12 @@ _PYDANTIC = frozenset({"pydantic.BaseModel", "pydantic.main.BaseModel"})
 _PYDANTIC_V1 = frozenset({"pydantic.v1.BaseModel", "pydantic.v1.main.BaseModel"})
 #: The bases outside that make no field and no `__init__` or `__new__` taking arguments (CPython 3.14, probed).
 _NEUTRAL = frozenset({"typing.Generic", "abc.ABC"})
-_EVERY_CLASS = frozenset({"object", "builtins.object"})
 _CLASSVAR, _INITVAR, _KW_ONLY = "typing.ClassVar", "dataclasses.InitVar", "dataclasses.KW_ONLY"
 #: The names a dataclass reads in its body's annotations, which must be read by their binding where written so.
 _SPECIAL = frozenset({"ClassVar", "InitVar", "KW_ONLY"})
 _FIELD = "dataclasses.field"
 _PYDANTIC_FIELD = frozenset({"pydantic.Field", "pydantic.fields.Field"})
 _CONFIG_DICT = frozenset({"pydantic.ConfigDict", "pydantic.config.ConfigDict"})
-_STDLIB = frozenset(sys.stdlib_module_names)
 
 
 @dataclass(frozen=True, slots=True)
@@ -591,7 +589,7 @@ class Signs:
         marks |= {"namedtuple"} if _NAMEDTUPLE in outside else set()
         marks |= {"protocol"} if _PROTOCOL in outside else set()
         marks |= {"pydantic"} if pydantic else set()
-        makers = [name for name in ("dataclass", "namedtuple", "pydantic") if name in marks]
+        makers = sorted(_MAKER_MARKS & marks)
         if len(makers) != 1 or not self._settled(path, qualname) or (makers != ["pydantic"] and self._metaclassed(cls)):
             return replace(_UNREAD, marks=frozenset(marks))
         if makers == ["dataclass"]:

@@ -102,11 +102,11 @@ from dataclasses import replace
 from pathlib import PurePosixPath
 
 from .config import Roots
-from .delta import _After
 from .extract import PYTHON, FileFacts, RawBase, RawImport
 from .model import (
     _CALLS,
     _EVERY_CLASS,
+    _STDLIB,
     LOCALS,
     Covers,
     File,
@@ -142,7 +142,6 @@ from .uses import PARTS as PARTS_READ
 
 #: How many modules a name is looked for in, through re-exports, before an import stops at the file it names.
 PASSED_ON = 4
-_STDLIB = frozenset(sys.stdlib_module_names)
 #: An import's line where none is given: every `sys.path` edit of its file is taken as made before it.
 _EVERY = sys.maxsize
 #: The callees that patch a target, by the full dotted name the file's imports give them: `unittest.mock`'s, and the
@@ -170,8 +169,8 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
     bases = [(one.file.path, base) for one in facts for base in one.bases]
     inherits = [index.inherit(path, base) for path, base in bases if LOCALS not in base.qualname]
     symbols = tuple(sorted(symbol for one in facts for symbol in one.symbols))
-    imports = _missing(index, Graph(commit, files, symbols, imports, (), ()))
     graph = Graph(commit, files, symbols, imports, tuple(sorted(inherits)), _covers(files, imports))
+    graph = replace(graph, imports=_missing(index, graph))  # `Import.local` holds `missing`: the same `Covers`
     if local := [(path, base) for path, base in bases if LOCALS in base.qualname]:
         # A class made in a function reads its bases there, as the function's code reads a name (`_Uses.inherit`).
         early = _Uses(index, graph, _Fixtures(index, graph, facts))
@@ -185,20 +184,16 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
 def _missing(index: _Index, graph: Graph) -> tuple[Import, ...]:
     """The graph's imports, each `from m import name` made `missing` where m is a file here that binds `name` no way:
     the import reaches m's file itself, never a submodule, and reaches no definition, and diff's own rule says m binds
-    the name no way (`delta._After._binds_not`: no definition, no import of it that runs, no star import that runs, no
-    folder of the name beside a package), nor may m bind it otherwise (`_may_bind`) (codegraph 0.5.0, item 11, amb
+    the name no way (`Graph._binds_not`: no definition, no import of it that runs, no star import that runs, no folder
+    of the name beside a package), nor may m bind it otherwise (`_may_bind`) (codegraph 0.5.0, item 11, amb
     #1247/#1248). Python runs m, then raises ImportError (CPython 3.14). One under `TYPE_CHECKING` never runs, and stays
     as it was."""
-    after: _After | None = None
-    found: list[Import] = []
-    for one in graph.imports:
-        if _looked_up(index, one):
-            after = after or _After(graph, {})
-            lost = f"{one.target}::{one.name}"
-            if after._binds_not(one.target, lost, definition=True) and not _may_bind(index, one, after.ids):
-                one = replace(one, status="missing")
-        found.append(one)
-    return tuple(found)
+    return tuple(
+        replace(one, status="missing")
+        if _looked_up(index, one) and graph._binds_not(one.target, one.name) and not _may_bind(index, one, graph._kinds)
+        else one
+        for one in graph.imports
+    )
 
 
 def _looked_up(index: _Index, one: Import) -> bool:
@@ -1503,24 +1498,14 @@ class _Uses:
 
     def _below(self) -> dict[str, list[str]]:
         """Each builtin type a class here has as a base, written by its bare name (`class C(dict)`), and every class
-        below it here, through the bases each resolves to, once each."""
-        children: dict[str, list[str]] = {}
+        below it here, through the bases each resolves to (`Graph._subclasses`), once each."""
         found: dict[str, list[str]] = {}
         for cls, bases in self.graph._bases.items():
             for target, written in bases:
-                if target:
-                    children.setdefault(target, []).append(cls)
-                elif written in BUILTIN:
+                if not target and written in BUILTIN:
                     found.setdefault(written, []).append(cls)
         for name, held in found.items():
-            seen = dict.fromkeys(held)
-            todo = list(held)
-            while todo:
-                for child in children.get(todo.pop(), ()):
-                    if child not in seen:
-                        seen[child] = None
-                        todo.append(child)
-            found[name] = list(seen)
+            found[name] = list(dict.fromkeys([*held, *(one for cls in held for one in self.graph._subclasses(cls))]))
         return found
 
     def _final(self, path: str, chain: tuple[str, ...], place: _Place | _Reach) -> str:
@@ -1799,7 +1784,7 @@ class _Uses:
         key = (cls, name, dispatch)
         if key not in self.attributes:
             self.attributes[key] = None
-            held = self._up([cls, *(self._down(cls) if dispatch else ())])
+            held = self._up([cls, *(self.graph._subclasses(cls) if dispatch else ())])
             self.attributes[key] = self._agreed([one for each in held for one in self.typed.get(f"{each}.{name}", [])])
         return self.attributes[key]
 
@@ -1811,17 +1796,6 @@ class _Uses:
             if (one := todo.pop()) not in found:
                 found[one] = None
                 todo += [target for target, _written in self.graph._bases.get(one, ()) if target]
-        return list(found)
-
-    def _down(self, cls: str) -> list[str]:
-        """Every class below `cls` here, in order, once each."""
-        found: dict[str, None] = {}
-        todo = [cls]
-        while todo:
-            for below in self.graph._below.get(todo.pop(), ()):
-                if below not in found:
-                    found[below] = None
-                    todo.append(below)
         return list(found)
 
     def _agreed(self, given: list[tuple[str, RawType]]) -> tuple[str, bool] | None:

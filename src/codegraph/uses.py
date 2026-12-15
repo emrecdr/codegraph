@@ -109,7 +109,7 @@ BUILTIN = frozenset(dir(builtins)) | {
     "__static_attributes__",
 }
 #: The callees that read or import what a string names: `getattr(x, "m")`, `importlib.import_module("a.b")`.
-_GETTERS = frozenset({"getattr", "hasattr"})
+_READERS = frozenset({"getattr", "hasattr"})
 _IMPORTERS = frozenset({"import_module", "__import__"})
 #: A method whose first parameter is its class, so calling that makes the class's object.
 _MAKERS = frozenset({"__new__", "__init_subclass__", "__class_getitem__"})
@@ -720,7 +720,7 @@ class _Walk:
             self._push(rest, scope, user, False)
         else:
             self._reach(func, scope, user, "call", shape)
-        if last in _GETTERS and (held := _getattr(node)) is not None:  # `getattr(x, "m")`: the member, read
+        if last in _READERS and (held := _getattr(node)) is not None:  # `getattr(x, "m")`: the member, read
             chain, rest = held
             self._load(scope, chain, node.lineno, "read", user, ".".join(chain), call=False, shape=((), end))
             arguments = []
@@ -997,14 +997,16 @@ class _Walk:
         return RawUse(*head, "local") if call else None
 
     def _ways(self, binder: _Scope, chain: tuple[str, ...], call: bool, node: ast.AST | None) -> list[_How] | None:
-        """The ways of the bindings that may reach a load of `chain`; None for a local's own value read, as most loads
-        are, which is no use unless an import binds it."""
-        ways: list[_How] | None = binder.names[chain[0]]
-        if ways is not None and len(ways) == 1 and ways[0][0] != "item":  # bound once, as most names are
-            return None if len(chain) == 1 and not call and ways[0][0] not in _NAMING else ways
-        if ways is not None and len(ways) > 1:
-            ways = self._at_load(ways, binder, chain, call, node)
-        if ways is None or (ways and len(chain) == 1 and not call and not {how[0] for how in ways} & _NAMING):
+        """The ways of the bindings that may reach a load of `chain` (`_reaching`), where the name is bound other than
+        once (`_local` reads a name bound once); None for a local's own value read, as most loads are, which is no use
+        unless an import binds it, and is never read for its bindings unless one may."""
+        ways = binder.names[chain[0]]
+        alone = len(chain) == 1 and not call
+        if alone and not any(how[0] in _NAMING for how in ways):
+            return None
+        if len(ways) > 1:
+            ways = self._reaching(binder, chain[0], node)
+        if alone and ways and not any(how[0] in _NAMING for how in ways):
             return None
         return self._resolved(ways)
 
@@ -1034,16 +1036,6 @@ class _Walk:
         found = {_element_of(one, part) for one in ways}
         held = found.pop() if len(found) == 1 else None
         return ("typed", *held) if held is not None else _OTHER
-
-    def _at_load(
-        self, ways: list[_How], binder: _Scope, chain: tuple[str, ...], call: bool, node: ast.AST | None
-    ) -> list[_How] | None:
-        """The ways of the bindings that may reach a load of `chain` (`_reaching`), `ways` the name's every way; None
-        for a local's own value read, which is no use unless an import binds it, and is never read for its bindings
-        unless one may."""
-        if len(chain) == 1 and not call and all(how[0] not in _NAMING for how in ways):
-            return None
-        return self._reaching(binder, chain[0], node)
 
     def _reaching(self, binder: _Scope, name: str, node: ast.AST | None) -> list[_How]:
         """The ways of `binder`'s bindings of `name` that may reach the load at `node` (`_Flow`), where the function
@@ -2201,7 +2193,7 @@ def _written(node: ast.expr) -> str:
 def _getattr(node: ast.expr) -> tuple[tuple[str, ...], list[ast.expr]] | None:
     """`getattr(x, "m")` or `hasattr`, `x` a dotted name and `"m"` a name: the member as a chain, and the arguments
     left to read (a default). The graph holds no source text, so a string that is no name is never one."""
-    if not (isinstance(node, ast.Call) and _last(node.func) in _GETTERS and len(node.args) >= 2):
+    if not (isinstance(node, ast.Call) and _last(node.func) in _READERS and len(node.args) >= 2):
         return None
     held, name = _chain(node.args[0]), _identifier(node.args[1])
     if held is None or not name:

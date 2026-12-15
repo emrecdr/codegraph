@@ -53,7 +53,7 @@ from dataclasses import dataclass
 from typing import Literal, NamedTuple, get_args
 
 from .extract import PYTHON
-from .model import Graph, Symbol, Use, UseKind, _file_of, _written_as
+from .model import _MAKER_MARKS, _MAKERS, Graph, Symbol, Use, UseKind, _file_of, _written_as
 
 Side = Literal["base", "head"]
 #: Lines `first` to `last` of a file, 1-based and inclusive, as a diff's hunk gives them.
@@ -357,11 +357,6 @@ def _created(
     return tuple(sorted(found.values(), key=lambda one: (reads[one.side][0].test(one.definition), one)))
 
 
-#: The marks of a class whose `__init__` Python makes from its fields, so that a call creating it passes each field
-#: (sign.py: `dataclasses.dataclass`, a `typing.NamedTuple` base, a pydantic model).
-_MADE = frozenset({"dataclass", "namedtuple", "pydantic"})
-
-
 def _maker_of(graph: Graph, field: str) -> str:
     """The class `field` is a field of, by its id: a variable in the body of a class Python makes the `__init__` of,
     from its fields, and whose parameters sign.py reads (`Symbol.signed`), never an attribute a method of it sets;
@@ -373,7 +368,7 @@ def _maker_of(graph: Graph, field: str) -> str:
     cls, variable = held.get(owner), held.get(qualname)
     if cls is None or variable is None or variable.kind != "variable" or cls.kind != "class":
         return ""
-    return cls.id if cls.signed and _MADE.intersection(cls.marks) and graph._in_body(variable) else ""
+    return cls.id if cls.signed and _MAKER_MARKS.intersection(cls.marks) and graph._in_body(variable) else ""
 
 
 def _taking(graph: Graph, cls: str, name: str) -> list[str]:
@@ -397,9 +392,9 @@ def _passes_on(graph: Graph, cls: str, name: str) -> bool:
     symbol = next((one for one in graph._by_path.get(_file_of(cls), ()) if one.id == cls), None)
     if symbol is None:
         return False
-    if _MADE.intersection(symbol.marks):
+    if _MAKER_MARKS.intersection(symbol.marks):
         return symbol.signed and name in {one.lstrip("*").rstrip("=") for one in symbol.params}
-    return all(f"{cls}.{own}" not in graph._kinds for own in ("__init__", "__new__"))
+    return all(f"{cls}.{own}" not in graph._kinds for own in _MAKERS)
 
 
 def _tested(heads: _Read, bases: _Read, ahead: Mapping[str, str]) -> tuple[str, ...]:
