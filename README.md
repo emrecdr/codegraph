@@ -249,12 +249,12 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
 - `Inherit(symbol, line, base, target)`: a class's base as written (`namedtuple()` for a call, `<expression>` for
   anything else no name writes), `target` its definition's id where resolved.
 - `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
-- `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch)`: a name a definition's code uses,
-  `user` its qualified name (empty for the module's own code; `user_id` is the definition's id, or the path), `name` as
-  written (`self.run`, `Repo().save`, `super().step`, `job.items[].run` for a callee that is no name), `kind` `call`,
-  `read`, `base`, `decorator`, `annotation`, `import` (a module a string names) or `fixture` (a pytest fixture a test or
-  a fixture requests: by a parameter, a `usefixtures` mark or `request.getfixturevalue("name")` of a literal name);
-  `status` as an import's, `local` reaching `symbol` (the deepest definition the name reaches) or
+- `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch, arguments, last, on)`: a name a
+  definition's code uses, `user` its qualified name (empty for the module's own code; `user_id` is the definition's id,
+  or the path), `name` as written (`self.run`, `Repo().save`, `super().step`, `job.items[].run` for a callee that is no
+  name), `kind` `call`, `read`, `base`, `decorator`, `annotation`, `import` (a module a string names) or `fixture` (a
+  pytest fixture a test or a fixture requests: by a parameter, a `usefixtures` mark or `request.getfixturevalue("name")`
+  of a literal name); `status` as an import's, `local` reaching `symbol` (the deepest definition the name reaches) or
   `target` (a file reached as a module), `candidates` where `ambiguous`: each file an ambiguous import answers, or each
   definition a member of an object of one of several classes may be (below); `dispatch` where it is a member of an
   object a subclass may make, so each of `overrides(symbol)`, or of each candidate's, may run instead (one in a test
@@ -264,11 +264,19 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   the name written up to it (`self.writer`) and the call reaches that class's member. A patch's target is a `read` by
   the name as written (`mock.patch("app.db.save")`, `patch.object(Repo, "save")`, `monkeypatch.setattr(Repo, "save",
   fake)`), `unresolved` where renamed, and no use where the patch says `create=True` or `raising=False` and only the
-  target's last part is missing, as it then runs. A use through a `missing` import is `missing` too, reaching that
-  file. A call's `arguments` (0.5.0) are each as written, in order, `""` positional, the keyword's name, `*` for `*x`,
-  `**` for `**x` (`f(1, x, key=2, **opts)` gives `("", "", "key", "**")`), none on any other kind; `last`, the use's
-  last line, a call's to the end of its arguments, 0 only in a record a caller builds. Two calls of one name on one line
-  are two records, each with its arguments.
+  target's last part is missing, as it then runs. A use through a `missing` import is `missing` too, reaching that file.
+  A call's `arguments` (0.5.0) are each as written, in order, `""` positional, the keyword's name, `*` for `*x`, `**`
+  for `**x` (`f(1, x, key=2, **opts)` gives `("", "", "key", "**")`), none on any other kind; `last`, the use's last
+  line, a call's to the end of its arguments, 0 only in a record a caller builds. Two calls of one name on one line are
+  two records, each with its arguments. `on` (0.5.0, amb #1271), on a call reaching a definition alone: what its last
+  name was looked up on, `class` (`C.m`, `mod.C.m`, an alias, a class method's `cls.m` and `super()` in it, `__new__`'s,
+  `__init_subclass__`'s and `__class_getitem__`'s, a `type[C]` declaration's, a function's declared to return one,
+  `obj.Inner.m`), so Python passes a plain method no object, or `object` (a plain method's `self.m` and `super().m`,
+  `obj.m` of `obj: C` or `obj = C()`, `C().m`, a function's declared to return an instance, an attribute's or a
+  variable's value's), so it does; empty for a call looked up on no class or object (a function, a module's member, a
+  class called), and where nothing settles which: a method's receiver under a decorator not read (by its name as
+  written: `property`, `classmethod`, `abstractmethod`, `functools.cache`, a pytest mark and their kin are read), or
+  bindings that disagree. `callers` and every other field read as before.
 
 A definition is `signed`, checked against CPython 3.14's `inspect.signature` and pydantic 2.14 (sign.py says each rule):
 a function or a method with no decorator, or only `staticmethod`, `classmethod`, `abc.abstractmethod`,
@@ -401,10 +409,10 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   keyword), `missing` (a required parameter), or `abstract` (`name` the method left abstract). A call that passes `*x`
   or `**x` is none. Python binds a method as it is called: a function, a static method and `__new__` never, a class
   method, `__init_subclass__` and `__class_getitem__` always, any other method on an object (`self.m(x)`, `C().m(x)`)
-  and never through its class (`C.m(obj, x)`); a class's creation drops its `__init__`'s `self`, a dataclass's,
-  NamedTuple's or pydantic model's made `__init__` taken as it is, a plain subclass of one running its base's. Where a
-  call's record does not say whether its method is bound (the record of `C.m(obj, x)` is that of `obj.m(x)` with `obj =
-  C()`, and `k: type[C]`'s `k.m(obj, x)` that of `obj: C`'s `obj.m(x)`), both are read, and it misfits only where
+  and never through its class (`C.m(obj, x)`), as the call's `on` says (`object` or `class`); a class's creation drops
+  its `__init__`'s `self`, a dataclass's, NamedTuple's or pydantic model's made `__init__` taken as it is, a plain
+  subclass of one running its base's. Where `on` is empty, as on a method whose decorator is not read (a class
+  property, a framework's worker) may be given its class or its object, both are read, and it misfits only where
   neither fits: a call that passes one positional argument too many there is missed, a limit. A call that may run
   several definitions (a diamond's, `super()`'s on two bases, one of several classes' members, a dispatching call's
   overrides a way leads to) misfits only where it fits none of them, each signed, named by the first by id; a
@@ -452,14 +460,18 @@ five tried raising in CPython 3.14; two more of what code calls past (the attrib
 
 Misfits and missing imports, measured for 0.5.0: 50 commits of adk-spec's and adk-review's history, each against its
 parent with git's renames, gave none, as each change was finished in its commit. 39 signatures changed by hand in their
-trees (a required parameter dropped, or a keyword-only one added) misfit 119 of their 122 calls, and nothing else; the
-three left are a method whose binding the record does not say, one argument too many (the limit above); 20 sampled each
-raised TypeError, its why's, under CPython 3.14. Read at one graph, every call of adk-spec, adk-review, codegraph and
-site-packages fits; 64 of the standard library's do not, each shape raising as said under CPython 3.14, 63 in its own
-tests of TypeError (`A().method_two_args("x", "y", x="oops")`) or skipped ones, and one false: idlelib's test sets
+trees (a required parameter dropped, or a keyword-only one added) misfit all 122 of their calls, and nothing else (119
+before `on`: three were a method's whose binding no record said); 20 sampled each raised TypeError, its why's, under
+CPython 3.14. Read at one graph, every call of adk-spec, adk-review, codegraph and site-packages fits; 66 of the
+standard library's do not, each shape raising as said under CPython 3.14, 65 in its own tests of TypeError
+(`A().method_two_args("x", "y", x="oops")`) or skipped ones, and one false: idlelib's test sets
 `run.print_exception = fake` before calling it with an argument, a definition replaced from outside its module, which
 the graph keeps no record of (a limit). The asyncio transports' `super().__init__(extra, loop)`, a mixin's `__init__`
-first in their method order, and `EnumType.__call__`'s `cls.__new__(cls, value)`, the enum's own, are none.
+first in their method order, and `EnumType.__call__`'s `cls.__new__(cls, value)`, the enum's own, are none. Calls of a
+signed instance method left with `on` empty, so read both ways: 0 of adk-spec's 548, 76 of adk-review's 851 (8.9%,
+each in a Textual `@work` method), 0 of codegraph's 640, 35 of site-packages' 6,659 and 9,872 of the standard
+library's 121,320 (8.1%, nearly all in test methods under decorators not read); before `on`, 80%, 41% and 15% of the
+first three were.
 
 ### What a change reaches: `impact`
 
@@ -579,8 +591,8 @@ These shapes hold from one release to the next:
   tuple of `Misfit(use, symbol, why, name)`, `why` one of `too many`, `missing`, `unknown keyword`, `twice`,
   `positional-only` and `abstract`, and `missing_imports`, a tuple of `Import`, each with a default, so a `Delta` built
   by keyword still builds. Limits, named: a candidate set, and a dispatching call's overrides, hold this project's
-  classes alone, so an override outside the project (a plugin's subclass) is not weighed; a method whose binding a
-  call's record does not say is read both ways, so one positional argument too many is missed there; a definition
+  classes alone, so an override outside the project (a plugin's subclass) is not weighed; a method whose call's `on`
+  is empty is read both ways, so one positional argument too many is missed there; a definition
   replaced from outside its module (`module.f = fake` in a test) is read as defined; a metaclass outside the standard
   library's, on a receiver, is not read.
 - `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False, kinds=None) -> Impact`, `changed`
@@ -600,22 +612,22 @@ These shapes hold from one release to the next:
   line and module as written, and `files`, sorted, the files here that would answer it, were their folder on the path.
 - SCHEMA 4 (0.5.0, amb #1247, #1249, #1251, #1252), each new field with a default, so a record a caller builds
   (`Use(path=, user=, line=, name=, kind=, status=, symbol=)`) still builds: `Symbol.params`, `signed` and `marks`;
-  `Use.arguments` and `last`; the status `missing`, an import's and a use's (code that matches every status meets
-  it); and in codegraph_rag, an import edge's words for it, "a name it binds no way, ImportError". Limits, named:
-  attrs' classes are never signed; a plain subclass of a dataclass or a NamedTuple is unsigned, though its call runs
-  the base's made method; a base outside whose own metaclass makes methods otherwise, and a definition another module
-  replaces by assignment (sse_starlette's `Server.handle_exit = ...` of uvicorn's), are not read; `missing` reads a
-  module's names by its own statements and text alone, so a helper elsewhere that writes them by its `__name__` (but
-  enum's) is not read; diff's broken-import rule, read from the two graphs alone, keeps the blind spot the guard
-  closes for `missing` (a module that binds the name through `globals()`, `exec(`, `sys.modules`, a function's
-  `global` or a dunder, its definition removed, is read as breaking an import of it), a limit; a name re-exported
-  through a module here is no mark, and a top-level file here named as a standard-library module (the standard
-  library's own graph) answers for it, so its decorators make none.
+  `Use.arguments`, `last` and `on` (amb #1271: `class`, `object` or empty, on a call reaching a definition alone); the
+  status `missing`, an import's and a use's (code that matches every status meets it); and in codegraph_rag, an import
+  edge's words for it, "a name it binds no way, ImportError". Limits, named: attrs' classes are never signed; a plain
+  subclass of a dataclass or a NamedTuple is unsigned, though its call runs the base's made method; a base outside whose
+  own metaclass makes methods otherwise, and a definition another module replaces by assignment (sse_starlette's
+  `Server.handle_exit = ...` of uvicorn's), are not read; `missing` reads a module's names by its own statements and
+  text alone, so a helper elsewhere that writes them by its `__name__` (but enum's) is not read; diff's broken-import
+  rule, read from the two graphs alone, keeps the blind spot the guard closes for `missing` (a module that binds the
+  name through `globals()`, `exec(`, `sys.modules`, a function's `global` or a dunder, its definition removed, is read
+  as breaking an import of it), a limit; a name re-exported through a module here is no mark, and a top-level file here
+  named as a standard-library module (the standard library's own graph) answers for it, so its decorators make none.
 - The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch,
-  arguments, last)`, with `user_id`, a `fixture` use a request by a parameter, a `usefixtures` mark or (0.5.0, amb #1247, #1249)
-  `request.getfixturevalue` of a literal name, a use's `candidates` each a file the graph lists or else a definition's
-  id (0.5.0: a member of an object of one of several classes, `dispatch` then each candidate's overrides; no field
-  of its own; a limit: a candidate set holds this project's classes alone, so a member a class outside may hold
+  arguments, last, on)`, with `user_id`, a `fixture` use a request by a parameter, a `usefixtures` mark or (0.5.0, amb
+  #1247, #1249) `request.getfixturevalue` of a literal name, a use's `candidates` each a file the graph lists or else a
+  definition's id (0.5.0: a member of an object of one of several classes, `dispatch` then each candidate's overrides;
+  no field of its own; a limit: a candidate set holds this project's classes alone, so a member a class outside may hold
   beside one here is none of them); no `Use` for a member of an object of a type of Python's own, never `external`
   (0.5.0, amb #1258), and for an object declared a builtin (a parameter's `d: dict[str, str]`) or made by `str(x)`,
   `bytes(x)`, `int(x)`, `float(x)` or `complex(x)` of a value (`str()` too, as a call's arguments are not kept with its

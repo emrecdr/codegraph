@@ -154,6 +154,10 @@ class RawUse:
     #: to the end of its arguments (codegraph 0.5.0, items 3 and 13, amb #1247).
     arguments: tuple[str, ...] = ()
     last: int = 0
+    #: Where `members` are read on an object: what that object is, `object` an instance, `class` a class itself (a
+    #: class method's `cls`, a `type[C]` declaration), empty where the bindings do not say, as `model.Use.on` writes it
+    #: once `link` reads the members (codegraph 0.5.0, amb #1271).
+    on: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,6 +202,9 @@ class _Scope:
     parent: _Scope | None
     owner: str = ""
     makes: bool = False
+    #: What a method's first parameter, and `super()` in it, is (`_Walk._receiver`): `object`, `class`, or empty where
+    #: a decorator not read may make it either.
+    receives: str = ""
     names: dict[str, list[_How]] = field(default_factory=dict)
     lines: dict[str, int] = field(default_factory=dict)
     declared: dict[str, str] = field(default_factory=dict)
@@ -391,8 +398,8 @@ class _Walk:
         subclass's object maybe. None named, no evidence, as a function with no annotation gives none."""
         scope, line = body.parent or body, node.lineno
         chain = _yielded(node.returns) if body.yields else _declared(node.returns) or _subscripted(node.returns)
-        if chain and chain[-1] == "Self" and "." in qualname:
-            held: _Given = ("own", tuple(qualname.split(".")[:-1]), 0, False)
+        if chain and _plain(chain)[-1:] == ("Self",) and "." in qualname:  # `-> type[Self]`: the class itself
+            held: _Given = ("own", (*qualname.split(".")[:-1], *chain[len(_plain(chain)) :]), 0, False)
         else:
             held = self._class_named(scope, chain, line, exact=False)
         if held[0] == "unknown":
@@ -449,7 +456,7 @@ class _Walk:
 
     def _class_named(self, scope: _Scope, chain: tuple[str, ...] | None, line: int, *, exact: bool) -> _Given:
         root = self._type(scope, chain, line) if chain else None
-        if root == "" and chain and (own := _python(chain, declared=not exact)) is not None:  # a type of Python's own
+        if root == "" and chain and (own := _python(_plain(chain), declared=not exact)) is not None:  # Python's own
             return ("python", (own[0],), 0, own[1])
         return (*root[0], root[1], exact) if isinstance(root, tuple) else _UNKNOWN_TYPE
 
@@ -542,12 +549,15 @@ class _Walk:
         static method's. `cls` of a class method, or of `__new__`, names the class itself."""
         if scope.kind != "class" or not scope.owner:
             return None
-        decorators = {_last(one) for one in node.decorator_list}
+        decorators = {_last(one.func if isinstance(one, ast.Call) else one) for one in node.decorator_list}
         held = [*node.args.posonlyargs, *node.args.args]
         if "staticmethod" in decorators or not held:
             return None
         body.owner = scope.owner
         body.makes = "classmethod" in decorators or node.name in _MAKERS
+        if all(map(_receiving, node.decorator_list)):
+            classed = {"classmethod", "abstractclassmethod"} & decorators or node.name in _MAKERS
+            body.receives = "class" if classed else "object"
         return held[0]
 
     def _lambda(self, node: ast.Lambda, scope: _Scope, user: str, _typed: bool) -> None:
@@ -936,9 +946,10 @@ class _Walk:
             if how[0] == "literal":
                 named.add(how[1][0])
                 continue
-            if how[0] not in ("typed", "made") or how[1][0] not in BUILTIN or how[1][-1] in _ENTERING:
+            chain = _plain(how[1]) if how[0] in ("typed", "made") else ()
+            if not chain or chain[0] not in BUILTIN or chain[-1] in _ENTERING:
                 return None
-            if self._type(how[2], how[1], how[3]) != "" or (own := _python(how[1], declared=how[0] == "typed")) is None:
+            if self._type(how[2], chain, how[3]) != "" or (own := _python(chain, declared=how[0] == "typed")) is None:
                 return None
             named.add(own[0])
             if not own[1]:
@@ -980,7 +991,7 @@ class _Walk:
         if binder.owner and not binder.parts:
             binder.parts = tuple(binder.owner.split("."))
         if binder.owner and len(chain) > 1:
-            return RawUse(*head, "own", binder.parts, members=chain[1:], dispatch=True)
+            return RawUse(*head, "own", binder.parts, members=chain[1:], dispatch=True, on=binder.receives)
         if binder.makes and call:
             return RawUse(*head, "own", binder.parts, dispatch=True)
         return RawUse(*head, "local") if call else None
@@ -1086,6 +1097,8 @@ class _Walk:
         """A member of an object of the class `chain` names, read at each place it was written, `(scope, line)`: where
         two of them read it as two classes (a name the function binds again between), it is of none. A chain that ends
         `_ENTERED` names what that class's `__enter__` returns, read in `link` as its first member."""
+        on = _classness(chain)
+        chain = _plain(chain)
         while chain and chain[-1] in _ENTERING:
             chain, members = chain[:-1], (chain[-1], *members)
         roots = {self._type(scope, chain, line) for scope, line in places}
@@ -1095,7 +1108,7 @@ class _Walk:
         if isinstance(root, str):  # a builtin's: Python's own type's object no use, any other builtin's result unknown
             return None if _own(chain, declared=dispatch) else RawUse(*head, "local") if call else None
         held, at = root
-        return RawUse(*head, held[0], held[1], members=members, dispatch=dispatch, at=at)
+        return RawUse(*head, held[0], held[1], members=members, dispatch=dispatch, at=at, on=on)
 
     def _type(self, scope: _Scope, chain: tuple[str, ...], line: int) -> _TypeRoot | str | None:
         """Where a type's dotted name is bound, as a use's is: the module's top, a class body, or the function's own
@@ -1131,7 +1144,8 @@ class _Walk:
         while here is not None and here.kind == "comprehension":
             here = here.parent
         if here is not None and here.owner:
-            return RawUse(user, line, name, kind, "super", tuple(here.owner.split(".")), members[:PARTS])
+            owner = tuple(here.owner.split("."))
+            return RawUse(user, line, name, kind, "super", owner, members[:PARTS], on=here.receives)
         return RawUse(user, line, name, kind, "expression") if kind == "call" else None
 
     def _made(
@@ -1333,10 +1347,10 @@ def _typed(ways: list[_How]) -> tuple[tuple[str, ...], tuple[tuple[_Scope, int],
     if len(ways) == 1:  # as most are
         how = ways[0]
         return (how[1], ((how[2], how[3]),), how[0] == "typed") if how[0] in _CLASSED else None
-    if any(how[0] not in _CLASSED for how in ways) or len({how[1] for how in ways}) != 1:
+    if any(how[0] not in _CLASSED for how in ways) or len({_plain(how[1]) for how in ways}) != 1:
         return None
     places = tuple(dict.fromkeys((how[2], how[3]) for how in ways))
-    return ways[0][1], places, any(how[0] == "typed" for how in ways)
+    return _agreeing([how[1] for how in ways]), places, any(how[0] == "typed" for how in ways)
 
 
 #: What follows a fixture's qualified name in a `RawType`'s owner for the value pytest passes a test that requests it:
@@ -1357,6 +1371,17 @@ _MAPPINGS = frozenset({"dict", "Dict", "Mapping", "MutableMapping", "defaultdict
 _ENTERED = "__enter__()"
 _AENTERED = "__aenter__()"
 _ENTERING = frozenset({_ENTERED, _AENTERED})
+#: What ends a type's chain whose value is the class itself, never its object (`type[C]`), and one whose bindings
+#: disagree on that (`_agreeing`), read by `link` for `Use.on`; no name is either.
+CLASS_OF, EITHER_OF = "<class>", "<class?>"
+_CLASSNESS = frozenset({CLASS_OF, EITHER_OF})
+#: The decorators, by their last name as written, that leave a method's first parameter what it is: its object, or for
+#: `classmethod` its class (`_Scope.receives`). Any other may make it either (a class property, a hybrid method).
+_RECEIVING = frozenset(
+    {"property", "cached_property", "setter", "getter", "deleter", "abstractmethod", "abstractproperty", "override"}
+    | {"cache", "lru_cache", "overload", "final", "classmethod", "abstractclassmethod", "contextmanager"}
+    | {"asynccontextmanager", "deprecated", "fixture"}
+)
 #: How deep a loop's target is read through loops over loops' targets (`_Walk._element`).
 _ITEMS = 8
 _OTHER: _How = ("other",)
@@ -1863,19 +1888,49 @@ def _module_of(value: ast.expr | None) -> tuple[str, ...] | None:
 
 def _declared(node: ast.expr | None) -> tuple[str, ...] | None:
     """The one class a declared type names: `T`, `m.T`, `"T"`, `T | None`, `Optional[T]`, `Union[T, None]` or
-    `type[T]`; None for any other. Unwrapped with a loop, never by recursion."""
+    `type[T]`, the last ending `CLASS_OF`, as its value is the class itself, never its object (codegraph 0.5.0, amb
+    #1271: `Use.on`); None for any other. Unwrapped with a loop, never by recursion."""
+    itself = False
     for _ in range(PARTS):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             node = _expression(node.value)
         elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             node = _without_none([node.left, node.right])
         elif isinstance(node, ast.Subscript) and _last(node.value) in ("Optional", "type", "Type"):
+            itself = itself or _last(node.value) != "Optional"
             node = node.slice
         elif isinstance(node, ast.Subscript) and _last(node.value) == "Union":
             node = _without_none(node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice])
         else:
-            return _chain(node) if node is not None else None
+            chain = _chain(node) if node is not None else None
+            return (*chain, CLASS_OF) if chain and itself else chain
     return None
+
+
+def _receiving(node: ast.expr) -> bool:
+    """Whether a method's decorator leaves its first parameter what it is, by its name as written (`_RECEIVING`), or
+    a pytest mark (`pytest.mark.parametrize(...)`), which keeps the function and marks it: a test method's `self`."""
+    held = _chain(node.func if isinstance(node, ast.Call) else node) or ()
+    return bool(held) and (held[-1] in _RECEIVING or held[-2:-1] == ("mark",))
+
+
+def _plain(chain: tuple[str, ...]) -> tuple[str, ...]:
+    """A type's dotted name without the marks of what its value is (`_declared`, `_agreeing`)."""
+    return tuple(one for one in chain if one not in _CLASSNESS) if _CLASSNESS.intersection(chain) else chain
+
+
+def _classness(chain: tuple[str, ...]) -> str:
+    """What a value of a type's chain is, as `RawUse.on` writes it: `class` for the class itself (`type[C]`), empty
+    where the bindings disagree (`EITHER_OF`), `object` for any other."""
+    return "class" if CLASS_OF in chain else "" if EITHER_OF in chain else "object"
+
+
+def _agreeing(chains: list[tuple[str, ...]]) -> tuple[str, ...]:
+    """One type's chains, the same but for what their value is: the chain they agree on, marked `EITHER_OF` where one
+    is the class itself and another its object."""
+    if len(set(chains)) == 1:
+        return chains[0]
+    return (*_plain(chains[0]), EITHER_OF)
 
 
 def _yielded(node: ast.expr | None) -> tuple[str, ...] | None:
@@ -2058,6 +2113,7 @@ def _shaped(one: RawUse, shape: _Shape) -> RawUse:
         one.classes,
         arguments,
         shape[1],
+        one.on,
     )
 
 

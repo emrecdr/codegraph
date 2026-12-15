@@ -118,18 +118,36 @@ def test_a_constructor_s_object_is_bound_and_a_class_body_s_own_function_is_not(
     ]
 
 
-def test_a_call_whose_record_does_not_say_how_it_is_bound_misfits_only_where_neither_reading_fits() -> None:
-    """The record of `C.m(o, 1)` (through the class, unbound) is that of `o.m(1)` with `o = C()` (bound): both are
-    read, and only a call neither fits is told (CPython 3.14: `o.m()` of `def m(self, x)` misses 'x' either way). A
-    limit, named: `o.m(1, 2)` of `def m(self, x)`, too many bound, fits unbound, so it is missed."""
-    m = "class C:\n    def m(self):\n        pass\n"
-    local = "o = C(); o.m()"
-    assert misfits_of(delta_of(*called(m, local, m.replace("(self)", "(self, x)")))) == [
-        ("run", "o.m", "m.py::C.m", "missing", "x")
+def test_a_method_is_bound_as_its_call_s_last_name_was_looked_up() -> None:
+    """`Use.on` (amb #1271): through its class, `C.m(o, 1)` passes `o` as the object (CPython 3.14: it runs for
+    `def m(self, x)` and raises `C.m() takes 1 positional argument but 2 were given` for `def m(self)`); on an object,
+    `o.m(1, 2)` passes it first (`C.m() takes 2 positional arguments but 3 were given` for `def m(self, x)`); a
+    `type[C]` declaration's value is the class, so `k.m(o, 1)` runs for `def m(self, x)`."""
+    m = "class C:\n    def m(self, x):\n        pass\n"
+    assert misfits_of(delta_of(*called(m, "C.m(C(), 1)", m.replace("(self, x)", "(self)")))) == [
+        ("run", "C.m", "m.py::C.m", "too many", "")
     ]
-    assert delta_of(*called(m, "C.m(C())", m.replace("(self)", "(self, x=0)"))).misfits == ()
-    two = "class C:\n    def m(self, x, y):\n        pass\n"
-    assert delta_of(*called(two, "o = C(); o.m(1, 2)", two.replace("x, y", "x"))).misfits == ()
+    two = m.replace("(self, x)", "(self, x, y)")
+    assert misfits_of(delta_of(*called(two, "o = C(); o.m(1, 2)", m))) == [("run", "o.m", "m.py::C.m", "too many", "")]
+    declared = {"m.py": m + "\n\ndef run(k: type[C], o):\n    return k.m(o, 1)\n"}
+    assert delta_of(declared, {"m.py": declared["m.py"].replace("return k", "return 2 and k")}).misfits == ()
+    assert [one.on for one in graph(declared).uses if one.name == "k.m"] == ["class"]
+
+
+def test_a_call_whose_record_does_not_say_how_it_is_bound_misfits_only_where_neither_reading_fits() -> None:
+    """`Use.on` empty where nothing settles it: a method whose decorator is not read may be given its class or its
+    object (a class property, a hybrid method), so `self.m(1, 2)` in it is read both ways, and is a misfit only where
+    neither fits (`self.m()` of `def m(self, x)` misses 'x' either way)."""
+    code = (
+        "def deco(f):\n    return f\n\n\nclass C:\n    def m(self, x, y):\n        pass\n\n    @deco\n"
+        "    def run(self):\n        return self.m(1, 2)\n"
+    )
+    assert [one.on for one in graph({"m.py": code}).uses if one.name == "self.m"] == [""]
+    assert delta_of({"m.py": code}, {"m.py": code.replace("x, y", "x")}).misfits == ()
+    missing = code.replace("self.m(1, 2)", "self.m()")
+    assert misfits_of(
+        delta_of({"m.py": code.replace("self.m(1, 2)", "self.m(1, 2) or self.m")}, {"m.py": missing})
+    ) == [("C.run", "self.m", "m.py::C.m", "missing", "x")]
 
 
 def test_creating_a_class_drops_its_init_s_self_and_a_made_init_is_the_class_s_own() -> None:
@@ -306,3 +324,131 @@ def test_a_call_that_a_class_standing_between_in_a_subclass_s_order_may_take_is_
         "class Mixin:\n    def m(self, x, y):\n        return x\n\n\nclass X(Mixin, O):\n    pass\n"
     )
     assert delta_of({"m.py": mixed}, {"m.py": mixed.replace("self.m(1)", "self.m(1, 2)")}).misfits == ()
+
+
+ON = """import abc
+from m import C as K
+import m
+
+
+class Meta(type):
+    def make(cls):
+        return cls.build()
+
+    def build(cls):
+        return cls
+
+
+def deco(f):
+    return f
+
+
+class D(m.C):
+    X = m.C()
+
+    def __init__(self):
+        self.held = m.C()
+
+    def own(self):
+        self.m(1)
+        super().m(1)
+        self.held.m(1)
+
+    @classmethod
+    def made(cls, o):
+        cls.m(o, 1)
+        super().m(o, 1)
+        cls.k(1)
+
+    def __init_subclass__(cls):
+        cls.k(1)
+
+    @deco
+    def odd(self):
+        self.m(1)
+
+
+def made() -> m.C:
+    return m.C()
+
+
+def kind() -> type[m.C]:
+    return m.C
+
+
+def f(obj: m.C, t: type[m.C], u: "type[m.C] | None", o):
+    m.C.m(o, 1)
+    K.m(o, 1)
+    D.m(o, 1)
+    m.C().m(1)
+    obj.m(1)
+    t.m(o, 1)
+    u.m(o, 1)
+    made().m(1)
+    kind().m(o, 1)
+    D.X.m(1)
+    local = m.C()
+    local.m(1)
+    m.helper(1)
+    m.C(1)
+    o.m(1)
+"""
+
+
+def test_a_call_says_what_its_last_name_was_looked_up_on() -> None:
+    """`Use.on` (codegraph 0.5.0, amb #1271), on each call reaching a definition: `class` through a class (`m.C.m`, an
+    alias, a subclass), a class method's `cls` and `super()` in it, `__init_subclass__`'s, a `type[C]` declaration and
+    a function declared to return one; `object` on a receiver of a plain method and `super()` in it, a constructor's
+    object, a declared or made local, a function declared to return an instance, an attribute's value, a class's
+    variable's; empty for a module's function, a class called, a method a decorator not read may bind either way, and
+    any call reaching nothing here. A metaclass's method's receiver is its object, a class, looked up on the
+    metaclass as an object of it (CPython 3.14 binds `cls.build()` in `Meta.make`)."""
+    files = {
+        "m.py": "class C:\n    def m(self, x):\n        pass\n\n    @classmethod\n    def k(cls, x):\n"
+        "        pass\n\n\ndef helper(x):\n    pass\n",
+        "u.py": ON,
+    }
+    found = {(one.user, one.name): one.on for one in graph(files).uses if one.path == "u.py" and one.kind == "call"}
+    assert found == {
+        ("Meta.make", "cls.build"): "object",
+        ("D.own", "self.m"): "object",
+        ("D.own", "super().m"): "object",
+        ("D.own", "self.held.m"): "object",
+        ("D.__init__", "m.C"): "",
+        ("D.X", "m.C"): "",
+        ("D.made", "cls.m"): "class",
+        ("D.made", "super().m"): "class",
+        ("D.made", "cls.k"): "class",
+        ("D.__init_subclass__", "cls.k"): "class",
+        ("D.odd", "self.m"): "",
+        ("made", "m.C"): "",
+        ("f", "m.C.m"): "class",
+        ("f", "K.m"): "class",
+        ("f", "D.m"): "class",
+        ("f", "m.C"): "",
+        ("f", "m.C().m"): "object",
+        ("f", "obj.m"): "object",
+        ("f", "t.m"): "class",
+        ("f", "u.m"): "class",
+        ("f", "made"): "",
+        ("f", "made().m"): "object",
+        ("f", "kind"): "",
+        ("f", "kind().m"): "class",
+        ("f", "D.X.m"): "object",
+        ("f", "local.m"): "object",
+        ("f", "m.helper"): "",
+        ("f", "o.m"): "",
+    }
+
+
+def test_a_class_defined_again_in_one_list_is_not_read_for_the_code_before_it() -> None:
+    """`x = X()` between a function's two `class X` statements runs the first's methods (CPython 3.14: `x.f()` runs
+    `def f(self)`), where the graph keeps the second, `def f()`: it is unsigned, as sign.py leaves a definition its
+    scope binds again, and `x.f()` is no misfit (the standard library's test_super)."""
+    code = (
+        "def run():\n    class X:\n        def f(self):\n            return 1\n\n    x = X()\n    x.f()\n\n"
+        "    class X:\n        def f():\n            return 2\n\n    return X\n"
+    )
+    g = graph({"m.py": code})
+    assert [one.signed for one in g.symbols if one.qualname == "run.<locals>.X.f"] == [False]
+    assert delta_of({"m.py": code.replace("x.f()", "x")}, {"m.py": code}).misfits == ()

@@ -4126,6 +4126,30 @@
         ],
         "missing_imports": []
       }
+    },
+    {
+      "name": "a method looked up on its class is passed no object, and one looked up on an object is: the two calls read apart",
+      "from": "codegraph 0.5.0, Use.on (amb #1271) and the graph diff's misfits: under CPython 3.14 the base's Rotating(\"f\", \"a\") runs; the head's runs Handler.__init__(self, filename, mode), its encoding dropped, which fits only unbound (on \"class\": bound, it would take four), then raises TypeError: Handler.emit() takes 2 positional arguments but 3 were given at self.emit(\"opened\", 1), which misfits only bound (on \"object\"). Real shape: CPython 3.14's Lib/logging/handlers.py:161, BaseRotatingHandler.__init__(self, filename, mode, ...)",
+      "files": {
+        "handlers.py": "class Handler:\n    def __init__(self, filename, mode=\"a\", encoding=None):\n        self.filename = filename\n\n    def emit(self, record, level=0):\n        return record\n\n\nclass Rotating(Handler):\n    def __init__(self, filename, mode):\n        Handler.__init__(self, filename, mode)\n        self.emit(\"opened\", 1)\n"
+      },
+      "head": {
+        "handlers.py": "class Handler:\n    def __init__(self, filename, mode=\"a\"):\n        self.filename = filename\n\n    def emit(self, record):\n        return record\n\n\nclass Rotating(Handler):\n    def __init__(self, filename, mode):\n        Handler.__init__(self, filename, mode)\n        self.emit(\"opened\", 1)\n"
+      },
+      "broken": {
+        "uses": [],
+        "misfits": [
+          [
+            "handlers.py",
+            "Rotating.__init__",
+            "self.emit",
+            "call",
+            "handlers.py::Handler.emit",
+            "too many",
+            ""
+          ]
+        ]
+      }
     }
   ]
 }

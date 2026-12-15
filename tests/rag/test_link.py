@@ -132,13 +132,23 @@ def test_a_consumer_s_uses_of_another_repository_s_code_cross_with_their_kind_an
     # resolves (`o.total`, an untyped parameter's) are never among them.
     assert uses == (
         Use(here, "Big", 15, "Order", "base", "local", symbol=order, last=15),
+        # each call reaching a method says what its name was looked up on (codegraph 0.5.0, `Use.on`, amb #1271)
         Use(
-            here, "Big.extra", 20, "shared.models.Order.total", "call", "local", symbol=total, arguments=("",), last=20
+            here,
+            "Big.extra",
+            20,
+            "shared.models.Order.total",
+            "call",
+            "local",
+            symbol=total,
+            arguments=("",),
+            last=20,
+            on="class",
         ),
-        Use(here, "Big.total", 17, "super().total", "call", "local", symbol=total, last=17),
+        Use(here, "Big.total", 17, "super().total", "call", "local", symbol=total, last=17, on="object"),
         Use(here, "make", 12, "Order", "call", "local", symbol=order, last=12),
         Use(here, "report", 6, "Order", "annotation", "local", symbol=order, last=6),
-        Use(here, "report", 7, "order.total", "call", "local", symbol=total, dispatch=True, last=7),
+        Use(here, "report", 7, "order.total", "call", "local", symbol=total, dispatch=True, last=7, on="object"),
     )
 
 

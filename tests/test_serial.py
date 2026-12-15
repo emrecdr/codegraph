@@ -269,3 +269,21 @@ def test_json_reads_back_schema_4_s_fields_and_refuses_records_link_never_makes(
     for one in crafted:
         with pytest.raises(ValueError, match=r"as this library writes|status|last line"):
             Graph.from_json(one.to_json())
+
+
+def test_json_reads_back_what_a_call_s_name_was_looked_up_on_and_refuses_it_on_any_other_record() -> None:
+    """`Use.on` (codegraph 0.5.0, amb #1271): `class` or `object` on a call reaching a definition alone; one another
+    hand wrote on a read, on a call that reaches nothing here, or of a value no `On` names, is refused."""
+    g = graph({"m.py": "class C:\n    def m(self):\n        return self.m()\n\n\ndef f(o: C):\n    o.m\n    g()\n"})
+    assert Graph.from_json(g.to_json()) == g
+    called = next(one for one in g.uses if one.name == "self.m")
+    read = next(one for one in g.uses if one.name == "o.m")
+    nowhere = next(one for one in g.uses if one.name == "g")
+    assert (called.on, read.on, nowhere.on) == ("object", "", "")
+
+    def changed(old: object, **fields: object) -> Graph:
+        return replace(g, uses=tuple(replace(one, **fields) if one == old else one for one in g.uses))
+
+    for one in (changed(read, on="object"), changed(nowhere, on="class"), changed(called, on="instance")):
+        with pytest.raises(ValueError, match=r"looked up on|of its annotated type|as this library writes"):
+            Graph.from_json(one.to_json())

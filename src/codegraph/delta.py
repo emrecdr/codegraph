@@ -67,11 +67,11 @@ Since codegraph 0.5.0 (amb #1247, #1249, #1251, #1252, #1248): the head's calls 
 of a name their module binds no way (`missing_imports`, status `missing`), one a removed name breaks left to
 `broken_imports`. Each what the base did not hold so, paired as a use or an import is. Never guessed: a call may run
 several definitions (a diamond's, `super()`'s on two bases, one of several classes' members, a dispatching call's
-overrides), and is a misfit only where it fits none, each signed and each what runs; where its record does not say
-whether a method is bound, both readings are taken (`_Fits._receiver`). Checked against CPython 3.14 by tests that run
-each shape, and on the standard library's 321,802 calls: 64 misfits, 63 raising TypeError (its tests of it), one a
-test's `run.print_exception = fake`, a definition replaced from outside its module, which no graph records (a
-limit)."""
+overrides), and is a misfit only where it fits none, each signed and each what runs; a method is bound as its call's
+last name was looked up (`Use.on`, amb #1271: `class` unbound, `object` bound), and where nothing settles that, both
+readings are taken (`_bindings`). Checked against CPython 3.14 by tests that run each shape, and on the standard
+library's 321,802 calls: 66 misfits, 65 raising TypeError (its tests of it), one a test's `run.print_exception =
+fake`, a definition replaced from outside its module, which no graph records (a limit)."""
 
 from __future__ import annotations
 
@@ -616,6 +616,24 @@ def _misfit_of(params: tuple[str, ...], arguments: tuple[str, ...], bound: bool)
     )
 
 
+def _bindings(one: Symbol, use: Use) -> tuple[bool, ...]:
+    """Whether Python passes the object or the class first, for each reading of the call (CPython 3.14): a function, a
+    static method and `__new__`, never; a class method, `__init_subclass__` and `__class_getitem__`, always; any other
+    method as its call's last name was looked up (`Use.on`, amb #1271): on an object, bound, on a class (`C.m(obj, x)`),
+    not. Where it says neither, a bare name is a class body's own function, as defined, and any other is read both
+    ways: a parameter's member whose method's decorator is not read, a class's or an object's alike."""
+    if one.kind == "function":
+        return (False,)
+    name = one.qualname.rpartition(".")[2]
+    if "staticmethod" in one.marks or name == _STATIC:
+        return (False,)
+    if "classmethod" in one.marks or name in _CLASS_BOUND:
+        return (True,)
+    if use.on:
+        return (use.on == "object",)
+    return (True, False) if "." in use.name else (False,)
+
+
 def _keywords(held: _Signature, named: list[str], given: int) -> tuple[str, str] | None:
     """The first keyword that cannot be taken, as CPython 3.14 reads them in the order written: one no parameter
     takes by name, where no `**kwargs` takes it, is `positional-only` where any keyword names a parameter taken by
@@ -699,8 +717,7 @@ class _Fits:
         reached. A member of a `typing.Protocol` class, dispatched, is none: an object of any class holding the members
         may run it, which no override lists; nor is one on a metaclass's own receiver (`_on_metaclass`). Checked last,
         as most calls fit: each is what runs (`_first`, and `_super_runs` for `super()`'s)."""
-        receiver = self._receiver(use)
-        found = self._against(reached[0], use, receiver)
+        found = self._against(reached[0], use)
         if not isinstance(found, tuple) or self._on_metaclass(use):
             return None
         others = reached[1:]
@@ -709,64 +726,22 @@ class _Fits:
                 return None
             others += [other for one in reached for other in self.graph.overrides(one)]
             others = [one for one in others if one in reached or self.graph._may_run(use.path, one)]
-        if any(not isinstance(self._against(one, use, receiver), tuple) for one in others):
+        if any(not isinstance(self._against(one, use), tuple) for one in others):
             return None
         held = {*reached, *others}
         if not all(self._first(one, held) for one in held):
             return None
         return (reached[0], *found) if not use.name.startswith("super().") or self._super_runs(use, reached) else None
 
-    def _against(self, definition: str, use: Use, receiver: str) -> tuple[str, str] | bool | None:
+    def _against(self, definition: str, use: Use) -> tuple[str, str] | bool | None:
         """Why the call misfits a function's or a method's signature, else True where it fits, or None where it is not
-        read: the definition unsigned. Where the record does not say whether a method is bound (`_receiver`), both
+        read: the definition unsigned. Where the record does not say whether a method is bound (`_bindings`), both
         readings are taken, and it misfits only where neither fits, named by the bound one's why."""
         one = self.symbols.get(definition)
         if one is None or not one.signed:
             return None
-        found = [_misfit_of(one.params, use.arguments, bound) for bound in self._bindings(one, receiver)]
+        found = [_misfit_of(one.params, use.arguments, bound) for bound in _bindings(one, use)]
         return found[0] if all(found) else True
-
-    def _bindings(self, one: Symbol, receiver: str) -> tuple[bool, ...]:
-        """Whether Python passes the object or the class first, for each reading of the call (CPython 3.14): a
-        function, a static method and `__new__`, never; a class method, `__init_subclass__` and `__class_getitem__`,
-        always; any other method, on an object and never through its class (`C.m(obj, x)`), and where the record does
-        not say which, both."""
-        if one.kind == "function":
-            return (False,)
-        name = one.qualname.rpartition(".")[2]
-        if "staticmethod" in one.marks or name == _STATIC:
-            return (False,)
-        if "classmethod" in one.marks or name in _CLASS_BOUND:
-            return (True,)
-        return {"object": (True,), "class": (False,)}.get(receiver, (True, False))
-
-    def _receiver(self, use: Use) -> str:
-        """What a call's method was looked up on, where its record says so: `class` for a bare name, a class body's own
-        function (`helper(x)` in the class's body); `object` for a constructor's object (`C().m`, no dispatch: a
-        declared return dispatches, and may be a class, `-> type[C]`); the user's own receiver or `super()` as the
-        user is bound (`_own`); else empty, not told: the record of `C.m(obj, x)` is that of `obj.m(x)`, `obj = C()`,
-        and `k: type[C]`'s `k.m(obj, x)` that of `obj: C`'s `obj.m(x)` (probed on SCHEMA 4)."""
-        prefix, dot, _name = use.name.rpartition(".")
-        if not dot:
-            return "class"
-        if prefix == "super()":
-            return self._own(use)
-        if prefix.endswith(")"):
-            return "" if use.dispatch else "object"
-        user = self.symbols.get(use.user_id)
-        receiver = user.params[0] if user is not None and user.kind == "method" and user.params else ""
-        return self._own(use) if use.dispatch and prefix == receiver else ""
-
-    def _own(self, use: Use) -> str:
-        """What the user's own first parameter, and `super()` in it, is: the class, in a class method, `__new__`,
-        `__init_subclass__` or `__class_getitem__`; the object, in any other method; read only where the user is
-        signed, so no decorator but those that keep it made it otherwise (a metaclass's static method, a class
-        property), and never in a static method, which has none."""
-        user = self.symbols.get(use.user_id)
-        if user is None or user.kind != "method" or not user.signed or "staticmethod" in user.marks:
-            return ""
-        name = user.qualname.rpartition(".")[2]
-        return "class" if "classmethod" in user.marks or name in (_STATIC, *_CLASS_BOUND) else "object"
 
     def _owner_marks(self, definition: str) -> tuple[str, ...]:
         """The marks of the class a method is defined in (`protocol` among them)."""

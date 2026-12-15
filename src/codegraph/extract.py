@@ -403,7 +403,9 @@ class _Walker:
         if again := self.block_of.get(id(node), 0) in self.defined_in.get(named, ()):
             self._forget(named)
         qualname = self._define(node, prefix, "class")
-        if typing:  # never runs: not the one a call makes (sign.py)
+        # never runs, or is not the one code before it runs (sign.py): `x = X()` between a function's two `class X`
+        # runs the first's methods (codegraph 0.5.0, diff's misfits: the standard library's test_super)
+        if typing or again:
             self.again.add(qualname)
         for base in node.bases:
             written = _base_written(base)

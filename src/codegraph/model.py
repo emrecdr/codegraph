@@ -31,6 +31,10 @@ Via = Literal["imports", "name"]
 #: How a definition's code uses a name: calls it, reads it, names it as a base, a decorator or in an annotation,
 #: imports the module a string names (`importlib.import_module("a.b")`), or requests the pytest fixture of that name.
 UseKind = Literal["call", "read", "base", "decorator", "annotation", "import", "fixture"]
+#: What a call's last name was looked up on, where the call reaches a definition (`Use.on`, codegraph 0.5.0, amb #1271):
+#: a class itself (`C.m`, `mod.C.m`, a class method's `cls.m`, a `type[C]` declaration's), an object (`self.m`, `obj.m`
+#: of `obj: C`, `C().m`, `super().m`, a variable's value's), or empty where none was, or nothing settles which.
+On = Literal["", "class", "object"]
 #: What CPython's `__qualname__` puts after a function's name for what it defines inside: a class made in a function
 #: is `outer.<locals>.Cls`, its method `outer.<locals>.Cls.m`, and the graph names them so (codegraph 0.5.0, item 5,
 #: amb #1214/#1215; the id agreed with adk-review in #1219). No identifier holds it, so no other name is one of these.
@@ -141,7 +145,11 @@ class Use:
     A call's `arguments` (codegraph 0.5.0, item 3, amb #1247): each as written, in order, `""` for a positional one,
     its name for a keyword, `*` for `*x` and `**` for `**x`, so `f(1, x, key=2, **opts)` gives `("", "", "key",
     "**")`; none on any other kind. `last`, the use's last line, a call's to the end of its arguments (item 13), 0
-    where not given, as in a record a caller builds; every record `link` makes gives it."""
+    where not given, as in a record a caller builds; every record `link` makes gives it. `on` (amb #1271), on a call
+    reaching a definition alone: what its last name was looked up on (`On`), `class` (`C.m(obj, x)`, the method
+    unbound) or `object` (`obj.m(x)`, bound), as Python passes a method its object only where it is looked up on one;
+    empty where the name was looked up on no class or object (a function, a module's member) or nothing settles which
+    (a parameter's member whose method's decorator is not read)."""
 
     path: str
     user: str
@@ -155,6 +163,7 @@ class Use:
     dispatch: bool = False
     arguments: tuple[str, ...] = ()
     last: int = 0
+    on: On = ""
 
     @property
     def user_id(self) -> str:
@@ -931,7 +940,7 @@ _IDS = {("imports", "symbol"), ("inherits", "symbol"), ("inherits", "target"), (
 _PLAIN = {"str": str, "int": int, "bool": bool}
 _CHOICES = {
     name: frozenset(get_args(held))
-    for name, held in (("Kind", Kind), ("Status", Status), ("Via", Via), ("UseKind", UseKind))
+    for name, held in (("Kind", Kind), ("Status", Status), ("Via", Via), ("UseKind", UseKind), ("On", On))
 }
 #: The statuses of a record that names a file here it reaches: `local`, and `missing`, whose file Python runs first.
 _NAMES_FILE = frozenset({"local", "missing"})
@@ -1053,6 +1062,8 @@ def _uses_hold(graph: Graph, ids: set[str], read: set[str]) -> None:
         raise ValueError("a use's line is not from 1, or its last line is before it")
     if any(not _called_as_written(one) for one in graph.uses):
         raise ValueError("a use's arguments are not as this library writes them, or on no call")
+    if any(one.on and not _on_as_written(one, files) for one in graph.uses):
+        raise ValueError("a use says what its name was looked up on, and is no call reaching a definition")
     dispatching = (one for one in graph.uses if one.dispatch and not files.isdisjoint(one.candidates))
     if stray := next((one for one in graph.uses if not _agrees_use(one)), None) or next(dispatching, None):
         raise ValueError(f"a use's status, {stray.status!r}, disagrees with what it reaches")
@@ -1076,6 +1087,14 @@ def _signed_as_written(one: Symbol) -> bool:
 def _called_as_written(one: Use) -> bool:
     """A use's `arguments` as `link` gives them: on a call alone, each positional, a keyword's name, `*` or `**`."""
     return not one.arguments or (one.kind == "call" and all(_ARGUMENT.fullmatch(held) for held in one.arguments))
+
+
+def _on_as_written(one: Use, files: set[str]) -> bool:
+    """A use's `on` as `link` gives it: on a call alone, reaching a definition, `local`, or among several classes'
+    members, `ambiguous` with no file among its candidates (codegraph 0.5.0, amb #1271)."""
+    if one.kind != "call":
+        return False
+    return bool(one.symbol) if one.status == "local" else one.status == "ambiguous" and files.isdisjoint(one.candidates)
 
 
 def _held(owners: Iterable[str], read: set[str], named: Iterable[str], ids: set[str]) -> None:

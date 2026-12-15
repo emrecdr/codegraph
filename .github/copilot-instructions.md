@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1373 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1388 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -100,9 +100,10 @@ protocol declares (`_protocols`, typing's own names out): leads, never callers. 
 `Use` is a name a definition's code uses (`user` its qualified name, empty for the module's own code; a class made in a
 function its code's user, its name a local of the function, read by the bindings that reach the load and reached by
 name nowhere else), with what it
-reaches as an import's `status` says: `symbol` or `target`, `candidates` where ambiguous, `dispatch` where an override
-may run instead; an override in a test file only where a way leads its object to the use (`model._Ways`: one file
-reaches both files, by imports, a string's import and fixture requests; an unparsed file or an unresolved fixture
+reaches as an import's `status` says: `symbol` or `target`, `candidates` where ambiguous, `on` on a call reaching a
+definition (`class` or `object`, what its last name was looked up on; empty where nothing says), `dispatch` where an
+override may run instead; an override in a test file only where a way leads its object to the use (`model._Ways`: one
+file reaches both files, by imports, a string's import and fixture requests; an unparsed file or an unresolved fixture
 request on either side keeps it; codegraph 0.5.0, amb #1214/#1215: a contract test's `repo.add()` ran another test
 file's `FakeRepo.add`). A call or a decorator whose name goes on past the definition it reaches (`f.cache_clear()`,
 `self.writer.run()`) is a `read` of it and the call as written, `unresolved` (`external` past a class with a base
@@ -155,13 +156,19 @@ in CPython 3.14's order and words (`too many`, `missing`, `unknown keyword`, `tw
 `ABCMeta` reads it), never a call passing `*` or `**`, a call site's several records one call (`_call_key`), with each
 override a dispatching call may run a misfit only where it fits none (each signed, named by the first by id), never a
 Protocol's member dispatched; bound as Python binds (a function, a static method and `__new__` never, a class method
-always, another method on an object, never through its class), where the record does not say which (`_receiver`: the
-record of `C.m(obj, x)` is that of `obj.m(x)`) both ways, a misfit only where neither fits (a limit: one positional
-argument too many is missed there); a creation drops `__init__`'s or `__new__`'s first parameter; only where the
-definition is what runs (`_alone`, `_plain_headers`, `_on_metaclass`, `_super_runs`); and `missing_imports`, each head
-import of status `missing` the base did not hold so, one the change breaks by removing the name left to
-`broken_imports`. Each what the base did not hold so, paired as uses and imports are. A named limit: a definition
-replaced from outside its module (a test's `module.f = fake`) is read as defined (the standard library's one of 64).
+always, another method on an object, never through its class, as the call's `Use.on` says, amb #1271), where `on` is
+empty both ways, a misfit only where neither fits (a limit: one positional argument too many is missed there); a
+creation drops `__init__`'s or `__new__`'s first parameter; only where the definition is what runs (`_alone`,
+`_plain_headers`, `_on_metaclass`, `_super_runs`); and `missing_imports`, each head import of status `missing` the base
+did not hold so, one the change breaks by removing the name left to `broken_imports`. Each what the base did not hold
+so, paired as uses and imports are. A named limit: a definition replaced from outside its module (a test's `module.f =
+fake`) is read as defined (the standard library's one of 66). `Use.on` is link's (`_Uses.on`): `class` where the call's
+last name is looked up on a class (`C.m`, an alias, a class method's `cls`, `__new__`'s, `__init_subclass__`'s,
+`__class_getitem__`'s, a `type[C]` declaration, uses.py's `CLASS_OF` carried through `RawType`'s chain and `_Typed`'s
+class), `object` on an object (a plain method's receiver, `super()` in it, a declared or made object, a value), empty
+elsewhere (a receiver under a decorator `_RECEIVING` does not name, bindings that disagree) and on any record but a call
+reaching a definition, which `from_json` refuses; every other field reads as before. A class defined again in one list
+is not settled for sign.py (extract's `again`).
 
 sign.py says how a definition is called (codegraph 0.5.0, SCHEMA 4, item 3, amb #1247/#1249/#1251/#1252; the owner's
 approvals of 2026-12-15): `Symbol.params` (as Python writes them, names only, `/` and a bare `*` kept), `signed`

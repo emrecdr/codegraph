@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1373 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1388 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -102,7 +102,9 @@ a module a string imports), by `path` and `user` (the definition's qualified nam
 `user_id` its path; a class made in a function is its code's user, its name a local of the function, read there by the
 bindings that reach the load, and nothing outside reaches it by name), with what it reaches as an import's `status`
 gives it: `symbol` (the deepest definition reached) or
-`target` (a file), `candidates` where ambiguous, `dispatch` where an override may run instead (`overrides`); an override
+`target` (a file), `candidates` where ambiguous, `on` on a call reaching a definition (what its last name was looked
+up on, `class` or `object`, empty where nothing says; diff reads a method's binding by it, amb #1271), `dispatch` where
+an override may run instead (`overrides`); an override
 in a test file (the caller's `tests` rule) only where a way leads its object to the use (`model._Ways`,
 `Graph._may_run`: one file reaches both the use's file and the override's, by imports, a string's import and fixture
 requests; either side reaching an unparsed file or an unresolved fixture request keeps it), so a contract test's
@@ -226,17 +228,24 @@ site's records are one call (`_call_key`: a diamond's or `super()`'s several def
 dispatching call may run (a way leading to a test file's, `_may_run`) it is a misfit only where it fits none, each
 signed, named by the first by id; a `typing.Protocol`'s member dispatched is none. Bound: a function, a static method
 and `__new__` never, a class method, `__init_subclass__` and `__class_getitem__` always, another method on an object and
-never through its class, as the record says it (`_Fits._receiver`: a class body's bare name; `X().m` with no dispatch;
-the user's own receiver or `super()`, by the user's marks), elsewhere both ways and a misfit only where neither fits, as
-the record of `C.m(obj, x)` is that of `obj.m(x)` and `k: type[C]`'s that of `obj: C`'s (a limit: one positional
-argument too many is missed there). A class's creation drops its `__init__`'s or `__new__`'s first parameter, a `signed`
-class's made one taken as it is, a plain subclass of one running its base's. Each only where the definition is what
+never through its class, as the call's `Use.on` says (`object`, `class`; a bare name, a class body's own function, as
+defined), and where `on` is empty both ways, a misfit only where neither fits (a limit: one positional argument too
+many is missed there). `on` (amb #1271) is link's: `_Uses.on`, set where the call's last name is looked up, `_members`
+on a class (`C.m`, an alias, `obj.Inner.m`), `_on` on a value, an object unless uses.py marks it the class itself
+(`CLASS_OF`, from `_declared` crossing `type[...]`; a class method's `cls`, `__new__`'s, `__init_subclass__`'s and
+`__class_getitem__`'s, `_Scope.receives`) or either (`EITHER_OF`, bindings that disagree), carried through `RawType`'s
+chain, `_Typed`'s class (`_ITSELF`, `_EITHER`) and `RawUse.on`; empty on a receiver under a decorator `_RECEIVING` does
+not name (by its name as written, a pytest mark kept), and on any record but a call reaching a definition (`from_json`
+refuses one). Every other field reads as before: `type[C]` reaches `C.m` with dispatch, as it did. A class defined
+again in one list is not settled for sign.py (extract's `again`): code before the second runs the first's methods. A
+class's creation drops its `__init__`'s or `__new__`'s first parameter, a `signed` class's made one taken as it is, a
+plain subclass of one running its base's. Each only where the definition is what
 runs: no base outside, maker or decorated class on another way up the bases (`_alone`: `Inherit` keeps no order of the
 bases on one line), no metaclass read in a class statement (`_plain_headers`) nor on a metaclass's own receiver
 (`_on_metaclass`), and for `super()` no class below the definition's off the user's class's way (`_super_runs`, C3).
 Missing imports: each head import of status `missing` the base did not hold so, paired by path, module, name and bound;
 one the change breaks by removing the name stays `broken_imports`', with its `lost`. Measured: no misfit in adk-spec,
-adk-review, codegraph or site-packages; 64 in the standard library, 63 raising (its tests of TypeError), one a test's
+adk-review, codegraph or site-packages; 66 in the standard library, 65 raising (its tests of TypeError), one a test's
 `run.print_exception = fake` (a named limit: a definition replaced from outside its module is read as defined).
 
 reach.py's `impact(base, head, changed, *, depth, budget, moved, tests, kinds) -> Impact` says what a change reaches,
