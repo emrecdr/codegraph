@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1013 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1017 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -143,9 +143,12 @@ head-side definition's read on the head and a base-side one's on the base, one b
 changed one never, source before tests (tests only with `tests`), nearest first, the first `budget`; `tests`, those that
 hold a changed definition, hold a user the walk through the tests finds, or reach a changed file (`tests_for`), by head
 path; and what it is at least of: `unresolved` per step (the `possible_callers` of what the step before reached, but in
-code listed already), `cut` per depth, `unparsed`. A file's importers run its module code and are no users
-(`Graph.importers`). codegraph_rag's `impact_of_diff` reads its mapping and walk from here (`code_lines`, `innermost`,
-`within`, `ref_of`, `walk`, and the records `Ref` and `UseStep`): one rule, never a copy.
+code listed already), `cut` per depth, `unparsed`; and apart, `overrides` (`Override(side, changed, override)`), each
+override of a method a changed line is in, as `Graph.overrides` gives it, never of what `within` adds (a class's
+decorator changed lists none), a changed one never, tests only with `tests`, one both sides find the head's:
+adk-review's ask (amb #1247, #1249). A file's importers run its module code and are no users (`Graph.importers`).
+codegraph_rag's `impact_of_diff` reads its mapping and walk from here (`code_lines`, `innermost`, `within`, `ref_of`,
+`walk`, and the records `Ref` and `UseStep`): one rule, never a copy.
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see

@@ -10,7 +10,7 @@ from .build import build
 from .delta import BrokenImport, BrokenUse, Delta, diff
 from .extract import FileFacts, facts_of
 from .model import SCHEMA, VERSION, Covers, File, Graph, Import, Inherit, Symbol, Use, looks_like_test
-from .reach import Changed, Impact, Touched, User, UseStep, impact
+from .reach import Changed, Impact, Override, Touched, User, UseStep, impact
 
 __all__ = [
     "SCHEMA",
@@ -26,6 +26,7 @@ __all__ = [
     "Impact",
     "Import",
     "Inherit",
+    "Override",
     "Symbol",
     "Touched",
     "Use",

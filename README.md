@@ -401,6 +401,11 @@ Its `Impact` holds sorted tuples:
 - `tests`: the tests that reach a changed definition, by their head paths: each holding one, each holding a user the
   walk through the tests finds (a conftest.py fixture and the tests requesting it among them), and each that imports,
   names or takes from a changed file (`tests_for`); a test the change deletes is none.
+- `overrides`: `Override(side, changed, override)`, each override of a method a changed line is in, as its side's
+  `Graph.overrides` gives it: what a call dispatching to the changed method may run instead, so a review sees whether
+  each still agrees. Only the methods the changed lines are in, never those inside a changed class (its decorator
+  changed lists none); one the change changes too is none, one in a test file only with `tests`, and one both sides
+  find is listed once, the head's; source before tests.
 - What it is at least of: `unresolved`, at each step from the first, the calls no graph resolves that may run what the
   step before reached (`possible_callers`), but those in code listed already; `cut`, at each depth from the first, the
   users the budget left out; and `unparsed`, the files not parsed on a side read.
@@ -472,7 +477,8 @@ These shapes hold from one release to the next:
 - `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False, kinds=None) -> Impact`, `changed`
   mapping a path to `Changed(base, head)`, each a tuple of `(first, last)`; and `Impact`'s `changed` (`Touched(side,
   id)`), `users` (`User(side, definition, hops, via)`, `via` a tuple of `UseStep(user, line, used, name, kind, through,
-  dispatch, ambiguous)`), `tests`, `unresolved`, `cut` and `unparsed`; `codegraph.reach.code_lines(text)`.
+  dispatch, ambiguous)`), `tests`, `unresolved`, `cut`, `unparsed` and `overrides` (`Override(side, changed,
+  override)`); `codegraph.reach.code_lines(text)`.
 - `Graph.callers(symbol, *, tests=False)` and `callees(user)`, each a tuple of `Use`; `used_by(target, *, tests=False,
   transitive=False)` and `tests_for(path, *, transitive=False, candidates=False)`, each a tuple of ids or paths; and
   `symbols`, the graph's tuple of `Symbol`.

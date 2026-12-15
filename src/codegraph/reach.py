@@ -28,6 +28,10 @@ changed definition is never a user. A test is a user only where `tests`, its fil
 a helper there takes the code to the tests that ask it. A file's module code is run by each importer too, which no use
 records: `Graph.importers` gives them, and they are no users here.
 
+Apart, the overrides of each changed method (`Graph.overrides`), which a call dispatching to it may run instead: a
+review asks whether each still agrees with it (adk-review, amb #1247, #1249). Of the methods the changed lines are in
+alone, never of those `within` adds, read and listed once as the users are.
+
 Never guessed, and so at least: at each step, the calls no graph resolves that may run what the step before reached
 (`Graph.possible_callers`: named like it, in code that reaches it), but those in code listed already; the users the
 budget left out, by depth; the files not parsed on a side read, any of which may hold a use."""
@@ -65,6 +69,17 @@ class Touched:
 
     side: Side
     id: str
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Override:
+    """A method that overrides a changed one, read on `side`'s graph (`Graph.overrides`): by their ids, `changed` the
+    method a changed line is in, `override` the definition of its name in a class below its own, which a call
+    dispatching to `changed` may run instead."""
+
+    side: Side
+    changed: str
+    override: str
 
 
 class Ref(NamedTuple):
@@ -120,7 +135,8 @@ class Impact:
     run or use them, the source code's first, then the tests' where asked, each nearest first, the first `budget`;
     `tests`, the tests that reach them, each by its head path; and what it is at least of: `unresolved`, at each step
     from the first, the calls no graph resolves that may run what the step before reached; `cut`, at each depth from
-    the first, the users the budget left out; `unparsed`, the files not parsed on a side read."""
+    the first, the users the budget left out; `unparsed`, the files not parsed on a side read. And apart, `overrides`:
+    each override of a changed method, which a call dispatching to it may run instead, source before tests."""
 
     changed: tuple[Touched, ...] = ()
     users: tuple[User, ...] = ()
@@ -128,6 +144,7 @@ class Impact:
     unresolved: tuple[int, ...] = ()
     cut: tuple[int, ...] = ()
     unparsed: int = 0
+    overrides: tuple[Override, ...] = ()
 
 
 def impact(
@@ -174,6 +191,7 @@ def impact(
         _unresolved(heads, bases, ahead, kept, depth, tests),
         tuple(cut[hops] for hops in range(1, depth + 1)),
         len(heads.unparsed() | {ahead.get(path, path) for path in bases.unparsed()}),
+        _overridden(heads, bases, touched, ahead, tests),
     )
 
 
@@ -268,6 +286,29 @@ def _users(heads: _Read, bases: _Read, ahead: Mapping[str, str]) -> list[User]:
     ]
     reads = {"head": heads, "base": bases}
     return sorted(found, key=lambda one: (reads[one.side].test(one.definition), one.hops, one.definition, one.side))
+
+
+def _overridden(
+    heads: _Read, bases: _Read, touched: Collection[Touched], ahead: Mapping[str, str], tests: bool
+) -> tuple[Override, ...]:
+    """Each override of a method a changed line is in, as its side's `Graph.overrides` gives it: what a call
+    dispatching to the changed method may run instead, so a review sees whether each still agrees (adk-review, amb
+    #1247, #1249). Only the definitions the lines are in, never those `within` adds: a class's decorator changed would
+    list each override of each of its methods. One the change changes too is none, one in a test file only where
+    `tests`, and one both sides find, by its ids at their head paths, is listed once, the head's, as `users` lists a
+    user; source before tests."""
+    reads = {"head": (heads, {}), "base": (bases, ahead)}
+    changed = {reads[one.side][0].moved(one.id, reads[one.side][1]) for one in touched}
+    found: dict[tuple[str, str], Override] = {}
+    for one in sorted(touched, key=lambda one: one.side != "head"):
+        read, mapping = reads[one.side]
+        if read.graph._kinds.get(one.id) != "method":
+            continue
+        for other in read.graph.overrides(one.id):
+            key = (read.moved(one.id, mapping), read.moved(other, mapping))
+            if key[1] not in changed and key not in found and (tests or not read.test(other)):
+                found[key] = Override(one.side, one.id, other)
+    return tuple(sorted(found.values(), key=lambda one: (reads[one.side][0].test(one.override), one)))
 
 
 def _tested(heads: _Read, bases: _Read, ahead: Mapping[str, str]) -> tuple[str, ...]:

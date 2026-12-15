@@ -7,7 +7,7 @@ from __future__ import annotations
 import pytest
 from conftest import graph
 
-from codegraph import Changed, Impact, Touched, User, UseStep, impact
+from codegraph import Changed, Impact, Override, Touched, User, UseStep, impact
 from codegraph.reach import code_lines, innermost
 
 LIB = {
@@ -234,3 +234,56 @@ def test_kinds_keep_the_steps_past_the_first_to_those_uses_and_the_tests_to_ever
     assert calls.tests == every.tests == ("tests/test_a.py",)
     with pytest.raises(ValueError, match="kind"):
         impact(g, g, change, kinds={"calls"})
+
+
+#: `Base.run` and two overrides of it, one in a test file; `Base.run`'s body is line 3, `Fast.run`'s line 8.
+RUNS = {
+    "lib.py": (
+        "class Base:\n    def run(self):\n        return 1\n\n\n"
+        "class Fast(Base):\n    def run(self):\n        return 2\n"
+    ),
+    "tests/test_lib.py": "from lib import Base\n\n\nclass Fake(Base):\n    def run(self):\n        return 3\n",
+}
+FAST = Override("head", "lib.py::Base.run", "lib.py::Fast.run")
+FAKE = Override("head", "lib.py::Base.run", "tests/test_lib.py::Fake.run")
+
+
+def test_a_changed_method_s_overrides_are_listed_the_tests_only_where_asked() -> None:
+    """adk-review's ask (amb #1247, #1249): a changed method's overrides, as `Graph.overrides` gives them, which a call
+    dispatching to it may run instead, so a review sees whether each still agrees; one both sides find listed once, the
+    head's, source before tests, and those in a test file only with `tests`."""
+    base, head = changed(RUNS, {"lib.py": RUNS["lib.py"].replace("return 1", "return 10")})
+    change = {"lib.py": Changed(((3, 3),), ((3, 3),))}
+    assert impact(base, head, change).overrides == (FAST,)
+    assert impact(base, head, change, tests=True).overrides == (FAST, FAKE)
+
+
+def test_an_override_the_change_changes_too_is_not_listed() -> None:
+    after = RUNS["lib.py"].replace("return 1", "return 10").replace("return 2", "return 20")
+    base, head = changed(RUNS, {"lib.py": after})
+    change = {"lib.py": Changed(((3, 3), (8, 8)), ((3, 3), (8, 8)))}
+    assert impact(base, head, change, tests=True).overrides == (FAKE,)
+
+
+def test_a_changed_class_line_lists_no_override_of_the_methods_inside_it() -> None:
+    """Only the definitions the changed lines are in are asked, never those `within` adds: a class's decorator or
+    signature changing lists no override of each of its methods."""
+    base, head = changed(RUNS, {"lib.py": RUNS["lib.py"].replace("class Base:", "class Base(object):")})
+    found = impact(base, head, {"lib.py": Changed(((1, 1),), ((1, 1),))}, tests=True)
+    assert found.changed == (Touched("base", "lib.py::Base"), Touched("head", "lib.py::Base"))
+    assert found.overrides == ()
+
+
+def test_an_override_both_sides_find_is_listed_once_the_head_s_and_one_the_base_alone_finds_is_the_base_s() -> None:
+    """Read where `moved` says the file was, the base's override is the head's at its head path, and listed once; an
+    override the change ends (`Fast` no longer a `Base`, its class line changed alone) is the base's."""
+    files = {"lib.py": RUNS["lib.py"]}
+    base, head = changed(files, {"lib.py": None, "core.py": RUNS["lib.py"].replace("return 1", "return 10")})
+    given = {"core.py": Changed(((3, 3),), ((3, 3),))}
+    found = impact(base, head, given, moved={"lib.py": "core.py"})
+    assert found.changed == (Touched("base", "lib.py::Base.run"), Touched("head", "core.py::Base.run"))
+    assert found.overrides == (Override("head", "core.py::Base.run", "core.py::Fast.run"),)
+    after = RUNS["lib.py"].replace("return 1", "return 10").replace("class Fast(Base):", "class Fast:")
+    base, head = changed(files, {"lib.py": after})
+    found = impact(base, head, {"lib.py": Changed(((3, 3), (6, 6)), ((3, 3), (6, 6)))})
+    assert found.overrides == (Override("base", "lib.py::Base.run", "lib.py::Fast.run"),)
