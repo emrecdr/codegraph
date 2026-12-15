@@ -338,6 +338,28 @@ def test_a_star_run_between_a_base_s_definition_and_its_class_leaves_the_base_un
     assert graph(files).parents("m.py::Sub") == parents
 
 
+@pytest.mark.parametrize(
+    "fallback",
+    ["try:\n    import ctypes\nexcept ImportError:\n    ctypes = None\n", "ctypes = None\nimport ctypes\n"],
+    ids=["an import with a fallback", "a value, then an import"],
+)
+def test_a_dotted_base_whose_first_name_the_module_binds_two_ways_is_unknown_as_its_use_is(fallback: str) -> None:
+    """Found building classes inside functions (0.5.0): `import ctypes` and `ctypes = None` bind the module's name
+    two ways, so `ctypes.Structure()` in a function is unresolved (`link._Uses._top`), but `class C(ctypes.Structure)`
+    read the import alone and took the package's class. Which binding runs last is not followed, so the base is
+    unknown too: never guessed, and the same answer the name gives everywhere in the module."""
+    files = {
+        "ctypes/__init__.py": "class Structure:\n    pass\n",
+        "a.py": fallback + "\n\nclass C(ctypes.Structure):\n    pass\n\n\ndef f():\n    return ctypes.Structure()\n",
+    }
+    g = graph(files)
+    assert g.parents("a.py::C") == ("ctypes.Structure",)
+    assert [(one.kind, one.status) for one in g.uses if one.name == "ctypes.Structure"] == [
+        ("base", "unresolved"),
+        ("call", "unresolved"),
+    ]
+
+
 def test_an_open_base_in_a_file_whose_path_holds_a_double_colon_is_named_by_its_import() -> None:
     """The audit of 0.2.11: open_bases split a class's id at its first `::`, so in `d/a::b.py`, a path git lists on
     POSIX, `ConnectionError` was looked for in `d/a` and named as written, not by its import's full name."""

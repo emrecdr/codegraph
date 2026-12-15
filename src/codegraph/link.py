@@ -792,7 +792,11 @@ class _Index:
             head = defined.get(dotted.partition(".")[0], symbol)
             return "" if self._bound_again(path, head, line) else symbol.id
         parts, bound = dotted.split("."), self._bindings(path)
-        if parts[0] in bound and self._star_rebinds(path, parts[0], line):
+        # A first name a star rebinds, or one the module defines beside its import (`import ctypes` and `ctypes =
+        # None`), is bound two ways, so a use of `ctypes.Structure` is unknown (`_Uses._top`); a base read through the
+        # import alone took the package's class (found building classes inside functions, 0.5.0). Which binding runs
+        # last is not followed, here as there.
+        if (parts[0] in bound and self._star_rebinds(path, parts[0], line)) or (len(parts) > 1 and parts[0] in defined):
             return ""
         for cut in range(len(parts), 0, -1):
             hit = bound.get(".".join(parts[:cut]))
