@@ -457,6 +457,26 @@ class Graph:
             held = self._subclassed[cls] = tuple(found)
         return held
 
+    def _superclasses(self, cls: str) -> tuple[str, ...]:
+        """`cls` and every definition up its bases here, by the targets they resolve to, once each, in the order a walk
+        up finds them (depth first, each class's bases in `Inherit` order, the last taken first); a target that is no
+        class (a variable a base names) has no bases, and ends its way. Found once a class (`_superclassed`): link's
+        attribute types read it whole, delta's fits each its classes alone (the simplify pass over 0.5.0)."""
+        if (held := self._superclassed.get(cls)) is None:
+            found: dict[str, None] = {}
+            todo = [cls]
+            while todo:
+                if (one := todo.pop()) not in found:
+                    found[one] = None
+                    todo += [target for target, _written in self._bases.get(one, ()) if target]
+            held = self._superclassed[cls] = tuple(found)
+        return held
+
+    @cached_property
+    def _superclassed(self) -> dict[str, tuple[str, ...]]:
+        """Each class asked of `_superclasses`, and what it finds, kept as `_subclassed` is."""
+        return {}
+
     @cached_property
     def _subclassed(self) -> dict[str, tuple[str, ...]]:
         """Each class asked of `_subclasses`, and the classes below it, kept as found, fixed by the graph, so two

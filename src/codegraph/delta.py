@@ -797,15 +797,9 @@ class _Fits:
         return any(use.kind == "decorator" for use in self._header(self.symbols[cls]))
 
     def _up(self, cls: str) -> list[str]:
-        """A class and every class here up its bases, each once."""
-        found, seen, todo = [cls], {cls}, [cls]
-        while todo:
-            for target, _written in self.graph._bases.get(todo.pop(), ()):
-                if self.kinds.get(target) == "class" and target not in seen:
-                    seen.add(target)
-                    found.append(target)
-                    todo.append(target)
-        return found
+        """A class and every class here up its bases, each once, the class first (`Graph._superclasses`, its classes
+        alone): no reader here weighs the order past the first."""
+        return [one for one in self.graph._superclasses(cls) if one == cls or self.kinds.get(one) == "class"]
 
     # A class's creation
 

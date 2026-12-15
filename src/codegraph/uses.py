@@ -384,14 +384,11 @@ class _Walk:
         """`RawType`'s root, chain, `at` and `exact` for the value a statement gives: its declared type (`x: T = ...`),
         a constructor's object, a local's class where every binding that reaches it gives one; `unknown` for any
         other; None for None."""
-        if isinstance(node, ast.AnnAssign):
-            declared = _declared(node.annotation) or _subscripted(node.annotation)
-            return self._class_named(scope, declared, line, exact=False)
         value = node.value if isinstance(node, ast.Assign) else None
+        if (said := self._said(scope, node, value, line)) is not None:
+            return said
         if isinstance(value, ast.Constant) and value.value is None:
             return None
-        if (made := _literal(value)) is not None:
-            return ("python", (made,), 0, True)
         if isinstance(value, ast.Call) and (callee := _chain(value.func)) is not None:
             return self._class_named(scope, callee, line, exact=True)
         if isinstance(value, ast.Name) and scope.kind == "function":
@@ -424,26 +421,36 @@ class _Walk:
         value = node.value if isinstance(node, ast.Assign | ast.AnnAssign) else None
         if self.stars or name in self.again or "," in name or node is None:
             return []
-        if (own := self._own_once(scope, node, value)) is not None and own[0] == "python":  # amb #1257-#1262
-            return [RawType(name, node.lineno, *own)]
         callee = value.func.id if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) else ""
+        if (own := self._own_once(scope, node, value, callee)) is not None and own[0] == "python":  # amb #1257-#1262
+            return [RawType(name, node.lineno, *own)]
         if not callee or callee in self.again or callee not in self.top:
             return []
         held = self._class_named(scope, (callee,), node.lineno, exact=True)
         return [] if held[0] == "unknown" else [RawType(name, node.lineno, *held)]
 
-    def _own_once(self, scope: _Scope, node: ast.stmt, value: ast.expr | None) -> _Given | None:
+    def _own_once(self, scope: _Scope, node: ast.stmt, value: ast.expr | None, callee: str) -> _Given | None:
         """What a module's top binds a name to once where it may be of a type of Python's own: a builtin's
-        declaration (`NAMES: list[str] = []`), a literal or a display, or a builtin's call (`TABLE = dict()`); None
-        for any other statement, read as a constructor's object (`_singleton`)."""
-        if isinstance(node, ast.AnnAssign) and value is not None:
-            declared = _declared(node.annotation) or _subscripted(node.annotation)
-            return self._class_named(scope, declared, node.lineno, exact=False)
-        if (made := _literal(value)) is not None:
-            return ("python", (made,), 0, True)
-        callee = value.func.id if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) else ""
+        declaration (`NAMES: list[str] = []`), a literal or a display (`_said`), or a builtin's call (`TABLE =
+        dict()`, `callee` the bare name called); None for any other statement, a bare declaration among them, read
+        as a constructor's object (`_singleton`)."""
+        if value is None:
+            return None
+        if (said := self._said(scope, node, value, node.lineno)) is not None:
+            return said
         if callee in BUILTIN and callee not in self.top:
             return self._class_named(scope, (callee,), node.lineno, exact=True)
+        return None
+
+    def _said(self, scope: _Scope, node: ast.stmt | None, value: ast.expr | None, line: int) -> _Given | None:
+        """What a statement says its value is itself: its declared type's class (`x: T = ...`, read as `_class_named`
+        reads a declaration), or the type of Python's own a literal or a display makes (`_literal`); None for any
+        other. The head of `_given` and of `_own_once`, each of which reads the rest its own way."""
+        if isinstance(node, ast.AnnAssign):
+            declared = _declared(node.annotation) or _subscripted(node.annotation)
+            return self._class_named(scope, declared, line, exact=False)
+        if (made := _literal(value)) is not None:
+            return ("python", (made,), 0, True)
         return None
 
     def _local_class(self, scope: _Scope, value: ast.Name, line: int) -> _Given:

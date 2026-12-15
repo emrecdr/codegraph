@@ -1789,14 +1789,9 @@ class _Uses:
         return self.attributes[key]
 
     def _up(self, classes: list[str]) -> list[str]:
-        """`classes` and every class above them here, in order, once each."""
-        found: dict[str, None] = {}
-        todo = list(reversed(classes))
-        while todo:
-            if (one := todo.pop()) not in found:
-                found[one] = None
-                todo += [target for target, _written in self.graph._bases.get(one, ()) if target]
-        return list(found)
+        """`classes` and every class above them here, in order, once each: each class's walk up
+        (`Graph._superclasses`), one after another, as one walk from them all finds them."""
+        return list(dict.fromkeys(one for cls in classes for one in self.graph._superclasses(cls)))
 
     def _agreed(self, given: list[tuple[str, RawType]]) -> tuple[str, bool] | None:
         """The one class all of `given` name, and whether a subclass's object may be it (any declared); None where
