@@ -356,19 +356,20 @@ empty): a patch's target, checked by patching it under CPython.
   the test or fixture requesting it (pytest's own fixture's object is outside; none where pytest may pass a value not
   read, `link._Fixtures.unseen`: a `pytest_generate_tests` hook in the file or a conftest.py above, a `parametrize` mark
   whose names are no literal or a decorator of a test that may be a mark stored elsewhere, uses.py's `UNREAD`, and for a
-  fixture's parameter any of these or a `parametrize` of its name in a file it serves; review round 1 of 0.5.0; a
-  fixture a stored `fixture(...)` call marks is one, `uses._fixture_call`); a module's object one bare constructor makes
-  once at its top, bound once, under no condition, with no `global` or star import that may bind it again (Graphify's
-  guards); a loop's element of a declared container (`list[T]`, `dict[K, V]`'s keys, values, items) and a `with`'s
-  target by its context manager's declared `__enter__`. Where each binding gives a declared class but not one (`n =
-  Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it
-  (`uses._Walk._classes`, `link._Uses._among`, `link._between`; adk-review's ask, amb #1234, its yes on the shape in
-  #1240): `ambiguous` between two definitions or more, their ids its `candidates` (an ambiguous import's are files:
-  `from_json` reads a candidate the graph lists as a file as one, else as a definition's id), dispatching to each
-  candidate's overrides where a subclass's object may be one's, and each a call's `callers` list it; `local` where they
-  are one definition; a class whose object lacks the member adds none, as it raises there; where none here holds it,
-  outside where a class is, else unresolved; `diff` lists a candidate gone in `ambiguous`, never broken. A member of an
-  object of a type of Python's own is no use, never `external` (codegraph 0.5.0, the owner's approval of 2026-12-15,
+  fixture's parameter any of these or a `parametrize` of its name in a file it serves (`_served`: each reaching its file
+  by imports, a module imported by name or by a star among them, review round 2 of 0.5.0, and each below a conftest.py
+  among them); review round 1 of 0.5.0; a fixture a stored `fixture(...)` call marks is one, `uses._fixture_call`); a
+  module's object one bare constructor makes once at its top, bound once, under no condition, with no `global` or star
+  import that may bind it again (Graphify's guards); a loop's element of a declared container (`list[T]`, `dict[K, V]`'s
+  keys, values, items) and a `with`'s target by its context manager's declared `__enter__`. Where each binding gives a
+  declared class but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as
+  `lookup` gives it (`uses._Walk._classes`, `link._Uses._among`, `link._between`; adk-review's ask, amb #1234, its yes
+  on the shape in #1240): `ambiguous` between two definitions or more, their ids its `candidates` (an ambiguous import's
+  are files: `from_json` reads a candidate the graph lists as a file as one, else as a definition's id), dispatching to
+  each candidate's overrides where a subclass's object may be one's, and each a call's `callers` list it; `local` where
+  they are one definition; a class whose object lacks the member adds none, as it raises there; where none here holds
+  it, outside where a class is, else unresolved; `diff` lists a candidate gone in `ambiguous`, never broken. A member of
+  an object of a type of Python's own is no use, never `external` (codegraph 0.5.0, the owner's approval of 2026-12-15,
   adk-review's yes on the shape in amb #1258): where every binding that may reach it gives a literal, a display or a
   comprehension (exact whatever the module binds `list` to), a builtin type declared or made (`uses._python`, `_OWN`:
   never `object`, `type` or `super`), a builtin function's documented own result (`_OWN_RESULTS`: `open`, `sorted`,

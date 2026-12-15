@@ -941,3 +941,44 @@ def test_a_fixture_a_stored_fixture_call_marks_types_and_requests_as_any() -> No
     )
     g = fixtures(conftest, "def test_save(store, service):\n    store.save()\n")
     assert sorted(one.user for one in g.callers("app/store.py::Store.save", tests=True)) == ["service", "test_save"]
+
+
+def test_a_fixture_a_plain_module_defines_is_weighed_by_each_file_that_reaches_it() -> None:
+    """Review round 2 of 0.5.0: a fixture defined in a plain module serves each test module that imports it (pytest 9.2
+    reads the fixtures a test module's namespace holds): `from helpers import client, service` and
+    `@pytest.mark.parametrize("client", [Fake()])` on a test requesting `service` runs `Fake.get` in `service`. So a
+    fixture is weighed by every file that reaches its own by imports, on up, and below each conftest.py among them."""
+    files = {
+        "app/__init__.py": "",
+        "app/store.py": STORE,
+        "tests/helpers.py": "import pytest\nfrom app.store import Store\n"
+        + FIXED
+        + "@pytest.fixture\ndef service(store):\n    store.save()\n    return 'saved'\n",
+        "tests/test_store.py": "from helpers import store, service\ndef test_service(service):\n    pass\n",
+    }
+    assert [one.user for one in graph(files).callers("app/store.py::Store.save", tests=True)] == ["service"]
+    files["tests/test_store.py"] = (
+        "import pytest\nfrom helpers import store, service\n"
+        "@pytest.mark.parametrize('store', [object()])\ndef test_service(service):\n    pass\n"
+    )
+    assert graph(files).callers("app/store.py::Store.save", tests=True) == ()
+    files["tests/test_store.py"] = "from helpers import store, service\ndef test_service(service):\n    pass\n"
+    files["tests/conftest.py"] = "from helpers import *\n"
+    files["tests/sub/test_other.py"] = (
+        "import pytest\n@pytest.mark.parametrize('store', [object()])\ndef test_other(service):\n    pass\n"
+    )
+    assert graph(files).callers("app/store.py::Store.save", tests=True) == ()
+
+
+def test_a_hook_in_a_conftest_py_of_a_folder_whose_name_starts_with_a_dot_is_read() -> None:
+    """Review round 2 of 0.5.0: `.ci/conftest.py`'s `pytest_generate_tests` runs for `.ci/test_store.py` (pytest 9.2,
+    given the file), so its test's parameter is of no class; the folder's name was read without its dot."""
+    g = graph(
+        {
+            "app/__init__.py": "",
+            "app/store.py": STORE,
+            ".ci/conftest.py": "import pytest\nfrom app.store import Store\n" + FIXED + GENERATE,
+            ".ci/test_store.py": "def test_save(store):\n    store.save()\n",
+        }
+    )
+    assert g.callers("app/store.py::Store.save", tests=True) == ()

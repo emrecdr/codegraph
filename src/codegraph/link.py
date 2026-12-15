@@ -2074,6 +2074,11 @@ PYTEST_FIXTURES = frozenset(
 )
 
 
+def _under(path: str, folder: str) -> bool:
+    """Whether `path` is in `folder` or below it, `.` the root."""
+    return folder == "." or path.startswith(f"{folder}/")
+
+
 class _Fixtures:
     """pytest's fixtures, each request a `fixture` use, resolved as pytest 9.2 resolves it (checked with its own
     `--fixtures-per-test`): a fixture is a function a decorator marks that the module's imports make `pytest.fixture`
@@ -2150,6 +2155,8 @@ class _Fixtures:
                 self.parametrized[one.file.path].setdefault(raw.qualname, set()).add(raw.name)
         self.hooks = {one.path for one in graph.symbols if one.qualname.rpartition(".")[2] == "pytest_generate_tests"}
         self.seen: dict[tuple[str, str, str], bool] = {}
+        self.served: dict[str, list[str]] = {}  # the files each fixture's file may serve (`_served`)
+        self.back: dict[str, set[str]] | None = None  # each file and the files that import it, made at the first ask
 
     def unseen(self, path: str, user: str, name: str) -> bool:
         """Whether pytest may pass `user`'s parameter `name` a value codegraph does not read, in place of its fixture's
@@ -2158,10 +2165,10 @@ class _Fixtures:
         `pytest_generate_tests` hook in the file, a class of it, or a conftest.py in its folder or above, which may
         parametrize any name; or a mark of the test, a class around it or its module that gives `name` or whose names
         are not read (uses.py's `UNREAD`). A fixture's parameter is what each test it serves is passed, a test
-        parametrizing the name directly among them, so a fixture is weighed by every file it may serve: its own and,
-        a conftest.py's, each file below its folder, any of their marks counting. Such a parameter is of no class
-        (`_Uses._requested`); its request stays. Limits, named: a hook a plugin or `pytest_plugins` defines, and a mark
-        a call returns (`@cases.mark()`), are not read."""
+        parametrizing the name directly among them, so a fixture is weighed by every file it may serve: its own, each
+        reaching it by imports and each below a conftest.py among them (`_served`), any of their marks counting. Such
+        a parameter is of no class (`_Uses._requested`); its request stays. Limits, named: a hook a plugin or
+        `pytest_plugins` defines, and a mark a call returns (`@cases.mark()`), are not read."""
         key = (path, user, name)
         if (held := self.seen.get(key)) is None:
             fixture = f"{path}::{user}" in self.fixtures
@@ -2173,9 +2180,12 @@ class _Fixtures:
         return held
 
     def _hooked(self, file: str) -> bool:
-        """Whether a `pytest_generate_tests` hook may run for `file`'s tests: its own, or a conftest.py's above it."""
+        """Whether a `pytest_generate_tests` hook may run for `file`'s tests: its own, or a conftest.py's above it (a
+        folder's name as it is: `.ci/conftest.py` lost its dot, review round 2 of 0.5.0)."""
         folders = [str(one) for one in PurePosixPath(file).parents]
-        return file in self.hooks or any(f"{one}/conftest.py".lstrip("./") in self.hooks for one in folders)
+        return file in self.hooks or any(
+            ("conftest.py" if one == "." else f"{one}/conftest.py") in self.hooks for one in folders
+        )
 
     def _gives(self, file: str, name: str, parts: list[str] | None) -> bool:
         """Whether a mark in `file` may pass `name` as a value: to the test `parts` names, by its own, a class's
@@ -2188,11 +2198,26 @@ class _Fixtures:
         return any(name in one or UNREAD in one for one in held)
 
     def _served(self, path: str) -> list[str]:
-        """The files a fixture in `path` may serve: a conftest.py's, each file below its folder; any other, its own."""
-        if PurePosixPath(path).name != "conftest.py":
-            return [path]
-        folder = str(PurePosixPath(path).parent)
-        return [one for one in self.index.facts if folder == "." or one.startswith(f"{folder}/")]
+        """The files a fixture in `path` may serve: its own, each that reaches it by imports, on up (a test module
+        holds a fixture it imports, by name or by a star: `from helpers import client`, review round 2 of 0.5.0), and
+        below each conftest.py among them, each file below its folder. Imports are weighed whatever they take, more
+        than pytest reads, never less."""
+        if (held := self.served.get(path)) is None:
+            if self.back is None:
+                self.back = defaultdict(set)
+                for file, importers in self.graph._reaching.items():
+                    self.back[file].update(importer for importer, _taken in importers)
+            reached = {path}
+            todo = [path]
+            while todo:
+                for one in self.back.get(todo.pop(), ()):
+                    if one not in reached:
+                        reached.add(one)
+                        todo.append(one)
+            folders = {str(PurePosixPath(one).parent) for one in reached if PurePosixPath(one).name == "conftest.py"}
+            below = {one for one in self.index.facts if any(_under(one, folder) for folder in folders)}
+            held = self.served[path] = sorted(reached | below)
+        return held
 
     def _defined(self, facts: FileFacts, targets: dict[tuple[str, int, str], str]) -> None:
         """A file's fixtures, the `usefixtures` names and the `parametrize` values each of its classes' marks give, and
