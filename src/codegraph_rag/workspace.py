@@ -31,14 +31,16 @@ if TYPE_CHECKING:
 
 class Hop(NamedTuple):
     """One import from a file's side: the file at its other end, the line, the definition the import takes (an id; `""`
-    where it takes none, binding a module whole), whether it is one of several files that answer, and whether the
-    imported file (the hop's `file` in `forward`, its key in `back`) is a package it only runs on the way."""
+    where it takes none, binding a module whole), whether it is one of several files that answer, whether the
+    imported file (the hop's `file` in `forward`, its key in `back`) is a package it only runs on the way, and whether
+    the import is `missing`, of a name that file binds no way (codegraph 0.5.0): Python runs the file, then raises."""
 
     file: str
     line: int
     symbol: str
     ambiguous: bool
     ran: bool = False
+    missing: bool = False
 
 
 @dataclass(frozen=True)
@@ -144,11 +146,11 @@ class Workspace:
         """Each file's imports, inside its repository and across: one list, which `back`, `near` and the queries
         all read (the review of 0.3.0: three versions of it disagreed)."""
         found: dict[str, list[Hop]] = defaultdict(list)
-        for importer, line, named, ran, symbol, ambiguous in _imports(self):
+        for importer, line, named, ran, symbol, ambiguous, missing in _imports(self):
             # Each edge keeps the definition the import takes, a package it only runs on the way too, so a narrowed
             # impact judges it by that (the review of 0.3.1, rounds 1 and 2); `ran` marks those packages.
             hops = {file: Hop(file, line, symbol, ambiguous, True) for file in ran} | {
-                file: Hop(file, line, symbol, ambiguous) for file in named
+                file: Hop(file, line, symbol, ambiguous, missing=missing) for file in named
             }
             found[importer] += [hops[file] for file in sorted(hops.keys() - {importer})]
         return dict(found)
@@ -159,7 +161,7 @@ class Workspace:
         found: dict[str, list[Hop]] = defaultdict(list)
         for importer, hops in self.forward.items():
             for hop in hops:
-                found[hop.file].append(Hop(importer, hop.line, hop.symbol, hop.ambiguous, hop.ran))
+                found[hop.file].append(Hop(importer, hop.line, hop.symbol, hop.ambiguous, hop.ran, hop.missing))
         return dict(found)
 
     @Once
@@ -291,14 +293,14 @@ def collectable(test: str) -> bool:
     return test.rpartition("/")[2] not in {"conftest.py", "__init__.py"} and test.endswith(".py")
 
 
-def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str], str, bool]]:
+def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str], str, bool, bool]]:
     """Every import that reaches a file, by ids: the files it names (the module, the file of the definition it takes,
     each file that may answer it), the packages it only runs on the way, the definition and whether it may go
     another way. One outside the repository names no file, and still runs the packages here on the way to it
     (codegraph 0.4.1: `from pkg.fast._native import encode`, compiled, runs pkg's and pkg/fast's)."""
     for name, graph in sorted(workspace.graphs.items()):
         for one in graph.imports:
-            if one.status in ("local", "ambiguous") or one.packages:
+            if one.status in ("local", "missing", "ambiguous") or one.packages:
                 named = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
                 symbol = f"{name}/{one.symbol}" if one.symbol else ""
                 yield (
@@ -308,11 +310,12 @@ def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str
                     {f"{name}/{file}" for file in one.packages},
                     symbol,
                     one.status == "ambiguous",
+                    one.status == "missing",
                 )
     for one in workspace.links:
         if one.kind == "imports":
             named = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
-            yield one.source, one.line, named, set(one.packages), one.symbol, bool(one.candidates)
+            yield one.source, one.line, named, set(one.packages), one.symbol, bool(one.candidates), False
 
 
 def _built(
@@ -613,7 +616,7 @@ def _kept(got: dict | None) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Fi
         found = _LINKS(got.get("links")), _USES(got.get("uses")), _FINDINGS(got.get("findings"))
     except records.UnreadError:
         return None
-    return found if all(one.status in ("local", "ambiguous") for one in found[1]) else None
+    return found if all(one.status in ("local", "missing", "ambiguous") for one in found[1]) else None
 
 
 def _bags(value: object) -> bool:

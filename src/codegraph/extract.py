@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from .model import LOCALS, File, Kind, Symbol, listable, stem_of
+from .sign import RawShape, params_of, shape_of
 from .syspath import PathEdit, path_edits
 
 # `EXPRESSION` and `_blocks` are read from here too: CLAUDE.md names the first, codegraph_rag's clones.py imports
@@ -76,6 +77,11 @@ _IPYTHON = ("%", "!")
 #: it the notebook is unparsed, with why, where adk-review, which sets no bound, parses it (codegraph 0.5.0).
 _ASIDE_CHARS = 8_000_000
 _TOO_MANY = "not parsed: a notebook with more lines IPython runs than are set aside"
+#: What a module's text names where it may bind names at its top by no statement read (`FileFacts.dynamic`): a write
+#: to its own globals, and enum's `global_enum` and `_convert_`, which write a class's members into the module by its
+#: name (CPython 3.14: `re`'s flags, `signal`'s, `socket`'s, `ssl`'s and `calendar`'s constants). A limit, named: a
+#: helper elsewhere that writes a module's names by its `__name__` otherwise is not read.
+_DYNAMIC = re.compile(r"globals\(\)|vars\(\)|locals\(\)|exec\(|sys\.modules|global_enum|_convert_")
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +140,16 @@ class FileFacts:
     fixtures: tuple[RawFixture, ...] = ()
     requests: tuple[RawRequest, ...] = ()
     values: tuple[RawValue, ...] = ()
+    #: What each definition's statement says of how it is called, its decorators, a class's fields, for sign.py
+    #: (codegraph 0.5.0, item 3): only those that say anything, by qualified name, in the order of `symbols`.
+    shapes: tuple[RawShape, ...] = ()
+    #: Whether the module may bind names at its top as it runs, by no statement read (its text names one of
+    #: `_DYNAMIC`), and the names its functions declare `global` and bind (uses.py's walk): `link` reads an import of
+    #: a name such a module may bind as never `missing` (codegraph 0.5.0, item 11: CPython 3.14 runs `from re import
+    #: IGNORECASE`, which `@enum.global_enum` binds, and `from mimetypes import types_map`, set by `init()` through
+    #: `global`). A mention in a comment or a string costs an answer, never makes a wrong one.
+    dynamic: bool = False
+    declared: tuple[str, ...] = ()
 
 
 def extract(path: str, text: str) -> FileFacts:
@@ -177,9 +193,10 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
     extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
     edits = path_edits(path, tree) if "sys.path" in text else ()
-    used, typed = walk(tree)
+    used, typed, declared = walk(tree)
     uses = _by_definitions(used, walker.symbols)
     pytest = "fixture" in text or "def test" in text or "parametrize" in text
+    dynamic = _DYNAMIC.search(text) is not None
     fixtures, requests, values = pytest_facts(tree) if pytest else ([], [], [])
     return FileFacts(
         File(path, test=False, parsed=True, main=main),
@@ -191,6 +208,9 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
         fixtures=tuple(fixtures),
         requests=_by_definitions(requests, walker.symbols),
         values=tuple(dict.fromkeys(values)),
+        shapes=walker.shapes(),
+        dynamic=dynamic,
+        declared=declared,
     )
 
 
@@ -304,6 +324,10 @@ class _Walker:
     bases: list[RawBase] = field(default_factory=list)
     exports: tuple[str, ...] | None = None
     main: bool = False
+    #: Each kept definition's shape where it says anything (sign.py), and the qualified names its scope binds again
+    #: after the definition kept, or kept under `TYPE_CHECKING`, so that one may not be what runs (`RawShape.again`).
+    shaped: dict[str, RawShape] = field(default_factory=dict)
+    again: set[str] = field(default_factory=set)
 
     def walk(self, tree: ast.Module) -> None:
         self._blocks_of(tree)
@@ -325,10 +349,7 @@ class _Walker:
         """The statements under `node` still to walk, each with its context, after taking what `node` says."""
         match node:
             case ast.FunctionDef() | ast.AsyncFunctionDef():
-                if scope != "function":
-                    self._define(node, prefix, "function" if scope == "module" else "method")
-                if scope == "class":
-                    self.attributes += _set_on(node, prefix)
+                self._function(node, prefix, scope, typing)
                 # what the function defines inside is named under it, as CPython names a class made there
                 return [(one, (*prefix, node.name, LOCALS), "function", typing) for one in node.body]
             case ast.ClassDef():
@@ -346,6 +367,18 @@ class _Walker:
             case ast.If():
                 return self._if(node, prefix, scope, typing)
         return [(one, prefix, scope, typing) for one in _blocks(node)]
+
+    def _function(
+        self, node: ast.FunctionDef | ast.AsyncFunctionDef, prefix: tuple[str, ...], scope: Scope, typing: bool
+    ) -> None:
+        """A function or a method of the module's, and the attributes a method sets on its object; one under
+        `TYPE_CHECKING` never runs, so is not the one a call runs (sign.py)."""
+        if scope != "function":
+            named = self._define(node, prefix, "function" if scope == "module" else "method")
+            if typing:
+                self.again.add(named)
+        if scope == "class":
+            self.attributes += _set_on(node, prefix)
 
     def _unnamed(self, node: ast.stmt, typing: bool) -> list:
         """A statement inside a class none of the graph's: nothing it defines is named, and its imports are its
@@ -370,6 +403,8 @@ class _Walker:
         if again := self.block_of.get(id(node), 0) in self.defined_in.get(named, ()):
             self._forget(named)
         qualname = self._define(node, prefix, "class")
+        if typing:  # never runs: not the one a call makes (sign.py)
+            self.again.add(qualname)
         for base in node.bases:
             written = _base_written(base)
             # The name the class statement binds, its own body's: `class R(R)` defining a nested `R` again reads the
@@ -415,12 +450,16 @@ class _Walker:
             del self.symbols[qualname]
             self.stubs.discard(qualname)
             self.defined_in.pop(qualname, None)
+            self.shaped.pop(qualname, None)
+            self.again.discard(qualname)
             return
         inside = f"{qualname}."
         for name in [one for one in self.symbols if one == qualname or one.startswith(inside)]:
             del self.symbols[name]
             self.stubs.discard(name)
             self.defined_in.pop(name, None)
+            self.shaped.pop(name, None)
+            self.again.discard(name)
         self.bases = [one for one in self.bases if one.qualname != qualname and not one.qualname.startswith(inside)]
         self.attributes = [one for one in self.attributes if not one[0].startswith(inside)]
 
@@ -436,11 +475,28 @@ class _Walker:
         qualname = ".".join((*prefix, node.name))
         first = min([node.lineno, *(one.lineno for one in node.decorator_list)])
         stub = any(_dotted(one).rsplit(".", 1)[-1] == "overload" for one in node.decorator_list)
-        symbol = Symbol(self.path, qualname, kind, first, self._head(node), node.end_lineno or node.lineno)
+        params = () if isinstance(node, ast.ClassDef) else params_of(node.args)
+        symbol = Symbol(self.path, qualname, kind, first, self._head(node), node.end_lineno or node.lineno, params)
         self._add(symbol, node, stub=stub)
+        if self.symbols[qualname] is symbol:  # kept: what it says of how it is called
+            if (shape := shape_of(node, qualname)) is not None:
+                self.shaped[qualname] = shape
+            else:
+                self.shaped.pop(qualname, None)
         if kind == "class":
             self.classes.add(qualname)
         return qualname
+
+    def shapes(self) -> tuple[RawShape, ...]:
+        """Each kept definition's shape that says anything, `again` where its scope binds its name again, in order."""
+        found = []
+        for qualname in self.symbols:
+            shape = self.shaped.get(qualname)
+            if qualname in self.again:
+                shape = replace(shape or RawShape(qualname), again=True)
+            if shape is not None:
+                found.append(shape)
+        return tuple(found)
 
     def _head(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> int:
         """The line the signature ends on, its colon's: the first colon after its last part (an argument, a default,
@@ -499,6 +555,8 @@ class _Walker:
         elif name in self.stubs and not stub:
             self.symbols[name] = symbol
             self.stubs.discard(name)
+        elif name not in self.stubs:  # bound again after the one kept, which may not be what runs (sign.py)
+            self.again.add(name)
 
 
 #: The statements that hold lists of statements, besides a definition: what `_Walker._blocks_of` reads into.

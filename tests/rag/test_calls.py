@@ -57,14 +57,18 @@ def test_a_links_cache_of_another_shape_is_linked_again(tmp_path: Path) -> None:
     workspace = Workspace.open(root)
     target = folder_of(tmp_path) / "rag.service.links.json"
     held = json.loads(target.read_text())
-    assert held["value"]["uses"] == [[ORDERS, "Big", 4, "Order", "base", "local", "", ORDER, [], False]]
+    assert held["value"]["uses"] == [[ORDERS, "Big", 4, "Order", "base", "local", "", ORDER, [], False, [], 4]]
     held["value"]["uses"][0][2] = "4"
     target.write_text(json.dumps(held))
     assert Workspace.open(root).uses == workspace.uses
     held["value"].pop("uses")
     target.write_text(json.dumps(held))
-    assert Workspace.open(root).uses == workspace.uses == (Use(ORDERS, "Big", 4, "Order", "base", "local", "", ORDER),)
-    held["value"]["uses"] = [[ORDERS, "Big", 4, "Order", "inherits", "local", "", ORDER, [], False]]
+    assert (
+        Workspace.open(root).uses
+        == workspace.uses
+        == (Use(ORDERS, "Big", 4, "Order", "base", "local", "", ORDER, last=4),)
+    )
+    held["value"]["uses"] = [[ORDERS, "Big", 4, "Order", "inherits", "local", "", ORDER, [], False, [], 4]]
     target.write_text(json.dumps(held))
     assert Workspace.open(root).uses == workspace.uses
 

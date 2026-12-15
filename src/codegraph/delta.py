@@ -185,16 +185,19 @@ class _After:
         name, or is a member a base outside may define, the graph reading it so where a base of the object's class is
         outside (`link._Uses._object`: a renamed override of Django's `Model.save` leaves `self.save()` running the
         base's), and Python may run either (amb #1204); or only the module `lost` was looked up in, which binds its
-        name no way (`_binds_not`). An import outside, where a local copy answered it, reaches nothing where no module
-        of the standard library answers it (`_standard`): the library's runs (review round 3 of 0.4.1, CPython 3.14:
-        `import json`, a local json.py deleted). A limit: an install of the same name may answer another (a vendored
-        copy deleted for the installed package), and diff does not read what is installed, so it is broken, as a local
-        module renamed or deleted that an importer still names raises ModuleNotFoundError where none is; and a name the
-        library's module lacks, or a module the platform does not build (`winreg`), raises and is missed."""
+        name no way (`_binds_not`), a record `missing` among them (codegraph 0.5.0). An import outside, where a local
+        copy answered it, reaches nothing where no module of the standard library answers it (`_standard`): the
+        library's runs (review round 3 of 0.4.1, CPython 3.14: `import json`, a local json.py deleted). A limit: an
+        install of the same name may answer another (a vendored copy deleted for the installed package), and diff does
+        not read what is installed, so it is broken, as a local module renamed or deleted that an importer still names
+        raises ModuleNotFoundError where none is; and a name the library's module lacks, or a module the platform does
+        not build (`winreg`), raises and is missed."""
         if now.status == "unresolved":
             return True
         if now.status == "external":
             return isinstance(now, Import) and not _standard(now)
+        if now.status == "missing":  # its module binds the name no way, by this rule (`link._missing`)
+            return self._binds_not(now.target, lost, definition=definition)
         return now.status == "local" and not now.symbol and self._binds_not(now.target, lost, definition=definition)
 
     def verdict(self, now: Use | Import, lost: str, *, definition: bool) -> str:

@@ -271,3 +271,12 @@ def test_a_test_file_s_subclass_of_a_builtin_counts_only_where_a_way_leads_its_o
     }
     assert items_call(by_fixture) == ["unresolved"]
     assert items_call({"app/core.py": SOURCE, "app/slow.py": SLOW}) == ["unresolved"]
+
+
+def test_a_call_a_test_file_s_subclass_guards_keeps_its_arguments_and_last_line() -> None:
+    """SCHEMA 4 (codegraph 0.5.0): the call kept unresolved where a way leads the test's subclass to it holds its
+    arguments and last line, as every call does."""
+    source = "def count(d: dict[str, int]):\n    return d.items(\n        1, key=2)\n"
+    used = f"from app.core import count\n{SLOW}def test_slow():\n    count(SlowDict())\n"
+    held = [one for one in graph({"app/core.py": source, "tests/test_slow.py": used}).uses if one.name == "d.items"]
+    assert [(one.status, one.arguments, one.line, one.last) for one in held] == [("unresolved", ("", "key"), 2, 3)]

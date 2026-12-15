@@ -220,20 +220,31 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
 
 - `File(path, test, parsed, why, main)`: each file passed; `why` says why one is unparsed, `main` marks an entry point
   (`__main__.py`, or `if __name__ == "__main__":`).
-- `Symbol(path, qualname, kind, first, head, last)`, its `id` `path::qualname`: a function, class, method or variable
-  (a class's attribute a method sets on its object among them), from its first decorator (`first`) through its
-  signature's colon (`head`) to its last line (`last`). A class made inside a function is one too, with its members,
-  named as CPython's `__qualname__` names it (0.5.0): `outer.<locals>.Local`, `outer.<locals>.Local.run`,
-  `Holder.make.<locals>.Made` in a method, `outer.<locals>.helper.<locals>.Deep` through a function inside a function.
-  That function is none, nor is a function's own variable; nor a class whose name its function declares `global`, which
-  CPython names `C` (a limit: 27 of the standard library's and site-packages' 6,413 class statements in functions), its
-  code its function's.
+- `Symbol(path, qualname, kind, first, head, last, params, signed, marks)`, its `id` `path::qualname`: a function,
+  class, method or variable (a class's attribute a method sets on its object among them), from its first decorator
+  (`first`) through its signature's colon (`head`) to its last line (`last`). How it is called (0.5.0): `params`, a
+  function's or a method's parameters as Python writes them, names only, a bare `*` and `/` kept, `self` and `cls` too
+  (`def f(a, /, b=1, *args, c, d=2, **kw)` gives `("a", "/", "b=", "*args", "c", "d=", "**kw")`), and a class's where
+  Python makes its `__init__`, that `__init__`'s without `self`; `signed` where `params` is what a call is checked
+  against (below); `marks`, what a builtin's or the standard library's decorator or base, or pydantic, makes of it, by
+  its file's own bindings: `property`, `cached_property`, `staticmethod`, `classmethod`, `abstract`, `overload`,
+  `dataclass`, `namedtuple` (a `typing.NamedTuple` base), `pydantic` (a `BaseModel`, or a model here, as a base) and
+  `protocol` (`typing.Protocol`). A local `property`, or one re-exported through a module here, is no mark.
+  A class made inside a function is one too, with its members, named as CPython's `__qualname__` names it (0.5.0):
+  `outer.<locals>.Local`, `outer.<locals>.Local.run`, `Holder.make.<locals>.Made` in a method,
+  `outer.<locals>.helper.<locals>.Deep` through a function inside a function. That function is none, nor is a
+  function's own variable; nor a class whose name its function declares `global`, which CPython names `C` (a limit: 27
+  of the standard library's and site-packages' 6,413 class statements in functions), its code its function's.
 - `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`: `status`
   is `local` (`target` the file it names), `external`, `ambiguous` (`candidates` each file that answers, or one behind a
   module of no package that keeps another from standing alone) or `unresolved`; `symbol` the definition a name reaches
   through re-exports, empty where unknown; `packages` the `__init__.py` files it runs on the way, an import outside's
   too where its leading parts are packages here (`pkg.fast._native`, compiled); `lazy` inside a function,
-  `type_checking` under `TYPE_CHECKING`.
+  `type_checking` under `TYPE_CHECKING`; or `missing` (0.5.0): `from m import name` where m is a file here that binds
+  `name` no way, so Python runs m and raises ImportError, `target` m's file and no `symbol`, its importers counting it
+  as before. Never where m may bind the name otherwise: a star import, its own `__getattr__`, a folder of the name, a
+  write to its globals (`globals()`, `vars()`, `exec(`, `sys.modules`, enum's `global_enum` and `_convert_` named in
+  its text), a function's `global` of the name, or a dunder (`__file__`); and never under `TYPE_CHECKING`.
 - `Inherit(symbol, line, base, target)`: a class's base as written (`namedtuple()` for a call, `<expression>` for
   anything else no name writes), `target` its definition's id where resolved.
 - `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
@@ -252,7 +263,26 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   the name written up to it (`self.writer`) and the call reaches that class's member. A patch's target is a `read` by
   the name as written (`mock.patch("app.db.save")`, `patch.object(Repo, "save")`, `monkeypatch.setattr(Repo, "save",
   fake)`), `unresolved` where renamed, and no use where the patch says `create=True` or `raising=False` and only the
-  target's last part is missing, as it then runs.
+  target's last part is missing, as it then runs. A use through a `missing` import is `missing` too, reaching that
+  file. A call's `arguments` (0.5.0) are each as written, in order, `""` positional, the keyword's name, `*` for `*x`,
+  `**` for `**x` (`f(1, x, key=2, **opts)` gives `("", "", "key", "**")`), none on any other kind; `last`, the use's
+  last line, a call's to the end of its arguments, 0 only in a record a caller builds. Two calls of one name on one line
+  are two records, each with its arguments.
+
+A definition is `signed`, checked against CPython 3.14's `inspect.signature` and pydantic 2.14 (sign.py says each rule):
+a function or a method with no decorator, or only `staticmethod`, `classmethod`, `abc.abstractmethod`,
+`typing.override`, `functools.cache` or `functools.lru_cache`, or a decorator here whose wrapper is
+`@functools.wraps(f)` and passes `*args, **kwargs` on whole to `f`; a dataclass by `dataclasses.dataclass` (its fields
+in order, its base dataclasses' first, `field(init=False)` and `ClassVar` out, `InitVar` in, `KW_ONLY`, `kw_only`, and
+with `init=False` the `__init__` a base made); a `typing.NamedTuple` class; a pydantic model, every field
+keyword-only, `**data` unless its configuration says `extra="forbid"` as a literal, a field `X | None` or
+`Optional[X]` with no default read as having one (pydantic 1 and 2 differ). Never: an `overload`, any other decorator,
+a definition whose name its scope binds again or that stands under `TYPE_CHECKING` (or one inside such a class), a
+method with a parameter Python mangles (`__x`), a method or a made `__init__` of a class whose metaclass is other than
+`abc.ABCMeta` (its own, a base here's, or an enum base's), a class whose `__init__` or `__new__` is defined here (its
+`__init__` is checked in its place; a dataclass over a plain base's `__init__` makes its own, CPython 3.14), a base
+outside but `typing.Generic`, `abc.ABC` and the makers', a pydantic model with an alias, a before or wrap validator, a
+`class Config` or a configuration not read as a literal, a pydantic 1 model, and attrs (a limit, below).
 
 `graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
 reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in
@@ -503,11 +533,22 @@ These shapes hold from one release to the next:
   `symbols`, the graph's tuple of `Symbol`.
 - `Graph.off_path() -> tuple[OffPath, ...]`, each `OffPath(path, line, module, files)`: an import outside, by its path,
   line and module as written, and `files`, sorted, the files here that would answer it, were their folder on the path.
-- The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch)`, with
-  `user_id`, a `fixture` use a request by a parameter, a `usefixtures` mark or (0.5.0, amb #1247, #1249)
+- SCHEMA 4 (0.5.0, amb #1247, #1249, #1251, #1252), each new field with a default, so a record a caller builds
+  (`Use(path=, user=, line=, name=, kind=, status=, symbol=)`) still builds: `Symbol.params`, `signed` and `marks`;
+  `Use.arguments` and `last`; the status `missing`, an import's and a use's (code that matches every status meets
+  it); and in codegraph_rag, an import edge's words for it, "a name it binds no way, ImportError". Limits, named:
+  attrs' classes are never signed; a plain subclass of a dataclass or a NamedTuple is unsigned, though its call runs
+  the base's made method; a base outside whose own metaclass makes methods otherwise, and a definition another module
+  replaces by assignment (sse_starlette's `Server.handle_exit = ...` of uvicorn's), are not read; `missing` reads a
+  module's names by its own statements and text alone, so a helper elsewhere that writes them by its `__name__` (but
+  enum's) is not read; diff's broken-import rule keeps the same blind spot as a limit; a name re-exported through a
+  module here is no mark, and a top-level file here named as a standard-library module (the standard library's own
+  graph) answers for it, so its decorators make none.
+- The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch,
+  arguments, last)`, with `user_id`, a `fixture` use a request by a parameter, a `usefixtures` mark or (0.5.0, amb #1247, #1249)
   `request.getfixturevalue` of a literal name, a use's `candidates` each a file the graph lists or else a definition's
-  id (0.5.0: a member of an object of one of several classes, `dispatch` then each candidate's overrides; the same
-  fields, `SCHEMA` 3; a limit: a candidate set holds this project's classes alone, so a member a class outside may hold
+  id (0.5.0: a member of an object of one of several classes, `dispatch` then each candidate's overrides; no field
+  of its own; a limit: a candidate set holds this project's classes alone, so a member a class outside may hold
   beside one here is none of them); no `Use` for a member of an object of a type of Python's own, never `external`
   (0.5.0, amb #1258), and for an object declared a builtin (a parameter's `d: dict[str, str]`) or made by `str(x)`,
   `bytes(x)`, `int(x)`, `float(x)` or `complex(x)` of a value (`str()` too, as a call's arguments are not kept with its
@@ -516,10 +557,10 @@ These shapes hold from one release to the next:
   returned by `__str__`, `__bytes__`, `__int__`, `__float__` or `__complex__`, is not weighed; what a member of such an
   object returns is of no class known; an assignment to `self.x` from outside its class is not read; `Import(path, line,
   module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`; `Symbol(path, qualname,
-  kind, first, head, last)`, with `id`, a `qualname` holding `<locals>` for a class made inside a function and its
-  members (0.5.0, the id agreed with adk-review in amb #1219): `path::outer.<locals>.Cls` and
+  kind, first, head, last, params, signed, marks)`, with `id`, a `qualname` holding `<locals>` for a class made inside a
+  function and its members (0.5.0, the id agreed with adk-review in amb #1219): `path::outer.<locals>.Cls` and
   `path::outer.<locals>.Cls.m`, as CPython's `__qualname__` gives them, `<locals>` after each function on the way
-  (`Cls.m.<locals>.Inner`); the same fields, `SCHEMA` 3.
+  (`Cls.m.<locals>.Inner`).
 - adk-spec's: `codegraph.extract.PYTHON` (`(".py", ".pyi")`), `codegraph.model.stem_of(path)`,
   `codegraph.model.module_parts(path)` and `codegraph.words.words_of(text)`.
 

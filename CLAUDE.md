@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1268 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1341 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -140,6 +140,40 @@ for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, 
 `path_of`, each taking the folder as a string or any path-like; agreed with adk-review, amb #721-#725): a folder that
 ignores itself, written whole or not at all, never through a link, read only from a regular file, up to a cap and only
 as this version wrote it, every failure a `StoreError`.
+
+sign.py says how a definition is called (codegraph 0.5.0, SCHEMA 4, item 3, amb #1247/#1249/#1251/#1252; the owner's
+approvals of 2026-12-15): `Symbol.params` (as Python writes them, names only, `/` and a bare `*` kept), `signed`
+(whether a call is checked against them) and `marks` (`model.MARKS`). extract keeps what each definition's statement
+says in `FileFacts.shapes` (`RawShape`: its decorators, a class's keywords, `model_config` and annotated fields, a
+function's `wraps`, `again` where its scope binds its name again or it stands under `TYPE_CHECKING`), with no source
+text: a literal is one of a few words or `?`. link's `Signs` reads each name by its file's own bindings once every use
+is resolved: a decorator's and a base's by where the walk of uses found it bound (builtins where bound nowhere, else
+the module's imports of a module outside; a name an import of a file here binds is none of the library's, so the
+standard library's own graph marks no `dataclass`), a class's made `__init__` over its method order (`_Fixtures._mro`).
+Signed: no decorator, or only `staticmethod`, `classmethod`, `abc.abstractmethod`, `typing.override`,
+`functools.cache`/`lru_cache`, or a decorator here whose wrapper is `@functools.wraps(f)` passing `*args, **kwargs` on
+whole; a dataclass by `dataclasses.dataclass` (base dataclasses' fields first, `ClassVar` out, `InitVar` in, `KW_ONLY`,
+`kw_only`, `init=False` taking a base's made `__init__`); a `typing.NamedTuple`; a pydantic model (keyword-only,
+`**data` unless `extra="forbid"` as a literal, `X | None` with no default read as defaulted). Unsigned, as not read:
+`overload` and any other decorator; a definition, or one holding it, bound again or under `TYPE_CHECKING`; a method
+with a mangled `__x` parameter, or of a class whose metaclass is other than `abc.ABCMeta` (its own, a base here's, an
+enum base); a class whose `__init__` or `__new__` is defined here (a dataclass's own, or a `__new__` up its order: a
+plain base's `__init__` is no matter, CPython 3.14); a base outside but `typing.Generic`, `abc.ABC` and the makers';
+a field under a statement, an annotation or keyword not read, a call default that may make a `Field` (any but
+`dataclasses.field`, a class here, a builtin's or the standard library's); pydantic's alias, before or wrap validator,
+`class Config`, configuration not read as a literal, pydantic 1; attrs, a named limit. Checked against CPython 3.14's
+`inspect.signature` over site-packages: of 10,139 signed definitions 4 differ, 3 `inspect`'s own reading of a default
+`Parameter.empty` as none, 1 sse_starlette replacing uvicorn's `Server.handle_exit` from outside (a limit). A call's
+`Use.arguments` (`""` positional, a keyword's name, `*`, `**`, in written order) and each use's `last` (a call's to its
+end) come from uses.py (`_arguments`, `_Shape`, kept by place in the walk's loads), so two calls of one name on one
+line are two records. The status `missing`: `from m import name` where m is a file here that binds the name no way by
+diff's own rule (`delta._After._binds_not`, reused) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
+`FileFacts.dynamic`, a text naming `globals()`, `vars()`, `locals()`, `exec(`, `sys.modules`, enum's `global_enum` or
+`_convert_`, `FileFacts.declared`, the names its functions declare `global` and bind, or a dunder); never under
+`TYPE_CHECKING`; `target` m's file and no `symbol`, counted by `importers` (`Import.local`), a use through it `missing`
+too, a base through it unresolved. Measured against CPython 3.14: by `_binds_not` alone about 30 of the standard
+library's 35 ran; with the guard each one left in the standard library and site-packages raises. delta reads it as
+reaching nothing in place of what was lost; codegraph_rag as reaching its file, its import edge saying so in words.
 
 delta.py compares two graphs of one repository, before and after a change (`diff(base, head) -> Delta`, adk-review's
 review of a change, amb #1179-#1181): pure, no text or I/O; `Delta` is no part of a stored graph, so `SCHEMA` holds.
@@ -290,8 +324,8 @@ empty): a patch's target, checked by patching it under CPython.
   member of such an object returns is of no class known (`_OWN_REACH`), and a definition an object's class chain
   passes through is read where the object is made, never at its uses (`_object`). Never a logger, a `Mapping`, an
   `Iterable` or a `Sequence`. Any other builtin function's result (`next`, `getattr`, `max`, `type(o)`) is of no class
-  known, its member's call kept unresolved (0.4.1 dropped it). Same fields,
-  `SCHEMA` 3. Limits, named: a candidate set holds this project's classes alone (a member a class outside may hold
+  known, its member's call kept unresolved (0.4.1 dropped it). No field of
+  its own. Limits, named: a candidate set holds this project's classes alone (a member a class outside may hold
   beside one here is none of them); a member past an attribute of each class, or a stop with parts left
   (`n.billing.charge()`, `n.cache.clear()`), is not joined part by part, the use untyped (none in the corpus of 0.5.0).
   A value of no class read here gives none; an assignment from outside the class or the module (`cart.billing = ...`, a

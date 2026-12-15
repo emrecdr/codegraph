@@ -976,3 +976,76 @@ def test_a_test_file_s_override_is_kept_where_the_call_s_ways_are_unknown() -> N
     g = graph(files)
     callers = {one.user_id for one in g.callers("tests/test_r.py::FakeRepo.add", tests=True)}
     assert {"tests/test_contract.py::test_x", "tests/test_plugin.py::test_p"} <= callers
+
+
+# A call's arguments and a use's last line (codegraph 0.5.0, items 3 and 13, amb #1247)
+
+
+def _shaped(g: Graph, user: str) -> list[tuple]:
+    return [(one.line, one.last, one.name, one.kind, one.arguments) for one in g.uses if one.user_id == user]
+
+
+def test_a_call_keeps_its_arguments_as_written_in_order() -> None:
+    """`""` positional, a keyword's name, `*` and `**`; a keyword before `*rest` stays where written, as Python takes
+    it (CPython 3.14: `f(x=1, *[2, 3])` passes `(2, 3)` and `x`)."""
+    text = (
+        "def f(*a, **k): pass\n"
+        "class C:\n"
+        "    def m(self, *a, **k): pass\n"
+        "def go(x, opts, rest):\n"
+        "    f(1, x, key=2, **opts)\n"
+        "    f(key=1, *rest)\n"
+        "    C().m(1)\n"
+        "    x.run(*rest)\n"
+        "    f()\n"
+    )
+    assert [
+        (line, name, kind, arguments)
+        for line, _last, name, kind, arguments in _shaped(graph({"m.py": text}), "m.py::go")
+    ] == [
+        (5, "f", "call", ("", "", "key", "**")),
+        (6, "f", "call", ("key", "*")),
+        (7, "C", "call", ()),
+        (7, "C().m", "call", ("",)),
+        (8, "x.run", "call", ("*",)),
+        (9, "f", "call", ()),
+    ]
+
+
+def test_only_a_call_holds_arguments_and_the_read_beside_one_past_a_definition_takes_none() -> None:
+    """`f.cache_clear(1)` reads `f` and calls what no graph resolves: the read is no call; a decorator's call is the
+    decorated definition's use, a call Python makes with the definition, and holds none."""
+    text = "import functools\n@functools.cache\ndef f(): pass\n"
+    text += "@functools.lru_cache(maxsize=2)\ndef g(): f.cache_clear(1)\n"
+    g = graph({"m.py": text})
+    assert [(name, kind, arguments) for _line, _last, name, kind, arguments in _shaped(g, "m.py::g")] == [
+        ("functools.lru_cache", "decorator", ()),
+        ("f.cache_clear", "call", ("",)),
+        ("f.cache_clear", "read", ()),
+    ]
+
+
+def test_a_use_s_last_line_is_where_its_expression_ends() -> None:
+    """A call to its closing parenthesis, a dotted name read over lines to its last part, a name on its own line."""
+    text = "import os\ndef go(a):\n    os.path.join(\n        a,\n        'b',\n    )\n    return (os\n        .sep)\n"
+    assert [
+        (line, last, name) for line, last, name, _kind, _arguments in _shaped(graph({"m.py": text}), "m.py::go")
+    ] == [
+        (3, 6, "os.path.join"),
+        (7, 8, "os.sep"),
+    ]
+
+
+def test_two_calls_of_one_name_on_one_line_are_two_records() -> None:
+    """Each keeps its own arguments: before 0.5.0 they were one record."""
+    g = graph({"m.py": "def f(*a): pass\ndef go():\n    f(1) + f(1, 2)\n"})
+    assert [arguments for _line, _last, _name, _kind, arguments in _shaped(g, "m.py::go")] == [("",), ("", "")]
+
+
+def test_a_fixture_request_and_a_string_s_import_end_on_their_line() -> None:
+    files = {
+        "conftest.py": "import pytest\n@pytest.fixture\ndef db(): return 1\n",
+        "test_m.py": "import importlib\ndef test_x(db):\n    importlib.import_module(\n        'json')\n",
+    }
+    held = {(one.name, one.kind): (one.line, one.last) for one in graph(files).uses if one.path == "test_m.py"}
+    assert held[("db", "fixture")] == (2, 2) and held[("json", "import")] == (3, 4)

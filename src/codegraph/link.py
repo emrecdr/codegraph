@@ -102,6 +102,7 @@ from dataclasses import replace
 from pathlib import PurePosixPath
 
 from .config import Roots
+from .delta import _After
 from .extract import PYTHON, FileFacts, RawBase, RawImport
 from .model import (
     _CALLS,
@@ -123,6 +124,7 @@ from .model import (
     stem_of,
     tested_name,
 )
+from .sign import Signs
 from .uses import _ENTERING as ENTERING
 from .uses import BUILTIN, FIXTURE_VALUE, GETFIXTUREVALUE, NO_IDENTIFIER, PATCHING, RawRequest, RawType, RawUse
 from .uses import PARTS as PARTS_READ
@@ -157,6 +159,7 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
     bases = [(one.file.path, base) for one in facts for base in one.bases]
     inherits = [index.inherit(path, base) for path, base in bases if LOCALS not in base.qualname]
     symbols = tuple(sorted(symbol for one in facts for symbol in one.symbols))
+    imports = _missing(index, Graph(commit, files, symbols, imports, (), ()))
     graph = Graph(commit, files, symbols, imports, tuple(sorted(inherits)), _covers(files, imports))
     if local := [(path, base) for path, base in bases if LOCALS in base.qualname]:
         # A class made in a function reads its bases there, as the function's code reads a name (`_Uses.inherit`).
@@ -164,7 +167,49 @@ def link(facts: Sequence[FileFacts], *, commit: str, tests: Callable[[str], bool
         graph = replace(graph, inherits=tuple(sorted([*inherits, *(early.inherit(*one) for one in local)])))
     fixtures = _Fixtures(index, graph, facts)
     rows = _settled(graph, _Uses(index, graph, fixtures).rows(facts) | fixtures.rows(facts))
-    return replace(graph, uses=tuple(Use(*row) for row in sorted(rows)))
+    symbols = Signs(index, graph, rows, fixtures._mro).symbols()
+    return replace(graph, symbols=symbols, uses=tuple(Use(*row) for row in sorted(rows)))
+
+
+def _missing(index: _Index, graph: Graph) -> tuple[Import, ...]:
+    """The graph's imports, each `from m import name` made `missing` where m is a file here that binds `name` no way:
+    the import reaches m's file itself, never a submodule, and reaches no definition, and diff's own rule says m binds
+    the name no way (`delta._After._binds_not`: no definition, no import of it that runs, no star import that runs, no
+    folder of the name beside a package), nor may m bind it otherwise (`_may_bind`) (codegraph 0.5.0, item 11, amb
+    #1247/#1248). Python runs m, then raises ImportError (CPython 3.14). One under `TYPE_CHECKING` never runs, and stays
+    as it was."""
+    after: _After | None = None
+    found: list[Import] = []
+    for one in graph.imports:
+        if _looked_up(index, one):
+            after = after or _After(graph, {})
+            lost = f"{one.target}::{one.name}"
+            if after._binds_not(one.target, lost, definition=True) and not _may_bind(index, one, after.ids):
+                one = replace(one, status="missing")
+        found.append(one)
+    return tuple(found)
+
+
+def _looked_up(index: _Index, one: Import) -> bool:
+    """Whether an import that runs is `from m import name` answered by m's own file, never a submodule, and no
+    definition in it: where `_follow` found the name bound to nothing, two ways, or past `PASSED_ON` modules."""
+    if one.status != "local" or one.symbol or one.name in ("", "*") or one.type_checking:
+        return False
+    module = one.module.lstrip(".")
+    return index.one(one.path, len(one.module) - len(module), _dotted(module), one.line) == ("local", one.target)
+
+
+def _may_bind(index: _Index, one: Import, ids: Mapping[str, str]) -> bool:
+    """Whether the module an import names may bind its name by what `_binds_not` does not read: its own `__getattr__`
+    (PEP 562); a write to its globals, `globals().update(...)`, `exec(...)` or itself replaced in `sys.modules`, or a
+    function's `global` of the name (`FileFacts.dynamic`, `declared`); or a module's own attribute, a dunder, every
+    module's `__file__` and `__doc__` among them. The refinement of 2026-12-15, measured against CPython 3.14: of 35
+    imports of the standard library `_binds_not` alone read as `missing`, about 30 run (`from re import IGNORECASE`,
+    `from inspect import CO_COROUTINE`, `from multiprocessing import get_context`, `from hashlib import sha512`, `from
+    mimetypes import types_map`, `from email import __file__`)."""
+    held = index.facts[one.target]
+    dunder = one.name.startswith("__") and one.name.endswith("__")
+    return dunder or held.dynamic or one.name in held.declared or f"{one.target}::__getattr__" in ids
 
 
 def _settled(graph: Graph, rows: set[tuple]) -> set[tuple]:
@@ -179,7 +224,8 @@ def _settled(graph: Graph, rows: set[tuple]) -> set[tuple]:
     if not held:
         return rows
     ways = _Ways.of(graph, (Use(*one) for one in rows if one[4] in ("fixture", "import")))
-    kept = {one[:5] + _NOWHERE for one in held if any(ways.meet(one[0], home) for home in one[8])}
+    # its arguments and last line kept, past the five fields a reach holds (codegraph 0.5.0, SCHEMA 4)
+    kept = {one[:5] + _NOWHERE + one[10:] for one in held if any(ways.meet(one[0], home) for home in one[8])}
     return (rows - held) | kept
 
 
@@ -1258,8 +1304,14 @@ class _Uses:
     def rows(self, facts: Sequence[FileFacts]) -> set[tuple]:
         """Every use, once, each a tuple of its fields, which `link` sorts and then makes a `Use`, as a dataclass orders
         by that tuple. A dataclass's own `__hash__` and `__lt__` are Python's: sorting 100,000 uses by them took 0.5 s
-        of a build's 3.5, and hashing 40,000 more than a tenth of their link (measured)."""
-        return {row for one in facts for raw in one.uses for row in self.of(one.file.path, raw)}
+        of a build's 3.5, and hashing 40,000 more than a tenth of their link (measured). Each with the use's
+        `arguments`, on a call alone (the read beside a call past a definition takes none), and its `last` line."""
+        return {
+            (*row, raw.arguments if row[4] == "call" else (), raw.last or raw.line)
+            for one in facts
+            for raw in one.uses
+            for row in self.of(one.file.path, raw)
+        }
 
     def of(self, path: str, raw: RawUse) -> list[tuple]:
         """The fields of each `Use` a use's name makes, as `Use` takes them; where it stopped at a definition with
@@ -1476,8 +1528,8 @@ class _Uses:
             return ("ambiguous", "", "", held[0].candidates, False)
         targets = {one.target for one in held if one.local}
         alone = line or not self.index._stars_of(path, typing=True)  # a function's own, or no star may bind it too
-        if statuses == {"local"} and len(targets) == 1 and alone:
-            return ("local", targets.pop(), "", (), False)
+        if statuses and statuses <= {"local", "missing"} and len(targets) == 1 and alone:  # `missing` where each is
+            return ("missing" if statuses == {"missing"} else "local", targets.pop(), "", (), False)
         return _NOWHERE
 
     def _binders_of(self, path: str) -> dict[tuple[int, str], list[Import]]:
@@ -1500,8 +1552,20 @@ class _Uses:
         for cut in range(min(len(chain), PARTS_READ), 0, -1):
             if (key := ".".join(chain[:cut])) in bound:
                 held = bound[key]
-                return self._unbound(path, line, chain[0]) if held is None else self._led(held, chain[cut:])
+                if held is None:
+                    return self._unbound(path, line, chain[0])
+                return self._missed(path, line, chain[0], self._led(held, chain[cut:]))
         return _NOWHERE
+
+    def _missed(self, path: str, line: int, name: str, reached: _Place | _Reach) -> _Place | _Reach:
+        """What a function's own import of `name` leads to, `missing` where it reaches only the file of an import whose
+        status is `missing`, as `_unbound` reads one at the module's top (codegraph 0.5.0, item 11)."""
+        if len(reached) != 5 or reached[0] != "local" or reached[2]:
+            return reached
+        held = self._binders_of(path).get((line, name), [])
+        if held and all(one.status == "missing" and one.target == reached[1] for one in held):
+            return ("missing", *reached[1:])
+        return reached
 
     def _led(self, held: _Bound, rest: tuple[str, ...]) -> _Place | _Reach:
         """Where an import's binding leads: the module itself, or the name in it followed on, else its module's file."""
@@ -1840,8 +1904,9 @@ def _as_inherited(base: str | None, reached: tuple[_Reach, ...]) -> tuple[_Reach
     it finds one."""
     if base is None:  # no `Inherit` holds it: a class defined again in one list, the earlier one's (`_forget`)
         return reached
-    # `Inherit` found no definition: none is read, whether the base's name ends at one or goes on past it
-    return tuple(_NOWHERE if one[0] == "local" or _past(one) else one for one in reached[:1])
+    # `Inherit` found no definition: none is read, whether the base's name ends at one or goes on past it, or reaches
+    # a module's file alone, through an import `missing` too (codegraph 0.5.0)
+    return tuple(_NOWHERE if one[0] in ("local", "missing") or _past(one) else one for one in reached[:1])
 
 
 #: A use's kind, status and target where it reads a definition: what `_Uses.of` writes before the definition's id.
@@ -2036,7 +2101,7 @@ class _Fixtures:
                     found |= self._request(path, raw)
             if path in self.index.tests and one.file.parsed:
                 found |= self._autouse(path, one) | self._inherited(path, one)
-        return found
+        return {(*row, (), row[2]) for row in found}  # no arguments, and its last line its own
 
     def passed(self, path: str, user: str, name: str) -> bool:
         """Whether pytest passes `user` the fixture `name` from no code here, its own or a plugin's: a test's or a

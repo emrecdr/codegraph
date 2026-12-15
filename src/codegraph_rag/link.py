@@ -181,7 +181,7 @@ _CALLED = frozenset({"call", "decorator"})
 
 
 def _crossing_import(consumer: str, one: Import) -> Link | None:
-    if one.status == "local" and repo_of(one.target) != consumer:
+    if one.status in ("local", "missing") and repo_of(one.target) != consumer:
         return Link("imports", one.path, one.line, one.target, one.symbol, (), one.packages)
     if one.status == "ambiguous" and any(repo_of(other) != consumer for other in one.candidates):
         return Link("imports", one.path, one.line, "", "", one.candidates, one.packages)

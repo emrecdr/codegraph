@@ -30,9 +30,11 @@ PREFIX = "rag."
 _GRAPH = (
     "codegraph.build",
     "codegraph.config",
+    "codegraph.delta",
     "codegraph.extract",
     "codegraph.link",
     "codegraph.model",
+    "codegraph.sign",
     "codegraph.syspath",
     "codegraph.uses",
     "codegraph.words",

@@ -91,6 +91,12 @@ applyTo: "src/codegraph/**/*.py"
   head's), a changed definition never. codegraph_rag reads the mapping and the walk from here (`code_lines`,
   `innermost`, `within`, `ref_of`, `walk`, `Ref`, `UseStep`): a change to one changes both, and codegraph_rag's answers
   stay byte-identical unless the change means them to move.
+- SCHEMA 4 (codegraph 0.5.0, amb #1247-#1252): a definition's `params`, `signed` and `marks` come from sign.py, each
+  name read by its file's own bindings, never its spelling; signed only where every rule reads it, else unsigned,
+  never guessed, each rule checked against CPython 3.14's `inspect.signature` or pydantic 2.14 (sign.py's docstring). A
+  call's `arguments` and each use's `last` come from uses.py's walk. An import or a use is `missing` only where diff's
+  `_binds_not` holds and nothing else may bind the name (`link._may_bind`); every reader that matches a status meets
+  it, as `local` reaching its file.
 - Deterministic: every record tuple sorted; no set's order reaches the output.
 - McCabe complexity at most 10, line length 120. Python 3.14 syntax: `except A, B:` without parentheses is PEP 758.
 - Docstrings and comments say why, and cite the review, the message (`amb #NNN`) or the measurement behind a rule.

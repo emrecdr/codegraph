@@ -516,7 +516,7 @@ def test_a_plain_module_beside_a_folder_of_its_name_holds_no_submodule() -> None
     }
     g = graph(files)
     assert {(one.path, one.line): (one.status, one.target, one.symbol) for one in g.imports} == {
-        ("main.py", 1): ("local", "a.py", ""),
+        ("main.py", 1): ("missing", "a.py", ""),  # ImportError: `a.py` binds no `b` (codegraph 0.5.0)
         ("use.py", 1): ("local", "n/c.py", ""),
         ("dotted.py", 1): ("external", "", ""),
         ("dotted.py", 2): ("external", "", ""),
@@ -532,7 +532,7 @@ def test_a_plain_module_holds_no_submodule_another_folder_holds() -> None:
     (CPython, in either order: ImportError, cannot import name 'b' from lib/a.py)."""
     files = {"lib/a.py": "x = 1\n", "other/a/b.py": "", "pkg/__init__.py": "", "pkg/m.py": "from a import b\n"}
     (held,) = _imports(build(files, commit="c", installed=["lib", "other"]), "pkg/m.py")
-    assert (held.status, held.target, held.symbol) == ("local", "lib/a.py", "")
+    assert (held.status, held.target, held.symbol) == ("missing", "lib/a.py", "")  # binds no `b` (codegraph 0.5.0)
 
 
 def test_library_code_s_own_root_holds_a_dotted_name_s_first_part_over_another_root_s_folder() -> None:
@@ -543,7 +543,7 @@ def test_library_code_s_own_root_holds_a_dotted_name_s_first_part_over_another_r
     files = {"shop/__init__.py": "", "other/shop/repo.py": "", "a.py": "", "lib/a/b.py": "", "pkg/__init__.py": ""}
     held = _imports(graph({**files, "pkg/m.py": "from shop import repo\nimport shop.repo\nimport a.b\n"}), "pkg/m.py")
     assert [(one.status, one.target) for one in held] == [
-        ("local", "shop/__init__.py"),
+        ("missing", "shop/__init__.py"),  # ImportError: the package binds no `repo` (codegraph 0.5.0)
         ("external", ""),
         ("external", ""),
     ]
@@ -619,7 +619,7 @@ def test_a_dotted_name_s_first_part_beside_a_script_is_the_one_python_imports(im
         importer: "from shop import repo\nimport shop.repo\n",
     }
     held, dotted = _imports(graph(files), importer)
-    assert (held.status, held.target) == ("local", target)
+    assert (held.status, held.target) == ("missing", target)  # the package binds no `repo` (codegraph 0.5.0)
     assert dotted.target == ("" if target.endswith("__init__.py") else target)
 
 
@@ -886,3 +886,71 @@ def test_which_copy_of_a_top_package_runs_is_for_the_other_copy_s_path_to_say() 
         else:
             assert held.symbol == "proj1/azure/__init__.py::X", (own, other)
         assert held.status == answer, (own, other)
+
+
+# `missing` (codegraph 0.5.0, item 11, amb #1247/#1248): each case checked against CPython 3.14 (schema4 probes)
+
+MISSING_FILES = {
+    "lib.py": "def kept(): pass\n",
+    "user.py": (
+        "from lib import gone\nfrom lib import kept\ndef go():\n    from lib import also\n    gone()\n    also(1)\n"
+    ),
+}
+
+
+def test_an_import_of_a_name_its_module_binds_no_way_is_missing_and_each_use_through_it() -> None:
+    """Python runs lib.py, then raises ImportError: the import reaches lib.py and no definition, and its importers
+    count it as before; a use through it, at the module's top or a function's own import, is `missing` too."""
+    g = graph(MISSING_FILES)
+    assert [(one.name, one.status, one.target, one.symbol) for one in _imports(g, "user.py")] == [
+        ("gone", "missing", "lib.py", ""),
+        ("kept", "local", "lib.py", "lib.py::kept"),
+        ("also", "missing", "lib.py", ""),
+    ]
+    assert g.importers("lib.py") == ("user.py",)
+    assert {(one.name, one.status, one.target) for one in g.uses if one.user == "go"} == {
+        ("gone", "missing", "lib.py"),
+        ("also", "missing", "lib.py"),
+    }
+    assert Graph.from_json(g.to_json()) == g
+
+
+@pytest.mark.parametrize(
+    ("lib", "extra"),
+    [
+        ("from other import *\n", {}),
+        ("def __getattr__(name): return name\n", {}),
+        ("x = 1\n", {"lib/gone/m.py": ""}),
+        ("globals().update(gone=1)\n", {}),
+        ("def init():\n    global gone\n    gone = 1\ninit()\n", {}),
+        ("import enum\n@enum.global_enum\nclass F(enum.IntFlag):\n    gone = 1\n", {}),
+        ("import sys\nsys.modules[__name__].gone = 1\n", {}),
+    ],
+    ids=["a star", "its own getattr", "a folder of the name", "globals", "a global", "global_enum", "sys.modules"],
+)
+def test_a_name_its_module_may_bind_after_all_is_never_missing(lib: str, extra: dict[str, str]) -> None:
+    """CPython 3.14 runs each: a star may pass it on, `__getattr__` answers it (PEP 562), a folder of the name is a
+    namespace subpackage, and a module may write its own globals by no statement `_binds_not` reads (the refinement of
+    2026-12-15: about 30 of the standard library's 35 imports read missing ran so)."""
+    path = "lib/__init__.py" if extra else "lib.py"
+    g = graph({path: lib, "user.py": "from lib import gone\n", **extra})
+    assert [one.status for one in _imports(g, "user.py")] == ["local"]
+
+
+def test_a_dunder_and_an_import_that_never_runs_are_never_missing() -> None:
+    """`from lib import __file__` runs, as every module has one; an import under `TYPE_CHECKING` never runs."""
+    text = "import typing\nfrom lib import __file__\nif typing.TYPE_CHECKING:\n    from lib import gone\n"
+    g = graph({"lib.py": "x = 1\n", "user.py": text})
+    assert [one.status for one in _imports(g, "user.py")] == ["external", "local", "local"]
+
+
+def test_a_submodule_the_package_does_not_bind_is_the_submodule_never_missing() -> None:
+    g = graph({"pkg/__init__.py": "", "pkg/sub.py": "", "user.py": "from pkg import sub\n"})
+    assert [(one.status, one.target) for one in _imports(g, "user.py")] == [("local", "pkg/sub.py")]
+
+
+def test_a_base_through_a_missing_import_reaches_nothing_as_any_base_reaching_a_file() -> None:
+    """The corpus diff of 0.5.0: pygments' `class CplintLexer(PrologLexer)` read `missing` where `link` reads a base
+    that reaches a module's file alone as unresolved."""
+    g = graph({"lib.py": "x = 1\n", "user.py": "from lib import Gone\nclass C(Gone):\n    pass\n"})
+    assert [(one.kind, one.status) for one in g.uses if one.user == "C"] == [("base", "unresolved")]

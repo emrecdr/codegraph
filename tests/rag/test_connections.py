@@ -223,3 +223,20 @@ def test_an_import_taking_several_names_is_one_line_naming_each(tmp_path: Path) 
     found = connections(Workspace.open(tmp_path), "r/m.py")
     assert len(by_group(found)["imported by"]) == 2
     assert "\n  r/a.py:1, takes f, g" in render.connections(found)
+
+
+def test_an_import_of_a_name_its_module_binds_no_way_says_so_both_ways(tmp_path: Path) -> None:
+    """codegraph 0.5.0's `missing`: the import still connects the two files, as Python runs the module before it raises
+    ImportError, and its edge says why in words, from either end."""
+    repo(
+        tmp_path,
+        "solo",
+        {"pyproject.toml": "[project]\nname = 'solo'\n", "lib.py": "x = 1\n", "user.py": "from lib import gone\n"},
+    )
+    workspace = Workspace.open(tmp_path)
+    out = by_group(connections(workspace, "solo/user.py"))["imports"]
+    back = by_group(connections(workspace, "solo/lib.py"))["imported by"]
+    said = "a name it binds no way, ImportError"
+    assert ends(out) == [("solo/user.py", "solo/lib.py", 1, "", said)]
+    assert ends(back) == [("solo/lib.py", "solo/user.py", 1, "", said)]
+    assert f"-> solo/lib.py, {said}" in render.connections(connections(workspace, "solo/user.py"))

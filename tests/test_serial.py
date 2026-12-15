@@ -231,3 +231,41 @@ def test_the_version_is_the_project_s_own() -> None:
     one would miss the other's change."""
     project = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text(encoding="utf-8"))
     assert project["project"]["version"] == VERSION
+
+
+def test_json_reads_back_schema_4_s_fields_and_refuses_records_link_never_makes() -> None:
+    """codegraph 0.5.0 (SCHEMA 4): a definition's parameters, whether signed, and its marks; a call's arguments and a
+    use's last line; an import `missing`. Each is held to what `link` makes, measured first on the standard library,
+    site-packages, adk-spec and adk-review, none of whose graphs breaks a rule."""
+    text = "from lib import gone\nclass C:\n    @property\n    def size(self): pass\n"
+    g = graph({"lib.py": "x = 1\n", "m.py": f"{text}def f(a, *, b=1): f(\n    1, b=2)\n"})
+    assert Graph.from_json(g.to_json()) == g
+    held = {one.qualname: one for one in g.symbols}
+    f, size, x = held["f"], held["C.size"], held["x"]
+    call = next(one for one in g.uses if one.kind == "call")
+    missing = next(one for one in g.imports if one.status == "missing")
+    assert (f.params, f.signed, size.marks) == (("a", "*", "b="), True, ("property",))
+    assert (call.arguments, call.line, call.last) == (("", "b"), 5, 6)
+
+    def symbol(old: Symbol, **changed: object) -> Graph:
+        return replace(g, symbols=tuple(replace(one, **changed) if one == old else one for one in g.symbols))
+
+    def use(**changed: object) -> Graph:
+        return replace(g, uses=tuple(replace(one, **changed) if one == call else one for one in g.uses))
+
+    crafted = [
+        symbol(f, params=("a b",)),
+        symbol(f, params=("**k", "a")),
+        symbol(f, params=("/", "/")),
+        symbol(f, marks=("unknown",)),
+        symbol(f, marks=("property", "abstract")),
+        symbol(x, params=("a",)),
+        symbol(x, signed=True),
+        use(last=call.line - 1),
+        use(kind="read"),
+        use(arguments=("1",)),
+        replace(g, imports=tuple(replace(one, target="") if one == missing else one for one in g.imports)),
+    ]
+    for one in crafted:
+        with pytest.raises(ValueError, match=r"as this library writes|status|last line"):
+            Graph.from_json(one.to_json())

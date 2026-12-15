@@ -131,12 +131,14 @@ def test_a_consumer_s_uses_of_another_repository_s_code_cross_with_their_kind_an
     # Each the consumer's own graph found outside; its own answers (`helper`, `self.extra`) and a call no graph
     # resolves (`o.total`, an untyped parameter's) are never among them.
     assert uses == (
-        Use(here, "Big", 15, "Order", "base", "local", symbol=order),
-        Use(here, "Big.extra", 20, "shared.models.Order.total", "call", "local", symbol=total),
-        Use(here, "Big.total", 17, "super().total", "call", "local", symbol=total),
-        Use(here, "make", 12, "Order", "call", "local", symbol=order),
-        Use(here, "report", 6, "Order", "annotation", "local", symbol=order),
-        Use(here, "report", 7, "order.total", "call", "local", symbol=total, dispatch=True),
+        Use(here, "Big", 15, "Order", "base", "local", symbol=order, last=15),
+        Use(
+            here, "Big.extra", 20, "shared.models.Order.total", "call", "local", symbol=total, arguments=("",), last=20
+        ),
+        Use(here, "Big.total", 17, "super().total", "call", "local", symbol=total, last=17),
+        Use(here, "make", 12, "Order", "call", "local", symbol=order, last=12),
+        Use(here, "report", 6, "Order", "annotation", "local", symbol=order, last=6),
+        Use(here, "report", 7, "order.total", "call", "local", symbol=total, dispatch=True, last=7),
     )
 
 
@@ -147,7 +149,7 @@ def test_a_use_two_repositories_answer_stays_ambiguous() -> None:
         {"one": twin, "two": twin, "app": app}, [Pin("app", "one", "path"), Pin("app", "two", "path")]
     )
     both = ("one/src/shared/models.py", "two/src/shared/models.py")
-    assert uses == (Use("app/app/run.py", "go", 5, "f", "call", "ambiguous", candidates=both),)
+    assert uses == (Use("app/app/run.py", "go", 5, "f", "call", "ambiguous", candidates=both, last=5),)
 
 
 def test_the_consumer_s_own_answer_of_a_use_stands() -> None:

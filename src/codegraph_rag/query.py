@@ -1152,6 +1152,9 @@ def _root(workspace: Workspace, repo: str) -> Path:
 
 #: What an edge says where its file only runs the subject's package on the way to a module under it, taking nothing.
 RAN = "runs it on the way"
+#: What an import's edge says where it names a name the module binds no way (codegraph 0.5.0's `missing`): Python runs
+#: the module, then raises ImportError.
+MISSING = "a name it binds no way, ImportError"
 #: What an edge to a definition says where the importer binds the module that holds it (`import shared.models`).
 MODULE = "binds its module"
 #: What an edge to a base says where no definition of the workspace answers it: as the code writes it.
@@ -1269,7 +1272,7 @@ def _imports(workspace: Workspace, subject: Subject) -> list[Edge]:
     """What the subject's files import, each file an import reaches and the definition it takes there (a
     definition's are its file's: codegraph keeps imports by file); a package run on the way, said."""
     return [
-        Edge(file, hop.file, hop.line, _taken(hop), hop.ambiguous, RAN if hop.ran else "")
+        Edge(file, hop.file, hop.line, _taken(hop), hop.ambiguous, RAN if hop.ran else MISSING if hop.missing else "")
         for file in subject.files
         for hop in workspace.forward.get(file, ())
         if not subject.holds(hop.file)
@@ -1305,7 +1308,9 @@ def _coming_in(workspace: Workspace, subject: Subject) -> Iterable[Edge]:
                 continue
             if subject.definition and (hop.ran or (hop.symbol and not _takes(hop.symbol, {subject.definition}))):
                 continue
-            how = RAN if hop.ran else MODULE if subject.definition and not hop.symbol else ""
+            how = (
+                RAN if hop.ran else MISSING if hop.missing else MODULE if subject.definition and not hop.symbol else ""
+            )
             yield Edge(file, hop.file, hop.line, _taken(hop), hop.ambiguous, how)
 
 

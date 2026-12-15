@@ -27,6 +27,7 @@ from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 import codegraph.extract
 import codegraph.model
+import codegraph.sign
 import codegraph.syspath
 import codegraph.uses
 import codegraph.words
@@ -175,6 +176,7 @@ _FACTS = reader(FileFacts)
 MAKERS = (
     codegraph.extract,
     codegraph.model,
+    codegraph.sign,
     codegraph.syspath,
     codegraph.uses,
     codegraph.words,

@@ -458,3 +458,59 @@ def test_one_worker_for_each_megabyte_up_to_the_cpus(
 ) -> None:
     monkeypatch.setattr(records.os, "process_cpu_count", lambda: cpus)
     assert records.workers(files, chars) == workers
+
+
+SIGNED = (
+    "from dataclasses import dataclass, field, KW_ONLY\n"
+    "from typing import Annotated, Optional\n"
+    "from pydantic import BaseModel, ConfigDict, Field\n"
+    "@dataclass(kw_only=True)\n"
+    "class C:\n"
+    "    a: int\n"
+    "    b: list = field(default_factory=list)\n"
+    "    _: KW_ONLY\n"
+    "    if True:\n"
+    "        c: 'Optional[int]' = None\n"
+    "class M(BaseModel, extra='forbid'):\n"
+    "    model_config = ConfigDict(frozen=True)\n"
+    "    d: Annotated[int, Field(default=1)]\n"
+    "import functools\n"
+    "def logged(fn):\n"
+    "    @functools.wraps(fn)\n"
+    "    def wrapper(*args, **kwargs):\n"
+    "        return fn(*args, **kwargs)\n"
+    "    return wrapper\n"
+    "def f(a, /, *rest, k=1, **kw):\n"
+    "    global seen\n"
+    "    seen = globals()\n"
+    "    f(1, *rest, k=2, **kw)\n"
+    "f = logged(f)\n"
+)
+
+
+def test_a_record_of_a_file_with_every_fact_of_how_a_definition_is_called_reads_back_as_extract_gives_it() -> None:
+    """codegraph 0.5.0 (SCHEMA 4): a definition's parameters, its decorators', a class's fields' and configuration's
+    shapes (`RawShape`, `RawCall`, `RawField`), a call's arguments and last line, and whether a module may bind names by
+    no statement (`dynamic`, `declared`) come back from the cache's JSON as `extract` gives them."""
+    one = record("m.py", SIGNED)
+    assert one.facts == extract("m.py", SIGNED)
+    facts = one.facts
+    assert {shape.qualname: shape.again for shape in facts.shapes} == {
+        "C": False,
+        "M": False,
+        "logged": False,
+        "f": True,
+    }
+    assert any(field.nested and field.optional for shape in facts.shapes for field in shape.fields)
+    assert any(field.meta for shape in facts.shapes for field in shape.fields)
+    assert next(shape.wraps for shape in facts.shapes if shape.qualname == "logged") == "functools.wraps"
+    assert next(symbol.params for symbol in facts.symbols if symbol.qualname == "f") == (
+        "a",
+        "/",
+        "*rest",
+        "k=",
+        "**kw",
+    )
+    assert any(use.arguments == ("", "*", "k", "**") for use in facts.uses)
+    assert facts.dynamic and facts.declared == ("seen",)
+    assert read("m.py", json.loads(json.dumps(written(one)))) == one

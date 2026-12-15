@@ -171,7 +171,7 @@ class UseIndex:
         resolves, in `unresolved`."""
         if one.status == "unresolved" and one.kind in CALLS:
             self.unresolved.append(Ref(*self._at(one, prefix), ""))
-        if one.status not in ("local", "ambiguous"):
+        if one.status not in ("local", "missing", "ambiguous"):  # `missing` reaches its module's file, as `local` did
             return [""]
         ambiguous = one.status == "ambiguous"
         ends = (one.symbol,) if one.symbol else tuple(end for end in (one.target, *one.candidates) if end)

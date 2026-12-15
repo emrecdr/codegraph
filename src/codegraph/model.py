@@ -16,15 +16,17 @@ from typing import Any, Literal, get_args
 from .words import words_of
 
 #: The version of the JSON a graph is written as; one of another version is refused, never half read.
-SCHEMA = 3
+SCHEMA = 4
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
 VERSION = "0.5.0"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
-#: one file here, which is never guessed between, or nowhere a relative import names.
-Status = Literal["local", "external", "ambiguous", "unresolved"]
+#: one file here, which is never guessed between, or nowhere a relative import names; or `missing`, `from m import
+#: name` where m is a file here that binds `name` no way, so Python runs m and raises ImportError (codegraph 0.5.0, item
+#: 11, amb #1247/#1248: diff's own rule, `delta._After._binds_not`).
+Status = Literal["local", "external", "ambiguous", "unresolved", "missing"]
 Via = Literal["imports", "name"]
 #: How a definition's code uses a name: calls it, reads it, names it as a base, a decorator or in an annotation,
 #: imports the module a string names (`importlib.import_module("a.b")`), or requests the pytest fixture of that name.
@@ -50,7 +52,15 @@ class File:
 class Symbol:
     """A name a file defines, its qualified name within its module: from its first decorator to its last line, the
     signature ending on `head`, by which a tool renders it from its own text. A variable may be a class's attribute a
-    method sets on its object (`self.x = ...`), at the assignment that first sets it."""
+    method sets on its object (`self.x = ...`), at the assignment that first sets it.
+
+    How it is called (codegraph 0.5.0, item 3, amb #1247/#1249/#1251/#1252; each field has a default, as adk-review
+    builds records itself): `params`, a function's or a method's parameters as Python writes them, names only, a bare
+    `*` and `/` kept, `self` and `cls` too, `def f(a, /, b=1, *args, c, d=2, **kw)` giving `("a", "/", "b=", "*args",
+    "c", "d=", "**kw")`, and a class's where Python makes its `__init__` (a dataclass, a `typing.NamedTuple`, a pydantic
+    model), that `__init__`'s without `self`; `signed`, whether `params` is what a call is checked against (sign.py
+    says when); `marks`, what a builtin's or the standard library's decorator or base makes of it, read by its file's
+    own bindings, and pydantic's model (`MARKS`)."""
 
     path: str
     qualname: str
@@ -58,6 +68,9 @@ class Symbol:
     first: int
     head: int
     last: int
+    params: tuple[str, ...] = ()
+    signed: bool = False
+    marks: tuple[str, ...] = ()
 
     @property
     def id(self) -> str:
@@ -87,8 +100,9 @@ class Import:
 
     @property
     def local(self) -> bool:
-        """Whether it names another file of the repository."""
-        return self.status == "local" and self.target != self.path
+        """Whether it names another file of the repository: `missing` too, as Python runs that file before it raises
+        ImportError, so its importers count it, as they did when it was `local` (codegraph 0.5.0)."""
+        return self.status in _NAMES_FILE and self.target != self.path
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -121,7 +135,13 @@ class Use:
     (`self.m`, a declared type's), so each of `Graph.overrides(symbol)` may run instead. A call or a decorator whose
     name goes on past the definition it reaches, `f.cache_clear()`, `self.writer.run()`, is two records: a `read` of
     that definition, and itself, reaching what no graph resolves, `external` past a class with a base outside (an
-    outside report on 0.4.1: read as a call of the definition, `f.cache_clear()` was a caller of `f`)."""
+    outside report on 0.4.1: read as a call of the definition, `f.cache_clear()` was a caller of `f`). `missing`, a
+    name bound by an import whose status is `missing`, reaching that import's `target`.
+
+    A call's `arguments` (codegraph 0.5.0, item 3, amb #1247): each as written, in order, `""` for a positional one,
+    its name for a keyword, `*` for `*x` and `**` for `**x`, so `f(1, x, key=2, **opts)` gives `("", "", "key",
+    "**")`; none on any other kind. `last`, the use's last line, a call's to the end of its arguments (item 13), 0
+    where not given, as in a record a caller builds; every record `link` makes gives it."""
 
     path: str
     user: str
@@ -133,6 +153,8 @@ class Use:
     symbol: str = ""
     candidates: tuple[str, ...] = ()
     dispatch: bool = False
+    arguments: tuple[str, ...] = ()
+    last: int = 0
 
     @property
     def user_id(self) -> str:
@@ -528,7 +550,7 @@ class Graph:
         package it runs on the way, as codegraph_rag's import graph reads them (`workspace._imports`)."""
         reaching: dict[str, list[tuple[str, str]]] = {}
         for one in self.imports:
-            if one.status in ("local", "ambiguous") or one.packages:
+            if one.status in ("local", "missing", "ambiguous") or one.packages:
                 named = {one.target, _file_of(one.symbol), *one.candidates, *one.packages} - {"", one.path}
                 for file in named:
                     reaching.setdefault(file, []).append((one.path, one.symbol))
@@ -793,6 +815,21 @@ _CHOICES = {
     name: frozenset(get_args(held))
     for name, held in (("Kind", Kind), ("Status", Status), ("Via", Via), ("UseKind", UseKind))
 }
+#: The statuses of a record that names a file here it reaches: `local`, and `missing`, whose file Python runs first.
+_NAMES_FILE = frozenset({"local", "missing"})
+#: Each mark a definition may hold (`Symbol.marks`), as sign.py reads them: a builtin's or the standard library's
+#: decorator, `property`, `cached_property`, `staticmethod`, `classmethod`, `abstract` (`abc.abstractmethod`),
+#: `overload`, `dataclass`; a base, `namedtuple` (`typing.NamedTuple`), `protocol` (`typing.Protocol`); and `pydantic`,
+#: a model of pydantic's `BaseModel` (amb #1247).
+MARKS = frozenset(
+    {"property", "cached_property", "staticmethod", "classmethod", "abstract", "overload", "dataclass"}
+    | {"namedtuple", "pydantic", "protocol"}
+)
+#: A parameter as `Symbol.params` writes it: a marker, `/` or a bare `*`, or a name, `*` or `**` before it, `=` after
+#: one with a default.
+_PARAM = re.compile(r"/|\*|\*\*?[^\W\d]\w*|[^\W\d]\w*=?")
+#: An argument as `Use.arguments` writes it: positional, a keyword's name, `*` or `**`.
+_ARGUMENT = re.compile(r"|\*\*?|[^\W\d]\w*")
 _DRIVE = re.compile(r"[A-Za-z]:")
 #: `object`, as written or by the module's import, which open_bases never names.
 _EVERY_CLASS = frozenset({"object", "builtins.object"})
@@ -861,6 +898,8 @@ def _as_written(graph: Graph) -> None:
     _on_read_files(graph, ids, read)
     if any(not 1 <= one.first <= one.head <= one.last for one in graph.symbols):
         raise ValueError("a definition's lines are not in order, each from 1")
+    if stray := next((one for one in graph.symbols if not _signed_as_written(one)), None):
+        raise ValueError(f"{stray.id!r}'s parameters or marks are not as this library writes them")
     if any(one.line < 1 for one in chain(graph.imports, graph.inherits)):
         raise ValueError("an import's or a base's line is not from 1")
     if stray := next((one for one in graph.imports if not _agrees(one)), None):
@@ -892,11 +931,33 @@ def _uses_hold(graph: Graph, ids: set[str], read: set[str]) -> None:
     candidates = (held for one in graph.uses for held in one.candidates if held not in files)  # a definition's id
     named = chain((one.user_id for one in graph.uses if one.user), (one.symbol for one in graph.uses), candidates)
     _held((one.path for one in graph.uses), read, named, ids)
-    if any(one.line < 1 for one in graph.uses):
-        raise ValueError("a use's line is not from 1")
+    if any(one.line < 1 or 0 < one.last < one.line for one in graph.uses):
+        raise ValueError("a use's line is not from 1, or its last line is before it")
+    if any(not _called_as_written(one) for one in graph.uses):
+        raise ValueError("a use's arguments are not as this library writes them, or on no call")
     dispatching = (one for one in graph.uses if one.dispatch and not files.isdisjoint(one.candidates))
     if stray := next((one for one in graph.uses if not _agrees_use(one)), None) or next(dispatching, None):
         raise ValueError(f"a use's status, {stray.status!r}, disagrees with what it reaches")
+
+
+def _signed_as_written(one: Symbol) -> bool:
+    """A definition's `params`, `signed` and `marks` as sign.py gives them: parameters and `signed` only on a function,
+    a method or a class, each parameter as Python writes one, a `/` and a bare `*` or `*args` once each, `**kwargs` only
+    last; marks among `MARKS`, sorted, each once (codegraph 0.5.0)."""
+    if one.kind == "variable" and (one.params or one.signed):
+        return False
+    if not all(_PARAM.fullmatch(held) for held in one.params):
+        return False
+    starred = [held for held in one.params if held.startswith("*") and not held.startswith("**")]
+    keywords = [at for at, held in enumerate(one.params) if held.startswith("**")]
+    if one.params.count("/") > 1 or len(starred) > 1 or keywords not in ([], [len(one.params) - 1]):
+        return False
+    return set(one.marks) <= MARKS and list(one.marks) == sorted(set(one.marks))
+
+
+def _called_as_written(one: Use) -> bool:
+    """A use's `arguments` as `link` gives them: on a call alone, each positional, a keyword's name, `*` or `**`."""
+    return not one.arguments or (one.kind == "call" and all(_ARGUMENT.fullmatch(held) for held in one.arguments))
 
 
 def _held(owners: Iterable[str], read: set[str], named: Iterable[str], ids: set[str]) -> None:
@@ -916,6 +977,8 @@ def _agrees_use(one: Use) -> bool:
             return (
                 bool(one.target) != bool(one.symbol) and not one.candidates and (bool(one.symbol) or not one.dispatch)
             )
+        case "missing":  # through an import whose status is `missing`: its file, nothing more
+            return bool(one.target) and not (one.symbol or one.candidates or one.dispatch)
         case "ambiguous":
             return len(one.candidates) >= 2 and not (one.target or one.symbol)
         case _:
@@ -924,11 +987,14 @@ def _agrees_use(one: Use) -> bool:
 
 def _agrees(one: Import) -> bool:
     """An import's status as `link` gives it: a file it names exactly where local, with the packages it runs and the
-    definition it reaches; two candidates or more exactly where ambiguous; outside the repository, no file but the
-    packages here it runs on the way (0.4.1); unresolved, nothing."""
+    definition it reaches; missing, the file it names and the packages, no definition; two candidates or more exactly
+    where ambiguous; outside the repository, no file but the packages here it runs on the way (0.4.1); unresolved,
+    nothing."""
     match one.status:
         case "local":
             return bool(one.target) and not one.candidates
+        case "missing":
+            return bool(one.target and one.name) and one.name != "*" and not (one.candidates or one.symbol)
         case "ambiguous":
             return len(one.candidates) >= 2 and not (one.target or one.symbol or one.packages)
         case "external":

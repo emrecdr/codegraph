@@ -150,6 +150,10 @@ class RawUse:
     #: Where root is `candidates`: each class an object the bindings that reach it may be of, as `RawType`s with no
     #: owner, `members` read on each in `link` (`_Uses._among`; adk-review's ask, amb #1234, codegraph 0.5.0).
     classes: tuple[RawType, ...] = ()
+    #: A call's arguments, as `model.Use` writes them (`_arguments`), and the use's last line, 0 for its first: a call's
+    #: to the end of its arguments (codegraph 0.5.0, items 3 and 13, amb #1247).
+    arguments: tuple[str, ...] = ()
+    last: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,6 +175,8 @@ class RawType:
 
 #: `RawType`'s root, chain, `at` and `exact`, as `_Walk` reads them for a value given.
 _Given = tuple[TypeRoot, tuple[str, ...], int, bool]
+#: A use's arguments and last line, as `RawUse` takes them.
+_Shape = tuple[tuple[str, ...], int]
 #: A use's user, line, name as written and kind: what each of a load's records starts with.
 _Head = tuple[str, int, str, UseKind]
 #: Where a type's name is bound, as a use's root and chain, and its `at`: the line of the function's import binding
@@ -232,6 +238,8 @@ class _Walk:
         #: The module's names bound more than once at its top, or again by a function's `global`; and those an
         #: assignment binds to `importlib.import_module` of a literal, with the module's parts (`_loaded`).
         self.again: set[str] = set()
+        #: The names a function declares `global` and binds: the module's, once the function runs (`walk`).
+        self.declared: set[str] = set()
         self.modules: dict[str, tuple[str, ...]] = {}
         self.stars = False
         self.nodes: list[ast.AST] = []
@@ -244,6 +252,10 @@ class _Walk:
         #: and a patch's target, a tuple each.
         self.named: list = []
         self.loads: list[tuple] = []
+        #: A load's arguments and last line (`_Shape`), by its place in `named`, or in `loads` (`load_shapes`): kept
+        #: only where it has arguments or ends on a later line, as most loads are a name on one line.
+        self.shapes: dict[int, _Shape] = {}
+        self.load_shapes: dict[int, _Shape] = {}
         #: The module's assignments that stand at its top, under no condition, by identity (a singleton's, `_types`).
         self.tops: set[int] = set()
         #: Each dotted name loaded, one tuple a name however often it is loaded: a module names the same few many times.
@@ -306,15 +318,24 @@ class _Walk:
             handler(node, scopes.pop(), users.pop(), typed.pop())
         for one in self.functions:  # a name a function declares `global` and binds is the module's
             bound = {name for name, how in one.declared.items() if how == "global" and name in one.names}
+            self.declared |= bound
             self.top |= bound
             self.loose |= bound
             self.again |= bound
             _shared(one)
         self.loose -= self.defined
-        held = self.named
-        found = [one for at in range(0, len(held), 8) if (one := self._named(*held[at : at + 8])) is not None]
-        resolve = (self._super, self._made, self._patch)
-        found += [one for tag, *rest in self.loads if (one := resolve[tag](*rest)) is not None]
+        held, shapes = self.named, self.shapes
+        found = [
+            one if (shape := shapes.get(at)) is None else _shaped(one, shape)
+            for at in range(0, len(held), 8)
+            if (one := self._named(*held[at : at + 8])) is not None
+        ]
+        resolve, shapes = (self._super, self._made, self._patch), self.load_shapes
+        found += [
+            one if (shape := shapes.get(at)) is None else _shaped(one, shape)
+            for at, (tag, *rest) in enumerate(self.loads)
+            if (one := resolve[tag](*rest)) is not None
+        ]
         self.types = self._types()
         self._release()
         return list(dict.fromkeys([*found, *self.uses]))
@@ -644,23 +665,25 @@ class _Walk:
 
     def _attribute(self, node: ast.Attribute, scope: _Scope, user: str, typed: bool) -> None:
         if isinstance(node.ctx, ast.Load):
-            self._reach(node, scope, user, "annotation" if typed else "read")
+            self._reach(node, scope, user, "annotation" if typed else "read", ((), node.end_lineno or node.lineno))
             return
         if isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name):  # unpacked, a loop's, a `with`'s
             self.given += (scope, node.value.id, node.attr, None, node.lineno)
         self._one(node.value, scope, user, False)
 
-    def _reach(self, node: ast.expr, scope: _Scope, user: str, kind: UseKind) -> None:
+    def _reach(self, node: ast.expr, scope: _Scope, user: str, kind: UseKind, shape: _Shape) -> None:
         """A name, or a member chain read or called: from a name, a dotted name; from `super()`, the bases' member; from
         a call of a dotted name, `Cls().m`, a member of the object it makes. A call of anything else is unresolved, by
-        its name as written; what it holds is walked on."""
+        its name as written; what it holds is walked on. `shape`, the use's arguments and last line (`_Shape`)."""
         members, root = _unwound(node)
         written = ".".join(members)
         if isinstance(root, ast.Name):
             chain = (root.id, *members)
-            self._load(scope, chain, node.lineno, kind, user, ".".join(chain), call=kind == "call", node=root)
+            call = kind == "call"
+            self._load(scope, chain, node.lineno, kind, user, ".".join(chain), call=call, node=root, shape=shape)
             return
         if isinstance(root, ast.Call) and members and (callee := _chain(root.func)) is not None:
+            self._shape(self.load_shapes, len(self.loads), node.lineno, shape)
             if callee == ("super",):
                 self.loads.append((0, scope, members, node.lineno, kind, user, f"super().{written}"))
                 self._push([*root.args, *(one.value for one in root.keywords)], scope, user, False)
@@ -670,7 +693,8 @@ class _Walk:
                 self._one(root, scope, user, False)
             return
         if kind == "call" and not isinstance(root, _LITERALS):  # a literal's method is Python's own
-            self.uses.append(RawUse(user, node.lineno, _written(node), "call", "expression"))
+            held = RawUse(user, node.lineno, _written(node), "call", "expression")
+            self.uses.append(_shaped(held, shape) if shape[0] or shape[1] != node.lineno else held)
         self._one(root, scope, user, False)
 
     def _call(self, node: ast.Call, scope: _Scope, user: str, typed: bool) -> None:
@@ -678,19 +702,22 @@ class _Walk:
         a member `getattr` reads, a module `import_module` imports, or a patch's target."""
         func, arguments = node.func, list(node.args)
         last = _last(func)
+        end = node.end_lineno or node.lineno
+        shape: _Shape = (_arguments(node), end)
         if type(func) is ast.Call and (held := _getattr(func)) is not None:  # `getattr(x, "m")(...)`, called
             chain, rest = held
-            self._load(scope, chain, node.lineno, "call", user, ".".join(chain), call=True)
+            self._load(scope, chain, node.lineno, "call", user, ".".join(chain), call=True, shape=shape)
             self._push(rest, scope, user, False)
         else:
-            self._reach(func, scope, user, "call")
+            self._reach(func, scope, user, "call", shape)
         if last in _GETTERS and (held := _getattr(node)) is not None:  # `getattr(x, "m")`: the member, read
             chain, rest = held
-            self._load(scope, chain, node.lineno, "read", user, ".".join(chain), call=False)
+            self._load(scope, chain, node.lineno, "read", user, ".".join(chain), call=False, shape=((), end))
             arguments = []
             self._push(rest, scope, user, False)
         elif last in _IMPORTERS and arguments and (named := _dotted_text(arguments[0])):
-            self.uses.append(RawUse(user, node.lineno, named, "import", "string", tuple(named.split("."))[:PARTS]))
+            parts = tuple(named.split("."))[:PARTS]
+            self.uses.append(RawUse(user, node.lineno, named, "import", "string", parts, last=end))
         if last in _PATCH_LAST and (patched := _patch_target(node)) is not None:
             self.loads.append((2, scope, *patched, node.lineno, user))
         self._push([*arguments, *(one.value for one in node.keywords)], scope, user, typed)
@@ -770,7 +797,10 @@ class _Walk:
         if chain[0] != decorated:
             root = _unwound(target)[1]
             named = root if isinstance(root, ast.Name) else None
-            self._load(scope, chain, node.lineno, "decorator", user, ".".join(chain), call=True, node=named)
+            shape: _Shape = ((), node.end_lineno or node.lineno)
+            self._load(
+                scope, chain, node.lineno, "decorator", user, ".".join(chain), call=True, node=named, shape=shape
+            )
         if isinstance(node, ast.Call):
             if (patched := _patch_target(node)) is not None:  # `@mock.patch("a.b.c")`: the decorated definition's
                 self.loads.append((2, scope, *patched, node.lineno, user))
@@ -786,7 +816,8 @@ class _Walk:
         if (chain := _chain(node)) is not None:
             root = _unwound(node)[1]
             named = root if isinstance(root, ast.Name) else None
-            self._load(scope, chain, node.lineno, "base", user, ".".join(chain), call=False, node=named)
+            shape: _Shape = ((), node.end_lineno or node.lineno)
+            self._load(scope, chain, node.lineno, "base", user, ".".join(chain), call=False, node=named, shape=shape)
         else:
             self._one(node, scope, user, False)
 
@@ -803,10 +834,20 @@ class _Walk:
         *,
         call: bool,
         node: ast.Name | None = None,
+        shape: _Shape | None = None,
     ) -> None:
-        """A dotted name loaded, `node` the name it starts from where `_Flow` may ask which bindings reach it."""
+        """A dotted name loaded, `node` the name it starts from where `_Flow` may ask which bindings reach it; `shape`,
+        its arguments and last line, where given."""
         chain = self.chains.setdefault(chain[:PARTS], chain[:PARTS])
+        if shape is not None:
+            self._shape(self.shapes, len(self.named), line, shape)
         self.named += (scope, chain, line, kind, user, name, call, node)
+
+    @staticmethod
+    def _shape(shapes: dict[int, _Shape], at: int, line: int, shape: _Shape) -> None:
+        """A load's arguments and last line, kept by its place where they say more than a name on its line does."""
+        if shape[0] or shape[1] != line:
+            shapes[at] = shape
 
     def _named(
         self,
@@ -829,7 +870,9 @@ class _Walk:
                 return RawUse(*head, "dynamic", (*parts, *chain[1:])[:PARTS], at=len(parts))
             if chain[0] in self.top or chain[0] not in BUILTIN:
                 return RawUse(*head, "module", chain)
-            return RawUse(*head, "builtin", chain) if self.stars else None
+            # a builtin decorator is kept for what it makes of its definition (`Symbol.marks`, sign.py): no use, as
+            # `link` reads a builtin no star passes on
+            return RawUse(*head, "builtin", chain) if self.stars or kind == "decorator" else None
         if where == "class":  # a class body's name: the class's member, where the class is one of the module's
             if binder.owner:
                 return RawUse(*head, "own", (*binder.owner.split("."), *chain))
@@ -1151,12 +1194,12 @@ class _Walk:
         return "module", self.module
 
 
-def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType]]:
-    """The uses of a parsed file, each by the definition whose code it stands in, and the classes its definitions'
-    values are of (`RawType`)."""
+def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType], tuple[str, ...]]:
+    """The uses of a parsed file, each by the definition whose code it stands in, the classes its definitions' values
+    are of (`RawType`), and the names its functions declare `global` and bind, sorted (`FileFacts.declared`)."""
     walker = _Walk()
     found = walker.walk(tree)
-    return found, walker.types
+    return found, walker.types, tuple(sorted(walker.declared))
 
 
 #: What `_Walk._classed` gives where no binding's class, nor several, is read: no `RawUse`, and never one a walk makes.
@@ -1981,6 +2024,41 @@ def _made_here(ways: list[_How]) -> tuple[str, ...]:
     """The qualified name's parts of the class a function made, which every binding of `ways` but None's names: one
     name's are always one class's, as CPython names two class statements of a name in a function alike."""
     return next(how[1] for how in ways if how[0] == "class")
+
+
+def _arguments(node: ast.Call) -> tuple[str, ...]:
+    """A call's arguments as written, in order (`model.Use.arguments`): `""` positional, a keyword's name, `*` for `*x`,
+    `**` for `**x`. Python takes a keyword before `*x` (`f(a=1, *rest)`), so the two lists are put in their written
+    order where both are given."""
+    if not node.keywords:
+        return tuple("*" if type(one) is ast.Starred else "" for one in node.args)
+    keywords = [(one.lineno, one.col_offset, "**" if one.arg is None else one.arg) for one in node.keywords]
+    if not node.args:
+        return tuple(one[2] for one in keywords)
+    held = [(one.lineno, one.col_offset, "*" if type(one) is ast.Starred else "") for one in node.args]
+    return tuple(one[2] for one in sorted([*held, *keywords]))
+
+
+def _shaped(one: RawUse, shape: _Shape) -> RawUse:
+    """A use with its arguments, on a call alone, and its last line: made by its constructor, as `replace` took a
+    tenth of the standard library's walk, a quarter of a million uses (measured for 0.5.0)."""
+    arguments = shape[0] if one.kind == "call" else ()
+    return RawUse(
+        one.user,
+        one.line,
+        one.name,
+        one.kind,
+        one.root,
+        one.chain,
+        one.members,
+        one.dispatch,
+        one.at,
+        one.patcher,
+        one.lenient,
+        one.classes,
+        arguments,
+        shape[1],
+    )
 
 
 def _imported(head: _Head, chain: tuple[str, ...], ways: list[_How]) -> RawUse:
