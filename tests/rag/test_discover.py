@@ -482,6 +482,31 @@ def test_a_repository_carved_out_of_another_is_said_where_it_was(tmp_path: Path)
     assert ("skipped", "mono/pkgA") in {(one.kind, one.where) for one in findings}
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows holds no control character in a folder's name")
+def test_a_manifest_name_an_answer_cannot_print_is_never_taken_and_a_folder_it_carves_is_said_escaped(
+    tmp_path: Path,
+) -> None:
+    """The principal audit of 2026-12-15, validated: `_entry_name` took any name but a path's, so `"bad\\u001b[31mname
+    \\nfake"` was said raw, an escape sequence and a newline that forged a line of `findings`; given a path, it became a
+    repository's name, raw in `repos` and beginning every id of it; and the folder an entry's path carves out of another
+    repository was said raw too."""
+    repo(tmp_path, "good", {"a.py": "def f():\n    return 1\n"})
+    repo(tmp_path, "outer", {"top.py": "", "inner\x1b[31mRED/c.py": "x = 1\n"})
+    manifest = '[[repo]]\nname = "bad\\u001b[31mname\\nfake"\npath = "good"\n\n[[repo]]\nname = "nopath\\u001b[1m"\n\n'
+    (tmp_path / MANIFEST).write_text(manifest + '[[repo]]\nname = "carved"\npath = "outer/inner\\u001b[31mRED"\n')
+    workspace = Workspace.open(tmp_path, use_cache=False)
+    assert sorted(workspace.repos) == ["carved", "good", "outer"]
+    left = "has no name a repository could take, left out"
+    assert {one for one in workspace.findings if one.where in (MANIFEST, "outer/inner\\x1b[31mRED")} == {
+        Finding("skipped", MANIFEST, 0, f"entry 1 {left}"),
+        Finding("skipped", MANIFEST, 0, f"entry 2 {left}"),
+        Finding("skipped", "outer/inner\\x1b[31mRED", 0, discover.CARVED.format(name="outer", other="carved")),
+    }
+    answers = [render.repos(workspace), render.findings(workspace), render.callees(query.callees(workspace, "good"))]
+    for text in answers:
+        assert not RAW.search(text) and not any(line.startswith("fake") for line in text.splitlines()), text
+
+
 def test_each_folder_left_out_is_said_excluded_or_unread_by_its_entry(tmp_path: Path) -> None:
     """The review of 0.3.1, round 3: an excluded folder was said nowhere; a folder whose name an unread entry claims
     was said given to another repository; two bad entries were said once."""

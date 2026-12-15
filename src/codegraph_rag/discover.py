@@ -43,6 +43,10 @@ MANIFEST = "codegraph-workspace.toml"
 WITHHELD = "withheld by the workspace manifest"
 #: Why a child folder is not read: its name begins every id an answer prints (`model.CONTROL`).
 CONTROLLED = "its name an answer cannot print as it is, never read"
+#: Why a manifest entry is not read: no name a repository could take (`_entry_name`).
+NAMELESS = "has no name a repository could take, left out"
+#: What a folder a manifest entry carves out of another repository says (`_carved`).
+CARVED = "read as the repository {other}, which the workspace manifest names: {name}'s imports into it are not followed"
 #: Why a child folder is not read: whether it holds `.git` cannot be asked.
 UNSEARCHED = "the folder may not be searched (permission denied), so whether it is a repository is not known"
 #: Each definite answer of `contains`, by repository, change and pin.
@@ -233,7 +237,7 @@ def _listed_members(
     entries = config.get("repo", []) if isinstance(config.get("repo"), list) else []
     for number, entry in enumerate(entries, 1):
         if (name := _entry_name(entry)) is None:  # each said: a set of findings kept one of several (round 3)
-            skipped.append(Finding("skipped", MANIFEST, 0, f"entry {number} has no name a folder could have, left out"))
+            skipped.append(Finding("skipped", MANIFEST, 0, f"entry {number} {NAMELESS}"))
             continue
         member = _listed(root, entry, name) if isinstance(entry, dict) and name not in names else None
         identity = _identity(member.root) if member is not None else None
@@ -854,9 +858,12 @@ def _digest(files: dict[str, str], unread: dict[str, str], *more: str | None) ->
 
 
 def _entry_name(entry: object) -> str | None:
-    """A manifest entry's name, where it is one a folder could have (no `/`, never `.` or `..`)."""
+    """A manifest entry's name, where a repository could take it: one a folder could have (no `/`, never `.` or `..`),
+    and none an answer cannot print as it is (`model.CONTROL`), as it begins every id of the repository, the rule a
+    child folder's name follows. The principal audit of 2026-12-15, validated: `"bad\\u001b[31mname\\nfake"` was said
+    raw, an escape sequence and a newline that forged a line of `findings`, and given a path it was a repository's."""
     name = entry.get("name") if isinstance(entry, dict) else None
-    if not isinstance(name, str) or "/" in name or "\\" in name or name in ("", ".", ".."):
+    if not isinstance(name, str) or "/" in name or "\\" in name or name in ("", ".", "..") or CONTROL.search(name):
         return None
     return name
 
@@ -882,7 +889,8 @@ def _carved(found: dict[str, Member], identities: dict[str, str]) -> tuple[dict[
     alone, withheld as they say, never twice (round 2 of 0.3.1's review: an entry for `mono/pkgA` left `mono` read
     whole, the file `pkgA` withholds among them). Told by git's own record of each folder's place in its repository,
     in the disk's case (round 3: a path in another case was not seen inside). The outer repository's imports into
-    such a folder are not followed, and that is said."""
+    such a folder are not followed, and that is said, the folder escaped (`model.escaped`): the manifest's path names
+    it, and one holding an escape sequence was said raw (the principal audit of 2026-12-15, validated)."""
     places = {name: identity.partition("\0") for name, identity in identities.items() if name in found}
     carved: dict[str, Member] = {}
     said: list[Finding] = []
@@ -893,9 +901,7 @@ def _carved(found: dict[str, Member], identities: dict[str, str]) -> tuple[dict[
             if other != name and other_common == common and other_prefix.startswith(prefix) and other_prefix != prefix:
                 folder = other_prefix.removeprefix(prefix).rstrip("/")
                 inner.append(folder)
-                detail = f"read as the repository {other}, which the workspace manifest names: {name}'s imports into it"
-                detail += " are not followed"
-                said.append(Finding("skipped", f"{name}/{folder}", 0, detail))
+                said.append(Finding("skipped", f"{name}/{escaped(folder)}", 0, CARVED.format(other=other, name=name)))
         carved[name] = replace(member, inner=tuple(sorted(inner)))
     return carved, said
 

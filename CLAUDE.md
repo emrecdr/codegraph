@@ -315,10 +315,12 @@ empty): a patch's target, checked by patching it under CPython.
   alone, under a label of their own (`Source.docs_label`): a document edited alone is linked again, and nothing else is
   built again. A name an answer cannot print as it is (`model.CONTROL`: a control character, a line or paragraph
   separator, a bidi control, or a name that is not UTF-8), a file's or a child folder's, is never read, and is said
-  escaped: a folder in a `skipped` finding, a repository's files in one `unparsed` finding, which every answer about it
-  is at least of (`query._unparsed`); a pin's rev, folder or group, a distribution's name and a path git's diff names
-  are printed escaped (`model.escaped`). Printed raw, a file named `a\nfake_finding.py` forged a line of an answer (an
-  outside report on 0.4.1), and one not UTF-8 stopped the MCP server (probed).
+  escaped, and a manifest entry's is never taken (`discover._entry_name`; the principal audit of 2026-12-15, validated:
+  one became a repository's name, raw in every id): a folder in a `skipped` finding, a folder an entry carves out of
+  another escaped in its own, a repository's files in one `unparsed` finding, which every answer about it is at least of
+  (`query._unparsed`); a pin's rev, folder or group, a distribution's name and a path git's diff names are printed
+  escaped (`model.escaped`). Printed raw, a file named `a\nfake_finding.py` forged a line of an answer (an outside
+  report on 0.4.1), and one not UTF-8 stopped the MCP server (probed).
 - **Each repository's own graph is built as it is, never under its name**: a golden case answers otherwise under a
   `<repo>/` prefix (the standard library's, which looks at the tree's top; two did in 0.3.2); every file of codegraph's
   configuration names (`config.NAMES`) git lists, at any depth, goes to `build` as `config`, and into the repository's
