@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1190 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1237 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -182,23 +182,27 @@ by patching it under CPython.
   every answer means "at least". Whether a name is bound two ways is asked of the imports that run alone (`_runs`);
   where it leads is followed through all of them. A use is never resolved by a name matched across files: what scopes,
   imports and `lookup` do not reach stays `unresolved` (a call kept by its name as written, and a read of a member the
-  object's known class lacks, review round 2 of 0.4.1); an object's member only where its class is one the
-  code declares or makes, read from the bindings that may reach the use, each giving the same (`uses._Flow`, codegraph
-  0.5.0, item 1, amb #1223-#1226): declared, constructed, `self`, `cls`, `super()`, an attribute every declaration and
-  `self.x =` of its classes agree on, a function's declared return and a method's on `self`, `cls` or its class by
-  name (not on another object: a limit), a fixture's declared value, a module's object one
-  constructor makes once at its top (Graphify's guards), a loop's element of a declared container, a `with`'s target by
-  `__enter__`; where each binding gives a declared class but not one, `ambiguous` between each class's member as
-  `lookup` gives it, their definition ids its `candidates` (an ambiguous import's are files), dispatching to each
-  candidate's overrides where a subclass's object may be one's, `local` where they are one, a class lacking the member
-  adding none (amb #1234/#1240; limits: a candidate set holds this project's classes alone, and a member past an
-  attribute of each class is untyped); a value of no class read here gives none; never a call or a type past a class
-  (`Model.model_validate()`'s result); a
-  name bound once to `import_module` of a literal is the module it names, read on as an import's binding (amb #1176). A
-  call past a function, a variable, a method or a class whose rest no class here defines reads it and calls what no
-  graph resolves, the signal taken where the walk stops with parts left, never by names compared. A patch is one only
-  where its callee is: `patch` bound by a helper here, a local `mock.py`, two imports that differ or beside a star that
-  may bind it, and `monkeypatch` or `mocker` a fixture here answers, patch nothing.
+  object's known class lacks, review round 2 of 0.4.1); an object's member only where its class is one the code declares
+  or makes, read from the bindings that may reach the use, each giving the same (`uses._Flow`, codegraph 0.5.0, item 1,
+  amb #1223-#1226): declared, constructed, `self`, `cls`, `super()`, an attribute every declaration and `self.x =` of
+  its classes agree on, a function's declared return and a method's on `self`, `cls` or its class by name (not on
+  another object: a limit), a fixture's declared value, a module's object one constructor makes once at its top
+  (Graphify's guards), a loop's element of a declared container, a `with`'s target by `__enter__`; where each binding
+  gives a declared class but not one, `ambiguous` between each class's member as `lookup` gives it, their definition ids
+  its `candidates` (an ambiguous import's are files), dispatching to each candidate's overrides where a subclass's
+  object may be one's, `local` where they are one, a class lacking the member adding none (amb #1234/#1240; limits: a
+  candidate set holds this project's classes alone, and a member past an attribute of each class is untyped); a member
+  of an object of a type of Python's own (a literal or display, a builtin type declared or made, a builtin function's
+  documented own result, `re.compile`'s and `re.match`'s, a declared builtin return, such an attribute or module name)
+  is no use, never `external`, unless the object may be a subclass's and a class here below the type defines the member
+  called: the call then stays unresolved (amb #1258); any other builtin function's result (`next`, `getattr`, `type(o)`)
+  is of no class known, its member's call kept; never a logger, a `Mapping`, an `Iterable` or a `Sequence`; a value of
+  no class read here gives none; never a call or a type past a class (`Model.model_validate()`'s result); a name bound
+  once to `import_module` of a literal is the module it names, read on as an import's binding (amb #1176). A call past a
+  function, a variable, a method or a class whose rest no class here defines reads it and calls what no graph resolves,
+  the signal taken where the walk stops with parts left, never by names compared. A patch is one only where its callee
+  is: `patch` bound by a helper here, a local `mock.py`, two imports that differ or beside a star that may bind it, and
+  `monkeypatch` or `mocker` a fixture here answers, patch nothing.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks (extract.py,
   uses.py; `_Flow` a function's blocks, a loop's body once), a declared type and a callee unwound with loops, and a

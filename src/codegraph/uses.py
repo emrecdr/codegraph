@@ -61,7 +61,8 @@ from .model import UseKind
 #: name, its first `at` parts, then the parts read past it; `patch`, a patch's target a dotted string names
 #: (`mock.patch("a.b.c")`), `chain` its parts. The rest are unresolved here, by cause: an untyped `parameter`'s member
 #: or call, a `local` bound otherwise (a function's result, a loop, two ways), an `expression` that is no name (a call's
-#: result, a subscript, a lambda).
+#: result, a subscript, a lambda). `python`, a member of an object declared of a type of Python's own, `chain` the
+#: types (`_python`): no use, unless a class here subclasses one and defines the member (`link._Uses._python`).
 Root = Literal[
     "module",
     "builtin",
@@ -75,6 +76,7 @@ Root = Literal[
     "local",
     "expression",
     "candidates",
+    "python",
 ]
 #: Where the class a definition's value is of is named (`RawType`): as a use's first name is bound, or `unknown`, a
 #: value of no class read here.
@@ -338,10 +340,13 @@ class _Walk:
         a constructor's object, a local's class where every binding that reaches it gives one; `unknown` for any
         other; None for None."""
         if isinstance(node, ast.AnnAssign):
-            return self._class_named(scope, _declared(node.annotation), line, exact=False)
+            declared = _declared(node.annotation) or _subscripted(node.annotation)
+            return self._class_named(scope, declared, line, exact=False)
         value = node.value if isinstance(node, ast.Assign) else None
         if isinstance(value, ast.Constant) and value.value is None:
             return None
+        if (made := _literal(value)) is not None:
+            return ("python", (made,), 0, True)
         if isinstance(value, ast.Call) and (callee := _chain(value.func)) is not None:
             return self._class_named(scope, callee, line, exact=True)
         if isinstance(value, ast.Name) and scope.kind == "function":
@@ -355,7 +360,7 @@ class _Walk:
         from `Iterator[T]`, `Generator[T, ...]` and their async kin. `-> Self` (typing's) is a method's own class, a
         subclass's object maybe. None named, no evidence, as a function with no annotation gives none."""
         scope, line = body.parent or body, node.lineno
-        chain = _yielded(node.returns) if body.yields else _declared(node.returns)
+        chain = _yielded(node.returns) if body.yields else _declared(node.returns) or _subscripted(node.returns)
         if chain and chain[-1] == "Self" and "." in qualname:
             held: _Given = ("own", tuple(qualname.split(".")[:-1]), 0, False)
         else:
@@ -372,18 +377,40 @@ class _Walk:
         and no star import that may (`again`, `stars`), the statement under no condition (`tops`). Its object is
         exactly the class's, read as a constructor's is (`_class_named`)."""
         value = node.value if isinstance(node, ast.Assign | ast.AnnAssign) else None
+        if self.stars or name in self.again or "," in name or node is None:
+            return []
+        if (own := self._own_once(scope, node, value)) is not None and own[0] == "python":  # amb #1257-#1262
+            return [RawType(name, node.lineno, *own)]
         callee = value.func.id if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) else ""
-        guarded = self.stars or not callee or {name, callee} & self.again or callee not in self.top or "," in name
-        if guarded or node is None:
+        if not callee or callee in self.again or callee not in self.top:
             return []
         held = self._class_named(scope, (callee,), node.lineno, exact=True)
         return [] if held[0] == "unknown" else [RawType(name, node.lineno, *held)]
+
+    def _own_once(self, scope: _Scope, node: ast.stmt, value: ast.expr | None) -> _Given | None:
+        """What a module's top binds a name to once where it may be of a type of Python's own: a builtin's
+        declaration (`NAMES: list[str] = []`), a literal or a display, or a builtin's call (`TABLE = dict()`); None
+        for any other statement, read as a constructor's object (`_singleton`)."""
+        if isinstance(node, ast.AnnAssign) and value is not None:
+            declared = _declared(node.annotation) or _subscripted(node.annotation)
+            return self._class_named(scope, declared, node.lineno, exact=False)
+        if (made := _literal(value)) is not None:
+            return ("python", (made,), 0, True)
+        callee = value.func.id if isinstance(value, ast.Call) and isinstance(value.func, ast.Name) else ""
+        if callee in BUILTIN and callee not in self.top:
+            return self._class_named(scope, (callee,), node.lineno, exact=True)
+        return None
 
     def _local_class(self, scope: _Scope, value: ast.Name, line: int) -> _Given:
         """A local's class, where every binding that reaches the value gives one (`_typed`), read where each was
         written; `unknown` for any other."""
         where, binder = self._where(scope, value.id, line)
-        if where != "local" or (typed := _typed(self._resolved(self._reaching(binder, value.id, value)))) is None:
+        if where != "local":
+            return _UNKNOWN_TYPE
+        ways = self._resolved(self._reaching(binder, value.id, value))
+        if (own := self._own_of(ways)) is not None:
+            return ("python", own[0] or own[1][:1], 0, not own[0])
+        if (typed := _typed(ways)) is None:
             return _UNKNOWN_TYPE
         chain, places, dispatch = typed
         roots = {self._type(one, chain, at) for one, at in places}
@@ -392,6 +419,8 @@ class _Walk:
 
     def _class_named(self, scope: _Scope, chain: tuple[str, ...] | None, line: int, *, exact: bool) -> _Given:
         root = self._type(scope, chain, line) if chain else None
+        if root == "" and chain and (own := _python(chain, declared=not exact)) is not None:  # a type of Python's own
+            return ("python", (own[0],), 0, own[1])
         return (*root[0], root[1], exact) if isinstance(root, tuple) else _UNKNOWN_TYPE
 
     def _release(self) -> None:
@@ -541,7 +570,7 @@ class _Walk:
                     self.given += (scope, "", one.id, node, node.lineno)
         if scope.kind == "module":
             self.defined.update(names)
-            if id(node) in self.tops and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name):
+            if id(node) in self.tops and (_singly(node) or isinstance(node, ast.AnnAssign)):
                 self.given += (scope, _SINGLETON, ",".join(names), node, node.lineno)
             if isinstance(node, ast.Assign) and (parts := _module_of(node.value)) is not None:
                 self.modules.update((one.id, parts) for one in targets if isinstance(one, ast.Name))
@@ -818,6 +847,8 @@ class _Walk:
             return None
         if len(chain) > 1 and (parts := _module_bound(ways)) is not None:
             return RawUse(*head, "dynamic", (*parts, *chain[1:])[:PARTS], at=len(parts))
+        if len(chain) > 1 and (own := self._own_of(ways)) is not None:
+            return RawUse(*head, "python", own[0], members=chain[1:], dispatch=True) if call and own[0] else None
         if (
             len(chain) > 1
             and (found := self._classed(head, chain, list(map(_as_builtin, ways)), call)) is not _UNCLASSED
@@ -828,6 +859,27 @@ class _Walk:
         if not call:
             return None
         return RawUse(*head, "parameter" if kinds <= {"param"} else "local")
+
+    def _own_of(self, ways: list[_How]) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
+        """Where every binding that may reach a use gives a value of a type of Python's own (a literal, a builtin's
+        declaration, constructor or documented result, `_python`), the types a declaration may give a subclass's
+        object of, then every type, each sorted; None where any gives another (codegraph 0.5.0, amb #1257-#1262)."""
+        if len(ways) > 1:
+            ways = [how for how in ways if how != _NONE]
+        declared: set[str] = set()
+        named: set[str] = set()
+        for how in map(_as_builtin, ways):
+            if how[0] == "literal":
+                named.add(how[1][0])
+                continue
+            if how[0] not in ("typed", "made") or how[1][0] not in BUILTIN or how[1][-1] in _ENTERING:
+                return None
+            if self._type(how[2], how[1], how[3]) != "" or (own := _python(how[1], declared=how[0] == "typed")) is None:
+                return None
+            named.add(own[0])
+            if not own[1]:
+                declared.add(own[0])
+        return (tuple(sorted(declared)), tuple(sorted(named))) if named else None
 
     def _classed(self, head: _Head, chain: tuple[str, ...], ways: list[_How], call: bool) -> RawUse | None:
         """A member of an object of the class every binding that reaches it gives (`_typed`), or, where each gives a
@@ -1109,6 +1161,64 @@ def _own(chain: tuple[str, ...], *, declared: bool) -> bool:
     return chain[0] in _OWN or (not declared and len(chain) == 1 and chain[0] in _OWN_RESULTS)
 
 
+#: What a call of a builtin gives where it may be a subclass's object, by the type: `str(x)` what `x.__str__` returns,
+#: `repr(x)` and `format(x)` a str of `__repr__` or `__format__`, `bytes`, `int`, `float` and `complex` the same of
+#: their own (CPython 3.14). Read as a declared type is (`_python`); any other builtin type's constructor gives its
+#: type's object exactly, with or without an argument (`dict(x)` is a new dict).
+_LOOSE = {"str": "str", "bytes": "bytes", "int": "int", "float": "float", "complex": "complex"} | dict.fromkeys(
+    ("repr", "format"), "str"
+)
+
+
+def _python(chain: tuple[str, ...], *, declared: bool) -> tuple[str, bool] | None:
+    """The type of Python's own a value a builtin's name gives is of (`_own`), and whether it is exactly that type's
+    (codegraph 0.5.0, the owner's approval of 2026-12-15, amb #1257-#1262): a declared one may be a subclass's, as may
+    what `_LOOSE` names; a constructor's object, a class method's (`dict.fromkeys`) or a builtin function's documented
+    result is exactly its own. None for any other."""
+    if not _own(chain, declared=declared):
+        return None
+    if declared:
+        return chain[0], False
+    if len(chain) == 1 and chain[0] in _LOOSE:
+        return _LOOSE[chain[0]], False
+    return chain[0], True
+
+
+def _literal(value: ast.expr | None) -> str | None:
+    """The type of Python's own a literal, a display or a comprehension makes exactly, whatever the module binds the
+    type's name to: a list, a dict, a set, a tuple, a str (an f-string's too) or bytes; None for any other value."""
+    match value:
+        case ast.List() | ast.ListComp():
+            return "list"
+        case ast.Dict() | ast.DictComp():
+            return "dict"
+        case ast.Set() | ast.SetComp():
+            return "set"
+        case ast.Tuple():
+            return "tuple"
+        case ast.JoinedStr() | ast.Constant(value=str()):
+            return "str"
+        case ast.Constant(value=bytes()):
+            return "bytes"
+    return None
+
+
+def _singly(node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> bool:
+    """Whether a module's top binds a name by a bare name's call (`ENGINE = Engine()`) or to a literal (`NAMES = []`),
+    a value `_Walk._singleton` reads."""
+    value = node.value
+    return (isinstance(value, ast.Call) and isinstance(value.func, ast.Name)) or _literal(value) is not None
+
+
+def _subscripted(node: ast.expr | None) -> tuple[str, ...] | None:
+    """A builtin container's subscript a declaration names (`dict[str, int]`), as the builtin's bare name, read as
+    `d: dict` is (`_as_builtin`); None for any other."""
+    held = _container(node)
+    if held is None or not isinstance(held.value, ast.Name) or held.value.id not in _BUILTIN_CONTAINERS:
+        return None
+    return (held.value.id,)
+
+
 #: `RawType`'s root, chain, `at` and `exact` for a value of no class read here.
 _UNKNOWN_TYPE: _Given = ("unknown", (), 0, False)
 
@@ -1136,6 +1246,8 @@ def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scop
         return ("other", "contains", node.annotation, scope, node.lineno)
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value is None:
         return _NONE
+    if isinstance(node, ast.Assign) and (made := _literal(node.value)) is not None:
+        return ("literal", (made,), scope, node.lineno)
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and (callee := _chain(node.value.func)):
         if (parts := _module_of(node.value)) is not None:
             return ("module", callee, scope, node.lineno, parts)

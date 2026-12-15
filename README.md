@@ -501,11 +501,17 @@ These shapes hold from one release to the next:
 - The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch)`, with
   `user_id`, a `fixture` use a request by a parameter, a `usefixtures` mark or (0.5.0, amb #1247, #1249)
   `request.getfixturevalue` of a literal name, a use's `candidates` each a file the graph lists or else a definition's
-  id (0.5.0: a member of an object
-  of one of several classes, `dispatch` then each candidate's overrides; the same fields, `SCHEMA` 3; a limit: a
-  candidate set holds this project's classes alone, so a member a class outside may hold beside one here is none of
-  them); `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy,
-  type_checking)`; `Symbol(path, qualname, kind, first, head, last)`, with `id`.
+  id (0.5.0: a member of an object of one of several classes, `dispatch` then each candidate's overrides; the same
+  fields, `SCHEMA` 3; a limit: a candidate set holds this project's classes alone, so a member a class outside may hold
+  beside one here is none of them); no `Use` for a member of an object of a type of Python's own, never `external`
+  (0.5.0, amb #1258), and for an object declared a builtin (a parameter's `d: dict[str, str]`) or made by `str(x)`,
+  `bytes(x)`, `int(x)`, `float(x)` or `complex(x)` of a value (`str()` too, as a call's arguments are not kept with its
+  binding), whose object may be a subclass's, none unless a class here below that builtin defines the member called: the
+  call is then kept, unresolved; limits: a subclass a library outside defines, passed where the builtin is declared or
+  returned by `__str__`, `__bytes__`, `__int__`, `__float__` or `__complex__`, is not weighed; what a member of such an
+  object returns is of no class known; an assignment to `self.x` from outside its class is not read; `Import(path, line,
+  module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`; `Symbol(path, qualname,
+  kind, first, head, last)`, with `id`.
 - adk-spec's: `codegraph.extract.PYTHON` (`(".py", ".pyi")`), `codegraph.model.stem_of(path)`,
   `codegraph.model.module_parts(path)` and `codegraph.words.words_of(text)`.
 
@@ -575,7 +581,7 @@ a.b`, `import a.b as c`, a function's own import), through re-exports, packages 
 code declares or makes, read from the bindings that may reach the use, each giving the same (a parameter declared `Repo`
 and bound again by a loop is no `Repo` in it, after it, or past an `if` that rebinds it; a declaration with no value
 binds nothing; None is no class): declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's
-annotation; a builtin's, `d: dict` or `d: dict[str, int]`, is Python's own, no use), made by the class (`r = Repo()`,
+annotation), made by the class (`r = Repo()`,
 `Repo().save()`), an attribute every class-body declaration, dataclass field and `self.x = ...` of its classes agree on
 (`self.repo.save()`), a function's declared return, and a method's called on `self`, `cls` or its class by name
 (`make().save()`, `self.load().save()`, `Repo.load().save()`, `-> Self`; never a generator's or a coroutine's call; a
@@ -589,8 +595,25 @@ branch, `n = Sms()` on the other), the member is each class's as `lookup` gives 
 or more, their ids its `candidates`, a "may" answer as an import two files answer is, each a call's `callers` list, or
 `local` where they are one (a method each inherits), a class whose object lacks the member adding none (it raises
 there), and where none here holds it, outside where a class is outside, else unresolved; a value of no class read here
-gives none, nor does a member past an attribute of each class (`n.billing.charge()`, none in the corpus); never by a
-call past it (`Repo.load()`, a classmethod's or an outside factory's undeclared result, is of no class here); a module
+gives none, nor does a member past an attribute of each class (`n.billing.charge()`, none in the corpus). A member of
+an object of a type of Python's own is no use, never outside, as `", ".join()` is (codegraph 0.5.0, the owner's
+approval of 2026-12-15, adk-review's yes on the shape in amb #1258), where every binding that may reach it gives one:
+a literal, a display or a comprehension (`x = []`, whatever the module binds `list` to), a builtin type declared (`d:
+dict`, `d: dict[str, int]`) or made (`dict()`, `dict(x)`, `dict.fromkeys(x)`), a builtin function's result CPython
+documents as its own type (`open()`, `sorted()`, `vars()`, `len()`, ...), what the standard library's `re.compile`,
+`re.match`, `re.search` and `re.fullmatch` give (final types), a function's declared builtin return (`-> bytes`), an
+attribute every assignment of which is one (`self.items = []`), or a module's name one binds once at its top (`NAMES:
+list[str] = []`, `TABLE = dict()`); where the object may be a subclass's (declared, or made by `str(x)`, `bytes(x)`,
+`int(x)`, `float(x)`, `complex(x)`, `repr(x)` or `format(x)`, which give what the value's own method returns) and a
+class here below that type, by its bases on up, defines the member called, the call stays, unresolved, a lead
+(adk-review's rule: a `CaseInsensitiveDict(dict)` that defines `get`), and a read is no use. Never a logger
+(`logging.setLoggerClass` may make it a class here's), an object declared `Mapping`, `Iterable` or `Sequence`, which a
+class here may implement, nor one of `object` or `type`; and what a member of Python's own object returns
+(`d.get(k)`) is of no class known. Any other builtin function's result (`next(it)`, `getattr(o, "a")`, `max(items)`,
+`type(o)`, `__import__`) may be an object of a class here: a member's call on it is kept, unresolved (0.4.1 dropped
+it). Never by a
+call past it (`Repo.load()`, a classmethod's or an outside factory's undeclared result, is of no class here). A
+module
 `importlib.import_module("a.b")` or `__import__` names, and a name bound once to `import_module("a.b")`, a function's
 local or the module's own, as that module (CPython's answer); a member `getattr(x, "m")` names; a patch's target, a
 `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
@@ -624,18 +647,21 @@ holding one of its callers: `def load(r): r.get_user()` in a file that imports `
 
 Measured at HEAD (December 2026) on codegraph, adk-spec and adk-review, built with no configuration: of the call sites
 that can reach repository code (all but the 17-33% outside it; codegraph's tests read its `src` package as outside with
-no `config`), 60%, 63% and 55% resolve to a definition (66%, 67% and 58% before 0.4.1 read a call past the definition
-it reaches as unresolved: 2-4% of all call sites). Of all call sites, 35-53% resolve by a name of the module or an
-import (measured before that, 1-3 points fewer since), 1-7% on `self` or `cls`, 1% on a declared type and under 1% on
-a constructor's object; unresolved are calls of a local bound otherwise (9-18%), an untyped parameter (2-9%), an
-object a function returns (3-5%: a function's declared return type is not read), a callee that is no name (3-5%) and a
-call past the definition it reaches (2-4%). A build takes about twice as long as with no uses, and its JSON is 4-7 times
-the size. 0.5.0 reads the classes above, item 1: of all call sites, those resolved nowhere fell from 35.3% to 30.0% on
-adk-review, 31.7% to 21.5% on adk-spec and 27.8% to 24.6% on codegraph (most to code outside, pytest's fixtures'
-objects among them), and the standard library's build took 2-4% longer. Several declared classes for one name as
-candidates resolved 44 calls of the standard library, site-packages and five repositories that were resolved nowhere:
-11 ambiguous, 18 to one definition and 15 outside. A builtin container's subscript read as the builtin made 1,920
-calls of its methods no use, those resolved nowhere then 22.1% on codegraph, 20.9% on adk-spec and 28.9% on adk-review.
+no `config`), 60%, 63% and 55% resolve to a definition (66%, 67% and 58% before 0.4.1 read a call past the definition it
+reaches as unresolved: 2-4% of all call sites). Of all call sites, 35-53% resolve by a name of the module or an import
+(measured before that, 1-3 points fewer since), 1-7% on `self` or `cls`, 1% on a declared type and under 1% on a
+constructor's object; unresolved are calls of a local bound otherwise (9-18%), an untyped parameter (2-9%), an object a
+function returns (3-5%: a function's declared return type is not read), a callee that is no name (3-5%) and a call past
+the definition it reaches (2-4%). A build takes about twice as long as with no uses, and its JSON is 4-7 times the size.
+0.5.0 reads the classes above, item 1: of all call sites, those resolved nowhere fell from 35.3% to 30.0% on adk-review,
+31.7% to 21.5% on adk-spec and 27.8% to 24.6% on codegraph (most to code outside, pytest's fixtures' objects among
+them), and the standard library's build took 2-4% longer. Several declared classes for one name as candidates resolved
+44 calls of the standard library, site-packages and five repositories that were resolved nowhere: 11 ambiguous, 18 to
+one definition and 15 outside. A builtin container's subscript read as the builtin made 1,920 calls of its methods no
+use, those resolved nowhere then 22.1% on codegraph, 20.9% on adk-spec and 28.9% on adk-review. Python's own receivers
+made 10,231 calls of the seven corpora no use (5,821 of the standard library), 154 of them outside before, and kept 397
+more resolved nowhere (298 a builtin function's result, 99 a declared builtin a class here below it defines the member
+of): calls resolved nowhere then 17.2% on codegraph, 17.0% on adk-spec and 26.3% on adk-review.
 
 ### pytest fixtures
 

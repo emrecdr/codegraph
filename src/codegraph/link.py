@@ -1113,6 +1113,13 @@ _NOWHERE: _Reach = ("unresolved", "", "", (), False)
 #: 4,959 reads kept otherwise in the standard library, site-packages and five repositories, review round 2 of 0.4.1).
 _EVERY_OBJECT = frozenset(dir(object)) | {"__dict__", "__module__", "__weakref__"}
 _OUTSIDE: _Reach = ("external", "", "", (), False)
+#: What `_Uses._python` gives for a member of an object of a type of Python's own: no use (`of`), and where it is read
+#: for the class of an object it gives (`_object`: `x = d.get(k); x.run()`), an object of no class known.
+_OWN_REACH: _Reach = ("unresolved", "\1", "", (), False)
+#: What `_Uses._python` gives where a class here below a declared type of Python's own defines the member: a call is
+#: kept, unresolved, a read no use (`of`), whatever the use's kind the answer is kept for. Marked by a target no file's
+#: path is, which `_reach` keeps where it reads a use's dispatch again.
+_GUARDED: _Reach = ("unresolved", "\0", "", (), False)
 #: The kinds of definition whose call gives what their declared return names (`_Uses._value`).
 _CALLABLE = frozenset({"function", "method"})
 #: What `_Uses._value` and `_attribute` give: a class's id (one outside the repository by its name after
@@ -1120,6 +1127,12 @@ _CALLABLE = frozenset({"function", "method"})
 _Typed = tuple[str, bool] | None
 #: What a class outside the repository's name follows where `_Uses._class_of` gives it: no id of a definition starts so.
 _OUTSIDE_CLASS = "\0"
+#: What the types of Python's own a value may be of follow, joined by `|`, where `_Uses._class_of` gives them (uses.py's
+#: `python` root): no id of a definition starts so.
+_PYTHON_CLASS = "\1"
+#: What a function of the standard library's `re` returns, a final type of Python's own (CPython 3.14: "type
+#: 're.Pattern' is not an acceptable base type"), by the function's dotted name as the file imports it.
+_FINAL = {"re.compile": "re.Pattern", "re.match": "re.Match", "re.search": "re.Match", "re.fullmatch": "re.Match"}
 
 
 class _Uses:
@@ -1186,6 +1199,8 @@ class _Uses:
         self.made: dict[str, bool] = {}  # whether a class's `__new__` is defined here, by its id (`_on`)
         #: Each class a `RawType` names, by the file and what it reads (`_class_of`): many name one class.
         self.classes: dict[tuple, _Typed] = {}
+        #: Each builtin type and the classes here below it, by their bases on up (`_python`), made at the first ask.
+        self.below: dict[str, list[str]] | None = None
 
     def rows(self, facts: Sequence[FileFacts]) -> set[tuple]:
         """Every use, once, each a tuple of its fields, which `link` sorts and then makes a `Use`, as a dataclass orders
@@ -1211,6 +1226,13 @@ class _Uses:
             self.passed = []
             held = self.done[key] = (tuple(self._reach(path, raw, read=read)), tuple(self.passed))
         reached, passed = held
+        if _OWN_REACH in reached or _GUARDED in reached:  # Python's own: no use; guarded, a call kept (`_python`)
+            calls = raw.kind in _CALLS
+            reached = tuple(
+                _NOWHERE if one == _GUARDED else one
+                for one in reached
+                if one != _OWN_REACH and (calls or one != _GUARDED)
+            )
         if raw.kind == "base":
             reached = _as_inherited(base, reached)
         elif raw.members and raw.kind != "call" and not read:  # an object's member no class here is known to hold,
@@ -1250,11 +1272,15 @@ class _Uses:
                 return self._requested(path, raw, read=read)
             case "candidates":
                 return self._among(path, raw, read=read)
+            case "python":
+                return self._python(raw.chain, raw.members, declared=raw.dispatch, read=read)
             case _:
                 return [_NOWHERE]
         if place is None:
             return []
         strict = bool(raw.patcher)
+        if raw.members and (final := self._final(path, raw.chain, place)):
+            return self._python((final,), raw.members, declared=False, read=read)
         if raw.members:
             return self._object(place, raw.members, raw.dispatch, strict=strict, read=read)
         # `cls()` in a class method: the class, or a subclass's, made
@@ -1308,6 +1334,56 @@ class _Uses:
             return [_OUTSIDE] if name in PYTEST_FIXTURES else nowhere
         typed = self._value(f"{held}{FIXTURE_VALUE}") if held else None
         return nowhere if typed is None else self._on(typed, raw.members, strict=False, read=read)
+
+    # Python's own (codegraph 0.5.0, the owner's approval of 2026-12-15, amb #1257-#1262)
+
+    def _python(self, types: tuple[str, ...], members: tuple[str, ...], *, declared: bool, read: bool) -> list[_Reach]:
+        """A member of an object of a type of Python's own, one of `types`: no use, never outside, as `", ".join()`
+        is; where the object may be a subclass's (`declared`), a call of a member a class here below one of the types
+        defines, by its bases on up, stays as it was, unresolved (adk-review's rule, amb #1258: a
+        `CaseInsensitiveDict(dict)` that defines `get`, passed where `dict[str, str]` is declared, runs its own)."""
+        if read or not declared or not members:
+            return [_OWN_REACH]
+        if self.below is None:
+            self.below = self._below()
+        defined = (self.graph.lookup(one, members[0]) for name in types for one in self.below.get(name, ()))
+        return [_GUARDED] if any(defined) else [_OWN_REACH]
+
+    def _below(self) -> dict[str, list[str]]:
+        """Each builtin type a class here has as a base, written by its bare name (`class C(dict)`), and every class
+        below it here, through the bases each resolves to, once each."""
+        children: dict[str, list[str]] = {}
+        found: dict[str, list[str]] = {}
+        for cls, bases in self.graph._bases.items():
+            for target, written in bases:
+                if target:
+                    children.setdefault(target, []).append(cls)
+                elif written in BUILTIN:
+                    found.setdefault(written, []).append(cls)
+        for name, held in found.items():
+            seen = dict.fromkeys(held)
+            todo = list(held)
+            while todo:
+                for child in children.get(todo.pop(), ()):
+                    if child not in seen:
+                        seen[child] = None
+                        todo.append(child)
+            found[name] = list(seen)
+        return found
+
+    def _final(self, path: str, chain: tuple[str, ...], place: _Place | _Reach) -> str:
+        """The final type of Python's own a call of `chain` gives, where it is the standard library's `re` function
+        that returns one (`_FINAL`); "" for any other, a file here answering `import re` among them."""
+        final = _FINAL.get(self.graph._imported_as(path, ".".join(chain)), "")
+        if not final or not self._standard(path, chain[0]):
+            return ""
+        reached = self._walk(place)
+        return final if len(reached) == 1 and reached[0] == _OUTSIDE else ""
+
+    def _standard(self, path: str, name: str) -> bool:
+        """Whether the import binding `name` in `path` is of a standard library module, no file here answering it."""
+        module = self.graph._imported_as(path, name).partition(".")[0]
+        return module in _STDLIB
 
     def _top(self, path: str, chain: tuple[str, ...], *, builtin: bool) -> _Place | _Reach | None:
         """A name of the module's top: `import a.b` binds `a.b` as well as `a`, read first; else what `_follow` finds,
@@ -1512,6 +1588,8 @@ class _Uses:
         cls, dispatch = typed
         if cls.startswith(_OUTSIDE_CLASS):
             return [_OUTSIDE]
+        if cls.startswith(_PYTHON_CLASS):
+            return self._python(tuple(cls[1:].split("|")), members, declared=dispatch, read=read)
         if (
             members[0] in ENTERING
         ):  # what the object's `__enter__` (`__aenter__`) declares it returns: a `with`'s target
@@ -1605,12 +1683,16 @@ class _Uses:
     def _class_read(self, path: str, one: RawType) -> tuple[str, bool] | None:
         if (root := one.root) == "unknown":
             return None
+        if root == "python":
+            return f"{_PYTHON_CLASS}{'|'.join(one.chain)}", not one.exact
         kept, self.passed = self.passed, []
         reached = self._reach(path, RawUse("", one.line, "", "annotation", root, one.chain, at=one.at))
         self.passed = kept
         if len(reached) != 1:
             return None
         status, _target, symbol, _candidates, _dispatch = reached[0]
+        if status == "external" and (final := _FINAL.get(self.graph._imported_as(path, ".".join(one.chain)))):
+            return (f"{_PYTHON_CLASS}{final}", False) if self._standard(path, one.chain[0]) else None
         if status == "external":
             return f"{_OUTSIDE_CLASS}{self.graph._imported_as(path, '.'.join(one.chain))}", not one.exact
         if status == "local" and self.kinds.get(symbol) in _CALLABLE:  # its call's result: its declared return

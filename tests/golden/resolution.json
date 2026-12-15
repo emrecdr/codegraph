@@ -3460,6 +3460,141 @@
       "callers": {
         "tests/conftest.py::all_parsers": []
       }
+    },
+    {
+      "name": "a member of a literal, a display or a comprehension is Python's own, no use, whatever the module binds list to",
+      "from": "codegraph 0.5.0, Python's own receivers (the owner's approval of 2026-12-15, adk-review's yes on the shape in amb #1258): `x = []; x.append(1)`, a list display's object is a builtin list whatever `list` is bound to, and CPython runs list.append; a literal's object is exact, so no class here is weighed. Real call: codegraph's own `found = []; found.append(...)`",
+      "files": {
+        "m.py": "class list:\n    def append(self, one):\n        return 'module list'\ndef f(n):\n    x = []\n    x.append(1)\n    y = {k: 1 for k in n}\n    y.get(1)\n    s = f'{n}'\n    s.upper()\n    return x, y, s\n"
+      },
+      "reads": {
+        "m.py::f": {
+          "x.append": [],
+          "y.get": [],
+          "s.upper": []
+        }
+      }
+    },
+    {
+      "name": "a member of a builtin container its constructor makes is Python's own, no use, the module's own class where it defines one",
+      "from": "codegraph 0.5.0, Python's own receivers (amb #1258): `table = dict()` where nothing in the file binds `dict` makes a builtin dict, with or without an argument (CPython 3.14: dict(x) is a new dict), and CPython runs dict.get; `items = list()` where the module defines `list` calls that class, whose `index` runs. Real call: adk-review's `seen = dict()` before `seen.get(...)`",
+      "files": {
+        "m.py": "def f(n):\n    table = dict()\n    table.get(1)\n    copied = dict(n)\n    copied.get(1)\n    return table\n",
+        "own.py": "class list:\n    def index(self, one):\n        return 0\ndef g():\n    items = list()\n    items.index(1)\n"
+      },
+      "reads": {
+        "m.py::f": {
+          "table.get": [],
+          "copied.get": []
+        },
+        "own.py::g": {
+          "items.index": [
+            [
+              "local",
+              "own.py::list.index"
+            ]
+          ]
+        }
+      },
+      "callers": {
+        "own.py::list.index": [
+          "own.py::g"
+        ]
+      }
+    },
+    {
+      "name": "a member of an object declared a builtin, or a builtin container's subscript, is Python's own where no class here subclasses it with the member",
+      "from": "codegraph 0.5.0, Python's own receivers (amb #1258): `def f(d: dict[str, int], s: str)`: CPython runs dict.get and str.upper for every object of those types, and no class here defines either below them. Real call: adk-spec's `def lines_of_diff(files: dict[str, list[str]])` and its `files.setdefault(...)`",
+      "files": {
+        "m.py": "def f(d: dict[str, int], e: dict, s: str):\n    d.get('a')\n    e.get('a')\n    s.upper()\n"
+      },
+      "reads": {
+        "m.py::f": {
+          "d.get": [],
+          "e.get": [],
+          "s.upper": []
+        }
+      }
+    },
+    {
+      "name": "a declared builtin whose subclass here defines the member called keeps its call, unresolved, and a literal's never",
+      "from": "adk-review's rule (amb #1258), codegraph 0.5.0: a CaseInsensitiveDict(dict), through a class between, that defines `get`, passed where `dict[str, str]` is declared, runs its own `get` (CPython 3.14), so `d.get()` stays a call resolved nowhere, a lead; `d.keys()`, which no class here defines, is Python's own; a dict display's `get` is dict.get exactly. Real call: requests' CaseInsensitiveDict passed as headers declared `dict[str, str]`",
+      "files": {
+        "m.py": "class Plain(dict):\n    pass\nclass CaseInsensitiveDict(Plain):\n    def get(self, key):\n        return 'own'\ndef f(d: dict[str, str]):\n    d.get('a')\n    d.keys()\n    e = {}\n    e.get('a')\n"
+      },
+      "reads": {
+        "m.py::f": {
+          "d.get": [
+            [
+              "unresolved",
+              ""
+            ]
+          ],
+          "d.keys": [],
+          "e.get": []
+        }
+      }
+    },
+    {
+      "name": "an attribute every assignment of which is Python's own is read, and its member is no use",
+      "from": "codegraph 0.5.0, Python's own receivers (amb #1258), item 1's attribute rule: `self.items = []` in `__init__` and `self.items = list(x)` in `reset`; `self.items.append(1)` reads `Holder.items` and CPython runs list.append. Real call: codegraph's `self.found: list[...] = []` and `self.found.append(...)`",
+      "files": {
+        "m.py": "class Holder:\n    def __init__(self):\n        self.items = []\n    def reset(self, x):\n        self.items = list(x)\n    def run(self):\n        self.items.append(1)\n"
+      },
+      "reads": {
+        "m.py::Holder.run": {
+          "self.items": [
+            [
+              "local",
+              "m.py::Holder.items"
+            ]
+          ],
+          "self.items.append": []
+        }
+      }
+    },
+    {
+      "name": "what the standard library's re compiles or matches is Python's own, never outside",
+      "from": "codegraph 0.5.0, Python's own receivers (amb #1258): re.Pattern and re.Match are final types (CPython 3.14: \"type 're.Pattern' is not an acceptable base type\"), so `pattern.match(s)` runs re.Pattern.match and `found.group(0)` re.Match.group. Real call: netlens' `pattern = re.compile(...)` and `pattern.match(line)`",
+      "files": {
+        "m.py": "import re\ndef f(s):\n    pattern = re.compile('a')\n    pattern.match(s)\n    found = re.match('a', s)\n    found.group(0)\n"
+      },
+      "reads": {
+        "m.py::f": {
+          "pattern.match": [],
+          "found.group": []
+        }
+      }
+    },
+    {
+      "name": "what a function declared to return a builtin gives is Python's own",
+      "from": "codegraph 0.5.0, Python's own receivers (amb #1258): `def make() -> bytes`; `make().decode()` and `raw = make(); raw.decode()` run bytes.decode (CPython 3.14). Real call: adk-review's `def blob(...) -> bytes` and its caller's `.decode()`",
+      "files": {
+        "m.py": "def make() -> bytes:\n    return b'a'\ndef f():\n    make().decode()\n    raw = make()\n    raw.decode()\n"
+      },
+      "reads": {
+        "m.py::f": {
+          "make().decode": [],
+          "raw.decode": []
+        }
+      }
+    },
+    {
+      "name": "what a builtin function that may give any object returns is of no class known, its member's call kept",
+      "from": "codegraph 0.5.0, found while building Python's own receivers: `next(it)` gives an object of a class here (CPython 3.14: `next(iter([Job()])).run()` runs Job.run), so `job.run()` is a call resolved nowhere, a lead, never dropped as Python's own as 0.4.1 dropped it. Real call: asyncio's `fut = next(iter(self._waiters))` and `fut.done()`",
+      "files": {
+        "m.py": "class Job:\n    def run(self):\n        return 'ran'\ndef f(jobs):\n    job = next(iter(jobs))\n    job.run()\n"
+      },
+      "reads": {
+        "m.py::f": {
+          "job.run": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }
