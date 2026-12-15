@@ -542,3 +542,57 @@ def test_creators_follow_the_init_cpython_runs_up_a_subclass_s_method_order() ->
         ("app.py::make_Plain", "lib.py::Plain"),
         ("app.py::make_PlainOverRoot", "lib.py::PlainOverRoot"),
     ]
+
+
+#: A dataclass with a ClassVar, a field `__init__` leaves out and a keyword field; a plain subclass; a pydantic model
+#: with a private attribute; and who creates each, as review round 2 of 0.5.0 reported the shape.
+FIELDS = {
+    "m.py": (
+        "from dataclasses import KW_ONLY, dataclass, field\nfrom typing import ClassVar\n\n\n@dataclass\nclass DC:\n"
+        "    a: int\n    count: ClassVar[int] = 0\n    b: int = field(init=False, default=0)\n    c: int = 0\n\n\n"
+        "class Plain(DC):\n    pass\n"
+    ),
+    "p.py": (
+        "from pydantic import BaseModel, ConfigDict\n\n\nclass Model(BaseModel):\n    name: str\n    _cache: int = 0\n"
+    ),
+    "app.py": (
+        "from m import DC, Plain\nfrom p import Model\n\n\n"
+        "def make():\n    return DC(1, 2), Model(name='m', other=1)\n\n\n"
+        "def make_plain():\n    return Plain(1, 2)\n"
+    ),
+}
+
+
+def test_a_change_no_creation_passes_lists_no_creator() -> None:
+    """Review round 2 of 0.5.0: a variable of a class maker's body that is no parameter of its made `__init__`, and
+    leaves the parameters as they were, creates nothing new: CPython 3.14 and pydantic 2 run `DC(1)` with the
+    ClassVar `count` or `b`'s `field(init=False)` default changed, and `Model(name='m')` with its private `_cache`
+    changed; each listed `make()` as a creator."""
+    base = graph(FIELDS)
+    for path, old, new, line in (
+        ("m.py", "count: ClassVar[int] = 0", "count: ClassVar[int] = 5", 8),
+        ("m.py", "default=0", "default=9", 9),
+        ("p.py", "_cache: int = 0", "_cache: int = 7", 6),
+    ):
+        head = graph({**FIELDS, path: FIELDS[path].replace(old, new)})
+        assert impact(base, head, {path: Changed(((line, line),), ((line, line),))}).creators == (), old
+
+
+def test_a_change_of_the_made_init_s_parameters_lists_its_creators_though_no_parameter_is_the_line_s() -> None:
+    """Review round 2 of 0.5.0: a line that is no parameter may still change the made `__init__`, and the creations
+    then break (CPython 3.14 and pydantic 2): `_: KW_ONLY` before `c` makes `DC(1, 2)` and `Plain(1, 2)` raise
+    TypeError, and `model_config = ConfigDict(extra='forbid')` makes `Model(name='m', other=1)` raise ValidationError.
+    Where its class's parameters differ between the two sides, its creators are listed, a subclass's running it too."""
+    base = graph(FIELDS)
+    kw = graph({**FIELDS, "m.py": FIELDS["m.py"].replace("    c: int", "    _: KW_ONLY\n    c: int")})
+    found = impact(base, kw, {"m.py": Changed((), ((10, 10),))})
+    assert found.changed == (Touched("head", "m.py::DC._"),)
+    assert [(one.definition, one.via[0].used) for one in found.creators] == [
+        ("app.py::make", "m.py::DC"),
+        ("app.py::make_plain", "m.py::Plain"),
+    ]
+    forbid = "    model_config = ConfigDict(extra='forbid')\n    name: str\n"
+    strict = graph({**FIELDS, "p.py": FIELDS["p.py"].replace("    name: str\n", forbid)})
+    found = impact(base, strict, {"p.py": Changed((), ((5, 5),))})
+    assert found.changed == (Touched("head", "p.py::Model.model_config"),)
+    assert [(one.definition, one.via[0].used) for one in found.creators] == [("app.py::make", "p.py::Model")]

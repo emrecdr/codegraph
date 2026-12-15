@@ -526,7 +526,10 @@ Its `Impact` holds sorted tuples:
 - `creators`: `User(side, definition, 1, via)`, for each changed field of a signed dataclass, NamedTuple or pydantic
   model (a variable in its body that `changed` holds, never an attribute a method sets), each definition holding a call
   that creates the class, its `via` that call: a field is a parameter of the `__init__` Python makes, so adding a
-  required one breaks `Outcome("t")` (TypeError, CPython 3.14). A subclass here whose creation runs a made `__init__`
+  required one breaks `Outcome("t")` (TypeError, CPython 3.14). Only where the change reaches the made `__init__`: the
+  variable is among its parameters, or its parameters differ between the two sides, as a line that is none may change
+  them (`_: KW_ONLY`, `model_config`'s `extra="forbid"`); a ClassVar, a `field(init=False)` or a pydantic private `_x`
+  changed alone leaves every creation running, and lists none. A subclass here whose creation runs a made `__init__`
   that takes the field, as CPython runs the first up its method order, is followed, and its creators listed too, `via`'s
   `used` the class created: walked up its bases, each way ends at a class maker's taking the field (a dataclass over a
   plain base's `__init__` makes its own, which stands before it), with no `__init__` or `__new__` of its own on the way,

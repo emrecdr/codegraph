@@ -238,6 +238,7 @@ class _Read:
         #: finds the tests that reach the change.
         self.found: dict[str, tuple[UseStep, ...]] = {}
         self.reaching: dict[str, tuple[UseStep, ...]] = {}
+        self._params: dict[str, tuple[str, ...]] | None = None
 
     def touched(self, path: str, ranges: Sequence[Range]) -> set[Touched]:
         """What `ranges` of `path` are in, on this side: nothing where the file is not here or no Python."""
@@ -294,14 +295,33 @@ class _Read:
         found = {path for path in changed | set(map(self.path_of, self.reaching)) if path in self.graph._tests}
         return found.union(*(self.graph.tests_for(path) for path in changed))
 
-    def creations(self, field: str) -> list[tuple[Use, str]]:
-        """Each call creating the class a changed field is of, or a subclass taking the field, with the class it
-        creates (`_maker_of`, `_taking`): the calls `callers` gives of each, tests among them."""
+    def creations(self, field: str, other: _Read) -> list[tuple[Use, str]]:
+        """Each call creating the class a changed field is of, or a subclass that passes it on, with the class it
+        creates (`_maker_of`, `_taking`): the calls `callers` gives of each, tests among them. None where the change
+        reaches no made `__init__`: a class maker's creation may break only where the field is a parameter of its made
+        `__init__`, or where its parameters differ between the two sides (`other`), as a line that is none may change
+        them (`_: KW_ONLY`, `model_config`'s `extra="forbid"`); a ClassVar, a `field(init=False)` or a pydantic
+        private `_x` changed alone leaves every creation running (CPython 3.14, pydantic 2; review round 2 of 0.5.0:
+        each listed every creator)."""
         graph = self.graph
         if not (cls := _maker_of(graph, field)):
             return []
         name = field.rpartition(".")[2]
-        return [(one, made) for made in _taking(graph, cls, name) for one in graph.callers(made, tests=True)]
+
+        def takes(symbol: Symbol) -> bool:
+            differs = symbol.params != other.params(self.at_head(symbol.id))
+            return differs or name in set(map(_param_name, symbol.params))
+
+        if not takes(graph._by_id[cls]):
+            return []
+        return [(one, made) for made in _taking(graph, cls, takes) for one in graph.callers(made, tests=True)]
+
+    def params(self, at_head: str) -> tuple[str, ...] | None:
+        """The parameters this side's class at the head path `at_head` is signed with, None where it holds no such
+        class: each class by its head path, read once a side, as only a changed field of a class maker asks."""
+        if self._params is None:
+            self._params = {self.at_head(one.id): one.params for one in self.graph.symbols if one.kind == "class"}
+        return self._params.get(at_head)
 
     def unparsed(self) -> set[str]:
         """The files not parsed here, where this side was read at all."""
@@ -369,10 +389,11 @@ def _created(
     once, the head's; source before tests, listed whole, as a creation that may break is never cut. `changed`, as
     `_overridden` reads it."""
     reads = {"head": heads, "base": bases}
+    others = {"head": bases, "base": heads}
     found: dict[tuple[str, str], User] = {}
     for one in sorted(touched, key=lambda one: (one.side != "head", one.id)):
         read = reads[one.side]
-        for call, made in read.creations(one.id):
+        for call, made in read.creations(one.id, others[one.side]):
             key = (read.at_head(call.user_id), read.at_head(made))
             if key[0] in changed or (not tests and read.test(call.user_id)):
                 continue
@@ -392,37 +413,38 @@ def _maker_of(graph: Graph, field: str) -> str:
     return cls.id if cls.signed and _MAKER_MARKS.intersection(cls.marks) and graph._in_body(variable) else ""
 
 
-def _taking(graph: Graph, cls: str, name: str) -> list[str]:
-    """`cls` and each class below it here whose creation passes the field `name` to the `__init__` Python makes, on
-    through each such class: one whose method order runs a made `__init__` taking the field first (`_passes_on`: a
-    plain subclass takes its base's, a dataclass below takes its bases' fields first). A class below that defines its
-    own `__init__`, or another way to one, or that no rule signs, is none: it creates the class by its own code, which
-    a call of it does not show."""
+def _taking(graph: Graph, cls: str, takes: Callable[[Symbol], bool]) -> list[str]:
+    """`cls` and each class below it here whose creation passes the change on to the `__init__` Python makes, on
+    through each such class: one whose method order runs first a made `__init__` the change reaches (`_passes_on`,
+    `takes`: a plain subclass runs its base's, a dataclass below takes its bases' fields first). A class below that
+    defines its own `__init__`, or another way to one, or that no rule signs, is none: it creates the class by its own
+    code, which a call of it does not show."""
     found = [cls]
     todo = [cls]
     while todo:
         for below in graph._below.get(todo.pop(), ()):
-            if below not in found and _passes_on(graph, below, name):
+            if below not in found and _passes_on(graph, below, takes):
                 found.append(below)
                 todo.append(below)
     return found
 
 
-def _passes_on(graph: Graph, cls: str, name: str) -> bool:
-    """Whether a call of the class `cls`, below a class maker's, runs a made `__init__` that takes the field `name`, as
-    CPython 3.14 runs the first `__init__` up the class's method order: walked up its bases here, each way ends at a
-    class maker's (a dataclass, a NamedTuple, a pydantic model), whose made `__init__` stands before every class above
-    it (`PlainOverRoot` over `@dataclass OverRoot(Root)` runs the made one, never `Root.__init__`), signed and taking
-    the field. None where a class on the way defines its own `__init__` or `__new__`, has a base outside, which may,
-    or a decorator, which may make one: `class MixinFirst(Mixin, DC)` runs `Mixin.__init__` (review round 1 of 0.5.0:
-    read through its own class alone, it was listed). The graph keeps no order of bases written on one line, so
-    `class DCFirst(DC, Mixin)`, which CPython runs through `DC`, is left out too: a miss, never a guess."""
+def _passes_on(graph: Graph, cls: str, takes: Callable[[Symbol], bool]) -> bool:
+    """Whether a call of the class `cls`, below a class maker's, runs a made `__init__` the change reaches, as CPython
+    3.14 runs the first `__init__` up the class's method order: walked up its bases here, each way ends at a class
+    maker's (a dataclass, a NamedTuple, a pydantic model), whose made `__init__` stands before every class above it
+    (`PlainOverRoot` over `@dataclass OverRoot(Root)` runs the made one, never `Root.__init__`), signed and one the
+    change reaches (`takes`: the field among its parameters, or its parameters changed). None where a class on the way
+    defines its own `__init__` or `__new__`, has a base outside, which may, or a decorator, which may make one: `class
+    MixinFirst(Mixin, DC)` runs `Mixin.__init__` (review round 1 of 0.5.0: read through its own class alone, it was
+    listed). The graph keeps no order of bases written on one line, so `class DCFirst(DC, Mixin)`, which CPython runs
+    through `DC`, is left out too: a miss, never a guess."""
     reached, seen, todo = False, {cls}, [cls]
     while todo:
         if (symbol := graph._by_id.get(here := todo.pop())) is None:
             return False
         if _MAKER_MARKS.intersection(symbol.marks):
-            if not (symbol.signed and name in set(map(_param_name, symbol.params))):
+            if not (symbol.signed and takes(symbol)):
                 return False
             reached = True
             continue

@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1419 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1421 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -230,10 +230,11 @@ decorator changed lists none), a changed one never, tests only with `tests` and 
 (`dispatched`, codegraph_rag's too), one both sides find the head's:
 adk-review's ask (amb #1247, #1249). And `creators` (each a `User` at one step): for each changed field of a signed
 dataclass, NamedTuple or pydantic model, each definition holding a call creating the class or a subclass that takes the
-field (`_maker_of`, `_taking`), its `via` that call, the class not made changed (amb #1234 rank 4, #1247). A file's
-importers run its module code and are no users (`Graph.importers`).
-codegraph_rag's `impact_of_diff` reads its mapping and walk from here (`code_lines`, `innermost`, `within`, `ref_of`,
-`walk`, and the records `Ref` and `UseStep`): one rule, never a copy.
+field (`_maker_of`, `_taking`), its `via` that call, where the change reaches its made `__init__` (the variable a
+parameter, or the parameters changed: review round 2 of 0.5.0), the class not made changed (amb #1234 rank 4, #1247). A
+file's importers run its module code and are no users (`Graph.importers`). codegraph_rag's `impact_of_diff` reads its
+mapping and walk from here (`code_lines`, `innermost`, `within`, `ref_of`, `walk`, and the records `Ref` and `UseStep`):
+one rule, never a copy.
 
 `tests/golden/resolution.json` is a **contract shared with adk-review**: both tools run it. A change of what an
 import, a call or a fixture request resolves to gets a golden case, not only a unit test (see
