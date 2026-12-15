@@ -3199,6 +3199,35 @@
           ]
         }
       }
+    },
+    {
+      "name": "a function's declared return types the object its call gives, a subclass's maybe: called at once, bound to a local, a method's on its own object, and Self; one with no annotation gives none",
+      "from": "codegraph 0.5.0, item 1 (amb #1214/#1215): under CPython 3.14, at_once (31), bound (36) and Shop.close (27) run Billing.charge, and made runs Shop.close on the Shop that Shop.create returns; untyped (40) runs it too, but nothing the code declares says so, so its call stays unresolved (at least). Real call: adk-review's code, a helper annotated `-> Tree` whose result's method is called",
+      "files": {
+        "shop/__init__.py": "",
+        "shop/billing.py": "class Billing:\n    def charge(self, n):\n        return n\n",
+        "shop/made.py": "from typing import Self\n\nfrom shop.billing import Billing\n\n\ndef make() -> Billing:\n    return Billing()\n\n\ndef maybe(flag) -> Billing | None:\n    return Billing() if flag else None\n\n\ndef plain():\n    return Billing()\n\n\nclass Shop:\n    def bill(self) -> Billing:\n        return Billing()\n\n    @classmethod\n    def create(cls) -> Self:\n        return cls()\n\n    def close(self):\n        return self.bill().charge(1)\n\n\ndef at_once():\n    return make().charge(2)\n\n\ndef bound():\n    bill = maybe(True)\n    return bill.charge(3)\n\n\ndef untyped():\n    return plain().charge(4)\n\n\ndef made():\n    return Shop.create().close()\n"
+      },
+      "callers": {
+        "shop/billing.py::Billing.charge": [
+          "shop/made.py::Shop.close",
+          "shop/made.py::at_once",
+          "shop/made.py::bound"
+        ],
+        "shop/made.py::Shop.close": [
+          "shop/made.py::made"
+        ]
+      },
+      "reads": {
+        "shop/made.py::untyped": {
+          "plain().charge": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }

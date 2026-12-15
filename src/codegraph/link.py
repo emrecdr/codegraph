@@ -1112,6 +1112,8 @@ _NOWHERE: _Reach = ("unresolved", "", "", (), False)
 #: 4,959 reads kept otherwise in the standard library, site-packages and five repositories, review round 2 of 0.4.1).
 _EVERY_OBJECT = frozenset(dir(object)) | {"__dict__", "__module__", "__weakref__"}
 _OUTSIDE: _Reach = ("external", "", "", (), False)
+#: The kinds of definition whose call gives what their declared return names (`_Uses._value`).
+_CALLABLE = frozenset({"function", "method"})
 #: What `_Uses._value` and `_attribute` give: a class's id (one outside the repository by an empty id, `_class_of`) and
 #: whether a subclass's object may be it, or None.
 _Typed = tuple[str, bool] | None
@@ -1440,8 +1442,9 @@ class _Uses:
             kept = [one for one in classes[:1] if one[0] in ("external", "ambiguous") and not _past(one)]
             return kept or (nowhere if classes else [])
         cls = classes[0][2]
-        if self.kinds.get(cls) != "class":
-            return nowhere
+        if self.kinds.get(cls) != "class":  # a function's declared return, its object's class (`_value`)
+            typed = self._value(cls) if self.kinds.get(cls) in _CALLABLE else None
+            return nowhere if typed is None else self._on(typed, members, strict=strict, read=read)
         return self._on((cls, dispatch), members, strict=strict, read=read)
 
     def _on(self, typed: tuple[str, bool], members: tuple[str, ...], *, strict: bool, read: bool) -> list[_Reach]:
@@ -1538,6 +1541,8 @@ class _Uses:
         status, _target, symbol, _candidates, _dispatch = reached[0]
         if status == "external":
             return f"\0{self.graph._imported_as(path, '.'.join(one.chain))}", not one.exact
+        if status == "local" and self.kinds.get(symbol) in _CALLABLE:  # its call's result: its declared return
+            return self._value(symbol)
         return (symbol, not one.exact) if status == "local" and self.kinds.get(symbol) == "class" else None
 
     def _super(self, path: str, chain: tuple[str, ...], members: tuple[str, ...]) -> list[_Reach]:

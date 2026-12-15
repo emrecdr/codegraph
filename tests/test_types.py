@@ -338,3 +338,75 @@ def test_a_constructor_s_object_of_a_class_whose_new_is_defined_here_may_be_a_su
         "def made():\n    event = Event()\n    event.set()\n"
     )
     assert sorted(one.user for one in g.callers("shop/use.py::Backend.set")) == ["Holder.go", "made"]
+
+
+@pytest.mark.parametrize(
+    ("code", "called"),
+    [
+        ("def make() -> Billing:\n    return Billing()\ndef use():\n    make().charge(1)\n", True),
+        ("def make() -> Billing:\n    return Billing()\ndef use():\n    bill = make()\n    bill.charge(1)\n", True),
+        ("def make() -> 'Billing':\n    return Billing()\ndef use():\n    make().charge(1)\n", True),
+        ("def make() -> Billing | None:\n    return None\ndef use():\n    make().charge(1)\n", True),
+        (
+            "from typing import Optional\ndef make() -> Optional[Billing]:\n    return None\ndef use():\n"
+            "    make().charge(1)\n",
+            True,
+        ),
+        (
+            "class Shop:\n    def bill(self) -> Billing:\n        return Billing()\n    def use(self):\n"
+            "        self.bill().charge(1)\n",
+            True,
+        ),
+        (
+            "class Shop:\n    def bill(self) -> Billing:\n        return Billing()\ndef use(shop: Shop):\n"
+            "    shop.bill().charge(1)\n",
+            False,
+        ),
+        (
+            "class Shop:\n    def __init__(self):\n        self.billing = make()\n    def use(self):\n"
+            "        self.billing.charge(1)\ndef make() -> Billing:\n    return Billing()\n",
+            True,
+        ),
+        ("def make():\n    return Billing()\ndef use():\n    make().charge(1)\n", False),
+        ("def make() -> list[Billing]:\n    return []\ndef use():\n    make().charge(1)\n", False),
+        ("def make() -> Billing | Other:\n    return Billing()\ndef use():\n    make().charge(1)\n", False),
+        ("def use(flag):\n    bill = None\n    if flag:\n        bill = Billing()\n    bill.charge(1)\n", True),
+        ("def use(flag):\n    bill = None\n    if flag:\n        bill = Other()\n    bill.charge(1)\n", False),
+    ],
+    ids=[
+        "a function's declared return, called at once",
+        "a function's declared return, bound to a local",
+        "a string annotation",
+        "one class or None",
+        "Optional",
+        "a method called on its own object",
+        "a method called on a declared parameter's object, not read",
+        "an attribute set to a function's declared return",
+        "no annotation",
+        "a list",
+        "a union of two classes",
+        "a local bound to None, then to one class",
+        "a local bound to None, then to another class",
+    ],
+)
+def test_a_function_s_declared_return_types_the_object_its_call_gives(code: str, called: bool) -> None:
+    """codegraph 0.5.0, item 1: `-> Billing` (or `"Billing"`, `Billing | None`, `Optional[Billing]`) types the object
+    `make()` gives, a subclass's object maybe; no annotation, a container or two classes give none. A local bound to
+    None, as a declared Optional is, is no other class: a call on None raises. A method on a declared parameter's object
+    (`shop.bill()`) is not read: a call's result on an object is no name `_type` reads (a limit)."""
+    g = shop(f"from shop.billing import Billing\nclass Other:\n    def charge(self, n):\n        pass\n{code}")
+    assert bool(calling(g)) is called
+
+
+def test_a_return_declared_self_is_the_class_the_method_is_called_on_or_a_subclass_s() -> None:
+    """`-> Self` (typing's) types the object as the method's class, a subclass's maybe, so `Sub.create()` runs
+    `Sub.charge` through the dispatch: codegraph 0.5.0, item 1."""
+    g = shop(
+        "from typing import Self\n"
+        "class Bill:\n    @classmethod\n    def create(cls) -> Self:\n        return cls()\n"
+        "    def charge(self, n):\n        pass\n"
+        "class Sub(Bill):\n    def charge(self, n):\n        pass\n"
+        "def use():\n    Bill.create().charge(1)\n    Sub.create().charge(2)\n"
+    )
+    assert ("shop/use.py", 12) in calling(g, "shop/use.py::Bill.charge")
+    assert ("shop/use.py", 13) in calling(g, "shop/use.py::Sub.charge")

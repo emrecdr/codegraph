@@ -282,6 +282,11 @@ class _Walk:
         found: list[RawType] = []
         held = self.given
         for scope, name, member, node, line in zip(*(held[at::5] for at in range(5)), strict=True):
+            if name == _RETURNS:
+                function = node if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) else None
+                if function is not None and (held := self._returned(scope, function, member)) is not None:
+                    found.append(RawType(member, line, *held))
+                continue
             if name:
                 where, binder = self._where(scope, name, line)
                 ways = binder.names.get(name, ()) if where == "local" else ()
@@ -308,6 +313,16 @@ class _Walk:
         if isinstance(value, ast.Name) and scope.kind == "function":
             return self._local_class(scope, value, line)
         return _UNKNOWN_TYPE
+
+    def _returned(self, scope: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, qualname: str) -> tuple | None:
+        """`RawType`'s fields for the class a function's declared return names (`-> T`, `-> T | None`), read in the
+        scope its signature is read in; `-> Self` (typing's), a method's own class, a subclass's object maybe. None
+        where it names no class: no evidence, as a function with no annotation gives none."""
+        chain = _declared(node.returns)
+        if chain and chain[-1] == "Self" and "." in qualname:
+            return ("own", tuple(qualname.split(".")[:-1]), 0, False)
+        held = self._class_named(scope, chain, node.lineno, exact=False)
+        return None if held[0] == "unknown" else held
 
     def _local_class(self, scope: _Scope, value: ast.Name, line: int) -> tuple:
         """A local's class, where every binding that reaches the value gives one (`_typed`), read where each was
@@ -404,6 +419,8 @@ class _Walk:
         self._push([one.annotation for one in every if one is not None], outer, qualname, True)
         self._push([node.returns], outer, qualname, True)
         self._push(node.body, body, qualname, False)
+        if node.returns is not None and qualname != user:  # the module's own, as `_qualname` names: its return's class
+            self.given += (outer, _RETURNS, qualname, node, node.lineno)
 
     def _receiver(self, node: ast.FunctionDef | ast.AsyncFunctionDef, scope: _Scope, body: _Scope) -> ast.arg | None:
         """A method's first parameter, by which its object is named, where its class is one of the module's: never a
@@ -796,8 +813,11 @@ class _Walk:
         ways = binder.names[chain[0]]
         if len(chain) > 1 and (parts := _module_bound(ways)) is not None:
             return ("dynamic", (*parts, *chain[1:])[:PARTS]), len(parts)
-        if {how[0] for how in ways} == {"import"} and len({how[1] for how in ways}) == 1:
+        kinds = {how[0] for how in ways}
+        if kinds == {"import"} and len({how[1] for how in ways}) == 1:
             return ("import", chain), ways[0][1]
+        if kinds == {"receiver"} and binder.owner and len(chain) > 1:  # `self.make()`: the method's class's member
+            return ("own", (*binder.owner.split("."), *chain[1:])[:PARTS]), 0
         return None
 
     def _loaded(self, name: str) -> tuple[str, ...] | None:
@@ -899,6 +919,8 @@ def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scop
     """A function's assignment to a name: a declared type, a constructor's object, or any other value."""
     if isinstance(node, ast.AnnAssign) and (declared := _declared(node.annotation)):
         return ("typed", declared, scope, node.lineno)
+    if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value is None:
+        return _NONE
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and (callee := _chain(node.value.func)):
         if (parts := _module_of(node.value)) is not None:
             return ("module", callee, scope, node.lineno, parts)
@@ -913,6 +935,8 @@ def _typed(ways: list[_How]) -> tuple[tuple[str, ...], tuple[tuple[_Scope, int],
     None where any binding gives another class or none: a declared parameter bound again by a loop types no use the
     loop's binding reaches (adk-review, amb #1223: a type checker's reading, the one declared type whatever else binds
     the name, made `for bill in others: bill.charge()` a caller of `Billing.charge`)."""
+    if len(ways) > 1 and _NONE in ways:  # None is no class, as a declared Optional's other half is not
+        ways = [how for how in ways if how != _NONE]
     if len(ways) == 1:  # as most are
         how = ways[0]
         return (how[1], ((how[2], how[3]),), how[0] == "typed") if how[0] in _CLASSED else None
@@ -922,6 +946,10 @@ def _typed(ways: list[_How]) -> tuple[tuple[str, ...], tuple[tuple[_Scope, int],
     return ways[0][1], places, any(how[0] == "typed" for how in ways)
 
 
+#: How a function binds a name to None: no class, so a call on it raises (`_typed` reads past it).
+_NONE: _How = ("none",)
+#: `_Walk.given`'s name of the object for a function's return: no name can be it.
+_RETURNS = "()"
 #: How a binding gives a class: declared, a constructor's object, and `import_module`'s value bound otherwise than
 #: once, read as a constructor's as before.
 _CLASSED = frozenset({"typed", "made", "module"})
