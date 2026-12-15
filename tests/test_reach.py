@@ -4,11 +4,14 @@ them, and what the answer is at least of. adk-review's code map (codegraph 0.5.0
 
 from __future__ import annotations
 
+import random
+import time
+
 import pytest
 from conftest import graph
 
-from codegraph import Changed, Impact, Override, Touched, User, UseStep, impact
-from codegraph.reach import code_lines, innermost
+from codegraph import Changed, File, Graph, Impact, Override, Symbol, Touched, User, UseStep, impact
+from codegraph.reach import code_lines, innermost, within
 
 LIB = {
     "lib.py": "def f():\n    return 1\n\n\ndef g():\n    return f()\n\n\ndef h():\n    return g()\n",
@@ -376,3 +379,91 @@ def test_creators_of_a_named_tuple_s_and_a_pydantic_model_s_field() -> None:
     assert point.creators == (creation("app.py::make", 5, "lib.py::Point", "Point"),)
     model = impact(g, g, {"lib.py": Changed(((11, 11),), ((11, 11),))})
     assert model.creators == (creation("app.py::make", 5, "lib.py::Model", "Model"),)
+
+
+def _scanned(symbols: list[Symbol], lines: list[int]) -> tuple[set[str], list[int]]:
+    """`innermost`'s rule as first written, every definition asked of every line: the answer it must keep."""
+    found: set[str] = set()
+    outside: list[int] = []
+    for line in lines:
+        holding = [one.qualname for one in symbols if one.first <= line <= one.last]
+        if not holding:
+            outside.append(line)
+        found |= {name for name in holding if not any(other.startswith(f"{name}.") for other in holding)}
+    return found, outside
+
+
+def _tree(pick: random.Random) -> str:
+    """A module of classes with methods that set attributes, nested classes and functions, and top-level code."""
+    parts = []
+    for top in range(pick.randint(1, 6)):
+        if pick.random() < 0.5:
+            body = []
+            for method in range(pick.randint(0, 3)):
+                sets = "".join(f"        self.a{n} = {n}\n" for n in range(pick.randint(0, 2)))
+                body.append(f"    def m{method}(self):\n{sets}        return 1\n")
+            if pick.random() < 0.3:
+                body.append("    class Inner:\n        y = 1\n")
+            body.append("    x = 1\n")
+            parts.append(f"class C{top}:\n" + "".join(body))
+        elif pick.random() < 0.5:
+            parts.append(f"def f{top}():\n    def inner():\n        return 1\n    return inner\n")
+        else:
+            parts.append(f"v{top} = {top}\nprint(v{top})\n")
+    return "\n".join(parts)
+
+
+def test_innermost_gives_what_a_scan_of_every_definition_gives() -> None:
+    """Review round 1 of 0.5.0 (finding 1): `innermost` reads the definitions in order of their first line, each once,
+    not every definition for every line; the answer stays the scan's, line for line, `outside` in the order given, a
+    line given twice counted twice, as codegraph_rag's `impact_of_diff` reads it too."""
+    for seed in range(60):
+        pick = random.Random(seed)
+        symbols = list(graph({"m.py": _tree(pick)}).symbols)
+        pick.shuffle(symbols)
+        top = max((one.last for one in symbols), default=1) + 3
+        lines = [pick.randint(1, top) for _ in range(pick.randint(0, 40))]
+        assert innermost(symbols, lines) == _scanned(symbols, lines), seed
+
+
+def test_innermost_reads_a_whole_added_file_in_one_pass() -> None:
+    """Review round 1 of 0.5.0 (finding 1): an added file of 18,000 lines and 6,000 definitions, its whole range
+    changed, took 1.94 s in `innermost` alone, each line asked of every definition; twice as large, four times."""
+    symbols = [Symbol("big.py", f"f{i}", "function", 3 * i + 1, 3 * i + 1, 3 * i + 2) for i in range(12000)]
+    started = time.perf_counter()
+    names, outside = innermost(symbols, range(1, 36001))
+    assert time.perf_counter() - started < 5.0
+    assert len(names) == 12000 and outside == list(range(3, 36001, 3))
+
+
+def _scanned_within(g: Graph, ids: set[str]) -> set[str]:
+    """`within`'s rule as first written, every definition of the file asked of each id: the answer it must keep."""
+    found = set(ids)
+    for one in ids:
+        symbols = g._by_path.get(one.rpartition("::")[0], ())
+        if (held := next((symbol for symbol in symbols if symbol.id == one), None)) is not None:
+            found |= {other.id for other in symbols if held.first <= other.first and other.last <= held.last}
+    return found
+
+
+def test_within_gives_what_a_scan_of_every_definition_gives() -> None:
+    """Review round 1 of 0.5.0 (finding 1): `within`, the definitions inside each changed one, reads each file's
+    definitions in order of their first line, by bisection, not every one for each id; the same answer as that scan,
+    a file's path among the ids kept as it is."""
+    for seed in range(60):
+        pick = random.Random(seed)
+        g = graph({"m.py": _tree(pick), "n.py": _tree(pick)})
+        ids = {one.id for one in g.symbols if pick.random() < 0.3} | {"m.py", "d/a::b.py"}
+        assert within(g, ids) == _scanned_within(g, ids), seed
+
+
+def test_within_reads_a_whole_added_file_in_one_pass() -> None:
+    """Review round 1 of 0.5.0 (finding 1): with `innermost`'s scan gone, an added file of 6,000 definitions still took
+    0.65 s at depth 1 in `within`, each changed definition asked of every definition of its file; four times as many,
+    sixteen times as long."""
+    symbols = tuple(Symbol("big.py", f"f{i}", "function", 3 * i + 1, 3 * i + 1, 3 * i + 2) for i in range(24000))
+    g = Graph("c", (File("big.py", False, True),), symbols, (), (), ())
+    started = time.perf_counter()
+    found = within(g, (one.id for one in symbols))
+    assert time.perf_counter() - started < 5.0
+    assert len(found) == 24000

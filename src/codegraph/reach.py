@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import io
 import tokenize
+from bisect import bisect_left, bisect_right
 from collections import Counter, deque
 from collections.abc import Callable, Collection, Container, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
@@ -450,16 +451,26 @@ def _lines(ranges: Sequence[Range], top: int) -> list[int]:
 def innermost(symbols: Sequence[Symbol], lines: Iterable[int]) -> tuple[set[str], list[int]]:
     """The innermost definitions holding each line, by qualified name: a method, never its class, but where the line is
     the class's own (its signature, a decorator, a statement of its body between methods); an attribute a method sets
-    on its object beside the method, as neither holds the other. And the lines none holds: the module's own code.
-    codegraph_rag's rule (`query._mapped`), moved here (codegraph 0.5.0, item 2, amb #1214/#1215)."""
+    on its object beside the method, as neither holds the other. And the lines none holds: the module's own code, in the
+    order given. codegraph_rag's rule (`query._mapped`), moved here (codegraph 0.5.0, item 2, amb #1214/#1215). One pass
+    over the definitions in order of their first line and the lines in order, each definition held while a line is in
+    it (review round 1 of 0.5.0: every definition asked of every line, an added file of 18,000 lines and 6,000
+    definitions took 1.94 s; the answer is the same, checked against that scan on random trees)."""
+    given = list(lines)
+    ordered = sorted(symbols, key=lambda one: one.first)
+    held: dict[int, list[str]] = {}
+    active: list[Symbol] = []
+    at = 0
+    for line in sorted(set(given)):
+        while at < len(ordered) and ordered[at].first <= line:
+            active.append(ordered[at])
+            at += 1
+        active = [one for one in active if one.last >= line]
+        held[line] = [one.qualname for one in active]
     found: set[str] = set()
-    outside: list[int] = []
-    for line in lines:
-        holding = [one.qualname for one in symbols if one.first <= line <= one.last]
-        if not holding:
-            outside.append(line)
+    for holding in held.values():
         found |= {name for name in holding if not any(other.startswith(f"{name}.") for other in holding)}
-    return found, outside
+    return found, [line for line in given if not held[line]]
 
 
 #: The tokens that are no code: a changed line holding only these changes nothing that runs.
@@ -498,12 +509,20 @@ def within(graph: Graph, ids: Iterable[str]) -> set[str]:
     """`ids`, and each definition whose lines lie inside one of them, in its file: a class's methods, as an import of
     the class takes them; and an attribute a changed method sets on its object first (`self.x = ...`, which the graph
     keeps as the class's, at that line), whose readers read what the method stores. A file's path is itself alone.
-    codegraph_rag's rule (`query._inside`), moved here (codegraph 0.5.0, item 2, amb #1214/#1215)."""
+    codegraph_rag's rule (`query._inside`), moved here (codegraph 0.5.0, item 2, amb #1214/#1215). Each file's
+    definitions sorted by their first line once, those inside a definition found by bisection (review round 1 of 0.5.0:
+    each id asked of every definition of its file, an added file of 6,000 definitions took 0.65 s)."""
     found = set(ids)
+    ordered: dict[str, tuple[list[Symbol], list[int]]] = {}
     for one in list(found):
-        if (held := graph._by_id.get(one)) is not None:
-            symbols = graph._by_path[held.path]
-            found |= {other.id for other in symbols if held.first <= other.first and other.last <= held.last}
+        if (held := graph._by_id.get(one)) is None:
+            continue
+        if (sorted_here := ordered.get(held.path)) is None:
+            symbols = sorted(graph._by_path[held.path], key=lambda symbol: symbol.first)
+            sorted_here = ordered[held.path] = (symbols, [symbol.first for symbol in symbols])
+        symbols, firsts = sorted_here
+        inside = symbols[bisect_left(firsts, held.first) : bisect_right(firsts, held.last)]
+        found |= {other.id for other in inside if other.last <= held.last}
     return found
 
 
