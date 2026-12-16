@@ -786,6 +786,121 @@ def test_a_candidate_a_change_removes_is_an_ambiguous_use_never_a_broken_one() -
     assert [(one.head.name, one.lost) for one in delta.ambiguous] == [("n.send", "n.py::Sms.send")]
 
 
+@pytest.mark.parametrize("where", ["parameter", "variable"])
+@pytest.mark.parametrize(
+    ("declared", "status", "reached"),
+    [
+        ("Email | Sms", "ambiguous", ("n.py::Email.send", "n.py::Sms.send")),
+        ("Union[Email, Sms]", "ambiguous", ("n.py::Email.send", "n.py::Sms.send")),
+        ("Email | Sms | None", "ambiguous", ("n.py::Email.send", "n.py::Sms.send")),
+        ("Optional[Union[Email, Sms]]", "ambiguous", ("n.py::Email.send", "n.py::Sms.send")),
+        ("'Email | Sms'", "ambiguous", ("n.py::Email.send", "n.py::Sms.send")),
+        ("Union['Email', 'Sms', 'None']", "ambiguous", ("n.py::Email.send", "n.py::Sms.send")),
+        ("Pager | Fax", "local", "n.py::Base.send"),
+        ("Email | Mute", "local", "n.py::Email.send"),
+        ("Email | Email", "local", "n.py::Email.send"),
+        ("Mute | Pager | Mute", "local", "n.py::Base.send"),
+        ("Outside | Remote", "external", ""),
+        ("Email | Relay", "local", "n.py::Email.send"),
+        ("Email | int", "unresolved", ""),
+        ("Email | list[Sms]", "unresolved", ""),
+        ("type[Email] | type[Sms]", "unresolved", ""),
+        ("Email | Nowhere", "unresolved", ""),
+        ("Email | Sms | 'None'", "unresolved", ""),
+    ],
+    ids=[
+        "two classes, each with its own method",
+        "typing's Union",
+        "and None",
+        "Optional of a Union",
+        "quoted whole",
+        "quoted members",
+        "two classes whose method is one inherited definition",
+        "a class that lacks the method",
+        "one class twice",
+        "one class twice beside one that lacks the method",
+        "two classes outside",
+        "a class here beside one whose base outside may hold the method, a limit",
+        "a type of Python's own beside a class",
+        "a member that names no class",
+        "the classes themselves, a limit",
+        "a name bound nowhere",
+        "a quoted None beside a bar, which raises where evaluated",
+    ],
+)
+def test_a_member_of_an_object_a_declared_union_names_is_read_as_each_class_bound_apart(
+    where: str, declared: str, status: str, reached: str | tuple[str, ...]
+) -> None:
+    """adk-review's ask (amb #1294): `bill: Billing | Card` gives the object a class of the union, so `bill.charge()`
+    runs `Billing.charge` or `Card.charge` as the object is (CPython 3.14), where 0.5.0 read the parameter as of no
+    class, even `Billing | Billing`. A declared union, a parameter's or a variable's, is read as its members bound on
+    branches apart are (the test above, row for row): candidates, a class that lacks the member adding none, None left
+    out, Python's own type or an unbound name leaving the use untyped, classes outside `external`. Named limit:
+    `type[A] | type[B]`, whose value is a class itself, is not read."""
+    code = (
+        f"def notify(n: {declared}):\n    n.send()\n"
+        if where == "parameter"
+        else f"def notify(source):\n    n: {declared} = source()\n    n.send()\n"
+    )
+    g = graph({"n.py": f"{NOTIFY}from typing import Optional, Union\n{code}"})
+    (call,) = [one for one in g.uses if one.name == "n.send" and one.kind == "call"]
+    assert (call.status, call.candidates or call.symbol) == (status, reached)
+    assert call.on == ("object" if call.status in ("local", "ambiguous") else "")
+
+
+def test_callers_list_a_call_on_a_declared_union_under_each_class_and_each_override() -> None:
+    """adk-review's probe (amb #1294), as it wrote it: `callers` of `Billing.charge` and of `Card.charge` each list
+    `pay`, and, a subclass's object being one a declared type may be, so do an override's (CPython 3.14:
+    `pay(Loud())` runs `Loud.charge`); `used_by` too, through JSON alike."""
+    g = graph(
+        {
+            "billing.py": "class Billing:\n    def charge(self, n):\n        return n\n",
+            "card.py": "class Card:\n    def charge(self, n):\n        return n\n",
+            "loud.py": "from billing import Billing\nclass Loud(Billing):\n"
+            "    def charge(self, n):\n        return 0\n",
+            "pay.py": "from billing import Billing\nfrom card import Card\n\n\n"
+            "def pay(bill: Billing | Card):\n    return bill.charge(1)\n",
+        }
+    )
+    for method in ("billing.py::Billing.charge", "card.py::Card.charge", "loud.py::Loud.charge"):
+        assert [(one.path, one.user, one.line) for one in g.callers(method)] == [("pay.py", "pay", 6)]
+        assert g.used_by(method) == ("pay.py::pay",)
+    assert Graph.from_json(g.to_json()) == g
+
+
+def test_a_declared_union_rebound_by_a_loop_types_no_use_the_loop_s_binding_reaches() -> None:
+    """As a declared parameter bound again by a loop types no use the loop's binding reaches (amb #1223), a union's
+    does not: `n.send()` past the loop may be any item's."""
+    g = graph(
+        {"n.py": f"{NOTIFY}def notify(n: Email | Sms, items):\n    for n in items:\n        pass\n    n.send()\n"}
+    )
+    assert [(one.status, one.candidates) for one in g.uses if one.name == "n.send"] == [("unresolved", ())]
+
+
+def test_a_member_of_a_declared_union_of_python_s_own_types_is_no_use() -> None:
+    """`v: int | str` is of a type of Python's own whichever it is, as `v = 1` and `v = "s"` on two branches are: its
+    members are no use (codegraph 0.5.0's rule, the owner's approval of 2026-12-15), as `v: int` alone gives none."""
+    g = graph({"m.py": "def f(v: int | str, w: 'bytes | None'):\n    v.upper()\n    v.real\n    w.decode()\n"})
+    assert [(one.name, one.status) for one in g.uses if one.name[0] in "vw"] == []
+
+
+def test_a_call_on_a_declared_union_misfits_only_where_it_fits_no_class_s_method() -> None:
+    """`diff`: the call is one of several candidates, as two branches' is (test_misfits.py): a misfit where no class's
+    method takes its arguments, none where one does (CPython 3.14: `pay(Card())` runs `Card.charge(1, 2)`)."""
+
+    def paying(card: str, call: str) -> Graph:
+        return graph(
+            {
+                "m.py": "class Billing:\n    def charge(self, n):\n        return n\n"
+                f"class Card:\n    def charge(self, {card}):\n        return n\n"
+                f"def pay(bill: Billing | Card):\n    return bill.{call}\n"
+            }
+        )
+
+    assert [one.why for one in diff(paying("n", "charge(1)"), paying("n", "charge(1, 2)")).misfits] == ["too many"]
+    assert diff(paying("n, m=0", "charge(1)"), paying("n, m=0", "charge(1, 2)")).misfits == ()
+
+
 def base_text() -> str:
     return (
         f"{NOTIFY}def notify(flag, items):\n    if flag:\n        n = Email()\n    else:\n        n = Sms()\n"

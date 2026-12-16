@@ -4405,6 +4405,75 @@
           ]
         ]
       }
+    },
+    {
+      "name": "a member of an object a declared union of classes names is ambiguous between each class's member, each a may-caller's, an override's too; one class twice is that class",
+      "from": "adk-review's ask (amb #1294), its probe as written: under CPython 3.14, pay runs Billing.charge, Card.charge or Loud.charge as the object passed is, and so does optional, whose Optional[Union[Billing, Card]] typing evaluates to Billing | Card | None; same's Billing | Billing evaluates to Billing itself, so its call runs Billing.charge, or Loud.charge for a Loud passed. A declared union is read as its classes bound on two branches are (case 156). Real call: adk-review's test of its own callers, a payment taken by a parameter declared as one of two classes",
+      "files": {
+        "pay.py": "from typing import Optional, Union\n\n\nclass Billing:\n    def charge(self, n):\n        return \"billing\"\n\n\nclass Loud(Billing):\n    def charge(self, n):\n        return \"loud\"\n\n\nclass Card:\n    def charge(self, n):\n        return \"card\"\n\n\ndef pay(bill: Billing | Card):\n    return bill.charge(1)\n\n\ndef optional(bill: Optional[Union[Billing, Card]]):\n    if bill is None:\n        return None\n    return bill.charge(1)\n\n\ndef same(bill: Billing | Billing):\n    return bill.charge(1)\n"
+      },
+      "members": {
+        "pay.py::Loud": {
+          "charge": [
+            "pay.py::Loud.charge"
+          ]
+        }
+      },
+      "callers": {
+        "pay.py::Billing.charge": [
+          "pay.py::optional",
+          "pay.py::pay",
+          "pay.py::same"
+        ],
+        "pay.py::Card.charge": [
+          "pay.py::optional",
+          "pay.py::pay"
+        ],
+        "pay.py::Loud.charge": [
+          "pay.py::optional",
+          "pay.py::pay",
+          "pay.py::same"
+        ]
+      },
+      "callees": {
+        "pay.py::pay": [
+          "pay.py::Billing.charge",
+          "pay.py::Card.charge"
+        ],
+        "pay.py::optional": [
+          "pay.py::Billing.charge",
+          "pay.py::Card.charge"
+        ],
+        "pay.py::same": [
+          "pay.py::Billing.charge"
+        ]
+      },
+      "reads": {
+        "pay.py::pay": {
+          "bill.charge": [
+            [
+              "ambiguous",
+              ""
+            ]
+          ]
+        },
+        "pay.py::optional": {
+          "bill.charge": [
+            [
+              "ambiguous",
+              ""
+            ]
+          ]
+        },
+        "pay.py::same": {
+          "bill.charge": [
+            [
+              "local",
+              "pay.py::Billing.charge"
+            ]
+          ]
+        }
+      }
     }
   ]
 }

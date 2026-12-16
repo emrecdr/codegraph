@@ -188,7 +188,8 @@ _Head = tuple[str, int, str, UseKind]
 _TypeRoot = tuple[tuple[Root, tuple[str, ...]], int]
 _How = tuple  # how a function binds a name: ("import", line), ("param",), ("receiver",), ("def",), ("other",),
 # ("class", parts) for a class it makes, `parts` the class's qualified name's,
-# ("typed", chain, scope, line) for a declared type, ("made", chain, scope, line) for a constructor's object,
+# ("typed", chain, scope, line) for a declared type, ("union", chains, scope, line) for a declared union of two
+# classes or more (`_union`), ("made", chain, scope, line) for a constructor's object,
 # ("module", chain, scope, line, parts) for `import_module` of a literal, the module's dotted name's parts, and
 # ("walrus", node) for `(x := ...)`, by its node, so that `_Flow` finds where it stands
 
@@ -922,9 +923,11 @@ class _Walk:
     def _by_ways(
         self, head: _Head, chain: tuple[str, ...], binder: _Scope, call: bool, ways: list[_How]
     ) -> RawUse | None:
-        """A load of a local, by the ways of the bindings that may reach it (`_local`)."""
+        """A load of a local, by the ways of the bindings that may reach it (`_local`), a declared union's each of its
+        members' (`_spread`)."""
         if not ways:
             return RawUse(*head, "local") if call else None
+        ways = _spread(ways)
         kinds = {how[0] for how in ways}
         if kinds == {"import"}:
             return _imported(head, chain, ways)
@@ -1311,20 +1314,30 @@ def _nothing(*_args: object) -> None:
 
 
 def _declared_how(argument: ast.arg, scope: _Scope) -> _How:
-    """A parameter's way: of a declared type, or of none; a declared container's kept with its annotation, for a loop
-    over it (`_element_of`)."""
+    """A parameter's way: of a declared type, of a declared union's (`_union`), or of none; a declared container's
+    kept with its annotation, for a loop over it (`_element_of`)."""
     declared = _declared(argument.annotation)
     if declared:
         return ("typed", declared, scope, argument.lineno)
+    if classes := _union(argument.annotation):
+        return _union_how(classes, scope, argument.lineno)
     if _container(argument.annotation) is not None:
         return ("param", "contains", argument.annotation, scope, argument.lineno)
     return ("param",)
+
+
+def _union_how(classes: tuple[tuple[str, ...], ...], scope: _Scope, line: int) -> _How:
+    """A declared union's way: one declared type's where it names one class (`A | A`), else the union's, which
+    `_spread` reads as its members'."""
+    return ("typed", classes[0], scope, line) if len(classes) == 1 else ("union", classes, scope, line)
 
 
 def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scope) -> _How:
     """A function's assignment to a name: a declared type, a constructor's object, or any other value."""
     if isinstance(node, ast.AnnAssign) and (declared := _declared(node.annotation)):
         return ("typed", declared, scope, node.lineno)
+    if isinstance(node, ast.AnnAssign) and (classes := _union(node.annotation)):
+        return _union_how(classes, scope, node.lineno)
     if isinstance(node, ast.AnnAssign) and _container(node.annotation) is not None:
         return ("other", "contains", node.annotation, scope, node.lineno)
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value is None:
@@ -1402,7 +1415,7 @@ _CLASSED = frozenset({"typed", "made", "module"})
 
 #: The ways of binding a name that say what its value is: where a name is bound so and another way too, which of them
 #: reach a load is read (`_Flow`); any set of the other ways gives no class, so none is read for them.
-_RESOLVING = frozenset({"import", "receiver", "typed", "made", "module", "def", "class", "item"})
+_RESOLVING = frozenset({"import", "receiver", "typed", "union", "made", "module", "def", "class", "item"})
 #: The ways whose binding's value, read alone, is a use: an import's module or name, and a class the function made.
 _NAMING = frozenset({"import", "class"})
 
@@ -1912,6 +1925,58 @@ def _declared(node: ast.expr | None) -> tuple[str, ...] | None:
             chain = _chain(node) if node is not None else None
             return (*chain, CLASS_OF) if chain and itself else chain
     return None
+
+
+#: Where a union's member stands (`_union`): the annotation itself, or a quoted one's text; beside a bar; in
+#: `Optional[...]` or `Union[...]`, whose members typing reads as forward references.
+_TOP, _BAR, _SUBSCRIPT = 0, 1, 2
+
+
+def _union(node: ast.expr | None) -> tuple[tuple[str, ...], ...]:
+    """The classes a declared union names, where `_declared` reads none: `A | B`, `Union[A, B]`, `Optional[Union[A,
+    B]]`, `A | A`, a quoted one or a quoted member, each once, in written order, None left out as `_declared` leaves it
+    (adk-review, amb #1294: CPython runs `A.m` or `B.m` as the object is, where `_declared` read the parameter as of no
+    class). Empty where a member is no class's name (`list[A]`, `Callable[...]`, a literal) or `type[A]`, whose value
+    is the class itself; where a quoted "None" stands beside a bar (`A | "None"`, which raises TypeError where
+    evaluated: `is_none`, as `_declared` reads it); or where the union is nested deeper than `PARTS` steps. Unwound with
+    a stack, never by recursion; each member held with where it stands, `_TOP`, `_BAR` or `_SUBSCRIPT`."""
+    found: list[tuple[str, ...]] = []
+    held: list[tuple[ast.expr | None, int]] = [(node, _TOP)]
+    for _ in range(PARTS):
+        if not held:
+            return tuple(dict.fromkeys(found))
+        one, stands = held.pop()
+        if one is None:
+            return ()
+        if is_none(one, quoted=stands == _SUBSCRIPT):
+            continue
+        if isinstance(one, ast.Constant) and isinstance(one.value, str):
+            if stands == _BAR and is_none(_expression(one.value) or one, quoted=False):
+                return ()
+            held.append((_expression(one.value), _TOP))
+        elif isinstance(one, ast.BinOp) and isinstance(one.op, ast.BitOr):
+            held += [(one.right, _BAR), (one.left, _BAR)]
+        elif isinstance(one, ast.Subscript) and _last(one.value) in ("Optional", "Union"):
+            members = one.slice.elts if isinstance(one.slice, ast.Tuple) else [one.slice]
+            held += [(member, _SUBSCRIPT) for member in reversed(members)]
+        elif (chain := _chain(one)) is not None:
+            found.append(chain)
+        else:
+            return ()
+    return ()
+
+
+def _spread(ways: list[_How]) -> list[_How]:
+    """`ways`, each declared union's (`_union`) as one declared type's way a member, as two bindings on two branches
+    give two classes: the rules for those read it, candidates, a member a class lacks, None, Python's own types and
+    classes outside alike (adk-review, amb #1294)."""
+    if not any(how[0] == "union" for how in ways):  # as most are
+        return ways
+    return [
+        spread
+        for how in ways
+        for spread in ([("typed", chain, *how[2:]) for chain in how[1]] if how[0] == "union" else [how])
+    ]
 
 
 def _receiving(node: ast.expr) -> bool:
