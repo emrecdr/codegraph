@@ -498,3 +498,16 @@ def test_abc_and_its_decorators_are_read_by_the_file_s_own_bindings() -> None:
         files, head = called(code, "1", code)
         head["u.py"] = files["u.py"].replace("return 1", "return Base()")
         assert delta_of(files, head).misfits == (), code
+
+
+def test_a_call_or_an_import_past_the_base_s_count_of_its_kind_is_the_change_s() -> None:
+    """Review round 3 of 0.5.0: paired one past the base's count with the base's last, a second `f(1, 2, 3)` the change
+    adds beside the base's misfit took that one's pair and went untold, as did a second `from lib import g` in another
+    function (CPython 3.14: each raises, TypeError, ImportError when `b()` runs). Misfits and missing imports pair one
+    to one: one the base holds no more of is the change's."""
+    base = {"m.py": "def f(a, b):\n    return a\n\n\ndef g():\n    f(1, 2, 3)\n"}
+    head = {"m.py": base["m.py"] + "    f(x, y, z)\n\n\nx = y = z = 0\n"}
+    assert [(one.use.line, one.why) for one in delta_of(base, head).misfits] == [(7, "too many")]
+    files = {"lib.py": "def f():\n    pass\n", "u.py": "def a():\n    from lib import g\n"}
+    added = delta_of(files, {"u.py": files["u.py"] + "\n\ndef b():\n    from lib import g\n"})
+    assert [(one.line, one.name) for one in added.missing_imports] == [(6, "g")]

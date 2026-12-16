@@ -182,8 +182,9 @@ def _misfits(base: Graph, head: Graph, moved: Mapping[str, str]) -> tuple[Misfit
     and by its arguments too (`_call_pair_key`, in line order), was a misfit there too: what the change did not make.
     Paired by its arguments, an unchanged call meets its own base, and one the change inserts or edits meets none of
     its own (review round 1 of 0.5.0: by path, user, name and kind alone, `f(1, 2, 3, 4)` inserted above a base's
-    misfit `f(1, 2, 3)` took that one's pair and went untold, and the old call was told). The base is read only where
-    the head holds one."""
+    misfit `f(1, 2, 3)` took that one's pair and went untold, and the old call was told). One to one: a call past the
+    base's count of its key has no pair, as the base's last would keep it untold (review round 3 of 0.5.0: a second
+    `f(1, 2, 3)` beside a base's misfit). The base is read only where the head holds one."""
     after = _Fits(head)
     found = {
         one: Misfit(one, *held) for one in head.uses if (held := after.misfit(one)) is not None and after.first(one)
@@ -192,7 +193,7 @@ def _misfits(base: Graph, head: Graph, moved: Mapping[str, str]) -> tuple[Misfit
         return ()
     before = _Fits(base)
     calls = [one for one in base.uses if one.kind == "call"], [one for one in head.uses if one.kind == "call"]
-    for was, now in _paired(*calls, _call_pair_key, moved):
+    for was, now in _paired(*calls, _call_pair_key, moved, again=False):
         if now in found and before.misfit(was) is not None:
             del found[now]
     return tuple(sorted(found.values()))
@@ -203,9 +204,10 @@ def _missing(
 ) -> tuple[Import, ...]:
     """The head's imports whose status is `missing` (`from m import name`, m a file here that binds the name no way:
     ImportError) that the base, paired by path, module, name and the name bound (`_paired`), did not hold `missing`:
-    one the change adds, or changes to a name the module never binds (amb #1248). One it breaks by removing the name is
+    one the change adds, or changes to a name the module never binds (amb #1248), one to one, so a second import of it
+    past the base's count is the change's too (review round 3 of 0.5.0). One it breaks by removing the name is
     `broken_imports`' (`told`), with what it lost, and not listed twice."""
-    paired = {now: was for was, now in _paired(base, head, _import_key, moved)}
+    paired = {now: was for was, now in _paired(base, head, _import_key, moved, again=False)}
     return tuple(
         one
         for one in head
@@ -440,25 +442,32 @@ def _import_key(one: Import, path: str) -> Hashable:
 
 
 def _paired[R: (Use, Import)](
-    base: Sequence[R], head: Sequence[R], key: Callable[[R, str], Hashable], moved: Mapping[str, str]
+    base: Sequence[R],
+    head: Sequence[R],
+    key: Callable[[R, str], Hashable],
+    moved: Mapping[str, str],
+    *,
+    again: bool = True,
 ) -> Iterator[tuple[R, R]]:
     """Each head record with the base's of its key, a base record's path read at its head path where the change moved
     its file: in line order, as a graph sorts each by its path and its line before the rest (a use by its user first),
-    one past the base's count with the base's last."""
+    one past the base's count with the base's last, where its pair tells what it broke; with `again` False, none past
+    the count, where a pair would keep it untold (`_misfits`, `_missing`)."""
     held: dict[Hashable, list[R]] = defaultdict(list)
     for one in base:
         held[key(one, moved.get(one.path, one.path))].append(one)
-    yield from _in_line_order(held, ((key(one, one.path), one) for one in head))
+    yield from _in_line_order(held, ((key(one, one.path), one) for one in head), again=again)
 
 
 def _in_line_order[R: (Use, Import)](
-    waiting: Mapping[Hashable, list[R]], heads: Iterable[tuple[Hashable, R]]
+    waiting: Mapping[Hashable, list[R]], heads: Iterable[tuple[Hashable, R]], *, again: bool = True
 ) -> Iterator[tuple[R, R]]:
     """Each head record with a base record waiting under its key (`_paired`, `_reads_called`), in line order: a key's
-    first head record with its first base record, and so on, one past the base's count with the base's last."""
+    first head record with its first base record, and so on, one past the base's count with the base's last, or with
+    `again` False, with none."""
     seen: dict[Hashable, int] = defaultdict(int)
     for at, one in heads:
-        if those := waiting.get(at):
+        if (those := waiting.get(at)) and (again or seen[at] < len(those)):
             yield those[min(seen[at], len(those) - 1)], one
             seen[at] += 1
 

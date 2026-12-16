@@ -439,12 +439,12 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   the bases (a graph keeps no order of the bases written on one line: `class E(Exception, Base)` runs Exception's
   `__init__`), no metaclass named in a class statement, never on a metaclass's own receiver, and for `super()` no
   class below the definition's off the caller's class's own way, which C3 may put between them. One the base held a
-  misfit too, paired as uses are and by its arguments, is not the change's: an unchanged call meets its own base, and
-  one the change inserts beside it, the same name with other arguments, is told.
+  misfit too, paired as uses are and by its arguments, one to one, is not the change's: an unchanged call meets its
+  own base, and one the change inserts beside it, with other arguments or past the base's count of the same, is told.
 - `missing_imports` (0.5.0): each head `Import` of status `missing` (`from m import name`, m a file here that binds the
-  name no way: ImportError) the base did not hold so, paired by path, module, name and the name bound: one the change
-  adds, or changes to a name the module never binds. One the change breaks by removing the name is in
-  `broken_imports`, with what it lost, and never listed twice.
+  name no way: ImportError) the base did not hold so, paired by path, module, name and the name bound, one to one: one
+  the change adds (a second of the same, in another function, too), or changes to a name the module never binds. One
+  the change breaks by removing the name is in `broken_imports`, with what it lost, and never listed twice.
 
 ```python
 from codegraph import diff

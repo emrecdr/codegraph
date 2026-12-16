@@ -4369,6 +4369,42 @@
           ]
         }
       }
+    },
+    {
+      "name": "a call or an import the change adds past the base's count of the same is the change's, its pair never the base's last",
+      "from": "codegraph 0.5.0, review round 3 of 0.5.0, the graph diff's misfits and missing imports (amb #1247, #1248): under CPython 3.14 the head's second f(x, y, z) raises TypeError: f() takes 2 positional arguments but 3 were given, beside the base's misfit f(1, 2, 3), and b() raises ImportError: cannot import name 'gone' from 'lib', beside the base's a(); each is the change's, one to one. Real shape: adk_spec/interfaces/cli.py:2481, revision(change.deltas, deltas), called again",
+      "files": {
+        "lib.py": "def kept():\n    pass\n",
+        "calls.py": "def f(a, b):\n    return a\n\n\ndef g():\n    f(1, 2, 3)\n",
+        "imports.py": "def a():\n    from lib import gone\n"
+      },
+      "head": {
+        "calls.py": "def f(a, b):\n    return a\n\n\ndef g():\n    f(1, 2, 3)\n    f(x, y, z)\n\n\nx = y = z = 0\n",
+        "imports.py": "def a():\n    from lib import gone\n\n\ndef b():\n    from lib import gone\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "misfits": [
+          [
+            "calls.py",
+            "g",
+            "f",
+            "call",
+            "calls.py::f",
+            "too many",
+            ""
+          ]
+        ],
+        "missing_imports": [
+          [
+            "imports.py",
+            "lib",
+            "gone",
+            "gone"
+          ]
+        ]
+      }
     }
   ]
 }

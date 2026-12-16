@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1437 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1439 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -161,7 +161,8 @@ empty both ways, a misfit only where neither fits (a limit: one positional argum
 creation drops `__init__`'s or `__new__`'s first parameter; only where the definition is what runs (`_alone`,
 `_plain_headers`, `_on_metaclass`, `_super_runs`); and `missing_imports`, each head import of status `missing` the base
 did not hold so, one the change breaks by removing the name left to `broken_imports`. Each what the base did not hold
-so, paired as uses and imports are, a call by its arguments too (review round 1 of 0.5.0); `abc.ABC`, `ABCMeta` and
+so, paired as uses and imports are, a call by its arguments too (review round 1 of 0.5.0), both one to one (review
+round 3 of 0.5.0: one past the base's count is the change's); `abc.ABC`, `ABCMeta` and
 an abstract method's decorators read by the file's own bindings (`_Fits._origin`). A named limit: a definition
 replaced from outside its module (a test's `module.f = fake`) is read as defined (the standard library's one of 66).
 `Use.on` is link's (`_Uses.on`): `class` where the call's last name is looked up on a class (`C.m`, an alias, a class

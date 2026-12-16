@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1437 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1439 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -235,10 +235,11 @@ then too many, then the first required one missing): `too many`, `missing`, `unk
 reads `abc.ABCMeta` (`metaclass=ABCMeta`), each by its file's own bindings (`_Fits._origin`, as sign.py's `origin`: no
 definition of the name, no star, imports outside alone; review round 1 of 0.5.0), left abstract as `ABCMeta` reads it
 (a plain mixin's abstract method is never enforced); paired as uses are and by arguments (`_call_pair_key`: an
-inserted call never takes an unchanged one's base, review round 1 of 0.5.0), one the base held a misfit is not the
-change's. Never a call passing `*` or `**`; a call
-site's records are one call (`_call_key`: a diamond's or `super()`'s several definitions), and with each override a
-dispatching call may run (a way leading to a test file's, `_may_run`) it is a misfit only where it fits none, each
+inserted call never takes an unchanged one's base, review round 1 of 0.5.0), one to one (`_paired`'s `again` False: one
+past the base's count is no pair, review round 3 of 0.5.0), one the base held a misfit is not the change's. Never a
+call passing `*` or `**`; a call site's records are one call (`_call_key`: a diamond's or `super()`'s several
+definitions), and with each override a dispatching call may run (a way leading to a test file's, `_may_run`) it is a
+misfit only where it fits none, each
 signed, named by the first by id; a `typing.Protocol`'s member dispatched is none. Bound: a function, a static method
 and `__new__` never, a class method, `__init_subclass__` and `__class_getitem__` always, another method on an object and
 never through its class, as the call's `Use.on` says (`object`, `class`; a bare name, a class body's own function, as
@@ -258,7 +259,8 @@ plain subclass of one running its base's. Each only where the definition is what
 runs: no base outside, maker or decorated class on another way up the bases (`_alone`: `Inherit` keeps no order of the
 bases on one line), no metaclass read in a class statement (`_plain_headers`) nor on a metaclass's own receiver
 (`_on_metaclass`), and for `super()` no class below the definition's off the user's class's way (`_super_runs`, C3).
-Missing imports: each head import of status `missing` the base did not hold so, paired by path, module, name and bound;
+Missing imports: each head import of status `missing` the base did not hold so, paired by path, module, name and bound
+one to one;
 one the change breaks by removing the name stays `broken_imports`', with its `lost`. Measured: no misfit in adk-spec,
 adk-review, codegraph or site-packages; 66 in the standard library, 65 raising (its tests of TypeError), one a test's
 `run.print_exception = fake` (a named limit: a definition replaced from outside its module is read as defined).
