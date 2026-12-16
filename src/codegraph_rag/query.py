@@ -60,7 +60,7 @@ from .calls import (
 )
 from .link import dependencies
 from .manifest import LOCKED
-from .model import Finding, FindingKind, Pin, file_of, name_of, outer_of, repo_of
+from .model import Finding, FindingKind, Pin, at_least_one, file_of, name_of, outer_of, repo_of
 from .workspace import Hop, Workspace
 
 #: When a change reaches a consumer; `CHANGED`, the repository the change is made in.
@@ -364,14 +364,6 @@ class Callees:
     callees: tuple[Affected, ...]
     unknown: tuple[Finding, ...]
     max_depth: int | None = None
-
-
-def at_least_one(**given: int) -> None:
-    """Refuses a limit, a budget or a depth below 1, by its name: with none, an answer of nothing read "Nothing found"
-    or "match no other definition's", which was false (the audit of 0.4.0: `find --limit 0` answered so, exit 0)."""
-    for name, value in given.items():
-        if value < 1:
-            raise ValueError(f"give a {name} of 1 or more, not {value}: with none, an answer would say none is there")
 
 
 def _nearest(found: Iterable[Affected]) -> tuple[Affected, ...]:

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import itertools
 import os
 import threading
 from collections import defaultdict
@@ -22,7 +23,7 @@ from . import cache, discover, link, records, search
 from .calls import UseIndex
 from .docs import Citation, citations
 from .manifest import Requirement, dist_name, pinned, requirements
-from .model import Finding, Link, Pin, Repo, file_of, name_of
+from .model import Finding, Link, Pin, Repo
 from .once import Once, _lock_of
 from .packages import exported
 
@@ -132,15 +133,10 @@ class Workspace:
 
     @Once
     def named(self) -> dict[str, tuple[str, ...]]:
-        """The definitions by qualified name and by its last part (`Graph.definition`, `definition`), each name's
-        sorted: one lookup for the names a question spells as code (`query.find`) and a refusal's candidates (the
-        simplify pass of 0.3.3: a refusal scanned every definition again)."""
-        found: dict[str, list[str]] = defaultdict(list)
-        for key in sorted(self.definitions):
-            qualname = name_of(key)
-            for name in {qualname, qualname.rpartition(".")[2]} - {""}:
-                found[name].append(key)
-        return {name: tuple(keys) for name, keys in found.items()}
+        """The definitions by qualified name and by its last part (`search.named`, one rule with one repository's
+        search), each name's sorted: one lookup for the names a question spells as code (`query.find`) and a refusal's
+        candidates (the simplify pass of 0.3.3: a refusal scanned every definition again)."""
+        return search.named(self.definitions)
 
     @Once
     def forward(self) -> dict[str, list[Hop]]:
@@ -167,13 +163,12 @@ class Workspace:
 
     @Once
     def near(self) -> dict[str, set[str]]:
-        """Each file's neighbours, both ways, for search's one step along the graph."""
-        found: dict[str, set[str]] = defaultdict(set)
-        for importer, hops in self.forward.items():
-            for hop in hops:
-                found[importer].add(hop.file)
-                found[hop.file].add(importer)
-        return dict(found)
+        """Each file's neighbours, both ways, for search's one step along the graph: each repository's
+        (`search.edges`, one rule with one repository's search) and the links' imports between them."""
+        links = (one for one in self.links if one.kind == "imports")
+        crossing = ((one.source, {*search.files_named(one), *one.packages}) for one in links)
+        inside = (edge for name, graph in sorted(self.graphs.items()) for edge in search.edges(graph, name))
+        return search.neighbours(itertools.chain(inside, crossing))
 
     def history(self, repo: str) -> tuple[tuple[str, ...], ...]:
         """The Python files each of the repository's last commits changed (`discover.history`), read the first time
@@ -295,28 +290,25 @@ def collectable(test: str) -> bool:
 
 
 def _imports(workspace: Workspace) -> Iterator[tuple[str, int, set[str], set[str], str, bool, bool]]:
-    """Every import that reaches a file, by ids: the files it names (the module, the file of the definition it takes,
-    each file that may answer it), the packages it only runs on the way, the definition and whether it may go
-    another way. One outside the repository names no file, and still runs the packages here on the way to it
-    (codegraph 0.4.1: `from pkg.fast._native import encode`, compiled, runs pkg's and pkg/fast's)."""
+    """Every import that reaches a file (`search.reaching`, the links' imports too), by ids: the files it names
+    (`search.files_named`), the packages it only runs on the way, the definition and whether it may go another way,
+    by the rules search's step along the graph reads (`search.edges`)."""
     for name, graph in sorted(workspace.graphs.items()):
-        for one in graph.imports:
-            if one.status in MAY_NAME_FILE or one.packages:
-                named = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
-                symbol = f"{name}/{one.symbol}" if one.symbol else ""
-                yield (
-                    f"{name}/{one.path}",
-                    one.line,
-                    {f"{name}/{file}" for file in named},
-                    {f"{name}/{file}" for file in one.packages},
-                    symbol,
-                    one.status == "ambiguous",
-                    one.status == "missing",
-                )
+        for one in search.reaching(graph):
+            symbol = f"{name}/{one.symbol}" if one.symbol else ""
+            yield (
+                f"{name}/{one.path}",
+                one.line,
+                {f"{name}/{file}" for file in search.files_named(one)},
+                {f"{name}/{file}" for file in one.packages},
+                symbol,
+                one.status == "ambiguous",
+                one.status == "missing",
+            )
     for one in workspace.links:
         if one.kind == "imports":
-            named = {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
-            yield one.source, one.line, named, set(one.packages), one.symbol, bool(one.candidates), one.missing
+            named, ran = search.files_named(one), set(one.packages)
+            yield one.source, one.line, named, ran, one.symbol, bool(one.candidates), one.missing
 
 
 def _built(

@@ -606,7 +606,8 @@ parsing. Any other file is read as it is.
 
 ### The API adk-review and adk-spec rely on
 
-adk-review builds its review of a change on codegraph, pinned by commit and tag; adk-spec imports four of its helpers.
+adk-review builds its review of a change on codegraph, pinned by commit and tag; adk-spec imports four of its helpers,
+and codegraph_rag's one-repository search is made for it (amb #1316).
 These shapes hold from one release to the next:
 
 - `build(sources, *, commit, tests=looks_like_test, unread=None, extracted=None, config=None, installed=()) -> Graph`,
@@ -672,6 +673,15 @@ These shapes hold from one release to the next:
   (`Cls.m.<locals>.Inner`).
 - adk-spec's: `codegraph.extract.PYTHON` (`(".py", ".pyi")`), `codegraph.model.stem_of(path)`,
   `codegraph.model.module_parts(path)` and `codegraph.words.words_of(text)`.
+- adk-spec's one-repository search (amb #1316), `codegraph_rag.repository`: `indexed(sources, *, commit, config=None,
+  unread=None, kept=None) -> Indexed`, `Indexed(graph, words, records)`, `records` a mapping of path to `Record`
+  (opaque, handed back to `indexed` as `kept` and to `record_to_json` alone) and `words` a `Words(files, definitions)`
+  (opaque, handed to `ranked` alone); `ranked(graph, words, text, *, limit=10, tests="demoted") -> list[Ranked]`,
+  `Ranked(rank, path, why)`, `tests` one of `"demoted"`, `"left out"` and `"as code"`, `why` one of `` defines `X` ``
+  (up to three, comma-separated), `mentions w1, w2`, `` imports `path` `` and `` imported by `path` ``;
+  `record_to_json(record, text) -> dict`, its keys `path`, `text`, `version`, `code` and `record`, and
+  `record_from_json(value, path, text) -> Record | None`. Its ranking is `find`'s: a change to it is a change to
+  `find`'s, under the rag-benchmark's gate, and is told to adk-spec before it lands.
 
 A change to any of these shapes is told to adk-review and adk-spec on the messageboard before it lands. `SCHEMA` moves
 with the shape of a graph's JSON, and `VERSION` with what extraction or linking gives, as callers key their caches by
@@ -1057,6 +1067,49 @@ name asked for was its defining file's first for 100% of bare names (`.github/sk
 
 `context` names, under each snippet, the tests that reach its file (four, the rest counted), and gives each line once:
 a definition whose lines overlap a snippet given from its file, a class after its method, is skipped.
+
+### One repository's search: `codegraph_rag.repository`
+
+For a tool that builds the graph of one repository itself and keeps its own caches (adk-spec's ask, amb #1316): the
+same search as `find`, with no workspace and no git. The caller passes the texts and stores what it keeps; the one file
+read is this package's own source, once a process, for the hash a record's JSON is keyed by.
+
+```python
+from codegraph_rag.repository import indexed, ranked, record_from_json, record_to_json
+
+held: dict[str, object] = {}  # the JSON values the caller kept, by path: none the first time
+kept = {p: one for p, value in held.items() if p in sources and (one := record_from_json(value, p, sources[p]))}
+made = indexed(sources, commit=sha, config=config, unread={"keys.py": "withheld: a key"}, kept=kept)
+held = {path: record_to_json(one, sources[path]) for path, one in made.records.items()}  # JSON values to keep
+for answer in ranked(made.graph, made.words, "where are orders written to disk", limit=12, tests="left out"):
+    print(answer.rank, answer.path, answer.why)  # 1 shop/store.py defines `save`
+```
+
+- `indexed(sources, *, commit, config=None, unread=None, kept=None) -> Indexed(graph, words, records)` parses each
+  file once, for the facts `build` links and the words the search reads (`build`'s own graph, with `extracted`): the
+  texts by path as git lists them (the caller's, a secret-shaped span replaced in place, may be given), the
+  configuration's as `build` takes them, the files withheld (listed unparsed with the caller's words, never parsed nor
+  indexed), and the records kept, used as they are, so only the others are parsed (on a pool of interpreters where
+  they are many, as a workspace's are). `records` holds every file's record but those withheld, by path.
+- `ranked(graph, words, text, *, limit=10, tests="demoted") -> list[Ranked(rank, path, why)]`: the files `text` names,
+  best first, as `find` ranks them, by the graph's own paths; `tests` is `"demoted"` (a test counts for half, `find`'s
+  default), `"left out"` (the others' order kept, ranked from 1) or `"as code"` (`find --tests`). `why`, in the
+  library's words: `` defines `save`, `load` `` (the definitions the question names, best first, at most three), else
+  `mentions disk, journal` (the question's words its names, comments and docstrings hold), else `` imports `a/b.py` ``
+  or `` imported by `a/b.py` `` (the file next to it by import whose definitions the question names, which lifts it).
+  `ValueError` for a limit below 1 or another `tests`.
+- `record_to_json(record, text)` gives a file's record as a JSON value under its key: its path, a hash of the text,
+  `VERSION`, and a hash of Python's version and of the code that makes a record; `record_from_json(value, path, text)`
+  reads it back field by field, each of its type, or None where the key or a field differs, or where this process
+  cannot read its own code's source (a zipapp), so a record of another release, code or text is made again.
+
+The search is the workspace's, by the same functions (one rule for both, never a copy): for the same repository the
+same files in the same order as `find` (`tests/rag/test_repository.py`), and replayed on codegraph's history with each
+commit's subject the question and the graph built at its parent (212 requests, measured), every answer was the same
+before and after. Measured on adk-spec's 159 files, `indexed` took 0.54 s against 0.78 s for `build` and the words
+made apart, and 0.24 s with every record read back from its JSON; a question, 10 ms.
+`import codegraph_rag.repository` loads codegraph and the modules a record is made by: the package's names are
+imported at their first use.
 
 ### `callers`, `callees` and `impact` by definition
 

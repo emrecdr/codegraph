@@ -8,39 +8,51 @@ what a change to it affects, by definition beside the answer by file (`calls.py`
 as snippets to hand a model; and which code is copied or alike, as leads with scores (`clones.py`). It reads the
 workspace's repositories and never writes them; it keeps its caches in `<workspace>/.codegraph/rag.*.json`. No
 network, no dependency; the MCP server is the optional extra `codegraph-ast[mcp]`, and each command a console script
-(`codegraph-rag`, `codegraph-mcp`)."""
+(`codegraph-rag`, `codegraph-mcp`). `codegraph_rag.repository` is one repository's search, for a caller that
+builds its graph itself.
 
-from .calls import Affected, PossibleCall, UseStep
-from .clones import Clone, CloneGroup, Duplicates, Groups, Lead, Share, duplicate_groups, duplicates, similar
-from .model import Finding, Link, Pin, Repo
-from .query import (
-    Callees,
-    Callers,
-    ChangedFile,
-    CoChange,
-    Connections,
-    Dependent,
-    DiffImpact,
-    Edge,
-    Entry,
-    Group,
-    Impact,
-    Override,
-    Reached,
-    RepoImpact,
-    Step,
-    callees,
-    callers,
-    connections,
-    context,
-    dependents,
-    find,
-    impact,
-    impact_of_diff,
-    path,
-)
-from .search import Hit
-from .workspace import Workspace
+The names below are imported at their first use (PEP 562's `__getattr__`), so importing one module of the package,
+`codegraph_rag.repository` or `codegraph_rag.records` (each interpreter of the records' pool), loads only what it
+imports (measured for adk-spec's one-repository search, amb #1316, best of 7: `import codegraph_rag.records` took 63 ms
+with the package imported whole, 38 ms so, codegraph alone 32 ms)."""
+
+from __future__ import annotations
+
+import importlib
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .calls import Affected, PossibleCall, UseStep
+    from .clones import Clone, CloneGroup, Duplicates, Groups, Lead, Share, duplicate_groups, duplicates, similar
+    from .model import Finding, Link, Pin, Repo
+    from .query import (
+        Callees,
+        Callers,
+        ChangedFile,
+        CoChange,
+        Connections,
+        Dependent,
+        DiffImpact,
+        Edge,
+        Entry,
+        Group,
+        Impact,
+        Override,
+        Reached,
+        RepoImpact,
+        Step,
+        callees,
+        callers,
+        connections,
+        context,
+        dependents,
+        find,
+        impact,
+        impact_of_diff,
+        path,
+    )
+    from .search import Hit
+    from .workspace import Workspace
 
 __all__ = [
     "Affected",
@@ -86,3 +98,63 @@ __all__ = [
     "path",
     "similar",
 ]
+
+#: The module each name of `__all__` is imported from at its first use, as the imports above say for a type checker
+#: (`tests/rag/test_repository.py` holds the three alike).
+_FROM = {
+    "calls": ("Affected", "PossibleCall", "UseStep"),
+    "clones": (
+        "Clone",
+        "CloneGroup",
+        "Duplicates",
+        "Groups",
+        "Lead",
+        "Share",
+        "duplicate_groups",
+        "duplicates",
+        "similar",
+    ),
+    "model": ("Finding", "Link", "Pin", "Repo"),
+    "query": (
+        "Callees",
+        "Callers",
+        "ChangedFile",
+        "CoChange",
+        "Connections",
+        "Dependent",
+        "DiffImpact",
+        "Edge",
+        "Entry",
+        "Group",
+        "Impact",
+        "Override",
+        "Reached",
+        "RepoImpact",
+        "Step",
+        "callees",
+        "callers",
+        "connections",
+        "context",
+        "dependents",
+        "find",
+        "impact",
+        "impact_of_diff",
+        "path",
+    ),
+    "search": ("Hit",),
+    "workspace": ("Workspace",),
+}
+_MODULE_OF = {name: module for module, names in _FROM.items() for name in names}
+
+
+def __getattr__(name: str) -> object:
+    """A name of `__all__`, imported from its module at its first use and kept, so it is imported once."""
+    if (module := _MODULE_OF.get(name)) is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(f"{__name__}.{module}"), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})

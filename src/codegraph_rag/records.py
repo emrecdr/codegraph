@@ -36,6 +36,7 @@ from codegraph.extract import PYTHON, FileFacts, _parsed, extract, facts_of
 from codegraph.model import listable
 
 from . import model, search
+from .model import in_repo
 from .search import Bag, Words
 
 #: A byte-order mark, which `extract` takes off and the words keep (a file holding one is parsed again for them).
@@ -74,14 +75,15 @@ def record(path: str, text: str) -> Record:
 
 
 def words_of(repo: str, records: Mapping[str, Record], graph: Graph) -> Words:
-    """The repository's words from its files' records, as `search.words_of_repo` makes them from `graph`."""
-    files = {f"{repo}/{path}": one.words for path, one in sorted(records.items()) if one.words is not None}
+    """The repository's words from its files' records, as `search.words_of_repo` makes them from `graph`, by the
+    workspace's ids, or by the graph's own where `repo` is empty (`model.in_repo`: one repository's search)."""
+    files = {in_repo(repo, path): one.words for path, one in sorted(records.items()) if one.words is not None}
     held = {
         symbol.id: words
         for one in records.values()
         for symbol, words in zip(one.facts.symbols, one.definitions, strict=True)
     }
-    return Words(files, {f"{repo}/{one.id}": held[one.id] for one in graph.symbols})
+    return Words(files, {in_repo(repo, one.id): held[one.id] for one in graph.symbols})
 
 
 def digest(text: str) -> str:

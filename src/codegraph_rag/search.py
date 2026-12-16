@@ -42,15 +42,16 @@ import math
 import re
 import tokenize
 from collections import Counter, defaultdict, deque
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
-from codegraph import Graph
+from codegraph import Graph, Import
 from codegraph.extract import _parsed  # the parse that silences the parser's warnings, one rule for both packages
+from codegraph.model import _MAY_NAME_FILE as MAY_NAME_FILE  # the statuses of a record that may reach a file here
 from codegraph.model import LOCALS, Symbol, module_parts
 from codegraph.words import words_of
 
-from .model import file_of
+from .model import Link, file_of, in_repo, name_of
 
 #: Words a question holds that name nothing in code.
 _STOP_WORDS = (
@@ -101,15 +102,66 @@ class Hit:
 
 
 def words_of_repo(repo: str, texts: Mapping[str, str], graph: Graph) -> Words:
-    """The words of a repository's parsed files and of its definitions. `Workspace.open` makes them a file at a time,
-    from the parse that gives its facts (`records`); this is the same, from a graph already built."""
+    """The words of a repository's parsed files and of its definitions, by the workspace's ids, or by the graph's own
+    where `repo` is empty (`model.in_repo`). `Workspace.open` makes them a file at a time, from the parse that gives its
+    facts (`records`); this is the same, from a graph already built."""
     parsed = {one.path for one in graph.files if one.parsed}
     docs: dict[str, dict[int, str]] = {}
     files: dict[str, Bag] = {}
     for path in sorted(parsed & texts.keys()):
-        files[f"{repo}/{path}"], docs[path] = file_words(texts[path], _parsed(texts[path])[0])
-    definitions = {f"{repo}/{one.id}": definition_words(one, docs.get(one.path, {})) for one in graph.symbols}
+        files[in_repo(repo, path)], docs[path] = file_words(texts[path], _parsed(texts[path])[0])
+    definitions = {in_repo(repo, one.id): definition_words(one, docs.get(one.path, {})) for one in graph.symbols}
     return Words(files, definitions)
+
+
+def reaching(graph: Graph) -> Iterator[Import]:
+    """The graph's imports that reach a file here: those that may name one (`MAY_NAME_FILE`), and one outside the
+    repository that still runs the packages here on the way to it (codegraph 0.4.1: `from pkg.fast._native import
+    encode`, compiled, runs pkg's and pkg/fast's)."""
+    return (one for one in graph.imports if one.status in MAY_NAME_FILE or one.packages)
+
+
+def files_named(one: Import | Link) -> set[str]:
+    """The files an import names, in its graph's ids (a link's are the workspace's): the module, the file of the
+    definition it takes, each file that may answer it; never the packages it only runs on the way."""
+    return {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
+
+
+def edges(graph: Graph, repo: str = "") -> Iterator[tuple[str, set[str]]]:
+    """Each import that reaches a file (`reaching`), as its file and the files it reaches, the packages it runs on the
+    way among them, by id (`in_repo`: the workspace's where `repo` is given, else the graph's own paths)."""
+    for one in reaching(graph):
+        yield in_repo(repo, one.path), {in_repo(repo, file) for file in (*files_named(one), *one.packages)}
+
+
+def neighbours(found: Iterable[tuple[str, Iterable[str]]]) -> dict[str, set[str]]:
+    """Each file's neighbours by import, both ways, from each import's file and the files it reaches (`edges`): what
+    search's one step along the graph follows (`search`'s `near`), a file never its own."""
+    near: dict[str, set[str]] = defaultdict(set)
+    for importer, files in found:
+        for file in files:
+            if file != importer:
+                near[importer].add(file)
+                near[file].add(importer)
+    return dict(near)
+
+
+def near(graph: Graph, repo: str = "") -> dict[str, set[str]]:
+    """A repository's files' neighbours by import, both ways (`neighbours` of `edges`): one rule for one repository's
+    search (`repository.ranked`) and a workspace's, which adds the links between repositories (`Workspace.near`)."""
+    return neighbours(edges(graph, repo))
+
+
+def named(definitions: Iterable[str]) -> dict[str, tuple[str, ...]]:
+    """The definitions by qualified name and by its last part (`Graph.definition`, `definition`), each name's sorted:
+    one lookup for the names a question spells as code (`defining`), one rule for one repository's search (the ids
+    of its graph) and a workspace's (`Workspace.named`)."""
+    found: dict[str, list[str]] = defaultdict(list)
+    for key in sorted(definitions):
+        qualname = name_of(key)
+        for name in {qualname, qualname.rpartition(".")[2]} - {""}:
+            found[name].append(key)
+    return {name: tuple(keys) for name, keys in found.items()}
 
 
 def file_words(text: str, tree: ast.Module | None) -> tuple[Bag, dict[int, str]]:
@@ -222,10 +274,7 @@ def search(
     question spells as code is exactly: `names`, looked up in `Workspace.named`) come first, a test among them too,
     and in each file those definitions."""
     by_definition = definitions.scores(words)
-    best: dict[str, float] = {}
-    for key, score in by_definition.items():
-        file = file_of(key)
-        best[file] = max(best.get(file, 0.0), score)
+    best = best_by_file(by_definition)
     stepped = {
         file: best.get(file, 0.0) + HOP * max((best.get(other, 0.0) for other in near.get(file, ())), default=0.0)
         for file in best.keys() | {other for file in best for other in near.get(file, ())}
@@ -251,6 +300,16 @@ def search(
         Hit(rank, file, tuple(per_file.get(file, ())[:3]), tuple(sorted(asked & files.holds(file))))
         for rank, file in enumerate(order, 1)
     ]
+
+
+def best_by_file(scores: Mapping[str, float]) -> dict[str, float]:
+    """Each file's best definition's score: what the one step along the graph carries to its neighbours (`search`),
+    and which neighbour carried it (`repository.ranked`'s why)."""
+    best: dict[str, float] = {}
+    for key, score in scores.items():
+        file = file_of(key)
+        best[file] = max(best.get(file, 0.0), score)
+    return best
 
 
 def _lexical(text: str) -> list[str]:
