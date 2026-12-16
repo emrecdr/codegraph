@@ -1489,9 +1489,7 @@ class _Uses:
         patch's target is read `strict`, as on one class's object (`_object`): a class that lacks the member adds none,
         its object raising, and where every class lacks it the target is kept, its stop at a class (`_target`), a base
         outside's first, which may hold it (review round 1 of 0.5.1: it left no record, so `diff` never found it)."""
-        if (
-            not raw.members
-        ):  # the object itself, a lenient patch's owner (`_let_be`): it exists, review round 2 of 0.5.1
+        if not raw.members:  # the object itself, a lenient patch's owner (`_let_be`): it exists, review round 2
             return []
         kept = self.passed
         held: list[list[_Reach]] = []
@@ -1499,19 +1497,13 @@ class _Uses:
         on: set[str] = set()
         strict = bool(raw.patcher)
         for one in raw.classes:
-            self.passed = []
-            typed = self._class_of(path, one)
-            answer = [] if typed is None else self._on(typed, raw.members, strict=strict, read=read)
-            if (
-                strict
-                and answer
-                and all(_past(reached) and self.kinds.get(reached[2]) == "class" for reached in answer)
-            ):
-                lacking += answer
-                continue
-            if typed is None or self.passed or any(_past(reached) for reached in answer):
+            if (read_one := self._read_on(path, one, raw.members, strict=strict, read=read)) is None:
                 self.passed = kept
                 return [] if read else [_NOWHERE]
+            answer, lacks = read_one
+            if lacks:
+                lacking += answer
+                continue
             held.append(answer)
             on.add(self.on)
         self.passed = kept
@@ -1519,6 +1511,36 @@ class _Uses:
             return [next((one for one in lacking if one[0] != "unresolved"), lacking[0])]
         self.on = on.pop() if len(on) == 1 else ""  # one class's object, another the class itself: not told
         return _between(held)
+
+    def _read_on(
+        self, path: str, one: RawType, members: tuple[str, ...], *, strict: bool, read: bool
+    ) -> tuple[list[_Reach], bool] | None:
+        """One class's reading of `members` for `_among`, and whether it is a patch's member the class lacks; None
+        where it leaves the object of no class known: the class is none here, the reading goes past an attribute's
+        value (before a patch's lacking member is weighed, review round 3 of 0.5.1: one rule whether or not a class's
+        attribute holds it) or stops with parts left, or the class lacks the member but may answer it as the code runs
+        (`_answers_late`)."""
+        self.passed = []
+        typed = self._class_of(path, one)
+        if typed is None:
+            return None
+        answer = self._on(typed, members, strict=strict, read=read)
+        if self.passed:
+            return None
+        if strict and answer and all(_past(one) and self.kinds.get(one[2]) == "class" for one in answer):
+            return answer, True
+        if any(_past(reached) for reached in answer) or (not strict and self._answers_late(typed[0], answer)):
+            return None
+        return answer, False
+
+    def _answers_late(self, typed: str, answer: list[_Reach]) -> bool:
+        """Whether a class whose reading reaches no definition may answer the member as the code runs: its own or a
+        base's `__getattr__` or `__getattribute__` here (review round 3 of 0.5.1: `x: A | B`, `B` with `__getattr__`,
+        read `x.go()` as `A.go`, certain, where CPython runs what `B.__getattr__` returns for a `B`)."""
+        if any(one[0] == "local" and one[2] for one in answer):
+            return False
+        cls = _classness(typed)[0]
+        return any(self.graph.lookup(cls, name) for name in ("__getattr__", "__getattribute__"))
 
     def _requested(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
         """A member of a test's or a fixture's parameter pytest fills with a fixture's value (codegraph 0.5.0, item 1):
@@ -1534,7 +1556,8 @@ class _Uses:
         if (held := self.fixtures._resolve(path, raw.user, name)) is None:
             return [_OUTSIDE] if name in PYTEST_FIXTURES else nowhere
         typed = self._value(f"{held}{FIXTURE_VALUE}") if held else None
-        return nowhere if typed is None else self._on(typed, raw.members, strict=False, read=read)
+        # a patch's target strict, as on any object (review round 3 of 0.5.1: a member the class lacks left no record)
+        return nowhere if typed is None else self._on(typed, raw.members, strict=bool(raw.patcher), read=read)
 
     # Python's own (codegraph 0.5.0, the owner's approval of 2026-12-15, amb #1257-#1262)
 

@@ -284,7 +284,8 @@ by patching it under CPython.
   undeclared parameter, by a fixture's value too; a patch of a member no class of the object defines kept
   `unresolved`, as on one class's object; limits: a declared return's, an attribute's, a module variable's or a
   container element's union, a union alias, `type[A] | type[B]`, of no class, and a test's parameter whose union names
-  a `TypeVar` or a variable here takes no fixture's value); a member of
+  a `TypeVar` or a variable here takes no fixture's value; a class lacking the member but defining `__getattr__` or
+  `__getattribute__` here leaves the object of no class; `x: A | B = A()` holds an `A`); a member of
   an object of a type of Python's own (a literal or display, a builtin
   type declared or made, a builtin function's documented own result, `re.compile`'s and `re.match`'s, a declared builtin
   return, such an attribute or module name) is no use, never `external`, unless the object may be a subclass's and a
@@ -434,11 +435,11 @@ always apply. `main` is production and `develop` gathers the work: each approved
 `develop`, joining it with no gate or CI run of its own, both run once on `develop`; steps 1–5 run once over `develop`
 before it merges into `main`, never once a task, and never while any feature or request the owner asked for is still in
 progress, unless the owner clearly approves or asks to deploy what `develop` holds now; a simplify pass or review
-already running stops for a change request only if it has just started, else it keeps running while the agent asks the
-owner whether to stop it, saying how long it has run, how far it has got, what stopping would lose and what it
-recommends; every approved task, done or in progress, releases together: a task approved while `develop` is open joins
-it and a release in flight waits for it, and the release waits for each approved task still in progress or unable to
-join yet unless the owner explicitly approves releasing the rest apart, the agent asking and saying why; a task not
+already running stops for a change request only if it has just started, the owner told, else it keeps running while the
+agent asks the owner whether to stop it, saying how long it has run, how far it has got, what stopping would lose and
+what it recommends; every approved task, done or in progress, releases together: a task approved while `develop` is open
+joins it and a release in flight waits for it, and the release waits for each approved task still in progress or unable
+to join yet unless the owner explicitly approves releasing the rest apart, the agent asking and saying why; a task not
 approved yet stays on its branch. A fix that cannot wait branches from `main`, with the owner's word, under the same
 steps. (7) Once `main` holds the work, each merged feature branch is deleted here and on origin, with its worktree and
 the temporary files the work made, then the clean state is checked: `main` and `develop` match `origin` and nothing the
@@ -457,4 +458,6 @@ Docstrings and comments say *why*, and cite the review or the measurement behind
 SHA with the tag in a comment, under `permissions: contents: read` and `persist-credentials: false`; uv at a release
 the pinned setup-uv holds a checksum for. Python, uv, the cooldown and every shared tool or package stay at one
 version in codegraph, adk-spec and adk-review, moved in all three together. The code uses
-Python 3.14 syntax such as `except A, B:` (PEP 758): it is valid.
+Python 3.14 syntax such as `except A, B:` (PEP 758): it is valid. No static number that describes the current state (a
+count of tests, cases, files or lines, a run time) goes in a comment, a docstring or a doc where the text works without
+it; name the thing, or the constant or command that gives it; a measured result that explains a rule stays.

@@ -828,7 +828,7 @@ def test_a_candidate_a_change_removes_is_an_ambiguous_use_never_a_broken_one() -
         "a member that names no class",
         "the classes themselves, a limit",
         "a name bound nowhere",
-        "a quoted None beside a bar, which raises where evaluated",
+        "a quoted None beside a bar, no None",
         "Optional of two, which takes one",
         "typing's Any beside a class, which may be any class",
         "typing's Any by its module",
@@ -982,6 +982,79 @@ def test_a_union_of_as_many_nodes_as_the_bound_is_read() -> None:
         g = graph({"m.py": f"from typing import Optional\n{classes}def f(x: {declared}):\n    x.m()\n"})
         (call,) = [one for one in g.uses if one.name == "x.m"]
         assert (call.status == "ambiguous") is read, declared
+
+
+DYNAMIC = (
+    "class A:\n    def go(self):\n        pass\n"
+    "class B:\n    def __getattr__(self, name):\n        return print\n"
+    "class C:\n    def __getattribute__(self, name):\n        return print\n"
+)
+
+
+@pytest.mark.parametrize(
+    "bound",
+    [
+        "def f(x: A | B):\n",
+        "def f(x: A | C):\n",
+        "def f(flag):\n    if flag:\n        x = A()\n    else:\n        x = B()\n",
+    ],
+    ids=["a union with __getattr__", "a union with __getattribute__", "two branches"],
+)
+def test_a_member_one_class_lacks_but_may_answer_at_run_time_leaves_the_object_of_no_class(bound: str) -> None:
+    """Review round 3 of 0.5.1: a class whose `__getattr__` or `__getattribute__` is defined here answers a member it
+    lacks at run time (CPython 3.14: `B().go()` calls what `__getattr__` returns), so `x.go()` may run `A.go` or that:
+    of no class known, unresolved, as `x: B` alone is, never `A.go` read as certain (the never-guess rule)."""
+    g = graph({"m.py": f"{DYNAMIC}{bound}    x.go()\n"})
+    assert [(one.status, one.symbol, one.candidates) for one in g.uses if one.name == "x.go"] == [
+        ("unresolved", "", ())
+    ]
+
+
+def test_a_patch_of_a_member_a_fixture_s_class_lacks_is_kept_unresolved() -> None:
+    """Review round 3 of 0.5.1 (there before): the value pytest passes from a fixture is read `strict` for a patch, as
+    any object is, so a patch of a member its class lacks is kept, `unresolved`, where it left no record."""
+    g = graph(
+        {
+            "svc.py": "class Config:\n    def get(self):\n        pass\n",
+            "tests/conftest.py": "import pytest\nfrom svc import Config\n@pytest.fixture\ndef cfg() -> Config:\n"
+            "    return Config()\n",
+            "tests/test_c.py": "def test_x(cfg, monkeypatch):\n    monkeypatch.setattr(cfg, 'missing2', 1)\n"
+            "    monkeypatch.setattr(cfg, 'get', 1)\n",
+        }
+    )
+    assert sorted((one.name, one.status, one.symbol) for one in g.uses if one.name.startswith("cfg.")) == [
+        ("cfg.get", "local", "svc.py::Config.get"),
+        ("cfg.missing2", "unresolved", ""),
+    ]
+
+
+@pytest.mark.parametrize(
+    "second", ["class Charge:\n    pass\n", "class Charge:\n    def charge(self):\n        pass\n"]
+)
+def test_a_patch_past_an_attribute_of_several_classes_follows_one_rule(second: str) -> None:
+    """Review round 3 of 0.5.1: a patch through an attribute of an object of several classes is not joined part by
+    part, as any use through one is, whether or not a class's attribute holds the member: one rule, no record."""
+    code = (
+        f"from unittest import mock\nclass Billing:\n    pass\n{second}"
+        "class A:\n    billing: Billing\nclass B:\n    billing: Charge\n"
+        "def test_x(n: A | B):\n    mock.patch.object(n.billing, 'charge')\n"
+    )
+    g = graph({"tests/test_n.py": code})
+    assert [one for one in g.uses if one.name == "n.billing.charge"] == []
+
+
+def test_a_variable_declared_a_union_and_made_one_class_is_that_class() -> None:
+    """Review round 3 of 0.5.1: `x: A | B = A()` holds an `A`, as a type checker narrows on assignment (CPython 3.14
+    runs `A.go`), so `callers(B.go)` does not list it; a value of no class of the union keeps the union."""
+    code = (
+        "class A:\n    def go(self):\n        pass\nclass B:\n    def go(self):\n        pass\n"
+        "def f(make):\n    x: A | B = A()\n    x.go()\n    y: A | B = make()\n    y.go()\n"
+    )
+    g = graph({"m.py": code})
+    assert [(one.name, one.status, one.symbol or one.candidates) for one in g.uses if one.name.endswith(".go")] == [
+        ("x.go", "local", "m.py::A.go"),
+        ("y.go", "ambiguous", ("m.py::A.go", "m.py::B.go")),
+    ]
 
 
 def test_a_declared_union_rebound_by_a_loop_types_no_use_the_loop_s_binding_reaches() -> None:

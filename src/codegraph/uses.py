@@ -1336,10 +1336,19 @@ def _annotated_how(annotation: ast.expr | None, scope: _Scope, line: int, kind: 
     return None
 
 
+def _narrowed(how: _How, value: ast.expr | None) -> _How:
+    """An annotated variable's way, a declared union's narrowed to the class its value constructs, as a type checker
+    narrows on assignment: `x: A | B = A()` holds an `A` (review round 3 of 0.5.1: read as the union, `callers(B.go)`
+    listed it); any other value keeps the union's way."""
+    if how[0] != "union" or not isinstance(value, ast.Call) or (callee := _chain(value.func)) not in how[1]:
+        return how
+    return ("made", callee, how[2], how[3])
+
+
 def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scope) -> _How:
     """A function's assignment to a name: a declared type, a constructor's object, or any other value."""
     if isinstance(node, ast.AnnAssign) and (how := _annotated_how(node.annotation, scope, node.lineno, "other")):
-        return how
+        return _narrowed(how, node.value)
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value is None:
         return _NONE
     if isinstance(node, ast.Assign) and (made := _literal(node.value)) is not None:
@@ -1965,9 +1974,10 @@ _UNCLASSED_NAMES = frozenset({"Self", "Any"})
 def _members(one: ast.expr, stands: int) -> list[tuple[ast.expr | None, int]] | None:
     """What a union's member unwinds to for `_union`, each with where it stands: nothing for None (`is_none`), a
     quoted one's expression, a bar's two sides, `Optional[...]`'s one member or `Union[...]`'s; None where it is no
-    union, a class's name or no class's. A quoted "None" beside a bar is no None (`is_none`: `A | "None"` raises
-    TypeError where evaluated), nor is `Optional` of two (TypeError too, as `_declared` reads neither): each unwinds
-    to a member that names no class, which `_union` refuses."""
+    union, a class's name or no class's. A quoted "None" beside a bar is no None, `is_none`'s one rule for every
+    declared type (`_declared` reads `A | "None"` as of no class), and `Optional` holds one member (`_declared` reads
+    two as none): each unwinds to a member that names no class, which `_union` refuses. A quoted class beside a bar is
+    read, as `_declared` reads `"A" | None` (review round 3 of 0.5.1: the rule is `_declared`'s, not a TypeError's)."""
     if is_none(one, quoted=stands == _SUBSCRIPT):
         return []
     if isinstance(one, ast.Constant) and isinstance(one.value, str):

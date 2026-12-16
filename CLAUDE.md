@@ -385,7 +385,10 @@ empty): a patch's target, checked by patching it under CPython.
   something here that is no class (a `TypeVar`, a variable), which `link` finds of no class after `uses` read it, so
   its fixture's value is not read (review round 2 of 0.5.1). A patch of a member none of an object's classes defines
   is kept, `unresolved`, as on one class's object, and is no use where told to let it be (`link._Uses._among`, review
-  rounds 1 and 2 of 0.5.1). A member of
+  rounds 1 and 2 of 0.5.1); so is one on a fixture's value (`_requested`). A class that lacks the member but defines
+  `__getattr__` or `__getattribute__` here, its own or a base's, may answer it as the code runs, so the object is of
+  no class known, for two branches too (`_answers_late`); and `x: A | B = A()` holds an `A`, narrowed as a type checker
+  narrows on assignment (`uses._narrowed`; review round 3 of 0.5.1). A member of
   an object of a type of Python's own is no use, never `external` (codegraph 0.5.0, the owner's approval of 2026-12-15,
   adk-review's yes on the shape in amb #1258): where every binding that may reach it gives a literal, a display or a
   comprehension (exact whatever the module binds `list` to), a builtin type declared or made (`uses._python`, `_OWN`:
@@ -651,9 +654,13 @@ the same steps with `.github/skills/simplify` and `.github/skills/code-review`, 
   valid; don't "fix" it.
 - Tests build graphs from inline `{path: text}` dicts through `graph()` in tests/conftest.py (imported as
   `from conftest import graph`). There are no fixture trees on disk. tests/test_invariants.py checks what every graph
-  holds over 150 seeded random trees of colliding names; a change must keep those properties, and a new rule may add
-  one there.
+  holds over seeded random trees of colliding names (`SEEDS`); a change must keep those properties, and a new rule may
+  add one there.
 - Docstrings and comments say *why*, and cite where a rule or limit was measured or which review found it.
+- No static number that describes the current state (a count of tests, cases, files, checks or lines, a run time) in a
+  comment, a docstring or a doc where the text works without it: it goes stale at the next change. Name the thing, or
+  the constant or command that gives the number. A measured result that explains a rule or limit, marked as measured,
+  stays (the owner's rule of 2026-12-16).
 - Commit subjects start with `codegraph:` or `ci:`. The body gives the rationale and where it came from (a review
   round, a messageboard thread such as `amb #715`).
 - CI actions are pinned by commit SHA with the tag in a comment, under `permissions: contents: read` and
