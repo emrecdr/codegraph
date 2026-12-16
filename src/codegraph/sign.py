@@ -19,8 +19,9 @@ and pydantic 2.14 (in the dev environment through mcp):
   (`_wrapper`); never one whose name its scope binds again (`RawShape.again`: a property's setter, `f = deco(f)`, a
   version's branch), or an import or a star binds too;
 - a dataclass by `dataclasses.dataclass`: its fields in order, its base dataclasses' first (a name defined again keeps
-  its first place), `field(init=False)` and `ClassVar` out, `InitVar` in, `_: KW_ONLY` no field and the fields after it
-  keyword-only, as `kw_only=True` makes them; with `init=False`, the `__init__` its method order finds, a base's made
+  its first place), `field(init=False)` and `ClassVar` out (a base's field redeclared a `ClassVar` out of the class and
+  each below it, as `dataclasses` keeps it among the fields), `InitVar` in, `_: KW_ONLY` no field and the fields after
+  it keyword-only, as `kw_only=True` makes them; with `init=False`, the `__init__` its method order finds, a base's made
   one, else unsigned. A `__init__` on a plain base is no matter, as the dataclass makes its own over it (CPython 3.14:
   `OverPlain(1)` runs past `Plain.__init__(self)`): checked against that base's, a call would read as a misfit; a
   `__new__` anywhere up its order is, as it runs first, and so is its own `__init__`, which the dataclass keeps;
@@ -31,18 +32,20 @@ and pydantic 2.14 (in the dev environment through mcp):
   pydantic 1 and 2 differ there (2 requires it: a missed break, never a false one).
 
 Unsigned, so never checked, for what is not read: an `overload`, any other decorator, a class decorator but the
-dataclass's, a base outside that is none of `typing.Generic`, `abc.ABC` and `object` (pydantic 2.14 makes a plain
-mixin's annotations fields), a field under a statement of the body (an `if`, a `try`), an annotation or a keyword not
-read as a literal, a call as a dataclass field's default that may make a `Field` (any but `dataclasses.field`, a class
-here, Python's builtins and the standard library's: a helper returning `field(kw_only=True)` moves the field, CPython
-3.14), a `ClassVar` in a NamedTuple (TypeError as the class is made); for pydantic, an alias (`alias`,
-`validation_alias`, an `alias_generator`), a before or wrap validator (`model_validator(mode="before")`,
-`root_validator(pre=True)`), a `class Config`, a `model_config` not read as a literal, a `pydantic.v1` model, and
-metadata no rule reads; attrs, a limit named in README's contract. And, found by comparing every signed definition of
-site-packages with CPython 3.14's `inspect.signature` (10,139, 4 differing after: 3 `inspect` reading a default of
-`Parameter.empty` as none, 1 sse_starlette replacing uvicorn's `Server.handle_exit` from outside, a limit): a method
-with a parameter Python mangles (`__x`), a definition that may not be the one that runs, or one inside such a class
-(`_settled`), and a method or a made `__init__` of a class whose metaclass may make them otherwise (`_metaclassed`)."""
+dataclass's, a base outside that is none of `typing.Generic`, `abc.ABC` and `object`, a dataclass's on any class up its
+method order too (review round 2 of 0.5.0, CPython 3.14: a plain class here over a dataclass outside passes its fields
+on; pydantic 2.14 makes a plain mixin's annotations fields), a field under a statement of the body (an `if`, a `try`),
+an annotation or a keyword not read as a literal, a call as a dataclass field's default that may make a `Field` (any but
+`dataclasses.field`, a class here, Python's builtins and the standard library's: a helper returning
+`field(kw_only=True)` moves the field, CPython 3.14), a `ClassVar` in a NamedTuple (TypeError as the class is made); for
+pydantic, an alias (`alias`, `validation_alias`, an `alias_generator`), a before or wrap validator
+(`model_validator(mode="before")`, `root_validator(pre=True)`), a `class Config`, a `model_config` not read as a
+literal, a `pydantic.v1` model, and metadata no rule reads; attrs, a limit named in README's contract. And, found by
+comparing every signed definition of site-packages with CPython 3.14's `inspect.signature` (10,139, 4 differing after: 3
+`inspect` reading a default of `Parameter.empty` as none, 1 sse_starlette replacing uvicorn's `Server.handle_exit` from
+outside, a limit): a method with a parameter Python mangles (`__x`), a definition that may not be the one that runs, or
+one inside such a class (`_settled`), and a method or a made `__init__` of a class whose metaclass may make them
+otherwise (`_metaclassed`)."""
 
 from __future__ import annotations
 
@@ -97,6 +100,10 @@ _PYDANTIC = frozenset({"pydantic.BaseModel", "pydantic.main.BaseModel"})
 _PYDANTIC_V1 = frozenset({"pydantic.v1.BaseModel", "pydantic.v1.main.BaseModel"})
 #: The bases outside that make no field and no `__init__` or `__new__` taking arguments (CPython 3.14, probed).
 _NEUTRAL = frozenset({"typing.Generic", "abc.ABC"})
+#: The bases outside a class up a dataclass's method order may have, passing it no field and no `__init__`: the
+#: neutral ones and `typing.Protocol`, which defines `__init_subclass__` alone (CPython 3.14), never the dataclass's own
+#: base, as a protocol is never made (`Protocols cannot be instantiated`).
+_PASSES_NOTHING = _NEUTRAL | {"typing.Protocol"}
 _CLASSVAR, _INITVAR, _KW_ONLY = "typing.ClassVar", "dataclasses.InitVar", "dataclasses.KW_ONLY"
 #: The names a dataclass reads in its body's annotations, which must be read by their binding where written so.
 _SPECIAL = frozenset({"ClassVar", "InitVar", "KW_ONLY"})
@@ -633,8 +640,13 @@ class Signs:
             return _UNREAD
         init = flags.get("init", True) is not False
         order = self._order(cls)
-        if order is None or any(
-            self.made[one].fields is None for one in order[1:] if self.made[one].kind == "dataclass"
+        # a class up the order with a base outside but those that pass nothing may pass fields on, or an `__init__`,
+        # that no reading here sees (review round 2 of 0.5.0, CPython 3.14: `class Mid(LibDC)` here, `LibDC` a
+        # dataclass outside, gives `D(Mid)` its field `a`; annotated_types' `Interval` below a protocol stays signed)
+        if (
+            order is None
+            or any(self._outside(one) - _PASSES_NOTHING for one in order[1:])
+            or any(self.made[one].fields is None for one in order[1:] if self.made[one].kind == "dataclass")
         ):
             return replace(_UNREAD, kind="dataclass")
         made = _Made("dataclass", fields=own, init=init)
@@ -668,9 +680,11 @@ class Signs:
         return {}
 
     def _own_fields(self, path: str, shape: RawShape, *, kw_only: bool, dataclass: bool) -> tuple[_Field, ...] | None:
-        """A dataclass's or a NamedTuple's own fields, in order, a dataclass's `ClassVar` none and `KW_ONLY` making
-        those after it keyword-only; None where any is not read (`_reading`), or a NamedTuple holds a `ClassVar`
-        (CPython 3.14: TypeError as the class is made)."""
+        """A dataclass's or a NamedTuple's own fields, in order, a dataclass's `ClassVar` one its `__init__` does not
+        take, as `dataclasses` keeps it among the fields, so one redeclared so over a base's field takes that field out
+        of the made `__init__` of the class and each below it (review round 2 of 0.5.0, CPython 3.14: `Shadow(seed=1)`
+        runs), and `KW_ONLY` making those after it keyword-only; None where any is not read (`_reading`), or a
+        NamedTuple holds a `ClassVar` (CPython 3.14: TypeError as the class is made)."""
         found: list[_Field] = []
         after = kw_only
         for one in shape.fields:
@@ -679,9 +693,11 @@ class Signs:
                 return None
             if reading == _KW_ONLY:
                 after = True
-            elif reading != _CLASSVAR:
-                if (field := self._as_field(path, one, kw_only=after, dataclass=dataclass)) is None:
-                    return None
+            elif reading == _CLASSVAR:
+                found.append(_Field(one.name, init=False))
+            elif (field := self._as_field(path, one, kw_only=after, dataclass=dataclass)) is None:
+                return None
+            else:
                 found.append(field)
         return tuple(found)
 

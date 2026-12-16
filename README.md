@@ -289,18 +289,20 @@ A definition is `signed`, checked against CPython 3.14's `inspect.signature` and
 a function or a method with no decorator, or only `staticmethod`, `classmethod`, `abc.abstractmethod`,
 `typing.override`, `functools.cache` or `functools.lru_cache`, or a decorator here whose wrapper is
 `@functools.wraps(f)` and passes `*args, **kwargs` on whole to `f`; a dataclass by `dataclasses.dataclass` (its fields
-in order, its base dataclasses' first, `field(init=False)` and `ClassVar` out, `InitVar` in, `KW_ONLY`, `kw_only`, and
-with `init=False` the `__init__` a base made); a `typing.NamedTuple` class; a pydantic model, every field
-keyword-only, `**data` unless its configuration says `extra="forbid"` as a literal, a field `X | None` or
-`Optional[X]` with no default read as having one (pydantic 1 and 2 differ). Never: an `overload`, any other decorator,
-a definition whose name its scope binds again, or an attribute its class's method sets on its object (`self.handler
-= cb` beside `def handler`, which the object's own attribute stands in front of), or that stands under `TYPE_CHECKING`
-(or one inside such a class), a
-method with a parameter Python mangles (`__x`), a method or a made `__init__` of a class whose metaclass is other than
-`abc.ABCMeta` (its own, a base here's, or an enum base's), a class whose `__init__` or `__new__` is defined here (its
-`__init__` is checked in its place; a dataclass over a plain base's `__init__` makes its own, CPython 3.14), a base
-outside but `typing.Generic`, `abc.ABC` and the makers', a pydantic model with an alias, a before or wrap validator, a
-`class Config` or a configuration not read as a literal, a pydantic 1 model, and attrs (a limit, below).
+in order, its base dataclasses' first, `field(init=False)` and `ClassVar` out, a base's field redeclared a `ClassVar`
+out of it and each class below, `InitVar` in, `KW_ONLY`, `kw_only`, no class up its method order with a base outside but
+`typing.Generic`, `abc.ABC` and `typing.Protocol` (review round 2 of 0.5.0: a plain class here over a dataclass outside
+passes its fields on, CPython 3.14), and with `init=False` the `__init__` a base made); a `typing.NamedTuple` class; a
+pydantic model, every field keyword-only, `**data` unless its configuration says `extra="forbid"` as a literal, a field
+`X | None` or `Optional[X]` with no default read as having one (pydantic 1 and 2 differ). Never: an `overload`, any
+other decorator, a definition whose name its scope binds again, or an attribute its class's method sets on its object
+(`self.handler = cb` beside `def handler`, which the object's own attribute stands in front of), or that stands under
+`TYPE_CHECKING` (or one inside such a class), a method with a parameter Python mangles (`__x`), a method or a made
+`__init__` of a class whose metaclass is other than `abc.ABCMeta` (its own, a base here's, or an enum base's), a class
+whose `__init__` or `__new__` is defined here (its `__init__` is checked in its place; a dataclass over a plain base's
+`__init__` makes its own, CPython 3.14), a base outside but `typing.Generic`, `abc.ABC` and the makers', a pydantic
+model with an alias, a before or wrap validator, a `class Config` or a configuration not read as a literal, a pydantic 1
+model, and attrs (a limit, below).
 
 `graph.to_json()` writes it, its keys and records sorted, the same bytes for the same code; `Graph.from_json(text)`
 reads back only what this version wrote (`SCHEMA`, `VERSION`), its records holding together as it writes them (in

@@ -4220,6 +4220,127 @@
           ]
         }
       }
+    },
+    {
+      "name": "a name a package's __init__.py binds no way is never missing: a submodule not listed may answer it",
+      "from": "review round 1 of 0.5.0 (round 2 finding 6), against CPython 3.14: with `pkg/_speedups` present only compiled, as a `.pyc` beside `pkg/__init__.py` and never listed, `import app; app.run()` runs, as Python tries the name a package lacks as its submodule; the import reaches the package's file and no definition, `local`, never `missing`. Real import: site-packages' cffi/cparser.py:5, `from . import _pycparser as pycparser`, a copy some cffi builds ship beside its `__init__.py`",
+      "files": {
+        "pkg/__init__.py": "",
+        "app.py": "from pkg import _speedups\n\n\ndef run():\n    return _speedups\n"
+      },
+      "importers": {
+        "pkg/__init__.py": [
+          "app.py"
+        ]
+      },
+      "symbols": {
+        "app.py": [
+          ""
+        ]
+      },
+      "reads": {
+        "app.py::run": {
+          "_speedups": [
+            [
+              "local",
+              "pkg/__init__.py"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "a name a stub does not declare is never missing: the compiled module it stands for may define it",
+      "from": "review round 1 of 0.5.0 (round 2 finding 6), against CPython 3.14: `m.pyi` declares `a` alone, and `m` present only compiled defines `b` too, so `import app; app.run()` runs; the import reaches the stub and no definition, `local`, never `missing`. Real shape: a compiled extension shipped with a `.pyi` beside it, as cryptography's `hazmat/bindings/_rust` in site-packages is",
+      "files": {
+        "m.pyi": "def a() -> int: ...\n",
+        "app.py": "from m import b\n\n\ndef run():\n    return b()\n"
+      },
+      "importers": {
+        "m.pyi": [
+          "app.py"
+        ]
+      },
+      "symbols": {
+        "app.py": [
+          ""
+        ]
+      },
+      "reads": {
+        "app.py::run": {
+          "b": [
+            [
+              "local",
+              "m.pyi"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "a name a module's top binds by a loop or a with is never missing",
+      "from": "review round 1 of 0.5.0 (round 2 finding 6), against CPython 3.14: `import app; print(app.run())` prints `(2, True)`, loopmod.py binding `VALUE` by its `for` and `HANDLE` by its `with ... as`; each import reaches loopmod.py and no definition, `local`, never `missing`. Real import of the rule's other half, a name a function binds through `global`: CPython 3.14's compileall.py:94, `from concurrent.futures import ProcessPoolExecutor`, which concurrent/futures/__init__.py binds in `__getattr__` (lines 50-55)",
+      "files": {
+        "loopmod.py": "import os\n\nfor VALUE in (1, 2):\n    pass\nwith open(os.devnull) as HANDLE:\n    pass\n",
+        "app.py": "from loopmod import VALUE, HANDLE\n\n\ndef run():\n    return VALUE, HANDLE is not None\n"
+      },
+      "importers": {
+        "loopmod.py": [
+          "app.py"
+        ]
+      },
+      "symbols": {
+        "app.py": [
+          "",
+          ""
+        ]
+      },
+      "reads": {
+        "app.py::run": {
+          "HANDLE": [
+            [
+              "local",
+              "loopmod.py"
+            ]
+          ],
+          "VALUE": [
+            [
+              "local",
+              "loopmod.py"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "a name a module answers by an imported __getattr__ is never missing",
+      "from": "review round 1 of 0.5.0 (round 2 finding 6), against CPython 3.14: `import app; app.run()` gives `ANYTHING`, pkg/mod.py's `__getattr__` taken from pkg/_lazy.py by `from ._lazy import __getattr__` answering the name (PEP 562), as a defined one does; the import reaches pkg/mod.py and no definition, `local`, never `missing`",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/_lazy.py": "def __getattr__(name):\n    return name.upper()\n",
+        "pkg/mod.py": "from ._lazy import __getattr__\n",
+        "app.py": "from pkg.mod import anything\n\n\ndef run():\n    return anything\n"
+      },
+      "importers": {
+        "pkg/mod.py": [
+          "app.py"
+        ]
+      },
+      "symbols": {
+        "app.py": [
+          ""
+        ]
+      },
+      "reads": {
+        "app.py::run": {
+          "anything": [
+            [
+              "local",
+              "pkg/mod.py"
+            ]
+          ]
+        }
+      }
     }
   ]
 }

@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1426 tests at 0.5.0)
+uv run pytest -q                                       # whole suite, 35-45 s (1432 tests at 0.5.0)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -159,13 +159,16 @@ the module's imports of a module outside; a name an import of a file here binds 
 standard library's own graph marks no `dataclass`), a class's made `__init__` over its method order (`_Fixtures._mro`).
 Signed: no decorator, or only `staticmethod`, `classmethod`, `abc.abstractmethod`, `typing.override`,
 `functools.cache`/`lru_cache`, or a decorator here whose wrapper is `@functools.wraps(f)` passing `*args, **kwargs` on
-whole; a dataclass by `dataclasses.dataclass` (base dataclasses' fields first, `ClassVar` out, `InitVar` in, `KW_ONLY`,
+whole; a dataclass by `dataclasses.dataclass` (base dataclasses' fields first, `ClassVar` out, a base's field
+redeclared a `ClassVar` out of it and each class below, `InitVar` in, `KW_ONLY`,
 `kw_only`, `init=False` taking a base's made `__init__`); a `typing.NamedTuple`; a pydantic model (keyword-only,
 `**data` unless `extra="forbid"` as a literal, `X | None` with no default read as defaulted). Unsigned, as not read:
 `overload` and any other decorator; a definition, or one holding it, bound again or under `TYPE_CHECKING`; a method
 with a mangled `__x` parameter, or of a class whose metaclass is other than `abc.ABCMeta` (its own, a base here's, an
 enum base); a class whose `__init__` or `__new__` is defined here (a dataclass's own, or a `__new__` up its order: a
-plain base's `__init__` is no matter, CPython 3.14); a base outside but `typing.Generic`, `abc.ABC` and the makers';
+plain base's `__init__` is no matter, CPython 3.14); a base outside but `typing.Generic`, `abc.ABC` and the makers', on
+the class or, for a dataclass, any class up its method order, `typing.Protocol` there too (review round 2 of 0.5.0:
+a plain class here over a dataclass outside passes its fields on);
 a field under a statement, an annotation or keyword not read, a call default that may make a `Field` (any but
 `dataclasses.field`, a class here, a builtin's or the standard library's); pydantic's alias, before or wrap validator,
 `class Config`, configuration not read as a literal, pydantic 1; attrs, a named limit. Checked against CPython 3.14's

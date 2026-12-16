@@ -477,3 +477,37 @@ def test_a_quoted_none_admits_none_in_a_union_never_beside_a_bar() -> None:
     `int | "None"` is no union with None, as evaluating it raises TypeError (pydantic refuses the class)."""
     assert sign._optional(ast.parse("x: Union[int, 'None']").body[0].annotation)  # type: ignore[attr-defined]
     assert not sign._optional(ast.parse("x: int | 'None'").body[0].annotation)  # type: ignore[attr-defined]
+
+
+def test_a_dataclass_over_a_plain_class_here_whose_base_is_outside_is_unsigned() -> None:
+    """Review round 2 of 0.5.0, against CPython 3.14: `class Mid(LibDC)` here, `LibDC` a dataclass outside the
+    repository, passes its fields on (`inspect.signature(D)` is `(a, x)`, and `D(a=1, x=2)` runs), which no reading here
+    sees: a class up the method order with a base outside, but `typing.Generic`, `abc.ABC` and `typing.Protocol`, which
+    pass nothing (annotated_types' `Interval` below its `GroupedMetadata(Protocol)`), leaves it unsigned."""
+    text = (
+        "from dataclasses import dataclass\nfrom typing import Generic, TypeVar\nfrom outside_lib import LibDC\n"
+        "T = TypeVar('T')\n"
+        "class Mid(LibDC):\n    pass\n@dataclass\nclass D(Mid):\n    x: int\n"
+        "class Neutral(Generic[T]):\n    pass\n@dataclass\nclass N(Neutral[int]):\n    x: int\n"
+        "from typing import Protocol\nclass P(Protocol):\n    pass\n@dataclass\nclass Q(P):\n    x: int\n"
+    )
+    g = graph({"m.py": text})
+    held = [(_symbol(g, name).params, _symbol(g, name).signed) for name in ("D", "N", "Q")]
+    assert held == [((), False), (("x",), True), (("x",), True)]
+
+
+def test_a_dataclass_field_redeclared_a_classvar_leaves_the_made_init_and_stays_out_below() -> None:
+    """Review round 2 of 0.5.0: a subclass's `a: ClassVar[int]` over a base's field `a` takes it out of the `__init__`
+    CPython 3.14 makes (`Shadow(seed=1)` runs), and out of each subclass's below it, until one declares it a field
+    again, in its first place."""
+    text = (
+        "from dataclasses import dataclass, InitVar\nfrom typing import ClassVar\n"
+        "@dataclass\nclass Base:\n    a: int\n    seed: InitVar[int] = 0\n"
+        "@dataclass\nclass Shadow(Base):\n    a: ClassVar[int] = 5\n"
+        "@dataclass\nclass Further(Shadow):\n    b: int = 0\n"
+        "@dataclass\nclass Again(Shadow):\n    a: int = 7\n"
+    )
+    g = graph({"m.py": text})
+    for name in ("Shadow", "Further", "Again"):
+        held = _symbol(g, name)
+        assert (held.params, held.signed) == (_cpython(text, name), True), name
