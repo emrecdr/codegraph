@@ -1485,20 +1485,34 @@ class _Uses:
         yes on the shape in #1240; codegraph 0.5.0): `members` read on each class as on an object of it (`_on`), then
         joined (`_between`). The object is of no class known, as it was, where one class is none here, or where a
         class's reading goes past an attribute's value or stops at a definition with parts left (`n.billing.charge()`,
-        `n.cache.clear()`): two readings of one name are not joined part by part (none in the corpus of 0.5.0)."""
+        `n.cache.clear()`): two readings of one name are not joined part by part (none in the corpus of 0.5.0). A
+        patch's target is read `strict`, as on one class's object (`_object`): a class that lacks the member adds none,
+        its object raising, and where every class lacks it the target is kept, its stop at a class (`_target`), a base
+        outside's first, which may hold it (review round 1 of 0.5.1: it left no record, so `diff` never found it)."""
         kept = self.passed
         held: list[list[_Reach]] = []
+        lacking: list[_Reach] = []
         on: set[str] = set()
+        strict = bool(raw.patcher)
         for one in raw.classes:
             self.passed = []
             typed = self._class_of(path, one)
-            answer = [] if typed is None else self._on(typed, raw.members, strict=False, read=read)
+            answer = [] if typed is None else self._on(typed, raw.members, strict=strict, read=read)
+            if (
+                strict
+                and answer
+                and all(_past(reached) and self.kinds.get(reached[2]) == "class" for reached in answer)
+            ):
+                lacking += answer
+                continue
             if typed is None or self.passed or any(_past(reached) for reached in answer):
                 self.passed = kept
                 return [] if read else [_NOWHERE]
             held.append(answer)
             on.add(self.on)
         self.passed = kept
+        if lacking and not held:
+            return [next((one for one in lacking if one[0] != "unresolved"), lacking[0])]
         self.on = on.pop() if len(on) == 1 else ""  # one class's object, another the class itself: not told
         return _between(held)
 

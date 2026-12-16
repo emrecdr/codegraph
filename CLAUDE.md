@@ -31,7 +31,7 @@ Python 3.14 only (`>=3.14,<3.15`), managed with uv (≥0.12; CI pins 0.13.12).
 
 ```bash
 uv sync --locked --all-extras                          # dev deps and the MCP extra, exactly as locked
-uv run pytest -q                                       # whole suite, 35-45 s (1479 tests at 0.5.1)
+uv run pytest -q                                       # whole suite, 35-45 s (1491 tests at 0.5.1)
 uv run pytest -q tests/test_imports.py::test_name      # one test
 uv run pytest -q tests/test_golden.py -k "relative"    # golden cases by name
 ```
@@ -375,11 +375,14 @@ empty): a patch's target, checked by patching it under CPython.
   each candidate's overrides where a subclass's object may be one's, and each a call's `callers` list it; `local` where
   they are one definition; a class whose object lacks the member adds none, as it raises there; where none here holds
   it, outside where a class is, else unresolved; `diff` lists a candidate gone in `ambiguous`, never broken. A declared
-  union of classes, a parameter's or a variable's (`bill: Billing | Card`, `Optional[Union[A, B]]`, quoted), is read as
-  its classes bound on branches apart are (`uses._union`, `_spread`; codegraph 0.5.1, adk-review's ask, amb #1294):
-  `A | A` is `A`, a union of Python's own types is Python's own; a declared return's, an attribute's or a container
-  element's union and `type[A] | type[B]` are of no class, named limits, as is a union with a quoted None beside a bar,
-  which raises where evaluated. A member of
+  union of classes, a parameter's or a function's annotated variable's (`bill: Billing | Card`, `Optional[Union[A,
+  B]]`, quoted), is read as its classes bound on branches apart are (`uses._union`, `_spread`; codegraph 0.5.1,
+  adk-review's ask, amb #1294): `A | A` is `A`, a union of Python's own types is Python's own, and a parameter's union
+  no class settles is read as an undeclared parameter, by a fixture's value too; a union naming typing's `Self` or
+  `Any`, `Optional` of two, or a quoted None beside a bar is of no class (review round 1 of 0.5.1); a declared return's,
+  an attribute's, a module variable's or a container element's union, a union alias (`Note = A | B`) and `type[A] |
+  type[B]` are of no class, named limits. A patch of a member none of an object's classes defines is kept,
+  `unresolved`, as on one class's object (`link._Uses._among`, review round 1 of 0.5.1). A member of
   an object of a type of Python's own is no use, never `external` (codegraph 0.5.0, the owner's approval of 2026-12-15,
   adk-review's yes on the shape in amb #1258): where every binding that may reach it gives a literal, a display or a
   comprehension (exact whatever the module binds `list` to), a builtin type declared or made (`uses._python`, `_OWN`:

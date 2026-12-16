@@ -807,6 +807,9 @@ def test_a_candidate_a_change_removes_is_an_ambiguous_use_never_a_broken_one() -
         ("type[Email] | type[Sms]", "unresolved", ""),
         ("Email | Nowhere", "unresolved", ""),
         ("Email | Sms | 'None'", "unresolved", ""),
+        ("Optional[Email, Sms]", "unresolved", ""),
+        ("Any | Email", "unresolved", ""),
+        ("typing.Any | Email", "unresolved", ""),
     ],
     ids=[
         "two classes, each with its own method",
@@ -826,6 +829,9 @@ def test_a_candidate_a_change_removes_is_an_ambiguous_use_never_a_broken_one() -
         "the classes themselves, a limit",
         "a name bound nowhere",
         "a quoted None beside a bar, which raises where evaluated",
+        "Optional of two, which takes one",
+        "typing's Any beside a class, which may be any class",
+        "typing's Any by its module",
     ],
 )
 def test_a_member_of_an_object_a_declared_union_names_is_read_as_each_class_bound_apart(
@@ -842,7 +848,7 @@ def test_a_member_of_an_object_a_declared_union_names_is_read_as_each_class_boun
         if where == "parameter"
         else f"def notify(source):\n    n: {declared} = source()\n    n.send()\n"
     )
-    g = graph({"n.py": f"{NOTIFY}from typing import Optional, Union\n{code}"})
+    g = graph({"n.py": f"{NOTIFY}import typing\nfrom typing import Any, Optional, Union\n{code}"})
     (call,) = [one for one in g.uses if one.name == "n.send" and one.kind == "call"]
     assert (call.status, call.candidates or call.symbol) == (status, reached)
     assert call.on == ("object" if call.status in ("local", "ambiguous") else "")
@@ -866,6 +872,75 @@ def test_callers_list_a_call_on_a_declared_union_under_each_class_and_each_overr
         assert [(one.path, one.user, one.line) for one in g.callers(method)] == [("pay.py", "pay", 6)]
         assert g.used_by(method) == ("pay.py::pay",)
     assert Graph.from_json(g.to_json()) == g
+
+
+def test_a_union_naming_self_is_of_no_class_as_its_member_may_be_the_method_s_own_class() -> None:
+    """Review round 1 of 0.5.1: `Self` is the method's own class, which `_union` does not read, so `other: Self |
+    Leaf` gives no class, as at 0.5.0; read as a class outside, it dropped beside `Leaf` and `other.go()` was `local`
+    `Leaf.go`, certain, where CPython runs `Node.go` for a `Node` passed."""
+    code = (
+        "from typing import Self\nclass Leaf:\n    def go(self):\n        pass\n"
+        "class Node:\n    def go(self):\n        pass\n    def merge(self, other: Self | Leaf):\n        other.go()\n"
+    )
+    g = graph({"n.py": code})
+    assert [(one.status, one.symbol, one.candidates) for one in g.uses if one.name == "other.go"] == [
+        ("unresolved", "", ())
+    ]
+
+
+@pytest.mark.parametrize(
+    ("declared", "status", "symbol"),
+    [("Config | dict", "local", "svc.py::Config.get"), ("'Config | str'", "local", "svc.py::Config.get")],
+)
+def test_a_test_s_parameter_declared_as_a_union_not_read_takes_the_fixture_s_value(
+    declared: str, status: str, symbol: str
+) -> None:
+    """Review round 1 of 0.5.1: a test's or a fixture's parameter declared as a union `_union` reads but no class
+    settles (a builtin beside a class) is read as an undeclared one is, by the fixture's value (`_requests`), as at
+    0.5.0; pytest passes the fixture's object whatever the parameter declares."""
+    g = graph(
+        {
+            "svc.py": "class Config:\n    def get(self):\n        pass\n",
+            "tests/conftest.py": "import pytest\nfrom svc import Config\n@pytest.fixture\ndef cfg() -> Config:\n"
+            "    return Config()\n",
+            "tests/test_c.py": f"from svc import Config\ndef test_x(cfg: {declared}):\n    cfg.get()\n",
+        }
+    )
+    assert [(one.status, one.symbol) for one in g.uses if one.name == "cfg.get"] == [(status, symbol)]
+
+
+def test_pytest_s_own_fixture_declared_as_a_union_not_read_is_outside_as_undeclared() -> None:
+    """Review round 1 of 0.5.1: `tmp_path: "Path | str"` is pytest's own fixture's object, outside, as `tmp_path`
+    undeclared is (0.5.0); never an unresolved call, which `possible_callers` would list as a lead."""
+    g = graph(
+        {
+            "tests/test_p.py": "from pathlib import Path\ndef test_z(tmp_path: 'Path | str'):\n"
+            "    tmp_path.joinpath('a')\n"
+        }
+    )
+    assert [one.status for one in g.uses if one.name == "tmp_path.joinpath"] == ["external"]
+
+
+@pytest.mark.parametrize(
+    "bound",
+    [
+        "def test_x(monkeypatch, n: Email | Sms):\n",
+        "def test_x(monkeypatch, flag):\n    if flag:\n        n = Email()\n    else:\n        n = Sms()\n",
+    ],
+    ids=["a declared union", "two branches"],
+)
+def test_a_patch_of_a_member_no_candidate_class_defines_is_kept_unresolved(bound: str) -> None:
+    """Review round 1 of 0.5.1: patching a member none of an object's classes defines raises AttributeError, whichever
+    the object is (pytest 9.2's `monkeypatch.setattr`), so the target is kept, `unresolved`, as for an object of one
+    class: a comparison of two graphs looks for it (amb #1180). It left no record, as an object's member read is
+    none where no class holds it; a member one class defines stays that class's."""
+    code = f"{NOTIFY}{bound}    monkeypatch.setattr(n, 'missing', 1)\n    monkeypatch.setattr(n, 'kind', 'x')\n"
+    g = graph({"tests/test_n.py": code})
+    reads = sorted((one.name, one.status, one.symbol, one.candidates) for one in g.uses if one.name.startswith("n."))
+    assert reads == [
+        ("n.kind", "ambiguous", "", ("tests/test_n.py::Email.kind", "tests/test_n.py::Sms.kind")),
+        ("n.missing", "unresolved", "", ()),
+    ]
 
 
 def test_a_declared_union_rebound_by_a_loop_types_no_use_the_loop_s_binding_reaches() -> None:

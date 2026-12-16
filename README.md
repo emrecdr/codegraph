@@ -769,11 +769,13 @@ or more, their ids its `candidates`, a "may" answer as an import two files answe
 `local` where they are one (a method each inherits), a class whose object lacks the member adding none (it raises
 there), and where none here holds it, outside where a class is outside, else unresolved; a value of no class read here
 gives none, nor does a member past an attribute of each class (`n.billing.charge()`, none in the corpus). A declared
-union of classes, a parameter's or a variable's (`bill: Billing | Card`, `Optional[Union[Billing, Card]]`, quoted or
-not), is read as its classes bound on branches apart are (0.5.1, adk-review's ask, amb #1294): `bill.charge()` is
-`ambiguous` between `Billing.charge` and `Card.charge`, each method's `callers` listing it, `Billing | Billing` is
-`Billing`, and a union of Python's own types is Python's own. Limits, named: a declared return's, an attribute's or a
-container element's union, and `type[A] | type[B]`, give no class. A member of an
+union of classes, a parameter's or a function's annotated variable's (`bill: Billing | Card`, `Optional[Union[Billing,
+Card]]`, quoted or not), is read as its classes bound on branches apart are (0.5.1, adk-review's ask, amb #1294):
+`bill.charge()` is `ambiguous` between `Billing.charge` and `Card.charge`, each method's `callers` listing it,
+`Billing | Billing` is `Billing`, and a union of Python's own types is Python's own. A union naming typing's `Self` or
+`Any`, or `Optional` of two, gives no class, and a test's parameter so declared takes its fixture's value as an
+undeclared one does. Limits, named: a declared return's, an attribute's, a module variable's or a container element's
+union, a union alias (`Note = Billing | Card`), and `type[A] | type[B]`, give no class. A member of an
 object of a type of Python's own is no use, never outside, as `", ".join()` is (codegraph 0.5.0, the owner's approval of
 2026-12-15, adk-review's yes on the shape in amb #1258), where every binding that may reach it gives one: a literal, a
 display or a comprehension (`x = []`, whatever the module binds `list` to), a builtin type declared (`d: dict`, `d:

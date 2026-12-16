@@ -188,8 +188,8 @@ _Head = tuple[str, int, str, UseKind]
 _TypeRoot = tuple[tuple[Root, tuple[str, ...]], int]
 _How = tuple  # how a function binds a name: ("import", line), ("param",), ("receiver",), ("def",), ("other",),
 # ("class", parts) for a class it makes, `parts` the class's qualified name's,
-# ("typed", chain, scope, line) for a declared type, ("union", chains, scope, line) for a declared union of two
-# classes or more (`_union`), ("made", chain, scope, line) for a constructor's object,
+# ("typed", chain, scope, line) for a declared type, ("union", chains, scope, line, kind) for a declared union of two
+# classes or more (`_union`), `kind` "param" for a parameter's, ("made", chain, scope, line) for a constructor's object,
 # ("module", chain, scope, line, parts) for `import_module` of a literal, the module's dotted name's parts, and
 # ("walrus", node) for `(x := ...)`, by its node, so that `_Flow` finds where it stands
 
@@ -924,10 +924,11 @@ class _Walk:
         self, head: _Head, chain: tuple[str, ...], binder: _Scope, call: bool, ways: list[_How]
     ) -> RawUse | None:
         """A load of a local, by the ways of the bindings that may reach it (`_local`), a declared union's each of its
-        members' (`_spread`)."""
+        members' (`_spread`); a parameter declared as a union no class settles is read as an undeclared one is, by a
+        fixture's value or as a parameter (review round 1 of 0.5.1: `cfg: Config | dict` lost its fixture's value)."""
         if not ways:
             return RawUse(*head, "local") if call else None
-        ways = _spread(ways)
+        raw, ways = ways, _spread(ways)
         kinds = {how[0] for how in ways}
         if kinds == {"import"}:
             return _imported(head, chain, ways)
@@ -944,11 +945,12 @@ class _Walk:
             and (found := self._classed(head, chain, list(map(_as_builtin, ways)), call)) is not _UNCLASSED
         ):
             return found
-        if kinds == {"param"} and len(chain) > 1 and _requests(binder, head[0], ways, self.stored):  # pytest's value
+        parameter = kinds == {"param"} or _union_parameter(raw)
+        if parameter and len(chain) > 1 and _requests(binder, head[0], raw, self.stored):  # pytest's value
             return RawUse(*head, "parameter", chain[:1], members=chain[1:], dispatch=True)
         if not call:
             return None
-        return RawUse(*head, "parameter" if kinds <= {"param"} else "local")
+        return RawUse(*head, "parameter" if parameter else "local")
 
     def _own_of(self, ways: list[_How]) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
         """Where every binding that may reach a use gives a value of a type of Python's own (a literal, a builtin's
@@ -1328,7 +1330,7 @@ def _annotated_how(annotation: ast.expr | None, scope: _Scope, line: int, kind: 
     if declared := _declared(annotation):
         return ("typed", declared, scope, line)
     if classes := _union(annotation):
-        return ("typed", classes[0], scope, line) if len(classes) == 1 else ("union", classes, scope, line)
+        return ("typed", classes[0], scope, line) if len(classes) == 1 else ("union", classes, scope, line, kind)
     if _container(annotation) is not None:
         return (kind, "contains", annotation, scope, line)
     return None
@@ -1934,9 +1936,10 @@ def _union(node: ast.expr | None) -> tuple[tuple[str, ...], ...]:
     """The classes a declared union names, where `_declared` reads none: `A | B`, `Union[A, B]`, `Optional[Union[A,
     B]]`, `A | A`, a quoted one or a quoted member, each once, in written order, None left out as `_declared` leaves it
     (adk-review, amb #1294: CPython runs `A.m` or `B.m` as the object is, where `_declared` read the parameter as of no
-    class). Empty where a member is no class's name (`list[A]`, `Callable[...]`, a literal) or `type[A]`, whose value
-    is the class itself; where a quoted "None" stands beside a bar (`A | "None"`, which raises TypeError where
-    evaluated: `is_none`, as `_declared` reads it); or where the union is nested deeper than `PARTS` steps. Unwound with
+    class). Empty where a member is no class's name (`list[A]`, `Callable[...]`, a literal), `type[A]`, whose value
+    is the class itself, or typing's `Self` or `Any`, which name no class read here (review round 1 of 0.5.1: read as
+    classes outside, they dropped beside a class here, which then read as certain); where a quoted "None" stands
+    beside a bar or `Optional` holds two (`_members`); or where the union holds more than `PARTS` nodes. Unwound with
     a stack, never by recursion; each member held with where it stands, `_TOP`, `_BAR` or `_SUBSCRIPT`."""
     found: list[tuple[str, ...]] = []
     held: list[tuple[ast.expr | None, int]] = [(node, _TOP)]
@@ -1946,22 +1949,43 @@ def _union(node: ast.expr | None) -> tuple[tuple[str, ...], ...]:
         one, stands = held.pop()
         if one is None:
             return ()
-        if is_none(one, quoted=stands == _SUBSCRIPT):
-            continue
-        if isinstance(one, ast.Constant) and isinstance(one.value, str):
-            if (text := _expression(one.value)) is not None and stands == _BAR and is_none(text, quoted=False):
-                return ()
-            held.append((text, _TOP))
-        elif isinstance(one, ast.BinOp) and isinstance(one.op, ast.BitOr):
-            held += [(one.right, _BAR), (one.left, _BAR)]
-        elif isinstance(one, ast.Subscript) and _last(one.value) in ("Optional", "Union"):
-            members = one.slice.elts if isinstance(one.slice, ast.Tuple) else [one.slice]
-            held += [(member, _SUBSCRIPT) for member in reversed(members)]
-        elif (chain := _chain(one)) is not None:
+        if (members := _members(one, stands)) is not None:
+            held += members
+        elif (chain := _chain(one)) is not None and chain[-1] not in _UNCLASSED_NAMES:
             found.append(chain)
         else:
             return ()
     return ()
+
+
+#: typing's names a union may hold that name no class `_union` reads: the method's own class, and any.
+_UNCLASSED_NAMES = frozenset({"Self", "Any"})
+
+
+def _members(one: ast.expr, stands: int) -> list[tuple[ast.expr | None, int]] | None:
+    """What a union's member unwinds to for `_union`, each with where it stands: nothing for None (`is_none`), a
+    quoted one's expression, a bar's two sides, `Optional[...]`'s one member or `Union[...]`'s; None where it is no
+    union, a class's name or no class's. A quoted "None" beside a bar is no None (`is_none`: `A | "None"` raises
+    TypeError where evaluated), nor is `Optional` of two (TypeError too, as `_declared` reads neither): each unwinds
+    to a member that names no class, which `_union` refuses."""
+    if is_none(one, quoted=stands == _SUBSCRIPT):
+        return []
+    if isinstance(one, ast.Constant) and isinstance(one.value, str):
+        text = _expression(one.value)
+        return [(None if stands == _BAR and text is not None and is_none(text, quoted=False) else text, _TOP)]
+    if isinstance(one, ast.BinOp) and isinstance(one.op, ast.BitOr):
+        return [(one.right, _BAR), (one.left, _BAR)]
+    if isinstance(one, ast.Subscript) and _last(one.value) in ("Optional", "Union"):
+        members = one.slice.elts if isinstance(one.slice, ast.Tuple) else [one.slice]
+        if _last(one.value) == "Optional" and len(members) != 1:
+            return [(None, _TOP)]
+        return [(member, _SUBSCRIPT) for member in reversed(members)]
+    return None
+
+
+def _union_parameter(ways: list[_How]) -> bool:
+    """Whether a load's one binding is a parameter's declared union (`_annotated_how`'s `kind`)."""
+    return len(ways) == 1 and ways[0][0] == "union" and ways[0][4] == "param"
 
 
 def _spread(ways: list[_How]) -> list[_How]:
@@ -1976,7 +2000,7 @@ def _spread(ways: list[_How]) -> list[_How]:
         return ways
     spread: list[_How] = []
     for how in ways:
-        spread += [("typed", chain, *how[2:]) for chain in how[1]] if how[0] == "union" else [how]
+        spread += [("typed", chain, how[2], how[3]) for chain in how[1]] if how[0] == "union" else [how]
     return spread
 
 

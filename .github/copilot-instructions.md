@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1479 tests at 0.5.1)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1491 tests at 0.5.1)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -278,9 +278,10 @@ by patching it under CPython.
   as `lookup` gives it, their definition ids its `candidates` (an ambiguous import's are files), dispatching to each
   candidate's overrides where a subclass's object may be one's, `local` where they are one, a class lacking the member
   adding none (amb #1234/#1240; limits: a candidate set holds this project's classes alone, and a member past an
-  attribute of each class is untyped); a declared union of classes, a parameter's or a variable's (`bill: Billing |
-  Card`), read as its classes bound on branches apart are (`uses._union`, `_spread`; 0.5.1, amb #1294; limits: a
-  declared return's, an attribute's or a container element's union, `type[A] | type[B]`, of no class); a member of
+  attribute of each class is untyped); a declared union of classes, a parameter's or a function's annotated
+  variable's (`bill: Billing | Card`), read as its classes bound on branches apart are (`uses._union`, `_spread`;
+  0.5.1, amb #1294; one naming `Self` or `Any` of no class; limits: a declared return's, an attribute's, a module
+  variable's or a container element's union, a union alias, `type[A] | type[B]`, of no class); a member of
   an object of a type of Python's own (a literal or display, a builtin
   type declared or made, a builtin function's documented own result, `re.compile`'s and `re.match`'s, a declared builtin
   return, such an attribute or module name) is no use, never `external`, unless the object may be a subclass's and a
