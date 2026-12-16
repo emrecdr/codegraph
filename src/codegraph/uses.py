@@ -61,7 +61,9 @@ from .model import LOCALS, UseKind
 #: method's class); `super`, the bases of the class `chain` names; `string`, a module's absolute dotted name;
 #: `dynamic`, a name bound once to `importlib.import_module` of a literal (`_module_of`), `chain` the module's dotted
 #: name, its first `at` parts, then the parts read past it; `patch`, a patch's target a dotted string names
-#: (`mock.patch("a.b.c")`), `chain` its parts. The rest are unresolved here, by cause: an untyped `parameter`'s member
+#: (`mock.patch("a.b.c")`), `chain` its parts; `passed`, a member of what a call returns that may be the standard
+#: library's function returning an object it is given (`_PASSING`), `classes` the argument's class, its `via` the
+#: callee (`_Walk._passed`). The rest are unresolved here, by cause: an untyped `parameter`'s member
 #: or call, a `local` bound otherwise (a function's result, a loop, two ways), an `expression` that is no name (a call's
 #: result, a subscript, a lambda). `python`, a member of an object declared of a type of Python's own, `chain` the
 #: types (`_python`): no use, unless a class here subclasses one and defines the member (`link._Uses._python`).
@@ -74,6 +76,7 @@ Root = Literal[
     "string",
     "dynamic",
     "patch",
+    "passed",
     "parameter",
     "local",
     "expression",
@@ -111,6 +114,10 @@ BUILTIN = frozenset(dir(builtins)) | {
 #: The callees that read or import what a string names: `getattr(x, "m")`, `importlib.import_module("a.b")`.
 _READERS = frozenset({"getattr", "hasattr"})
 _IMPORTERS = frozenset({"import_module", "__import__"})
+#: The last names of the standard library's functions that return an object they are given, as `link` reads them by
+#: their dotted names (`_Uses._passing`): `typing.cast`, `copy.copy`, `copy.deepcopy`, `dataclasses.replace` and
+#: `contextlib.closing`, whose `__enter__` returns it (the owner's approval of 2026-12-17).
+_PASSING = frozenset({"cast", "copy", "deepcopy", "replace", "closing"})
 #: A method whose first parameter is its class, so calling that makes the class's object.
 _MAKERS = frozenset({"__new__", "__init_subclass__", "__class_getitem__"})
 #: The pytest fixtures whose methods patch what a dotted string names: pytest's own `monkeypatch`, and pytest-mock's
@@ -175,6 +182,11 @@ class RawType:
     chain: tuple[str, ...] = ()
     at: int = 0
     exact: bool = False
+    #: Where the value is what a call returns that may be the standard library's function returning an object it is
+    #: given (`_PASSING`): the callee's dotted name, bound at the module's top, and the rest the argument's class, read
+    #: as that only where `link` finds the callee that function by the file's imports (`_Uses._passing`), else the
+    #: callee's call's result, as a constructor's object is (the owner's approval of 2026-12-17).
+    via: tuple[str, ...] = ()
 
 
 #: `RawType`'s root, chain, `at` and `exact`, as `_Walk` reads them for a value given.
@@ -190,7 +202,8 @@ _How = tuple  # how a function binds a name: ("import", line), ("param",), ("rec
 # ("class", parts) for a class it makes, `parts` the class's qualified name's,
 # ("typed", chain, scope, line) for a declared type, ("union", chains, scope, line, kind) for a declared union of two
 # classes or more (`_union`), `kind` "param" for a parameter's, ("made", chain, scope, line) for a constructor's object,
-# ("module", chain, scope, line, parts) for `import_module` of a literal, the module's dotted name's parts, and
+# ("module", chain, scope, line, parts) for `import_module` of a literal, the module's dotted name's parts,
+# ("passed", chain, scope, line, call) for a call that may return its argument (`_PASSING`, `_Walk._passed`), and
 # ("walrus", node) for `(x := ...)`, by its node, so that `_Flow` finds where it stands
 
 
@@ -382,24 +395,85 @@ class _Walk:
                 owner = f"{binder.owner}.{member}"
             else:
                 owner = f"{scope.owner}.{member}"
-            if (held := self._given(scope, node, line)) is not None:
-                found.append(RawType(owner, line, *held))
+            if (held := self._given(scope, node, line, owner)) is not None:
+                found.append(held)
         return list(dict.fromkeys(found))
 
-    def _given(self, scope: _Scope, node: ast.stmt | None, line: int) -> _Given | None:
-        """`RawType`'s root, chain, `at` and `exact` for the value a statement gives: its declared type (`x: T = ...`),
-        a constructor's object, a local's class where every binding that reaches it gives one; `unknown` for any
-        other; None for None."""
+    def _given(self, scope: _Scope, node: ast.stmt | None, line: int, owner: str) -> RawType | None:
+        """The class of the value a statement gives `owner`: its declared type (`x: T = ...`), a constructor's object,
+        what a call that may return its argument returns (`_passed`), a local's class where every binding that reaches
+        it gives one; `unknown` for any other; None for None."""
         value = node.value if isinstance(node, ast.Assign) else None
         if (said := self._said(scope, node, value, line)) is not None:
-            return said
+            return RawType(owner, line, *said)
         if isinstance(value, ast.Constant) and value.value is None:
             return None
         if isinstance(value, ast.Call) and (callee := _chain(value.func)) is not None:
-            return self._class_named(scope, callee, line, exact=True)
+            made = self._class_named(scope, callee, line, exact=True)
+            return self._passed(scope, value, line, owner) or RawType(owner, line, *made)
         if isinstance(value, ast.Name) and scope.kind == "function":
-            return self._local_class(scope, value, line)
-        return _UNKNOWN_TYPE
+            return self._local_class(scope, value, line, owner)
+        return RawType(owner, line, *_UNKNOWN_TYPE)
+
+    def _passed(self, scope: _Scope, call: ast.Call, line: int, owner: str = "") -> RawType | None:
+        """What a call returns where it may be the standard library's function returning an object it is given, by its
+        last name as written (`_PASSING`), bound at the module's top: the argument's class (`_argument`), `via` the
+        callee, which `link` reads by the file's imports (the owner's approval of 2026-12-17: read as an object of a
+        class outside, 36 calls of site-packages' `typing.cast(T, x).m()` were `external`); None for any other."""
+        callee = _chain(call.func)
+        if callee is None or not self._may_pass(scope, callee, line):
+            return None
+        return RawType(owner, line, *self._argument(scope, call, callee[-1], line), via=callee)
+
+    def _may_pass(self, scope: _Scope, callee: tuple[str, ...], line: int) -> bool:
+        """Whether a callee may be the standard library's function returning an object it is given (`_PASSING`): its
+        last name as written one of theirs, its first a name the module's top binds, as `link` reads the file's imports
+        that run there (`Graph._imported_as`)."""
+        return callee[-1] in _PASSING and self._type(scope, callee, line) == (("module", callee), 0)
+
+    def _as_made(self, ways: list[_How]) -> list[_How]:
+        """`ways`, each binding to a call whose callee may not return its argument (`_may_pass`: one a function binds
+        itself, `self.state.copy()`) read as a constructor's object, as it was before such a call was read."""
+        if not any(how[0] == "passed" for how in ways):  # as most are
+            return ways
+        return [
+            ("made", *how[1:4])
+            if how[0] == "passed" and not self._may_pass(how[2], _plain_call(how[1]), how[3])
+            else how
+            for how in ways
+        ]
+
+    def _argument(self, scope: _Scope, call: ast.Call, last: str, line: int) -> _Given:
+        """The class of what `typing.cast`, `copy.copy`, `copy.deepcopy`, `dataclasses.replace` or `contextlib.closing`
+        returns, by its arguments as CPython 3.14 reads them: `cast(T, x)`'s declared `T`, as an annotation is read;
+        the others' one positional argument's class (`_argument_class`), `replace`'s with its keywords; `unknown` for
+        any other shape, a star's, `deepcopy`'s `memo` (which may give back any object) among them."""
+        args = call.args
+        if any(isinstance(one, ast.Starred) for one in args):
+            return _UNKNOWN_TYPE
+        if last == "cast":
+            declared = _declared(args[0]) or _subscripted(args[0]) if len(args) == 2 and not call.keywords else None
+            return self._class_named(scope, declared, line, exact=False)
+        if len(args) != 1 or (call.keywords and last != "replace"):
+            return _UNKNOWN_TYPE
+        return self._argument_class(scope, args[0], line)
+
+    def _argument_class(self, scope: _Scope, value: ast.expr, line: int) -> _Given:
+        """An argument's class, as a local's binding gives it: a literal's or a display's type of Python's own, a
+        call's result (a constructor's object, a function's return), a local's (`_local_class`), the method's own
+        object (`self`, a subclass's maybe); `unknown` for any other, one a call that may return its own argument
+        gives among them (one call read, never one inside another)."""
+        if (made := _literal(value)) is not None:
+            return ("python", (made,), 0, True)
+        if isinstance(value, ast.Call) and (callee := _chain(value.func)) is not None:
+            return self._class_named(scope, callee, line, exact=True)
+        if not isinstance(value, ast.Name):
+            return _UNKNOWN_TYPE
+        where, binder = self._where(scope, value.id, line)
+        if where == "local" and binder.receives == "object" and binder.names[value.id] == [("receiver",)]:
+            return ("own", tuple(binder.owner.split(".")), 0, False)
+        held = self._local_class(scope, value, line)
+        return _UNKNOWN_TYPE if held.via else (held.root, held.chain, held.at, held.exact)
 
     def _returned(self, body: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, qualname: str) -> list[RawType]:
         """The class a function's declared return names (`-> T`, `-> T | None`), read in the scope its signature is
@@ -485,13 +559,21 @@ class _Walk:
             return ("python", (made,), 0, True)
         return None
 
-    def _local_class(self, scope: _Scope, value: ast.Name, line: int) -> _Given:
-        """A local's class, where every binding that reaches the value gives one (`_typed`), read where each was
-        written; `unknown` for any other."""
+    def _local_class(self, scope: _Scope, value: ast.Name, line: int, owner: str = "") -> RawType:
+        """A local's class, as `owner`'s, where every binding that reaches the value gives one (`_typed`), read where
+        each was written, or what the one call that may return its argument it is bound to returns (`_passed`);
+        `unknown` for any other."""
         where, binder = self._where(scope, value.id, line)
         if where != "local":
-            return _UNKNOWN_TYPE
+            return RawType(owner, line, *_UNKNOWN_TYPE)
         ways = self._resolved(self._reaching(binder, value.id, value))
+        if (held := self._passed_one(ways, owner)) is not None and not held[1]:
+            return held[0]
+        return RawType(owner, line, *self._typed_local(self._as_made(ways)))
+
+    def _typed_local(self, ways: list[_How]) -> _Given:
+        """`_local_class`'s reading of the ways that reach a local: a type of Python's own each gives (`_own_of`), or
+        the one class every one gives (`_typed`); `unknown` for any other."""
         if (own := self._own_of(ways)) is not None:
             return ("python", own[0] or own[1][:1], 0, not own[0])
         if (typed := _typed(ways)) is None:
@@ -972,7 +1054,9 @@ class _Walk:
             return None
         if ways and {how[0] for how in ways} - {"none"} == {"class"}:  # the class it made, as a call of None raises
             return RawUse(*head, "own", (*_made_here(ways), *chain[1:])[:PARTS])
-        return self._by_ways(head, chain, binder, call, ways)
+        if len(chain) > 1 and (passed := self._passed_use(head, chain, ways)) is not None:
+            return passed
+        return self._by_ways(head, chain, binder, call, self._as_made(ways))
 
     def _by_ways(
         self, head: _Head, chain: tuple[str, ...], binder: _Scope, call: bool, ways: list[_How]
@@ -1005,6 +1089,34 @@ class _Walk:
         if not call:
             return None
         return RawUse(*head, "parameter" if parameter else "local")
+
+    def _passed_use(self, head: _Head, chain: tuple[str, ...], ways: list[_How]) -> RawUse | None:
+        """A member of what a local is bound to, where every binding that reaches it is a call that may return its
+        argument and all give one class (`_passed_one`), `with closing(x) as y`'s `y` among them, whose `__enter__`
+        returns `x` (`link._Uses._passed`); None for any other, two such calls giving two classes each then a
+        candidate's (`_classes`)."""
+        if (held := self._passed_one(ways)) is None:
+            return None
+        one, marker = held
+        members = (marker, *chain[1:]) if marker else chain[1:]
+        return RawUse(*head, "passed", members=members[:PARTS], classes=(one,))
+
+    def _passed_one(self, ways: list[_How], owner: str = "") -> tuple[RawType, str] | None:
+        """What every binding in `ways` gives, where each is a call that may return its argument (`_passed`) and all
+        give one class (anyio's `stdin = cast(ByteSendStream, process.stdin)` on two branches), as `owner`'s, and the
+        `with`'s `__enter__()` they stand for, if any; None for any other. A binding to None is none, as `_typed` reads
+        it: a call on None raises."""
+        if len(ways) > 1:
+            ways = [how for how in ways if how != _NONE]
+        if not ways or any(how[0] != "passed" for how in ways):
+            return None
+        found: dict[tuple, tuple[RawType, str]] = {}
+        for _kind, callee, scope, line, call in ways:
+            if (one := self._passed(scope, call, line, owner)) is None:
+                return None
+            marker = callee[-1] if callee[-1] in _ENTERING else ""
+            found.setdefault((one.root, one.chain, one.at, one.exact, one.via, marker), (one, marker))
+        return found.popitem()[1] if len(found) == 1 else None
 
     def _own_of(self, ways: list[_How]) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
         """Where every binding that may reach a use gives a value of a type of Python's own (a literal, a builtin's
@@ -1045,17 +1157,28 @@ class _Walk:
         object: untyped, as agreed in amb #1226), or names what no import or definition binds (a builtin); `link` leaves
         the use untyped where one names no class here (`_Uses._among`: an undeclared function's result)."""
         ways = [how for how in ways if how != _NONE]
-        if any(how[0] not in ("typed", "made") or how[1][-1] in _ENTERING for how in ways):
+        if any(how[0] not in ("typed", "made", "passed") or how[1][-1] in _ENTERING for how in ways):
             return ()
-        if len({how[1] for how in ways}) < 2:
+        if len({(how[1], how[4] if how[0] == "passed" else None) for how in ways}) < 2:
             return ()
         found: dict[tuple, RawType] = {}
-        for kind, chain, scope, line, *_rest in ways:
-            if not isinstance(root := self._type(scope, chain, line), tuple):
+        for how in ways:
+            if (one := self._candidate(how)) is None:
                 return ()
-            (base, held), at = root
-            found.setdefault((base, held, at, kind == "made"), RawType("", line, base, held, at, kind == "made"))
+            found.setdefault((one.root, one.chain, one.at, one.exact, one.via), one)
         return tuple(found.values()) if len(found) > 1 else ()
+
+    def _candidate(self, how: _How) -> RawType | None:
+        """One binding's class for `_classes`: a declared class's, a constructor's object's, or what a call that may
+        return its argument returns (`_passed`: `parent = cast(FSCollector, x)` beside `parent: Collector`, pytest's
+        `FSCollector.__init__`); None where its name is bound nowhere `_type` reads."""
+        kind, chain, scope, line = how[:4]
+        if kind == "passed":
+            return self._passed(scope, how[4], line)
+        if not isinstance(root := self._type(scope, chain, line), tuple):
+            return None
+        (base, held), at = root
+        return RawType("", line, base, held, at, kind == "made")
 
     def _received(self, head: _Head, chain: tuple[str, ...], binder: _Scope, call: bool) -> RawUse | None:
         """A member of a method's object (`self.m`), or, in a class method or `__new__`, its class called (`cls()`): a
@@ -1098,7 +1221,7 @@ class _Walk:
         where, binder = self._where(scope, source.id, source.lineno)
         if depth >= _ITEMS or where != "local":
             return _OTHER
-        ways = self._resolved(self._reaching(binder, source.id, source), depth + 1)
+        ways = _unpassed(self._resolved(self._reaching(binder, source.id, source), depth + 1))
         if part in _ENTERING:
             typed = _typed(ways)
             if typed is None or len(typed[1]) != 1:
@@ -1129,7 +1252,7 @@ class _Walk:
         object a local names (`x = x.strip()`), as no type is read of such a call (`_type`). Bound so and otherwise
         only so, a name answers every load alike, and no flow is read for it: a third of the standard library's flows
         were of such names (measured for 0.5.0)."""
-        if how[0] != "made" or len(how[1]) < 2:
+        if how[0] not in ("made", "passed") or len(how[1]) < 2:
             return False
         where, binder = self._where(how[2], how[1][0], how[3])
         kinds = {one[0] for one in binder.names.get(how[1][0], ())} if where == "local" else {"import"}
@@ -1225,6 +1348,8 @@ class _Walk:
         which read as an outside class's object's member)."""
         if (parts := _module_of(call)) is not None:
             return RawUse(user, line, name, kind, "dynamic", (*parts, *members)[:PARTS], at=len(parts))
+        if (passed := self._passed(scope, call, line)) is not None:
+            return RawUse(user, line, name, kind, "passed", members=members[:PARTS], classes=(passed,))
         return self._object(
             (user, line, name, kind), callee[:PARTS], ((scope, line),), False, members[:PARTS], kind == "call"
         )
@@ -1423,8 +1548,24 @@ def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scop
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and (callee := _chain(node.value.func)):
         if (parts := _module_of(node.value)) is not None:
             return ("module", callee, scope, node.lineno, parts)
+        if callee[-1] in _PASSING:
+            return ("passed", callee, scope, node.lineno, node.value)
         return ("made", callee, scope, node.lineno)
     return ("other",)
+
+
+def _unpassed(ways: list[_How]) -> list[_How]:
+    """`ways`, each binding to a call that may return its argument read as a constructor's object (`made`), as it was
+    before such a call was read, for a `with` over a name bound so (`_Walk._element`): `link` reads the standard
+    library's as of no class known (`_UNTYPED`), `contextlib.closing`'s as its `closing` object."""
+    if not any(how[0] == "passed" for how in ways):  # as most are
+        return ways
+    return [("made", *how[1:4]) if how[0] == "passed" else how for how in ways]
+
+
+def _plain_call(chain: tuple[str, ...]) -> tuple[str, ...]:
+    """A callee's dotted name without what marks a `with`'s target, `__enter__()` (`_entered`)."""
+    return chain[:-1] if chain[-1:] and chain[-1] in _ENTERING else chain
 
 
 def _typed(ways: list[_How]) -> tuple[tuple[str, ...], tuple[tuple[_Scope, int], ...], bool] | None:
@@ -1496,7 +1637,7 @@ _CLASSED = frozenset({"typed", "made", "module"})
 
 #: The ways of binding a name that say what its value is: where a name is bound so and another way too, which of them
 #: reach a load is read (`_Flow`); any set of the other ways gives no class, so none is read for them.
-_RESOLVING = frozenset({"import", "receiver", "typed", "union", "made", "module", "def", "class", "item"})
+_RESOLVING = frozenset({"import", "receiver", "typed", "union", "made", "module", "passed", "def", "class", "item"})
 #: The ways whose binding's value, read alone, is a use: an import's module or name, and a class the function made.
 _NAMING = frozenset({"import", "class"})
 
@@ -1513,7 +1654,7 @@ def _may_differ(ways: list[_How]) -> bool:
     functions read so read nothing new, measured)."""
     if len(ways) < 2 or not any(how[0] in _RESOLVING for how in ways):
         return False
-    return len({(how[0], how[1], how[4]) if how[0] == "module" else how[:2] for how in ways}) > 1
+    return len({(how[0], how[1], how[4]) if how[0] in ("module", "passed") else how[:2] for how in ways}) > 1
 
 
 def _shared(scope: _Scope) -> None:
@@ -2204,6 +2345,8 @@ def _entered(node: ast.expr, scope: _Scope, marker: str) -> _How:
     an `async with`'s `__aenter__`'s (`marker` after the class's name), or a name's object's, read where a load asks;
     any other `other`."""
     if isinstance(node, ast.Call) and (callee := _chain(node.func)) is not None:
+        if callee[-1] in _PASSING:  # `with closing(x) as y`: `y` is `x` (`_Walk._passed_use`)
+            return ("passed", (*callee, marker), scope, node.lineno, node)
         return ("made", (*callee, marker), scope, node.lineno)
     return ("item", node, marker, scope) if isinstance(node, ast.Name) else _OTHER
 

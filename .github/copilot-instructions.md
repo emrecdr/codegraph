@@ -307,7 +307,11 @@ by patching it under CPython.
   `Iterable` or a `Sequence`; a value of no class read here gives none; never a call or a type past a class
   (`Model.model_validate()`'s result); a name bound once to `import_module` of a literal is the module it names, read on
   as an import's binding (amb #1176), and so is a call of such a call's result; any other `importlib.import_module`
-  result is of no class known, never outside (`link._UNTYPED`, the owner's approval of 2026-12-17). A call past a function, a variable, a method or a class whose rest no class here
+  result is of no class known, never outside (`link._UNTYPED`, the owner's approval of 2026-12-17); what `typing.cast`,
+  `copy.copy`, `copy.deepcopy` and `dataclasses.replace` return is the argument's class (`cast`'s declared type), and
+  `with contextlib.closing(x) as y` binds `x`, by the callee's dotted name as the file imports it (`link._PASSING`,
+  uses.py's `RawType.via`), none where a class here may give another (`__copy__`, `__reduce_ex__`, ...) or the argument
+  is not read, never outside. A call past a function, a variable, a method or a class whose rest no class here
   defines reads it and calls what no graph resolves, the signal taken where the walk stops with parts left, never by
   names compared. A patch is one only where its callee is: `patch` bound by a helper here, a local `mock.py`, two
   imports that differ or beside a star that may bind it, and `monkeypatch` or `mocker` a fixture here answers, patch

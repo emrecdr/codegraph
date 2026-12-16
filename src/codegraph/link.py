@@ -126,6 +126,7 @@ from .model import (
     tested_name,
 )
 from .sign import Signs
+from .uses import _ENTERED as ENTERED
 from .uses import _ENTERING as ENTERING
 from .uses import (
     ALIASED,
@@ -1242,11 +1243,28 @@ _ON = {_ITSELF: "class", _EITHER: "", "": "object"}
 #: What a function of the standard library's `re` returns, a final type of Python's own (CPython 3.14: "type
 #: 're.Pattern' is not an acceptable base type"), by the function's dotted name as the file imports it.
 _FINAL = {"re.compile": "re.Pattern", "re.match": "re.Match", "re.search": "re.Match", "re.fullmatch": "re.Match"}
+#: The standard library's functions that return an object they are given (CPython 3.14), by the dotted name the file
+#: imports each by, with the methods a class here on the object's way may define to give back another (`copy` calls
+#: `__copy__`, or reduces the object and makes it again): `typing.cast(T, x)` returns `x`, declared a `T`;
+#: `copy.copy(x)` and `copy.deepcopy(x)` an object of `x`'s class; `dataclasses.replace(x, ...)` one `x.__class__`
+#: makes, as a constructor's object is read (`_on`: one whose `__new__` is defined here may be a subclass's); and
+#: `contextlib.closing(x)` a `closing` object, whose `__enter__` returns `x` (`with closing(x) as y`). uses.py reads the
+#: argument's class (`RawType.via`, `_Walk._passed`); read as an object of a class outside, a member's call of what
+#: they return was `external` (the owner's approval of 2026-12-17: 36 `typing.cast` calls of site-packages).
+_PASSING: dict[str, tuple[str, ...]] = {
+    "typing.cast": (),
+    "copy.copy": ("__copy__", "__reduce_ex__", "__reduce__"),
+    "copy.deepcopy": ("__deepcopy__", "__reduce_ex__", "__reduce__"),
+    "dataclasses.replace": (),
+    "contextlib.closing": (),
+}
 #: The standard library's functions whose result is of no class the callee says, by the function's dotted name as the
 #: file imports it: `importlib.import_module` returns a module, which may be a file here (CPython 3.14), so its result
 #: read as an object of a class outside the repository made each member's call `external` (29 of adk-review's calls;
-#: the owner's approval of 2026-12-17). A name bound once to its call of a literal is the module (uses.py's `dynamic`).
-_UNTYPED = frozenset({"importlib.import_module"})
+#: the owner's approval of 2026-12-17); a name bound once to its call of a literal is the module (uses.py's
+#: `dynamic`). So are `_PASSING`'s, but `contextlib.closing`'s object, where the argument's class is not read: bound
+#: by an alias of the function, by a function's own import, or a name bound to two such calls.
+_UNTYPED = frozenset({"importlib.import_module", *_PASSING}) - {"contextlib.closing"}
 
 
 class _Uses:
@@ -1466,6 +1484,8 @@ class _Uses:
                 return self._among(path, raw, read=read)
             case "python":
                 return self._python(raw.chain, raw.members, declared=raw.dispatch, read=read)
+            case "passed":
+                return self._passed(path, raw, read=read)
             case _:
                 return [_NOWHERE]
         if place is None:
@@ -1484,6 +1504,43 @@ class _Uses:
                 return [] if read else [_NOWHERE]
             return self._python((_FINAL[called],), raw.members, declared=False, read=read)
         return self._object(place, raw.members, raw.dispatch, strict=bool(raw.patcher), read=read, on=raw.on)
+
+    def _passed(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
+        """`raw.members` of what a call returns that may be the standard library's function returning an object it is
+        given (uses.py's `passed`): where the callee, `raw.classes`' one's `via`, is that function (`_passing`), of the
+        argument's class that `RawType` names (`_given_back`), `contextlib.closing`'s only past its `__enter__`; else
+        of what the callee's call returns, as any call's object is read (`_member`), a `closing` object among them."""
+        one = raw.classes[0]
+        called, members = self._passing(path, one.via), raw.members
+        if called == "contextlib.closing" and members[0] == ENTERED and len(members) > 1:
+            members = members[1:]
+        elif not called or called == "contextlib.closing":
+            made = RawUse(raw.user, raw.line, raw.name, raw.kind, "module", one.via, members, on="object")
+            return self._reach(path, made, read=read)
+        if (typed := self._given_back(path, replace(one, via=()), called)) is None:
+            return [] if read else [_NOWHERE]
+        return self._on(typed, members, strict=bool(raw.patcher), read=read)
+
+    def _passing(self, path: str, via: tuple[str, ...]) -> str:
+        """The standard library's function a call of `via` is, among those that return an object they are given
+        (`_PASSING`), by its dotted name as the file imports it and its last name as written, where no file here
+        answers it; "" for any other, a function here of the name among them."""
+        name = self.graph._imported_as(path, ".".join(via))
+        if name not in _PASSING or name.rpartition(".")[2] != via[-1] or not self._of_stdlib(path, via[0]):
+            return ""
+        return name if self._reach(path, RawUse("", 0, "", "annotation", "module", via)) == [_OUTSIDE] else ""
+
+    def _given_back(self, path: str, one: RawType, called: str) -> _Typed:
+        """The class of the object `called` returns, given one of the class `one` names: that class, of no class known
+        where a class here on its way, or below it where a subclass's object may be it, defines a method by which
+        `copy` gives back another (`_PASSING`: `Own.__copy__` returning a `Cfg`, CPython 3.14)."""
+        if (typed := self._class_of(path, one)) is None or not _PASSING[called]:
+            return typed
+        cls = _classness(typed[0])[0]
+        if self.kinds.get(cls) != "class":
+            return typed
+        held = [cls, *(self.graph._subclasses(cls) if typed[1] else ())]
+        return None if any(self.graph.lookup(each, name) for each in held for name in _PASSING[called]) else typed
 
     def _start(self, path: str, raw: RawUse) -> _Place | _Reach | None:
         """Where a use's name leads from where its root binds its first part, before its members."""
@@ -1979,13 +2036,22 @@ class _Uses:
         """The class a `RawType` names, read as a use's name is from where it was written, and whether a subclass's
         object may be it: a class here by its id, one outside the repository by its name after `_OUTSIDE_CLASS`, as
         the file's import spells it (two classes outside agree only where they are spelled the same)."""
-        if one.root == "unknown":
+        if one.root == "unknown" and not one.via:
             return None
-        key = (path, one.root, one.chain, one.at, one.exact)
+        key = (path, one.root, one.chain, one.at, one.exact, one.via)
         if key not in self.classes:
             self.classes[key] = None  # a class whose reading rests on itself is none
-            self.classes[key] = self._class_read(path, one)
+            self.classes[key] = self._passed_class(path, one) if one.via else self._class_read(path, one)
         return self.classes[key]
+
+    def _passed_class(self, path: str, one: RawType) -> _Typed:
+        """What a call returns that may be a standard library function's that returns its argument (uses.py's
+        `RawType.via`): that argument's class where the callee is that function (`_passing`, `_given_back`), else the
+        callee's call's result, as a constructor's object is read, a `closing` object among them."""
+        called = self._passing(path, one.via)
+        if called and called != "contextlib.closing":
+            return self._given_back(path, replace(one, via=()), called)
+        return self._class_of(path, RawType(one.owner, one.line, "module", one.via, 0, True))
 
     def _class_read(self, path: str, one: RawType, *, named: bool = False) -> tuple[str, bool] | None:
         """`_class_of`'s reading, the class itself (`type[C]`, uses.py's `CLASS_OF`) or either (`EITHER_OF`) marked

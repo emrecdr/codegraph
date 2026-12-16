@@ -51,7 +51,10 @@ applyTo: "src/codegraph/**/*.py"
   whose type is a call or a name past a class, `Model.model_validate()`, is of no class here. A name bound once, by
   assignment, to `import_module` of a literal is the module it names (`uses.Root`'s `dynamic`, amb #1176), as is a call
   of such a call's result; never one bound twice, beside a star, by `__import__` (the top package) or to a relative
-  name, any other `importlib.import_module` result of no class known, never outside (`link._UNTYPED`). A fixture request resolves as
+  name, any other `importlib.import_module` result of no class known, never outside (`link._UNTYPED`). What
+  `typing.cast`, `copy.copy`, `copy.deepcopy`, `dataclasses.replace` and `with contextlib.closing(x) as y` give is the
+  argument's class (`link._PASSING`, `RawType.via`), by the callee's dotted name as the file imports it, none where a
+  class here may give another or the argument is not read, never outside. A fixture request resolves as
   pytest 9.2 resolves it (`link._Fixtures`), checked with its `--fixtures-per-test`. A patch's target
   (`uses._patch_target`: `mock.patch("a.b.c")`, `mocker.patch`, `monkeypatch.setattr("a.b.c", v)` and `delattr`,
   `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", v)` and `delattr(x, "m")`, `_patched_member`) is a `read`,

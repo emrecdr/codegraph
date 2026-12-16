@@ -4718,6 +4718,66 @@
           ]
         }
       }
+    },
+    {
+      "name": "a standard library function that returns an object it is given gives the argument's class: typing.cast's declared type, copy.copy's and dataclasses.replace's object, closing's __enter__; a class here whose __copy__ may give another, and closing's own object, none of it",
+      "from": "The owner's approval of 2026-12-17 (codegraph's next release, accuracy item 2), against CPython 3.14: chained(Cfg()) runs Cfg.run three times, entered() once; copied() runs Cfg.run though its argument is an Own (Own.__copy__ returns a Cfg), so it reads no class; closed() raises AttributeError, a closing object having no run. Each read as an outside class's object was `external`. Real call: adk-review tui/tui/commands.py:68, `host = cast(\"_PaletteHost\", self.app)`, whose members the next lines read",
+      "files": {
+        "m.py": "import copy\nimport dataclasses\nimport typing\nfrom contextlib import closing\n\n\n@dataclasses.dataclass\nclass Cfg:\n    name: str = \"\"\n\n    def run(self):\n        return \"Cfg.run\"\n\n    def close(self):\n        pass\n\n\nclass Own:\n    def __copy__(self):\n        return Cfg()\n\n    def run(self):\n        return \"Own.run\"\n\n\ndef chained(x):\n    return typing.cast(\"Cfg\", x).run(), copy.copy(Cfg()).run(), dataclasses.replace(Cfg(), name=\"b\").run()\n\n\ndef copied():\n    return copy.copy(Own()).run()\n\n\ndef entered():\n    with closing(Cfg()) as one:\n        return one.run()\n\n\ndef closed():\n    return closing(Cfg()).run()\n"
+      },
+      "callers": {
+        "m.py::Cfg.run": [
+          "m.py::chained",
+          "m.py::entered"
+        ],
+        "m.py::Own.run": []
+      },
+      "reads": {
+        "m.py::chained": {
+          "typing.cast().run": [
+            [
+              "local",
+              "m.py::Cfg.run"
+            ]
+          ],
+          "copy.copy().run": [
+            [
+              "local",
+              "m.py::Cfg.run"
+            ]
+          ],
+          "dataclasses.replace().run": [
+            [
+              "local",
+              "m.py::Cfg.run"
+            ]
+          ]
+        },
+        "m.py::copied": {
+          "copy.copy().run": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        },
+        "m.py::entered": {
+          "one.run": [
+            [
+              "local",
+              "m.py::Cfg.run"
+            ]
+          ]
+        },
+        "m.py::closed": {
+          "closing().run": [
+            [
+              "external",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }

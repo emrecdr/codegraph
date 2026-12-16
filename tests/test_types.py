@@ -680,6 +680,95 @@ def test_a_with_s_target_is_of_the_class_its_context_manager_s_enter_declares(co
     assert bool(calling(g)) is called
 
 
+PASSED = (
+    "import copy\nimport dataclasses\nimport typing\nfrom contextlib import closing\nfrom copy import deepcopy\n"
+    "from typing import cast\nfrom helpers import replace\n"
+    "@dataclasses.dataclass\nclass Cfg:\n    name: str = ''\n    def run(self):\n        pass\n"
+    "    def close(self):\n        pass\n"
+    "class Own:\n    def __copy__(self):\n        return Cfg()\n    def run(self):\n        pass\n"
+    "class Tree:\n    def view(self):\n        v = copy.copy(self)\n        v.run()\n    def run(self):\n        pass\n"
+    "def chained(x):\n"
+    "    typing.cast(Cfg, x).run()\n"
+    "    copy.copy(Cfg()).run()\n"
+    "    deepcopy(Cfg()).run()\n"
+    "    dataclasses.replace(Cfg(), name='b').run()\n"
+    "    copy.copy(x).run()\n"
+    "    copy.copy(Own()).run()\n"
+    "    closing(Cfg()).run()\n"
+    "    replace(Cfg()).run()\n"
+    "def bound(x):\n"
+    "    c = cast('Cfg', x)\n    c.run()\n"
+    "    d = copy.copy(Cfg())\n    d.run()\n"
+    "    with closing(Cfg()) as e:\n        e.run()\n"
+    "class Holder:\n    def __init__(self, x):\n        self.cfg = cast(Cfg, x)\n    def go(self):\n"
+    "        self.cfg.run()\n"
+)
+
+
+def test_a_standard_library_function_that_returns_its_argument_gives_the_argument_s_class() -> None:
+    """The owner's approval of 2026-12-17, against CPython 3.14: `typing.cast(T, x)` returns `x`, declared a `T`;
+    `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)` an object of `x`'s class, where no class here
+    on its way defines `__copy__` (`__deepcopy__`), `__reduce_ex__` or `__reduce__` (`Own()`'s copy is a `Cfg`);
+    `with contextlib.closing(x) as e` binds `x`, while `closing(x)` itself is a `closing` object (its `run` raises
+    AttributeError). Each read as an outside class's object made the call `external` (36 `typing.cast` calls of
+    site-packages); where the argument's class is not known, the result is of no class known, never outside. Read by
+    the callee's dotted name as the file imports it: `helpers.replace` here is no `dataclasses.replace`."""
+    g = graph(
+        {
+            "m.py": PASSED,
+            "helpers.py": (
+                "class Other:\n    def run(self):\n        pass\ndef replace(x) -> Other:\n    return Other()\n"
+            ),
+        }
+    )
+    found = sorted((one.user, one.line, one.status, one.symbol) for one in g.uses if one.name.endswith(".run"))
+    assert found == [
+        ("Holder.go", 46, "local", "m.py::Cfg.run"),
+        ("Tree.view", 23, "local", "m.py::Tree.run"),
+        ("bound", 37, "local", "m.py::Cfg.run"),
+        ("bound", 39, "local", "m.py::Cfg.run"),
+        ("bound", 41, "local", "m.py::Cfg.run"),
+        ("chained", 27, "local", "m.py::Cfg.run"),
+        ("chained", 28, "local", "m.py::Cfg.run"),
+        ("chained", 29, "local", "m.py::Cfg.run"),
+        ("chained", 30, "local", "m.py::Cfg.run"),
+        ("chained", 31, "unresolved", ""),
+        ("chained", 32, "unresolved", ""),
+        ("chained", 33, "external", ""),
+        ("chained", 34, "local", "helpers.py::Other.run"),
+    ]
+
+
+def test_a_call_that_may_return_its_argument_read_no_further_is_of_no_class_never_outside() -> None:
+    """Never guess: where the argument's class is not read, what `typing.cast`, `copy.copy`, `copy.deepcopy` or
+    `dataclasses.replace` returns is of no class known, never an object of a class outside (the owner's approval of
+    2026-12-17): `deepcopy(x, memo)` returns `memo`'s object where it holds one, a subclass here that may be `self`'s
+    defines `__copy__`, a name bound to two such calls that give two classes (one of which is none), a function bound
+    by an alias (`cp`), each checked under CPython 3.14; two that give one class give it (`agreed`)."""
+    g = graph(
+        {
+            "m.py": (
+                "import copy\nfrom copy import copy as cp\n"
+                "class Cfg:\n    def run(self):\n        pass\n"
+                "    def again(self, memo):\n        copy.deepcopy(self, memo).run()\n"
+                "    def view(self):\n        copy.copy(self).run()\n"
+                "class Sub(Cfg):\n    def __copy__(self):\n        return 1\n"
+                "def two(flag):\n    c = copy.copy(Cfg())\n    if flag:\n        c = copy.copy(Sub())\n    c.run()\n"
+                "def alias():\n    cp(Cfg()).run()\n"
+                "def agreed(flag):\n    a = copy.copy(Cfg())\n    if flag:\n        a = copy.copy(Cfg())\n    a.run()\n"
+            )
+        }
+    )
+    assert [one.status for one in g.uses if one.user == "agreed" and one.name == "a.run"] == ["local"]
+    found = sorted((one.user, one.status) for one in g.uses if one.name.endswith(".run") and one.user != "agreed")
+    assert found == [
+        ("Cfg.again", "unresolved"),
+        ("Cfg.view", "unresolved"),
+        ("alias", "unresolved"),
+        ("two", "unresolved"),
+    ]
+
+
 NOTIFY = (
     "from lib import Outside, Remote\n"
     "class Base:\n    def send(self):\n        pass\n"

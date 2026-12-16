@@ -842,7 +842,10 @@ call past it (`Repo.load()`, a classmethod's or an outside factory's undeclared 
 `importlib.import_module("a.b")` or `__import__` names, and a name bound once to `import_module("a.b")`, a function's
 local or the module's own, or a call of its result (`import_module("a.b").f()`), as that module (CPython's answer); any
 other `import_module` result, a name bound twice or to no literal, is of no class known, never outside, as the module
-may be a file here; a member `getattr(x, "m")` names; a patch's target, a
+may be a file here; the object `typing.cast(T, x)` (declared a `T`), `copy.copy(x)`, `copy.deepcopy(x)` and
+`dataclasses.replace(x, ...)` return, of `x`'s class, and the one `with contextlib.closing(x) as y` binds, `x`, by the
+callee's dotted name as the file imports it, of no class known where a class here defines `__copy__` (`__deepcopy__`),
+`__reduce_ex__` or `__reduce__` or the argument is not read, never outside; a member `getattr(x, "m")` names; a patch's target, a
 `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
 `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members), or
 of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names, read

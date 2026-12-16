@@ -441,7 +441,17 @@ empty): a patch's target, checked by patching it under CPython.
   result of `importlib.import_module` (a name bound twice or beside a star, a name that is no literal, a relative one,
   an attribute's) is of no class known, never an object of a class outside, as the module may be a file here
   (`link._UNTYPED`, the owner's approval of 2026-12-17: 29 of adk-review's calls read `external`); `__import__`, the top
-  package, as before. A call past a function, a
+  package, as before. What `typing.cast(T, x)`, `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)`
+  return is of the argument's class (`cast`'s declared `T`, a declaration), and `with contextlib.closing(x) as y` binds
+  `x` (`closing(x)` itself is a `closing` object), each by CPython 3.14: read by the callee's last name as written,
+  bound at the module's top (`uses._Walk._passed`, `RawType.via`, the root `passed`), and by its dotted name as the
+  file imports it, no file here answering it (`link._PASSING`, `_Uses._passing`), else as the callee's call's result;
+  where a class here on the object's way, or below it where a subclass's object may be it, defines `__copy__`
+  (`__deepcopy__`), `__reduce_ex__` or `__reduce__`, or the argument is not read (an alias of the function, a
+  function's own import of it, `deepcopy`'s `memo`, a name bound to two such calls, one inside another), the result is
+  of no class known, never outside (`_UNTYPED`; the owner's approval of 2026-12-17: 36 `typing.cast` calls of
+  site-packages read `external`). Limits, named: a base outside's `__copy__`, `copyreg`'s registrations and `replace`
+  of an object that is no dataclass's (which raises TypeError) are not read. A call past a function, a
   variable, a method or a class whose rest no class here defines reads it and calls what no graph resolves, never it,
   where no class of its value is read as above; where one is, the rest is that object's, and the definition passed is
   read by the name written up to it (`self.writer` beside `self.writer.run()`), which `diff` pairs with a head's use
