@@ -437,7 +437,11 @@ empty): a patch's target, checked by patching it under CPython.
   test's patch) is not read, a limit; never through a call or a type that goes past a class (`Model.model_validate()`'s
   result, `x: Model.Missing`), which is of no class here. A name bound once, by assignment, to `import_module` of a
   literal, a function's local or at the module's top, is the module the string names, read on as an import's binding
-  (amb #1176; `__import__`, a relative name, a name bound twice or beside a star, as before). A call past a function, a
+  (amb #1176), and so is a call of such a call's result (`import_module("a.b").f()`, `uses._Walk._made`); any other
+  result of `importlib.import_module` (a name bound twice or beside a star, a name that is no literal, a relative one,
+  an attribute's) is of no class known, never an object of a class outside, as the module may be a file here
+  (`link._UNTYPED`, the owner's approval of 2026-12-17: 29 of adk-review's calls read `external`); `__import__`, the top
+  package, as before. A call past a function, a
   variable, a method or a class whose rest no class here defines reads it and calls what no graph resolves, never it,
   where no class of its value is read as above; where one is, the rest is that object's, and the definition passed is
   read by the name written up to it (`self.writer` beside `self.writer.run()`), which `diff` pairs with a head's use

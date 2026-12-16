@@ -292,10 +292,11 @@ def test_a_name_bound_to_import_module_of_a_literal_reaches_the_module_it_names(
 def test_a_name_import_module_may_not_bind_to_one_module_stays_as_it_was() -> None:
     """Never guess, as amb #1176 asked: a name bound twice (two bindings in a function that may both reach the call,
     at the module's top, or again by a function's `global`), to a name that is no literal, to a relative name, or
-    beside a star import that may bind it again, reads as it did; and `__import__("app.plugins")` is none of this
-    rule's, as CPython returns the top package `app`: its result is no type of Python's own, so its member's call is
-    kept, unresolved (codegraph 0.5.0; 0.4.1 dropped it). A binding a later one replaces reaches no call (codegraph
-    0.5.0, amb #1226): CPython runs `app.other`'s `handler` in `replaced`."""
+    beside a star import that may bind it again, is no one module: of no class known, its member's call unresolved,
+    never outside (the owner's approval of 2026-12-17; it read as an outside class's object before); and
+    `__import__("app.plugins")` is none of this rule's, as CPython returns the top package `app`: its result is no type
+    of Python's own, so its member's call is kept, unresolved (codegraph 0.5.0; 0.4.1 dropped it). A binding a later
+    one replaces reaches no call (codegraph 0.5.0, amb #1226): CPython runs `app.other`'s `handler` in `replaced`."""
     files = {
         "app/__init__.py": "",
         "app/plugins.py": "def handler():\n    pass\n",
@@ -344,16 +345,68 @@ def test_a_name_import_module_may_not_bind_to_one_module_stays_as_it_was() -> No
         ("again.py", "", 5, "read", "local", "again.py::plugins"),
         ("rebound.py", "go", 7, "call", "unresolved", ""),
         ("rebound.py", "go", 7, "read", "local", "rebound.py::plugins"),
-        ("run.py", "given", 14, "call", "external", ""),
-        ("run.py", "relative", 17, "call", "external", ""),
+        ("run.py", "given", 14, "call", "unresolved", ""),
+        ("run.py", "relative", 17, "call", "unresolved", ""),
         ("run.py", "replaced", 11, "call", "local", "app/other.py::handler"),
         ("run.py", "top_package", 20, "call", "unresolved", ""),
-        ("run.py", "twice", 7, "call", "external", ""),
+        ("run.py", "twice", 7, "call", "unresolved", ""),
         ("star.py", "", 4, "call", "unresolved", ""),
         ("star.py", "", 4, "read", "local", "star.py::plugins"),
     ]
     assert g.callers("app/plugins.py::handler") == ()
     assert [one.user_id for one in g.callers("app/other.py::handler")] == ["run.py::replaced"]
+
+
+def test_import_module_s_result_read_as_no_module_is_of_no_class_never_outside() -> None:
+    """`importlib.import_module` returns a module, which may be a file here: CPython 3.14 runs `app/plugins.py`'s
+    `handler` for each call below (checked). Read as an object of a class outside the repository, each call was
+    `external` (the owner's approval of 2026-12-17: 29 of adk-review's calls); a result the literal rule does not read
+    as one module (`given`, a name bound twice, a relative name, an attribute, a module's name bound by a call that is
+    no literal) is of no class known, its member's call unresolved and its read no use; a call of a literal's result
+    is a member of the module it names, as a name bound once to it is (`chained`)."""
+    files = {
+        "app/__init__.py": "",
+        "app/plugins.py": "def handler():\n    pass\n",
+        "app/other.py": "def handler():\n    pass\n",
+        "run.py": (
+            "import importlib\n"
+            "from importlib import import_module\n"
+            "def given(name):\n"
+            "    mod = import_module(f'app.{name}')\n"
+            "    mod.handler()\n"
+            "def twice(flag):\n"
+            "    if flag:\n"
+            "        mod = importlib.import_module('app.plugins')\n"
+            "    else:\n"
+            "        mod = importlib.import_module('app.other')\n"
+            "    mod.handler()\n"
+            "def relative():\n"
+            "    importlib.import_module('.plugins', 'app').handler()\n"
+            "class Loader:\n"
+            "    def __init__(self):\n"
+            "        self.mod = importlib.import_module('app.plugins')\n"
+            "    def go(self):\n"
+            "        self.mod.handler()\n"
+            "PLUGINS = import_module(NAME)\n"
+            "def top():\n"
+            "    PLUGINS.handler()\n"
+            "def chained():\n"
+            "    importlib.import_module('app.plugins').handler()\n"
+        ),
+    }
+    g = graph(files)
+    found = [(one.user, one.line, one.kind, one.status) for one in g.uses if one.name.endswith("handler")]
+    assert found == [
+        ("Loader.go", 18, "call", "unresolved"),
+        ("Loader.go", 18, "read", "local"),
+        ("chained", 23, "call", "local"),
+        ("given", 5, "call", "unresolved"),
+        ("relative", 13, "call", "unresolved"),
+        ("top", 21, "call", "unresolved"),
+        ("top", 21, "read", "local"),
+        ("twice", 11, "call", "unresolved"),
+    ]
+    assert [one.user_id for one in g.callers("app/plugins.py::handler")] == ["run.py::chained"]
 
 
 def test_a_decorator_a_signature_a_base_a_variable_s_value_and_the_module_s_own_code_each_use_their_names() -> None:

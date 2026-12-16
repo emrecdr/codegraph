@@ -840,7 +840,9 @@ is of no class known. Any other builtin function's result (`next(it)`, `getattr(
 `__import__`) may be an object of a class here: a member's call on it is kept, unresolved (0.4.1 dropped it). Never by a
 call past it (`Repo.load()`, a classmethod's or an outside factory's undeclared result, is of no class here). A module
 `importlib.import_module("a.b")` or `__import__` names, and a name bound once to `import_module("a.b")`, a function's
-local or the module's own, as that module (CPython's answer); a member `getattr(x, "m")` names; a patch's target, a
+local or the module's own, or a call of its result (`import_module("a.b").f()`), as that module (CPython's answer); any
+other `import_module` result, a name bound twice or to no literal, is of no class known, never outside, as the module
+may be a file here; a member `getattr(x, "m")` names; a patch's target, a
 `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
 `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members), or
 of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names, read

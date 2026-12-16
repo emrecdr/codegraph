@@ -4672,6 +4672,52 @@
           ]
         }
       }
+    },
+    {
+      "name": "import_module's result read as no one module is of no class known, never an object of a class outside; a call of a literal's result is a member of the module it names",
+      "from": "The owner's approval of 2026-12-17 (codegraph's next release, accuracy item 1), against CPython 3.14: given('plugins') runs app/plugins.py's handler, given('other') app/other.py's, chained() and Loader().go() app/plugins.py's; each read as an outside class's object's member was `external`. Real call: adk-review tests/test_engine.py:176, `importlib.import_module(\"adk_review.judge.config\").build_model()`",
+      "files": {
+        "app/__init__.py": "",
+        "app/plugins.py": "def handler():\n    return \"plugins\"\n",
+        "app/other.py": "def handler():\n    return \"other\"\n",
+        "run.py": "import importlib\n\n\ndef given(name):\n    mod = importlib.import_module(f\"app.{name}\")\n    return mod.handler()\n\n\ndef chained():\n    return importlib.import_module(\"app.plugins\").handler()\n\n\nclass Loader:\n    def __init__(self):\n        self.mod = importlib.import_module(\"app.plugins\")\n\n    def go(self):\n        return self.mod.handler()\n"
+      },
+      "callers": {
+        "app/plugins.py::handler": [
+          "run.py::chained"
+        ],
+        "app/other.py::handler": []
+      },
+      "reads": {
+        "run.py::given": {
+          "mod.handler": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        },
+        "run.py::chained": {
+          "importlib.import_module().handler": [
+            [
+              "local",
+              "app/plugins.py::handler"
+            ]
+          ]
+        },
+        "run.py::Loader.go": {
+          "self.mod.handler": [
+            [
+              "local",
+              "run.py::Loader.mod"
+            ],
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }

@@ -772,7 +772,7 @@ class _Walk:
                 self._push([*root.args, *(one.value for one in root.keywords)], scope, user, False)
             else:
                 name = f"{'.'.join(callee)}().{written}"
-                self.loads.append((1, scope, callee, members, node.lineno, kind, user, name))
+                self.loads.append((1, scope, callee, members, node.lineno, kind, user, name, root))
                 self._one(root, scope, user, False)
             return
         if kind == "call" and not isinstance(root, _LITERALS):  # a literal's method is Python's own
@@ -1209,9 +1209,22 @@ class _Walk:
         return RawUse(user, line, name, kind, "expression") if kind == "call" else None
 
     def _made(
-        self, scope: _Scope, callee: tuple, members: tuple, line: int, kind: UseKind, user: str, name: str
+        self,
+        scope: _Scope,
+        callee: tuple,
+        members: tuple,
+        line: int,
+        kind: UseKind,
+        user: str,
+        name: str,
+        call: ast.Call,
     ) -> RawUse | None:
-        """`Cls(...).m`: a member of the object a class makes, exactly that class's."""
+        """`Cls(...).m`: a member of the object a class makes, exactly that class's; `import_module("a.b").m`, a member
+        of the module the literal names (`_module_of`), as a name bound once to it is (the owner's approval of
+        2026-12-17: CPython 3.14 runs adk-review's `importlib.import_module("adk_review.judge.config").build_model()`,
+        which read as an outside class's object's member)."""
+        if (parts := _module_of(call)) is not None:
+            return RawUse(user, line, name, kind, "dynamic", (*parts, *members)[:PARTS], at=len(parts))
         return self._object(
             (user, line, name, kind), callee[:PARTS], ((scope, line),), False, members[:PARTS], kind == "call"
         )
@@ -1475,7 +1488,7 @@ _ALIASED = "=type"
 #: `link` reads where the alias annotates or is called: no qualified name holds it.
 ALIASED = ".<alias>"
 #: How a binding gives a class: declared, a constructor's object, and `import_module`'s value bound otherwise than
-#: once, read as a constructor's as before.
+#: once, read as a constructor's, whose result `link` reads as of no class known (`_UNTYPED`).
 _CLASSED = frozenset({"typed", "made", "module"})
 
 

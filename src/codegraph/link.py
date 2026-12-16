@@ -1242,6 +1242,11 @@ _ON = {_ITSELF: "class", _EITHER: "", "": "object"}
 #: What a function of the standard library's `re` returns, a final type of Python's own (CPython 3.14: "type
 #: 're.Pattern' is not an acceptable base type"), by the function's dotted name as the file imports it.
 _FINAL = {"re.compile": "re.Pattern", "re.match": "re.Match", "re.search": "re.Match", "re.fullmatch": "re.Match"}
+#: The standard library's functions whose result is of no class the callee says, by the function's dotted name as the
+#: file imports it: `importlib.import_module` returns a module, which may be a file here (CPython 3.14), so its result
+#: read as an object of a class outside the repository made each member's call `external` (29 of adk-review's calls;
+#: the owner's approval of 2026-12-17). A name bound once to its call of a literal is the module (uses.py's `dynamic`).
+_UNTYPED = frozenset({"importlib.import_module"})
 
 
 class _Uses:
@@ -1465,13 +1470,20 @@ class _Uses:
                 return [_NOWHERE]
         if place is None:
             return []
-        strict = bool(raw.patcher)
-        if raw.members and (final := self._final(path, raw.chain, place)):
-            return self._python((final,), raw.members, declared=False, read=read)
         if raw.members:
-            return self._object(place, raw.members, raw.dispatch, strict=strict, read=read, on=raw.on)
+            return self._member(path, raw, place, read=read)
         # `cls()` in a class method: the class, or a subclass's, made
-        return [(*one[:4], raw.dispatch and bool(one[2])) for one in self._walk(place, strict=strict)]
+        return [(*one[:4], raw.dispatch and bool(one[2])) for one in self._walk(place, strict=bool(raw.patcher))]
+
+    def _member(self, path: str, raw: RawUse, place: _Place | _Reach, *, read: bool) -> list[_Reach]:
+        """`raw.members` of the object `place` names a class of: an object of a final type of Python's own where a call
+        of `raw.chain` is `re`'s that returns one (`_FINAL`), of no class known where it is the standard library's that
+        says none (`_UNTYPED`: a member read is no use, a call unresolved), else of the class (`_object`)."""
+        if called := self._called(path, raw.chain, place):
+            if called in _UNTYPED:
+                return [] if read else [_NOWHERE]
+            return self._python((_FINAL[called],), raw.members, declared=False, read=read)
+        return self._object(place, raw.members, raw.dispatch, strict=bool(raw.patcher), read=read, on=raw.on)
 
     def _start(self, path: str, raw: RawUse) -> _Place | _Reach | None:
         """Where a use's name leads from where its root binds its first part, before its members."""
@@ -1604,14 +1616,15 @@ class _Uses:
             found[name] = list(dict.fromkeys([*held, *(one for cls in held for one in self.graph._subclasses(cls))]))
         return found
 
-    def _final(self, path: str, chain: tuple[str, ...], place: _Place | _Reach) -> str:
-        """The final type of Python's own a call of `chain` gives, where it is the standard library's `re` function
-        that returns one (`_FINAL`); "" for any other, a file here answering `import re` among them."""
-        final = _FINAL.get(self.graph._imported_as(path, ".".join(chain)), "")
-        if not final or not self._of_stdlib(path, chain[0]):
+    def _called(self, path: str, chain: tuple[str, ...], place: _Place | _Reach) -> str:
+        """The standard library's function a call of `chain` is, by its dotted name as the file imports it, where its
+        result is read apart: a final type of Python's own (`_FINAL`, `re`'s), or of no class the callee says
+        (`_UNTYPED`); "" for any other, a file here answering `import re` among them."""
+        name = self.graph._imported_as(path, ".".join(chain))
+        if (name not in _FINAL and name not in _UNTYPED) or not self._of_stdlib(path, chain[0]):
             return ""
         reached = self._walk(place)
-        return final if len(reached) == 1 and reached[0] == _OUTSIDE else ""
+        return name if len(reached) == 1 and reached[0] == _OUTSIDE else ""
 
     def _of_stdlib(self, path: str, name: str) -> bool:
         """Whether the import binding `name` in `path` is of a standard library module, no file here answering it."""
@@ -1994,10 +2007,13 @@ class _Uses:
         if len(reached) != 1:
             return None
         status, _target, symbol, _candidates, _dispatch = reached[0]
-        if status == "external" and (final := _FINAL.get(self.graph._imported_as(path, ".".join(one.chain)))):
-            return (f"{_PYTHON_CLASS}{final}", False) if self._of_stdlib(path, one.chain[0]) else None
+        name = self.graph._imported_as(path, ".".join(one.chain)) if status == "external" else ""
+        if name in _FINAL:
+            return (f"{_PYTHON_CLASS}{_FINAL[name]}", False) if self._of_stdlib(path, one.chain[0]) else None
+        if name in _UNTYPED:  # `self.m = importlib.import_module(...)`: of no class known, never outside
+            return None
         if status == "external":
-            return f"{_OUTSIDE_CLASS}{self.graph._imported_as(path, '.'.join(one.chain))}", not one.exact
+            return f"{_OUTSIDE_CLASS}{name}", not one.exact
         kind = self.kinds.get(symbol) if status == "local" and not named else None
         if kind in _CALLABLE:  # its call's result: its declared return
             return self._value(symbol)
