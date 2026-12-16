@@ -4474,6 +4474,30 @@
           ]
         }
       }
+    },
+    {
+      "name": "a patch of a member none of an object's classes defines is kept unresolved, as on one class's object; one told to let the member be builds",
+      "from": "Review rounds 1 and 2 of codegraph 0.5.1, against CPython 3.14 and pytest 9.2: n is an Email on one run and an Sms on the other, neither defines `missing`, so `monkeypatch.setattr(n, \"missing\", 1)` raises AttributeError on both (the test's `pytest.raises` passes), and the target is kept, unresolved, for a comparison of two graphs to find (amb #1180), where 0.5.0 left no record; `raising=False` sets `gone` on either and runs, no use, where 0.5.1's first fix raised IndexError in build, and the read of `n.gone` after it is unresolved, as a read of a member no class here defines is (an assignment from outside, a patch's among them, is not read, a named limit). Real patch: adk-review's own tests patch an object's method by name with monkeypatch.setattr",
+      "files": {
+        "n.py": "class Email:\n    def send(self):\n        return \"email\"\n\n\nclass Sms:\n    def send(self):\n        return \"sms\"\n",
+        "tests/test_n.py": "import pytest\n\nfrom n import Email, Sms\n\n\n@pytest.mark.parametrize(\"flag\", [True, False])\ndef test_missing(monkeypatch, flag):\n    if flag:\n        n = Email()\n    else:\n        n = Sms()\n    with pytest.raises(AttributeError):\n        monkeypatch.setattr(n, \"missing\", 1)\n    monkeypatch.setattr(n, \"gone\", 1, raising=False)\n    assert n.gone == 1\n"
+      },
+      "reads": {
+        "tests/test_n.py::test_missing": {
+          "n.missing": [
+            [
+              "unresolved",
+              ""
+            ]
+          ],
+          "n.gone": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }

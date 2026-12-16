@@ -1489,6 +1489,10 @@ class _Uses:
         patch's target is read `strict`, as on one class's object (`_object`): a class that lacks the member adds none,
         its object raising, and where every class lacks it the target is kept, its stop at a class (`_target`), a base
         outside's first, which may hold it (review round 1 of 0.5.1: it left no record, so `diff` never found it)."""
+        if (
+            not raw.members
+        ):  # the object itself, a lenient patch's owner (`_let_be`): it exists, review round 2 of 0.5.1
+            return []
         kept = self.passed
         held: list[list[_Reach]] = []
         lacking: list[_Reach] = []

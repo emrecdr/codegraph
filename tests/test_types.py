@@ -943,6 +943,47 @@ def test_a_patch_of_a_member_no_candidate_class_defines_is_kept_unresolved(bound
     ]
 
 
+@pytest.mark.parametrize(
+    "patch",
+    ["monkeypatch.setattr(n, 'missing', 1, raising=False)", "mock.patch.object(n, 'missing', create=True)"],
+    ids=["raising=False", "create=True"],
+)
+def test_a_lenient_patch_of_a_member_no_candidate_class_defines_builds_and_is_no_use(patch: str) -> None:
+    """Review round 2 of 0.5.1: a patch told to let a missing member be (`_let_be`) re-reads its owner, the object
+    itself, which no candidate class's reading took with no member: `build` raised IndexError. The object exists, so
+    the patch runs and is no use, as on one class's object (pytest 9.2, CPython 3.14)."""
+    code = f"from unittest import mock\n{NOTIFY}def test_x(monkeypatch, n: Email | Sms):\n    {patch}\n"
+    g = graph({"tests/test_n.py": code})
+    assert [one for one in g.uses if one.name == "n.missing"] == []
+
+
+def test_a_test_s_parameter_whose_union_names_no_class_here_is_of_no_class_a_limit() -> None:
+    """Review round 2 of 0.5.1, a named limit: a union member that names something here that is no class (a
+    `TypeVar`, a variable) leaves the object of no class in `link`, after `uses` read the union, so the fixture's value
+    is not read beside it, as it is for a union `uses` reads no class in (`Config | dict`). Rare; kept unresolved."""
+    g = graph(
+        {
+            "svc.py": "from typing import TypeVar\nT = TypeVar('T')\nclass Config:\n    def get(self):\n        pass\n",
+            "tests/conftest.py": "import pytest\nfrom svc import Config\n@pytest.fixture\ndef cfg() -> Config:\n"
+            "    return Config()\n",
+            "tests/test_c.py": "from svc import Config, T\ndef test_x(cfg: Config | T):\n    cfg.get()\n",
+        }
+    )
+    assert [one.status for one in g.uses if one.name == "cfg.get"] == ["unresolved"]
+
+
+def test_a_union_of_as_many_nodes_as_the_bound_is_read() -> None:
+    """Review round 2 of 0.5.1: `_union` reads a union of `PARTS` nodes, as its docstring says; one more is refused."""
+    from codegraph.uses import PARTS
+
+    members = " | ".join(f"C{i}" for i in range(PARTS // 2))
+    classes = "".join(f"class C{i}:\n    def m(self):\n        pass\n" for i in range(PARTS // 2 + 1))
+    for declared, read in ((f"Optional[{members}]", True), (f"Optional[{members} | C{PARTS // 2}]", False)):
+        g = graph({"m.py": f"from typing import Optional\n{classes}def f(x: {declared}):\n    x.m()\n"})
+        (call,) = [one for one in g.uses if one.name == "x.m"]
+        assert (call.status == "ambiguous") is read, declared
+
+
 def test_a_declared_union_rebound_by_a_loop_types_no_use_the_loop_s_binding_reaches() -> None:
     """As a declared parameter bound again by a loop types no use the loop's binding reaches (amb #1223), a union's
     does not: `n.send()` past the loop may be any item's."""

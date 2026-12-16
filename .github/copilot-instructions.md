@@ -280,8 +280,11 @@ by patching it under CPython.
   adding none (amb #1234/#1240; limits: a candidate set holds this project's classes alone, and a member past an
   attribute of each class is untyped); a declared union of classes, a parameter's or a function's annotated
   variable's (`bill: Billing | Card`), read as its classes bound on branches apart are (`uses._union`, `_spread`;
-  0.5.1, amb #1294; one naming `Self` or `Any` of no class; limits: a declared return's, an attribute's, a module
-  variable's or a container element's union, a union alias, `type[A] | type[B]`, of no class); a member of
+  0.5.1, amb #1294; one naming `Self` or `Any` of no class; a parameter's in which `uses` settles no class, as an
+  undeclared parameter, by a fixture's value too; a patch of a member no class of the object defines kept
+  `unresolved`, as on one class's object; limits: a declared return's, an attribute's, a module variable's or a
+  container element's union, a union alias, `type[A] | type[B]`, of no class, and a test's parameter whose union names
+  a `TypeVar` or a variable here takes no fixture's value); a member of
   an object of a type of Python's own (a literal or display, a builtin
   type declared or made, a builtin function's documented own result, `re.compile`'s and `re.match`'s, a declared builtin
   return, such an attribute or module name) is no use, never `external`, unless the object may be a subclass's and a

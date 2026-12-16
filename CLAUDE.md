@@ -378,11 +378,14 @@ empty): a patch's target, checked by patching it under CPython.
   union of classes, a parameter's or a function's annotated variable's (`bill: Billing | Card`, `Optional[Union[A,
   B]]`, quoted), is read as its classes bound on branches apart are (`uses._union`, `_spread`; codegraph 0.5.1,
   adk-review's ask, amb #1294): `A | A` is `A`, a union of Python's own types is Python's own, and a parameter's union
-  no class settles is read as an undeclared parameter, by a fixture's value too; a union naming typing's `Self` or
-  `Any`, `Optional` of two, or a quoted None beside a bar is of no class (review round 1 of 0.5.1); a declared return's,
-  an attribute's, a module variable's or a container element's union, a union alias (`Note = A | B`) and `type[A] |
-  type[B]` are of no class, named limits. A patch of a member none of an object's classes defines is kept,
-  `unresolved`, as on one class's object (`link._Uses._among`, review round 1 of 0.5.1). A member of
+  in which `uses` settles no class (`Config | dict`) is read as an undeclared parameter, by a fixture's value too; a
+  union naming typing's `Self` or `Any`, `Optional` of two, or a quoted None beside a bar is of no class (review round
+  1 of 0.5.1); a declared return's, an attribute's, a module variable's or a container element's union, a union alias
+  (`Note = A | B`) and `type[A] | type[B]` are of no class, named limits, as is a test's parameter whose union names
+  something here that is no class (a `TypeVar`, a variable), which `link` finds of no class after `uses` read it, so
+  its fixture's value is not read (review round 2 of 0.5.1). A patch of a member none of an object's classes defines
+  is kept, `unresolved`, as on one class's object, and is no use where told to let it be (`link._Uses._among`, review
+  rounds 1 and 2 of 0.5.1). A member of
   an object of a type of Python's own is no use, never `external` (codegraph 0.5.0, the owner's approval of 2026-12-15,
   adk-review's yes on the shape in amb #1258): where every binding that may reach it gives a literal, a display or a
   comprehension (exact whatever the module binds `list` to), a builtin type declared or made (`uses._python`, `_OWN`:

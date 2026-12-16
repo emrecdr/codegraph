@@ -1943,7 +1943,7 @@ def _union(node: ast.expr | None) -> tuple[tuple[str, ...], ...]:
     a stack, never by recursion; each member held with where it stands, `_TOP`, `_BAR` or `_SUBSCRIPT`."""
     found: list[tuple[str, ...]] = []
     held: list[tuple[ast.expr | None, int]] = [(node, _TOP)]
-    for _ in range(PARTS):
+    for _ in range(PARTS + 1):  # each node a turn, and one to find none left
         if not held:
             return tuple(dict.fromkeys(found))
         one, stands = held.pop()
