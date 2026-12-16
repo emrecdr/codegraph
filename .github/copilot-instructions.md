@@ -285,7 +285,8 @@ by patching it under CPython.
   `unresolved`, as on one class's object; limits: a declared return's, an attribute's, a module variable's or a
   container element's union, a union alias, `type[A] | type[B]`, of no class, and a test's parameter whose union names
   a `TypeVar` or a variable here takes no fixture's value; a class lacking the member but defining `__getattr__` or
-  `__getattribute__` here leaves the object of no class; `x: A | B = A()` holds an `A`); a member of
+  `__getattribute__` here, or with a subclass here defining it, leaves the object of no class and a patch of it no
+  use; `x: A | B = A()` holds an `A`, as `x: A = A()` does); a member of
   an object of a type of Python's own (a literal or display, a builtin
   type declared or made, a builtin function's documented own result, `re.compile`'s and `re.match`'s, a declared builtin
   return, such an attribute or module name) is no use, never `external`, unless the object may be a subclass's and a

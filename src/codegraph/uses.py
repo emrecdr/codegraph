@@ -1339,10 +1339,10 @@ def _annotated_how(annotation: ast.expr | None, scope: _Scope, line: int, kind: 
 def _narrowed(how: _How, value: ast.expr | None) -> _How:
     """An annotated variable's way, a declared union's narrowed to the class its value constructs, as a type checker
     narrows on assignment: `x: A | B = A()` holds an `A` (review round 3 of 0.5.1: read as the union, `callers(B.go)`
-    listed it); any other value keeps the union's way."""
+    listed it), read as `x: A = A()` is, a declared type (review round 4 of 0.5.1); any other value keeps the union."""
     if how[0] != "union" or not isinstance(value, ast.Call) or (callee := _chain(value.func)) not in how[1]:
         return how
-    return ("made", callee, how[2], how[3])
+    return ("typed", callee, how[2], how[3])
 
 
 def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scope) -> _How:

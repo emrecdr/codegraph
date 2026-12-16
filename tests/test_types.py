@@ -1045,16 +1045,64 @@ def test_a_patch_past_an_attribute_of_several_classes_follows_one_rule(second: s
 
 def test_a_variable_declared_a_union_and_made_one_class_is_that_class() -> None:
     """Review round 3 of 0.5.1: `x: A | B = A()` holds an `A`, as a type checker narrows on assignment (CPython 3.14
-    runs `A.go`), so `callers(B.go)` does not list it; a value of no class of the union keeps the union."""
+    runs `A.go`), so `callers(B.go)` does not list it; a value of no class of the union keeps the union. Narrowed, it
+    reads as `x: A = A()` does, a declared type that dispatches (review round 4 of 0.5.1: one value, one reading)."""
     code = (
         "class A:\n    def go(self):\n        pass\nclass B:\n    def go(self):\n        pass\n"
         "def f(make):\n    x: A | B = A()\n    x.go()\n    y: A | B = make()\n    y.go()\n"
     )
     g = graph({"m.py": code})
-    assert [(one.name, one.status, one.symbol or one.candidates) for one in g.uses if one.name.endswith(".go")] == [
-        ("x.go", "local", "m.py::A.go"),
-        ("y.go", "ambiguous", ("m.py::A.go", "m.py::B.go")),
+    assert [
+        (one.name, one.status, one.symbol or one.candidates, one.dispatch) for one in g.uses if one.name.endswith(".go")
+    ] == [
+        ("x.go", "local", "m.py::A.go", True),
+        ("y.go", "ambiguous", ("m.py::A.go", "m.py::B.go"), True),
     ]
+
+
+FIXTURED = {
+    "svc.py": "class Config:\n    def get(self):\n        pass\nclass Lazy:\n    def __getattr__(self, name):\n"
+    "        return 1\n",
+    "tests/conftest.py": "import pytest\nfrom svc import Config, Lazy\n@pytest.fixture\ndef cfg() -> Config:\n"
+    "    return Config()\n@pytest.fixture\ndef lazy() -> Lazy:\n    return Lazy()\n",
+}
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        "monkeypatch.setattr(cfg, 'missing', 1, raising=False)",
+        "mock.patch.object(cfg, 'missing', 1, create=True)",
+        "monkeypatch.setattr(lazy, 'missing', 1)",
+        "mock.patch.object(x, 'missing', 1)",
+    ],
+    ids=[
+        "lenient on a fixture's value",
+        "create on a fixture's value",
+        "__getattr__ on a fixture's value",
+        "__getattr__ on a declared object",
+    ],
+)
+def test_a_patch_that_runs_on_a_fixture_s_or_a_declared_object_is_no_use(patch: str) -> None:
+    """Review round 4 of 0.5.1: a patch told to let a missing member be runs, and so does one of a member a class
+    answers through `__getattr__` (pytest 9.2's `getattr(target, name)` succeeds): no use, never a target kept as
+    missing, on a fixture's value as on any object."""
+    code = (
+        f"from unittest import mock\nfrom svc import Lazy\ndef test_x(cfg, lazy, monkeypatch, x: Lazy):\n    {patch}\n"
+    )
+    g = graph({**FIXTURED, "tests/test_p.py": code})
+    assert [one.status for one in g.uses if one.name.endswith(".missing")] == []
+
+
+def test_a_member_a_subclass_of_a_union_class_defines_leaves_the_object_of_no_class() -> None:
+    """Review round 4 of 0.5.1 (there before): `x: A | B`'s object may be a subclass's, and `B2(B)` defines `go`, so
+    `x.go()` may run `B2.go` (CPython 3.14: `f(B2())`); of no class known, as `x: B` alone is, never `A.go` certain."""
+    code = (
+        "class A:\n    def go(self):\n        pass\nclass B:\n    pass\nclass B2(B):\n    def go(self):\n"
+        "        pass\ndef f(x: A | B):\n    x.go()\n"
+    )
+    g = graph({"m.py": code})
+    assert [(one.status, one.symbol) for one in g.uses if one.name == "x.go"] == [("unresolved", "")]
 
 
 def test_a_declared_union_rebound_by_a_loop_types_no_use_the_loop_s_binding_reaches() -> None:

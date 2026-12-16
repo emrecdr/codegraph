@@ -1434,6 +1434,8 @@ class _Uses:
         AttributeError or ImportError (review round 1 of 0.4.1, pytest 9.2 and CPython 3.14)."""
         if not any(one[5] == "unresolved" for one in rows) or not (raw.members or len(raw.chain) > 1):
             return rows
+        if len(raw.members) == 1 and raw.root in ("parameter", "candidates"):  # the owner is the object, which exists
+            return [one for one in rows if one[5] != "unresolved"]  # (review rounds 2 and 4 of 0.5.1)
         owner = replace(raw, members=raw.members[:-1]) if raw.members else replace(raw, chain=raw.chain[:-1])
         if any(one[0] == "unresolved" for one in self._reach(path, owner)):
             return rows
@@ -1489,8 +1491,6 @@ class _Uses:
         patch's target is read `strict`, as on one class's object (`_object`): a class that lacks the member adds none,
         its object raising, and where every class lacks it the target is kept, its stop at a class (`_target`), a base
         outside's first, which may hold it (review round 1 of 0.5.1: it left no record, so `diff` never found it)."""
-        if not raw.members:  # the object itself, a lenient patch's owner (`_let_be`): it exists, review round 2
-            return []
         kept = self.passed
         held: list[list[_Reach]] = []
         lacking: list[_Reach] = []
@@ -1527,20 +1527,28 @@ class _Uses:
         answer = self._on(typed, members, strict=strict, read=read)
         if self.passed:
             return None
-        if strict and answer and all(_past(one) and self.kinds.get(one[2]) == "class" for one in answer):
+        if strict and answer and all(_past(reached) and self.kinds.get(reached[2]) == "class" for reached in answer):
             return answer, True
-        if any(_past(reached) for reached in answer) or (not strict and self._answers_late(typed[0], answer)):
+        if any(_past(reached) for reached in answer) or (not strict and self._answers_late(typed, members, answer)):
             return None
         return answer, False
 
-    def _answers_late(self, typed: str, answer: list[_Reach]) -> bool:
-        """Whether a class whose reading reaches no definition may answer the member as the code runs: its own or a
-        base's `__getattr__` or `__getattribute__` here (review round 3 of 0.5.1: `x: A | B`, `B` with `__getattr__`,
-        read `x.go()` as `A.go`, certain, where CPython runs what `B.__getattr__` returns for a `B`)."""
+    def _answers_late(self, typed: tuple[str, bool], members: tuple[str, ...], answer: list[_Reach]) -> bool:
+        """Whether a class whose reading reaches no definition may answer the member as the code runs (`_late`)."""
         if any(one[0] == "local" and one[2] for one in answer):
             return False
-        cls = _classness(typed)[0]
-        return any(self.graph.lookup(cls, name) for name in ("__getattr__", "__getattribute__"))
+        return self._late(_classness(typed[0])[0], members[0], typed[1])
+
+    def _late(self, cls: str, member: str, dispatch: bool) -> bool:
+        """Whether an object of `cls`, whose class here defines no `member`, may still answer it as the code runs: a
+        `__getattr__` or `__getattribute__` here, its class's own or a base's, or, where a subclass's object may be it
+        (it dispatches), a subclass here that defines the member or either (review rounds 3 and 4 of 0.5.1: read as
+        lacking it, `x: A | B` gave `A.go` certain, and a patch of it was kept as missing though it runs). A class's
+        `__getattribute__` is read as answering only what the class lacks, its own members as defined (a limit)."""
+        held = [cls, *(self.graph._subclasses(cls) if dispatch else ())]
+        return any(self.graph.lookup(one, name) for one in held for name in ("__getattr__", "__getattribute__")) or (
+            dispatch and any(self.graph.lookup(one, member) for one in held[1:])
+        )
 
     def _requested(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
         """A member of a test's or a fixture's parameter pytest fills with a fixture's value (codegraph 0.5.0, item 1):
@@ -1836,7 +1844,9 @@ class _Uses:
             made = self.made[cls] = bool(self.graph.lookup(cls, "__new__"))
         dispatch = dispatch or bool(made)
         if not (found := self.graph.lookup(cls, members[0])):
-            if strict:
+            if strict and not self._late(
+                cls, members[0], dispatch
+            ):  # a patch's target its object may still answer runs
                 return [self._stop(cls, False, past=True)]
             reached = self._outside(cls)
             return [] if read and reached == _NOWHERE and members[0] in _EVERY_OBJECT else [reached]
