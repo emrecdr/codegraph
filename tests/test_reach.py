@@ -596,3 +596,26 @@ def test_a_change_of_the_made_init_s_parameters_lists_its_creators_though_no_par
     found = impact(base, strict, {"p.py": Changed((), ((5, 5),))})
     assert found.changed == (Touched("head", "p.py::Model.model_config"),)
     assert [(one.definition, one.via[0].used) for one in found.creators] == [("app.py::make", "p.py::Model")]
+
+
+def test_a_named_tuple_s_subclass_with_its_own_init_still_runs_the_made_new() -> None:
+    """Review round 3 of 0.5.0: a NamedTuple's made method is `__new__`, which runs before any `__init__`, so a
+    subclass's own `__init__` stops nothing: with `y: int = 0` made `y: int`, `NTSub(1)` raises `NT.__new__() missing 1
+    required positional argument: 'y'` (CPython 3.14), and its creators are listed; a subclass's own `__new__`
+    (`NTNew`) runs instead of the made one, and `NTNew(1)` still runs, so it stops the walk, as before."""
+    lib = (
+        "from typing import NamedTuple\n\n\nclass NT(NamedTuple):\n    x: int\n    y: int = 0\n\n\n"
+        "class NTSub(NT):\n    def __init__(self, *a):\n        self.inited = a\n\n\n"
+        "class NTNew(NT):\n    def __new__(cls, *a):\n        return super().__new__(cls, a[0], 0)\n"
+    )
+    app = (
+        "from m import NT, NTNew, NTSub\n\n\ndef make():\n    return NT(1, 2)\n\n\n"
+        "def make_sub():\n    return NTSub(1)\n\n\ndef make_new():\n    return NTNew(1)\n"
+    )
+    base = graph({"m.py": lib, "app.py": app})
+    head = graph({"m.py": lib.replace("    y: int = 0\n", "    y: int\n"), "app.py": app})
+    found = impact(base, head, {"m.py": Changed(((6, 6),), ((6, 6),))})
+    assert [(one.definition, one.via[0].used) for one in found.creators] == [
+        ("app.py::make", "m.py::NT"),
+        ("app.py::make_sub", "m.py::NTSub"),
+    ]

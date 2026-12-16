@@ -57,7 +57,6 @@ from .extract import PYTHON
 from .model import (
     _EVERY_CLASS,
     _MAKER_MARKS,
-    _MAKERS,
     Graph,
     Symbol,
     Use,
@@ -417,8 +416,10 @@ def _taking(graph: Graph, cls: str, takes: Callable[[Symbol], bool]) -> list[str
     """`cls` and each class below it here whose creation passes the change on to the `__init__` Python makes, on
     through each such class: one whose method order runs first a made `__init__` the change reaches (`_passes_on`,
     `takes`: a plain subclass runs its base's, a dataclass below takes its bases' fields first). A class below that
-    defines its own `__init__`, or another way to one, or that no rule signs, is none: it creates the class by its own
-    code, which a call of it does not show."""
+    defines its own `__init__` over a dataclass or a pydantic model, its own `__new__`, another way to one, or that no
+    rule signs, is none: what runs in place of the made method is its own code, which a call of it does not show. Below
+    a NamedTuple an `__init__` is no matter: its made method is `__new__`, which runs first (review round 3 of
+    0.5.0)."""
     found = [cls]
     todo = [cls]
     while todo:
@@ -435,21 +436,26 @@ def _passes_on(graph: Graph, cls: str, takes: Callable[[Symbol], bool]) -> bool:
     maker's (a dataclass, a NamedTuple, a pydantic model), whose made `__init__` stands before every class above it
     (`PlainOverRoot` over `@dataclass OverRoot(Root)` runs the made one, never `Root.__init__`), signed and one the
     change reaches (`takes`: the field among its parameters, or its parameters changed). None where a class on the way
-    defines its own `__init__` or `__new__`, has a base outside, which may, or a decorator, which may make one: `class
-    MixinFirst(Mixin, DC)` runs `Mixin.__init__` (review round 1 of 0.5.0: read through its own class alone, it was
-    listed). The graph keeps no order of bases written on one line, so `class DCFirst(DC, Mixin)`, which CPython runs
-    through `DC`, is left out too: a miss, never a guess."""
-    reached, seen, todo = False, {cls}, [cls]
+    defines its own `__new__`, has a base outside, which may, or a decorator, which may make one, nor where one defines
+    its own `__init__` and a way ends at a dataclass or a pydantic model, whose made method is the `__init__` it
+    replaces: `class MixinFirst(Mixin, DC)` runs `Mixin.__init__` (review round 1 of 0.5.0: read through its own class
+    alone, it was listed). A NamedTuple's made method is `__new__`, which runs before any `__init__`, so below one an
+    `__init__` stops nothing: `NTSub(1)`, `NTSub` defining `__init__`, raises from `NT.__new__` once a field is required
+    (CPython 3.14; review round 3 of 0.5.0: it was left out). The graph keeps no order of bases written on one line, so
+    `class DCFirst(DC, Mixin)`, which CPython runs through `DC`, is left out too: a miss, never a guess."""
+    makers: list[Symbol] = []
+    inits, seen, todo = False, {cls}, [cls]
     while todo:
         if (symbol := graph._by_id.get(here := todo.pop())) is None:
             return False
         if _MAKER_MARKS.intersection(symbol.marks):
             if not (symbol.signed and takes(symbol)):
                 return False
-            reached = True
+            makers.append(symbol)
             continue
-        if any(f"{here}.{own}" in graph._kinds for own in _MAKERS) or _decorated(graph, symbol):
+        if f"{here}.__new__" in graph._kinds or _decorated(graph, symbol):
             return False
+        inits = inits or f"{here}.__init__" in graph._kinds
         for target, written in graph._bases.get(here, ()):
             if graph._kinds.get(target) == "class":
                 if target not in seen:
@@ -457,7 +463,7 @@ def _passes_on(graph: Graph, cls: str, takes: Callable[[Symbol], bool]) -> bool:
                     todo.append(target)
             elif target or graph._imported_as(_file_of(here), written) not in _EVERY_CLASS:
                 return False
-    return reached
+    return bool(makers) and not (inits and any("namedtuple" not in one.marks for one in makers))
 
 
 def _decorated(graph: Graph, symbol: Symbol) -> bool:

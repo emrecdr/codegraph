@@ -534,16 +534,18 @@ Its `Impact` holds sorted tuples:
   changed alone leaves every creation running, and lists none. A subclass here whose creation runs a made `__init__`
   that takes the field, as CPython runs the first up its method order, is followed, and its creators listed too, `via`'s
   `used` the class created: walked up its bases, each way ends at a class maker's taking the field (a dataclass over a
-  plain base's `__init__` makes its own, which stands before it), with no `__init__` or `__new__` of its own on the way,
-  no base outside and no class decorator, any of which may run or make another (`class MixinFirst(Mixin, DC)` runs
-  `Mixin.__init__`). The class is not made changed, so its other users are not swept in, and the field's readers stay
-  its users. One the change changes too is none, one in a test file only with `tests`, one both sides find listed once,
-  the head's; a definition once for each class it creates, by its first call of it (`u()` creating `A(...)` and
-  `B(...)`, a field of each changed, is listed twice); source before tests, listed whole. Limits, named: the graph keeps
-  no order of bases written on one line, so `class DCFirst(DC, Mixin)`, which CPython runs through `DC`, is left out as
-  `MixinFirst` is; a subclass with its own `__init__` is not followed, though its `super().__init__(...)` breaks too, as
-  that call reaches no definition (the made `__init__` is none); a class created another way (`dataclasses.replace`,
-  `model_validate`, `_make`) is not read.
+  plain base's `__init__` makes its own, which stands before it), with no `__new__` of its own on the way, and no
+  `__init__` where a way ends at a dataclass or a pydantic model, whose made `__init__` it replaces (a NamedTuple's made
+  method is `__new__`, which runs first: `NTSub(1)`, `NTSub` defining `__init__`, raises from `NT.__new__` once a field
+  is required), no base outside and no class decorator, any of which may run or make another (`class MixinFirst(Mixin,
+  DC)` runs `Mixin.__init__`). The class is not made changed, so its other users are not swept in, and the field's
+  readers stay its users. One the change changes too is none, one in a test file only with `tests`, one both sides find
+  listed once, the head's; a definition once for each class it creates, by its first call of it (`u()` creating `A(...)`
+  and `B(...)`, a field of each changed, is listed twice); source before tests, listed whole. Limits, named: the graph
+  keeps no order of bases written on one line, so `class DCFirst(DC, Mixin)`, which CPython runs through `DC`, is left
+  out as `MixinFirst` is; a subclass with its own `__init__` is not followed, though its `super().__init__(...)` breaks
+  too, as that call reaches no definition (the made `__init__` is none); a class created another way
+  (`dataclasses.replace`, `model_validate`, `_make`) is not read.
 - What it is at least of: `unresolved`, at each step from the first, the calls no graph resolves that may run what the
   step before reached (`possible_callers`), but those in code listed already; `cut`, at each depth from the first, the
   users the budget left out; and `unparsed`, the files not parsed on a side read.
