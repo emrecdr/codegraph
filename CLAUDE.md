@@ -386,11 +386,13 @@ empty): a patch's target, checked by patching it under CPython.
   its fixture's value is not read (review round 2 of 0.5.1). A patch of a member none of an object's classes defines
   is kept, `unresolved`, as on one class's object, and is no use where told to let it be (`link._Uses._among`, review
   rounds 1 and 2 of 0.5.1); so is one on a fixture's value (`_requested`). A class that lacks the member but defines
-  `__getattr__` or `__getattribute__` here, its own or a base's, or whose subclass here defines it where the object may
-  be a subclass's, may answer it as the code runs: the object is of no class known, for two branches too, and a patch
-  of it runs, no use (`_late`; review rounds 3 and 4 of 0.5.1; a class's `__getattribute__` is read as answering only
-  what the class lacks, its own members as defined, a named limit); and `x: A | B = A()` holds an `A`, read as `x: A =
-  A()` is, narrowed as a type checker narrows on assignment (`uses._narrowed`). A member of
+  `__getattr__` or `__getattribute__` here, its own or a base's, may answer it as the code runs, never where the value
+  is the class itself: an object of several classes is then of no class known, for a call and a patch alike, two
+  branches too, and a patch of it on one class's object runs, no use (`_late`, review rounds 3 to 5 of 0.5.1). Named
+  limits: a class's `__getattribute__` is read as answering only what the class lacks; and a subclass here that
+  defines a member its declared class lacks is not weighed, as a test file's way (`_Ways`), a constructor's exactness
+  and `__new__`'s dispatch would each need reading. `x: A | B = A()` holds an `A`, read as `x: A = A()` is, narrowed
+  as a type checker narrows on assignment (`uses._narrowed`). A member of
   an object of a type of Python's own is no use, never `external` (codegraph 0.5.0, the owner's approval of 2026-12-15,
   adk-review's yes on the shape in amb #1258): where every binding that may reach it gives a literal, a display or a
   comprehension (exact whatever the module binds `list` to), a builtin type declared or made (`uses._python`, `_OWN`:

@@ -1094,15 +1094,67 @@ def test_a_patch_that_runs_on_a_fixture_s_or_a_declared_object_is_no_use(patch: 
     assert [one.status for one in g.uses if one.name.endswith(".missing")] == []
 
 
-def test_a_member_a_subclass_of_a_union_class_defines_leaves_the_object_of_no_class() -> None:
-    """Review round 4 of 0.5.1 (there before): `x: A | B`'s object may be a subclass's, and `B2(B)` defines `go`, so
-    `x.go()` may run `B2.go` (CPython 3.14: `f(B2())`); of no class known, as `x: B` alone is, never `A.go` certain."""
+def test_a_member_a_subclass_of_a_union_class_defines_is_not_weighed_a_limit() -> None:
+    """Review rounds 4 and 5 of 0.5.1, a named limit (there since 0.5.0, two branches too): `x: A | B`'s object may be a
+    subclass's, and `B2(B)` defines `go`, which CPython runs for `f(B2())`; `x.go()` still reads `A.go`. Weighing
+    subclasses needs a test file's way (`_Ways`), a constructor's exactness and `__new__`'s dispatch each read again
+    (round 5: round 4's rule changed library answers by a test file's class); rare, so named, not read."""
     code = (
         "class A:\n    def go(self):\n        pass\nclass B:\n    pass\nclass B2(B):\n    def go(self):\n"
         "        pass\ndef f(x: A | B):\n    x.go()\n"
     )
     g = graph({"m.py": code})
-    assert [(one.status, one.symbol) for one in g.uses if one.name == "x.go"] == [("unresolved", "")]
+    assert [(one.status, one.symbol) for one in g.uses if one.name == "x.go"] == [("local", "m.py::A.go")]
+
+
+def test_a_test_file_s_subclass_changes_no_library_answer() -> None:
+    """Review round 5 of 0.5.1: a class in a test file no way leads to the library's use changes none of its answers:
+    `x.go()` stays `A.go`, and a patch of a member the declared class lacks stays kept, `unresolved`."""
+    g = graph(
+        {
+            "svc.py": "class A:\n    def go(self):\n        pass\nclass Base:\n    pass\n",
+            "lib.py": "from unittest import mock\nfrom svc import A, Base\ndef f(x: A | Base):\n    x.go()\n"
+            "def g(x: Base):\n    mock.patch.object(x, 'missing', 1)\n",
+            "tests/test_z.py": "from svc import Base\nclass Fake(Base):\n    def go(self):\n        pass\n"
+            "    def missing(self):\n        pass\n",
+        }
+    )
+    assert sorted((one.name, one.status, one.symbol) for one in g.uses if one.path == "lib.py" and "." in one.name) == [
+        ("mock.patch.object", "external", ""),
+        ("x.go", "local", "svc.py::A.go"),
+        ("x.missing", "unresolved", ""),
+    ]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "def f(k: type[Lazy]):\n    mock.patch.object(k, 'missing', 1)\n",
+        "class Lazier(Lazy):\n    @classmethod\n    def make(cls):\n        mock.patch.object(cls, 'missing', 1)\n",
+        "class Base:\n    pass\nclass Sub(Base):\n    def missing(self):\n        pass\n"
+        "def f():\n    x: Base | Lazy = Base()\n    mock.patch.object(x, 'missing', 1)\n",
+    ],
+    ids=["type[Lazy]", "a class method's cls", "an exact constructor's object"],
+)
+def test_a_patch_that_raises_is_kept_whatever_an_instance_or_a_subclass_could_answer(code: str) -> None:
+    """Review round 5 of 0.5.1: `__getattr__` answers an instance's lookup, never the class's (CPython 3.14:
+    `mock.patch.object(Lazy, "missing", 1).start()` raises AttributeError), and an exact constructor's object is no
+    subclass's: each patch raises, so its target is kept, `unresolved`."""
+    lazy = "from unittest import mock\nclass Lazy:\n    def __getattr__(self, name):\n        return 1\n"
+    g = graph({"m.py": lazy + code})
+    assert [(one.status, one.symbol) for one in g.uses if one.name.endswith(".missing")] == [("unresolved", "")]
+
+
+def test_a_patch_on_a_union_one_class_may_answer_late_is_of_no_class_as_its_call_is() -> None:
+    """Review round 5 of 0.5.1: where one class of the union answers through `__getattr__`, a patch of `go` on the
+    object reads no class, as the call `x.go()` does, never `A.go` certain."""
+    code = (
+        "from unittest import mock\nclass A:\n    def go(self):\n        pass\nclass Lazy:\n"
+        "    def __getattr__(self, name):\n        return 1\ndef f(x: A | Lazy):\n    mock.patch.object(x, 'go', 1)\n"
+        "    x.go()\n"
+    )
+    g = graph({"m.py": code})
+    assert [(one.kind, one.status, one.symbol) for one in g.uses if one.name == "x.go"] == [("call", "unresolved", "")]
 
 
 def test_a_declared_union_rebound_by_a_loop_types_no_use_the_loop_s_binding_reaches() -> None:

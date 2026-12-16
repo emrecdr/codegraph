@@ -1529,26 +1529,27 @@ class _Uses:
             return None
         if strict and answer and all(_past(reached) and self.kinds.get(reached[2]) == "class" for reached in answer):
             return answer, True
-        if any(_past(reached) for reached in answer) or (not strict and self._answers_late(typed, members, answer)):
+        if any(_past(reached) for reached in answer) or self._answers_late(typed, answer):
             return None
         return answer, False
 
-    def _answers_late(self, typed: tuple[str, bool], members: tuple[str, ...], answer: list[_Reach]) -> bool:
-        """Whether a class whose reading reaches no definition may answer the member as the code runs (`_late`)."""
+    def _answers_late(self, typed: tuple[str, bool], answer: list[_Reach]) -> bool:
+        """Whether a class whose reading reaches no definition may answer the member as the code runs (`_late`), for a
+        call and a patch alike (review round 5 of 0.5.1: a patch read the other class's method as certain); never
+        where the value is the class itself, whose lookup no instance's `__getattr__` answers."""
         if any(one[0] == "local" and one[2] for one in answer):
             return False
-        return self._late(_classness(typed[0])[0], members[0], typed[1])
+        cls, on = _classness(typed[0])
+        return on != "class" and self._late(cls)
 
-    def _late(self, cls: str, member: str, dispatch: bool) -> bool:
-        """Whether an object of `cls`, whose class here defines no `member`, may still answer it as the code runs: a
-        `__getattr__` or `__getattribute__` here, its class's own or a base's, or, where a subclass's object may be it
-        (it dispatches), a subclass here that defines the member or either (review rounds 3 and 4 of 0.5.1: read as
-        lacking it, `x: A | B` gave `A.go` certain, and a patch of it was kept as missing though it runs). A class's
-        `__getattribute__` is read as answering only what the class lacks, its own members as defined (a limit)."""
-        held = [cls, *(self.graph._subclasses(cls) if dispatch else ())]
-        return any(self.graph.lookup(one, name) for one in held for name in ("__getattr__", "__getattribute__")) or (
-            dispatch and any(self.graph.lookup(one, member) for one in held[1:])
-        )
+    def _late(self, cls: str) -> bool:
+        """Whether an object of `cls`, whose class here defines no such member, may still answer it as the code runs:
+        a `__getattr__` or `__getattribute__` here, its class's own or a base's (review rounds 3 and 4 of 0.5.1: read
+        as lacking it, `x: A | B` gave `A.go` certain, and a patch of it was kept as missing though it runs). Named
+        limits: a class's `__getattribute__` is read as answering only what the class lacks, its own members as
+        defined; and a subclass here that defines the member is not weighed, as a test file's way (`_Ways`), a
+        constructor's exactness and `__new__`'s dispatch would each need reading (review round 5 of 0.5.1)."""
+        return any(self.graph.lookup(cls, name) for name in ("__getattr__", "__getattribute__"))
 
     def _requested(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
         """A member of a test's or a fixture's parameter pytest fills with a fixture's value (codegraph 0.5.0, item 1):
@@ -1844,9 +1845,7 @@ class _Uses:
             made = self.made[cls] = bool(self.graph.lookup(cls, "__new__"))
         dispatch = dispatch or bool(made)
         if not (found := self.graph.lookup(cls, members[0])):
-            if strict and not self._late(
-                cls, members[0], dispatch
-            ):  # a patch's target its object may still answer runs
+            if strict and (self.on == "class" or not self._late(cls)):  # a patch its object may answer runs
                 return [self._stop(cls, False, past=True)]
             reached = self._outside(cls)
             return [] if read and reached == _NOWHERE and members[0] in _EVERY_OBJECT else [reached]

@@ -778,8 +778,8 @@ class settles (`Config | dict`), takes its fixture's value as an undeclared one 
 return's, an attribute's, a module variable's or a container element's union, a union alias (`Note = Billing | Card`),
 and `type[A] | type[B]`, give no class, and a test's parameter whose union names a `TypeVar` or a variable here takes
 no fixture's value. A patch of a member no class of the object defines is kept, `unresolved`, as on one class's
-object, and so is one on a fixture's value. A class that lacks the member but defines `__getattr__` here, or whose
-subclass here defines it, may answer it, so the object is of no class known and a patch of it runs. A variable
+object, and so is one on a fixture's value. A class that lacks the member but defines `__getattr__` here may answer
+it, so the object is of no class known and a patch of it runs (a subclass that defines it is not weighed). A variable
 declared `x: Billing | Card = Billing()` holds a `Billing`, as `x: Billing = Billing()` does. A member of an
 object of a type of Python's own is no use, never outside, as `", ".join()` is (codegraph 0.5.0, the owner's approval of
 2026-12-15, adk-review's yes on the shape in amb #1258), where every binding that may reach it gives one: a literal, a
