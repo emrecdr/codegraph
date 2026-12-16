@@ -215,7 +215,8 @@ def _may_bind(index: _Index, one: Import, graph: Graph) -> bool:
     """Whether the module an import names may bind its name by what `_binds_not` does not read: its own `__getattr__`
     (PEP 562), defined or imported; a write to its globals, `globals().update(...)`, `exec(...)` or itself replaced in
     `sys.modules` (`FileFacts.dynamic`); a loop's, a `with`'s, an exception's, a match capture's or a walrus's target at
-    its top, or a function's `global` of the name (`FileFacts.loose`); a module's own attribute, a dunder, every
+    its top, or a function's or a class body's `global` of the name (`FileFacts.loose`); a module's own attribute, a
+    dunder, every
     module's `__file__` and `__doc__` among them; and a module that may answer more than it holds: a package's
     `__init__.py`, as Python then tries the name as its submodule, which a file the caller does not list may be (a
     compiled extension, a generated `_version.py`), and a stub, `.pyi`, whose compiled module may define more. The

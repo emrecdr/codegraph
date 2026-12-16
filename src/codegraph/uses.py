@@ -519,6 +519,12 @@ class _Walk:
                 self.again.add(name)
             self.top.add(name)
             (self.loose if how[0] == "other" else self.defined).add(name)
+        elif scope.kind == "class" and scope.declared.get(name) == "global":
+            # a class body's `global` binds the module's name as its code runs, as a function's does (`walk`): review
+            # round 3 of 0.5.0, CPython 3.14 runs `from m import G` where only `class C: global G; G = 1` binds it
+            self.top.add(name)
+            self.loose.add(name)
+            self.again.add(name)
         elif scope.kind == "class":
             scope.lines[name] = min(scope.lines.get(name, line), line)
         else:
@@ -1206,8 +1212,8 @@ class _Walk:
 def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType], tuple[str, ...]]:
     """The uses of a parsed file, each by the definition whose code it stands in, the classes its definitions' values
     are of (`RawType`), and the names the module's top binds only as its code runs, sorted (`FileFacts.loose`): a
-    loop's, a `with`'s, an exception's, a match capture's or a walrus's target, and a name a function declares `global`
-    and binds, none by a definition, an assignment or an import."""
+    loop's, a `with`'s, an exception's, a match capture's or a walrus's target, and a name a function or a class body
+    (review round 3 of 0.5.0) declares `global` and binds, none by a definition, an assignment or an import."""
     walker = _Walk()
     found = walker.walk(tree)
     return found, walker.types, tuple(sorted(walker.loose))

@@ -34,7 +34,7 @@ uv sync --locked --all-extras                         # the MCP extra too: the t
 uv run ruff check . && uv run ruff format --check . \
   && uv run pyrefly check && uv run pyrefly check --python-platform windows \
   && uv run pytest -q
-uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1433 tests at 0.5.0)
+uv run pytest -q tests/test_imports.py::test_name    # one test (the whole suite: 35-45 s, 1437 tests at 0.5.0)
 uv run pytest -q tests/test_golden.py -k "relative"  # golden cases by name
 ```
 
@@ -204,7 +204,8 @@ line are two records. The status `missing`: `from m import name` where m is a fi
 diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
 `FileFacts.dynamic`, a text naming `globals()`, `vars()`, `locals()`, `exec(`, `sys.modules`, enum's `global_enum` or
 `_convert_`, `FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
-match capture's or a walrus's target and a function's `global`, an imported `__getattr__`, or a dunder); never where m
+match capture's or a walrus's target and a function's or a class body's `global`, an imported `__getattr__`, or a
+dunder); never where m
 is a package's `__init__.py`, whose submodule a file not listed may be, or a stub, `.pyi`; never under
 `TYPE_CHECKING`; `target` m's file and no `symbol`, counted by `importers` (`Import.local`), a use through it `missing`
 too, a base through it unresolved. Measured against CPython 3.14: by `_binds_not` alone about 30 of the standard

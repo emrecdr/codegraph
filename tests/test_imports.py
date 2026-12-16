@@ -982,6 +982,15 @@ def test_a_base_through_a_missing_import_reaches_nothing_as_any_base_reaching_a_
             },
             "user.py",
         ),
+        ({"m.py": "class C:\n    global G\n    G = 1\n", "user.py": "from m import G\n"}, "user.py"),
+        (
+            {"m.py": "class C:\n    global G\n    for G in (1,):\n        pass\n", "user.py": "from m import G\n"},
+            "user.py",
+        ),
+        (
+            {"m.py": "def f():\n    class C:\n        global G\n        G = 1\nf()\n", "user.py": "from m import G\n"},
+            "user.py",
+        ),
     ],
     ids=[
         "a package's submodule",
@@ -989,6 +998,9 @@ def test_a_base_through_a_missing_import_reaches_nothing_as_any_base_reaching_a_
         "a stub",
         "a loop, a with, a capture, a walrus",
         "an imported getattr",
+        "a class body's global",
+        "a class body's global loop",
+        "a class body's global in a function",
     ],
 )
 def test_a_name_a_module_may_bind_by_what_no_statement_here_reads_is_never_missing(
@@ -998,6 +1010,8 @@ def test_a_name_a_module_may_bind_by_what_no_statement_here_reads_is_never_missi
     as its submodule, which a file the caller does not list may answer (`_speedups` compiled, present as a `.pyc`
     alone, runs); a stub, `.pyi`, whose compiled module may define more (`from m import b` runs); a name a loop, a
     `with`, a match capture or a walrus binds at the module's top (`2 True`, `3 5`); a module whose `__getattr__` an
-    import binds (`ANYTHING`). Each stays as it was, reaching its file and no definition."""
+    import binds (`ANYTHING`); review round 3 of 0.5.0, a name a class body declares `global` and binds, by an
+    assignment or a loop, in a class at the top or in a function the module calls (each prints `1`). Each stays as it
+    was, reaching its file and no definition."""
     statuses = [one.status for one in _imports(graph(files), importer)]
     assert statuses and set(statuses) == {"local"}

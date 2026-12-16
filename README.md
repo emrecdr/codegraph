@@ -246,7 +246,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   as before. Never where m may bind the name otherwise: a star import, its own `__getattr__`, defined or imported, a
   folder of the name, a write to its globals (`globals()`, `vars()`, `exec(`, `sys.modules`, enum's `global_enum` and
   `_convert_` named in its text), a loop's, a `with`'s, an exception's, a match capture's or a walrus's target at its
-  top, a function's `global` of the name, or a dunder (`__file__`); never where m may answer more than its file holds,
+  top, a function's or a class body's `global` of the name, or a dunder (`__file__`); never where m may answer more
+  than its file holds,
   a package's `__init__.py` (Python then tries the name as its submodule, which a compiled or generated file the
   caller does not list may be) or a stub, `.pyi`; and never under `TYPE_CHECKING` (review round 1 of 0.5.0: so the
   standard library's, site-packages' and adk-spec's imports read `missing` before, each of a package's name, are
@@ -644,11 +645,14 @@ These shapes hold from one release to the next:
   subclass of a dataclass or a NamedTuple is unsigned, though its call runs the base's made method; a base outside whose
   own metaclass makes methods otherwise, and a definition another module replaces by assignment (sse_starlette's
   `Server.handle_exit = ...` of uvicorn's), are not read; `missing` reads a module's names by its own statements and
-  text alone, so a helper elsewhere that writes them by its `__name__` (but enum's) is not read; diff's broken-import
-  rule, read from the two graphs alone, keeps the blind spot the guard closes for `missing` (a module that binds the
-  name through `globals()`, `exec(`, `sys.modules`, a function's `global` or a dunder, its definition removed, is read
-  as breaking an import of it), a limit; a name re-exported through a module here is no mark, and a top-level file here
-  named as a standard-library module (the standard library's own graph) answers for it, so its decorators make none.
+  text alone, so a helper elsewhere that writes them by its `__name__` (but enum's) is not read, nor another module that
+  sets the name on it before the import runs (`import m; m.X = 1`, `setattr(m, "X", 1)`: CPython 3.14 runs `from m
+  import X` after it, review round 3 of 0.5.0), as the graph keeps no record of an attribute stored on a module; diff's
+  broken-import rule, read from the two graphs alone, keeps the blind spot the guard closes for `missing` (a module that
+  binds the name through `globals()`, `exec(`, `sys.modules`, a function's or a class body's `global` or a dunder, its
+  definition removed, is read as breaking an import of it), a limit; a name re-exported through a module here is no
+  mark, and a top-level file here named as a standard-library module (the standard library's own graph) answers for it,
+  so its decorators make none.
 - The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch,
   arguments, last, on)`, with `user_id`, a `fixture` use a request by a parameter, a `usefixtures` mark or (0.5.0, amb
   #1247, #1249) `request.getfixturevalue` of a literal name, a use's `candidates` each a file the graph lists or else a

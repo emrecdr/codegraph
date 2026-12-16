@@ -4341,6 +4341,34 @@
           ]
         }
       }
+    },
+    {
+      "name": "a name a module binds only through a class body's global is never missing",
+      "from": "review round 3 of 0.5.0, against CPython 3.14: `import app; print(app.run())` prints 1, m.py binding `G` at its top through `class C`'s `global G` and assignment as the class body runs; the import reaches m.py and no definition, `local`, never `missing`, as a function's `global` reads (the walk read a class body's `global` names as the class's own before)",
+      "files": {
+        "m.py": "class C:\n    global G\n    G = 1\n",
+        "app.py": "from m import G\n\n\ndef run():\n    return G\n"
+      },
+      "importers": {
+        "m.py": [
+          "app.py"
+        ]
+      },
+      "symbols": {
+        "app.py": [
+          ""
+        ]
+      },
+      "reads": {
+        "app.py::run": {
+          "G": [
+            [
+              "local",
+              "m.py"
+            ]
+          ]
+        }
+      }
     }
   ]
 }
