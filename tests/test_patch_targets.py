@@ -95,6 +95,21 @@ def test_monkeypatch_setattr_and_delattr_of_a_dotted_string_read_what_it_names()
     ]
 
 
+def test_a_monkeypatch_declared_as_a_union_patches_as_one_declared_alone_does() -> None:
+    """pytest passes its `monkeypatch` whatever the parameter declares: one declared as a union of classes (0.5.1's
+    `union` way, amb #1294) patches as `monkeypatch: pytest.MonkeyPatch` does (the 0.5.1 simplify pass: the union
+    parameter had lost its patch's read)."""
+    files = {
+        **LIBRARY,
+        "tests/test_monkey.py": (
+            "import pytest\nfrom other import Other\n"
+            "def test_set(monkeypatch: pytest.MonkeyPatch | Other):\n"
+            "    monkeypatch.setattr('pkg.mod.func', lambda: 3)\n"
+        ),
+    }
+    assert reads(graph(files), "tests/test_monkey.py") == [("test_set", 4, "pkg.mod.func", "local", "pkg/mod.py::func")]
+
+
 def test_monkeypatch_setattr_and_delattr_on_an_object_read_its_member_as_patch_object_does() -> None:
     """`monkeypatch.setattr(obj, "name", value)` and `monkeypatch.delattr(obj, "name")` read `name` looked up on what
     `obj` is, as `patch.object(obj, "name")` does: a module's function, a class's method, an object's of a class here;

@@ -1188,7 +1188,7 @@ class _Walk:
         where, binder = self._where(scope, head, line)
         if head in PATCHING:
             ways = binder.names[head] if where == "local" else []
-            return self.bodies.get(binder) == user and len(ways) == 1 and ways[0][0] in ("param", "typed")
+            return self.bodies.get(binder) == user and len(ways) == 1 and ways[0][0] in ("param", "typed", "union")
         if where == "module":
             return head in self.top and head not in self.again and head not in self.loose
         return where == "local" and all(how[0] == "import" for how in binder.names[head])
@@ -1314,32 +1314,30 @@ def _nothing(*_args: object) -> None:
 
 
 def _declared_how(argument: ast.arg, scope: _Scope) -> _How:
-    """A parameter's way: of a declared type, of a declared union's (`_union`), or of none; a declared container's
-    kept with its annotation, for a loop over it (`_element_of`)."""
-    declared = _declared(argument.annotation)
-    if declared:
-        return ("typed", declared, scope, argument.lineno)
-    if classes := _union(argument.annotation):
-        return _union_how(classes, scope, argument.lineno)
-    if _container(argument.annotation) is not None:
-        return ("param", "contains", argument.annotation, scope, argument.lineno)
-    return ("param",)
+    """A parameter's way: by its annotation (`_annotated_how`), or of none."""
+    return _annotated_how(argument.annotation, scope, argument.lineno, "param") or ("param",)
 
 
-def _union_how(classes: tuple[tuple[str, ...], ...], scope: _Scope, line: int) -> _How:
-    """A declared union's way: one declared type's where it names one class (`A | A`), else the union's, which
-    `_spread` reads as its members'."""
-    return ("typed", classes[0], scope, line) if len(classes) == 1 else ("union", classes, scope, line)
+def _annotated_how(annotation: ast.expr | None, scope: _Scope, line: int, kind: str) -> _How | None:
+    """A parameter's or an annotated variable's way by its annotation: a declared type's; a declared union's
+    (`_union`), one declared type's where it names one class (`A | A`), as `_local_class` and `_element` read a way
+    unspread (`_spread`); a declared container's of `kind`, kept with its annotation, for a loop over it
+    (`_element_of`); None for any other."""
+    if annotation is None:  # nothing to read: 3,668 of site-packages' parameters (the 0.5.1 simplify pass)
+        return None
+    if declared := _declared(annotation):
+        return ("typed", declared, scope, line)
+    if classes := _union(annotation):
+        return ("typed", classes[0], scope, line) if len(classes) == 1 else ("union", classes, scope, line)
+    if _container(annotation) is not None:
+        return (kind, "contains", annotation, scope, line)
+    return None
 
 
 def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scope) -> _How:
     """A function's assignment to a name: a declared type, a constructor's object, or any other value."""
-    if isinstance(node, ast.AnnAssign) and (declared := _declared(node.annotation)):
-        return ("typed", declared, scope, node.lineno)
-    if isinstance(node, ast.AnnAssign) and (classes := _union(node.annotation)):
-        return _union_how(classes, scope, node.lineno)
-    if isinstance(node, ast.AnnAssign) and _container(node.annotation) is not None:
-        return ("other", "contains", node.annotation, scope, node.lineno)
+    if isinstance(node, ast.AnnAssign) and (how := _annotated_how(node.annotation, scope, node.lineno, "other")):
+        return how
     if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) and node.value.value is None:
         return _NONE
     if isinstance(node, ast.Assign) and (made := _literal(node.value)) is not None:
@@ -1951,9 +1949,9 @@ def _union(node: ast.expr | None) -> tuple[tuple[str, ...], ...]:
         if is_none(one, quoted=stands == _SUBSCRIPT):
             continue
         if isinstance(one, ast.Constant) and isinstance(one.value, str):
-            if stands == _BAR and is_none(_expression(one.value) or one, quoted=False):
+            if (text := _expression(one.value)) is not None and stands == _BAR and is_none(text, quoted=False):
                 return ()
-            held.append((_expression(one.value), _TOP))
+            held.append((text, _TOP))
         elif isinstance(one, ast.BinOp) and isinstance(one.op, ast.BitOr):
             held += [(one.right, _BAR), (one.left, _BAR)]
         elif isinstance(one, ast.Subscript) and _last(one.value) in ("Optional", "Union"):
@@ -1969,14 +1967,17 @@ def _union(node: ast.expr | None) -> tuple[tuple[str, ...], ...]:
 def _spread(ways: list[_How]) -> list[_How]:
     """`ways`, each declared union's (`_union`) as one declared type's way a member, as two bindings on two branches
     give two classes: the rules for those read it, candidates, a member a class lacks, None, Python's own types and
-    classes outside alike (adk-review, amb #1294)."""
-    if not any(how[0] == "union" for how in ways):  # as most are
+    classes outside alike (adk-review, amb #1294). A plain loop looks for one, as it runs at each load of a local: a
+    generator's scan cost a site-packages build about 9 ms more (the 0.5.1 simplify pass, measured)."""
+    for how in ways:
+        if how[0] == "union":
+            break
+    else:  # as most are
         return ways
-    return [
-        spread
-        for how in ways
-        for spread in ([("typed", chain, *how[2:]) for chain in how[1]] if how[0] == "union" else [how])
-    ]
+    spread: list[_How] = []
+    for how in ways:
+        spread += [("typed", chain, *how[2:]) for chain in how[1]] if how[0] == "union" else [how]
+    return spread
 
 
 def _receiving(node: ast.expr) -> bool:
