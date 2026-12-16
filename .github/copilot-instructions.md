@@ -429,15 +429,17 @@ a version-number bump, a very small change or a docs-only change, which the agen
 always apply. `main` is production and `develop` gathers the work: each approved task on its own feature branch from
 `develop`, joining it with no gate or CI run of its own, both run once on `develop`; steps 1–5 run once over `develop`
 before it merges into `main`, never once a task, and never while any feature or request the owner asked for is still in
-progress, unless the owner clearly approves or asks to deploy what `develop` holds now; every approved task, done or in
-progress, releases together: a task approved while `develop` is open joins it and a release in flight waits for it, and
-the release waits for each approved task still in progress or unable to join yet unless the owner explicitly approves
-releasing the rest apart, the agent asking and saying why; a task not approved yet stays on its branch. A fix that
-cannot wait branches from `main`, with the owner's word, under the same steps. (7) Once `main` holds the work, each
-merged feature branch is deleted here and on origin, with its worktree and the temporary files the work made, then the
-clean state is checked: `main` and `develop` match `origin` and nothing the work made is left; any other branch,
-worktree or stash is reported, never deleted; `develop` stays. The simplest design that does what was asked comes first;
-a harder one is named as an option, never built unasked.
+progress, unless the owner clearly approves or asks to deploy what `develop` holds now; a simplify pass or review
+already running stops for a change request only if it has just started, else it keeps running while the agent asks the
+owner whether to stop it, saying how long it has run, how far it has got, what stopping would lose and what it
+recommends; every approved task, done or in progress, releases together: a task approved while `develop` is open joins
+it and a release in flight waits for it, and the release waits for each approved task still in progress or unable to
+join yet unless the owner explicitly approves releasing the rest apart, the agent asking and saying why; a task not
+approved yet stays on its branch. A fix that cannot wait branches from `main`, with the owner's word, under the same
+steps. (7) Once `main` holds the work, each merged feature branch is deleted here and on origin, with its worktree and
+the temporary files the work made, then the clean state is checked: `main` and `develop` match `origin` and nothing the
+work made is left; any other branch, worktree or stash is reported, never deleted; `develop` stays. The simplest design
+that does what was asked comes first; a harder one is named as an option, never built unasked.
 
 ## How a change is made here
 
