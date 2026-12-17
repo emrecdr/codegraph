@@ -203,7 +203,7 @@ graph.tests_for("pkg/core.py")  # the tests that import it, name it or take its 
 graph.parents("pkg/core.py::Engine")  # a class's bases
 graph.lookup("pkg/core.py::Engine", "run")  # where a member is defined: its own, else the nearest up each base
 graph.open_bases("pkg/core.py::Engine")  # bases no class here answers, by their import's full name where one binds them
-graph.matching("start the engine")  # definitions whose names or module share words with a request, how many
+graph.matching("start the engine")  # definitions whose names or module (a package's by its name) share words, how many
 graph.callers("pkg/core.py::Engine.run")  # the call sites that may run it (tests=True), each a Use
 graph.callees("pkg/core.py::Engine.run")  # every call site in its code, resolved or not (a module's code by its path)
 graph.possible_callers("pkg/core.py::Engine.run")  # calls resolved nowhere, named like it, near it: leads (tests=True)

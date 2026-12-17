@@ -147,7 +147,9 @@ package here or of a standard library name: a lead, never stored. A `read` of a 
 and a setter's write, named limits; part B2, amb #1247). `protocol_callers` gives, apart, the calls reaching a
 `typing.Protocol`'s method where the asked method's class defines, by `lookup`, every member the protocol declares
 (`_protocols`, typing's own names out): leads, never callers. words.py splits identifiers on case and underscores
-for `Graph.matching`. store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`,
+for `Graph.matching`, which reads a definition's module by its last part, a package's `__init__.py` and `__main__.py`
+by the package's name (`model._named_parts`, codegraph_rag's search too: adk-spec's finding on 0.5.2, amb #1370).
+store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`,
 `path_of`, each taking the folder as a string or any path-like; agreed with adk-review, amb #721-#725): a folder that
 ignores itself, written whole or not at all, never through a link, read only from a regular file, up to a cap and only
 as this version wrote it, every failure a `StoreError`.

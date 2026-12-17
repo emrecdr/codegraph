@@ -90,6 +90,8 @@ With no `config`, a `src` layout's tests read their package as outside.
 model.py holds the frozen records (`File`, `Symbol`, `Import`, `Inherit`, `Covers`, `Use`) inside `Graph`, whose
 queries (`definition`, `importers`, `users`, `tests_for`, `parents`, `lookup`, `open_bases`, `matching`, `callers`,
 `possible_callers`, `callees`, `overrides`, `used_by`, `uses_of`, `off_path`, `unparsed`) build their indexes lazily.
+`matching` reads a definition's module by its last part, a package's `__init__.py` and `__main__.py` by the package's
+name (`model._named_parts`, codegraph_rag's search too: adk-spec's finding on 0.5.2, amb #1370).
 `possible_callers` (adk-review, amb #1180) lists apart, as leads, the calls resolved nowhere named like a definition
 (`_written_as`), in the files that reach its file by imports or hold a caller; codegraph_rag reads the same rule.
 `off_path` (adk-review, amb #1237 item 8, #1247) lists apart too each import `external` that a parsed `.py` file here
