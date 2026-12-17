@@ -502,23 +502,24 @@ guide naming the limit, and each declined finding named with its reason; (5) the
 one at `high`: a second round only if the first found a major (a real defect at major severity or above), a third only
 if the second found two or more, a fourth and then a fifth only if the round before found a major the previous round's
 own fixes caused, code review alone over those fixes at `high`, never a sixth; (6) lint, the type check and the full
-suite, then commit, push and wait for CI on all platforms; merge only when CI is green, then delete the branch and its
-worktree. Steps 1–5 are skipped for a version-number bump, a very small change or a docs-only change, which the agent
-decides and says why; steps 6 and 7 always apply. `main` is production and `develop` gathers the work: each approved
-task on its own feature branch from `develop`, joining it with no gate or CI run of its own, both run once on `develop`;
-steps 1–5 run once over `develop` before it merges into `main`, never once a task, and never while any feature or
-request the owner asked for is still in progress, unless the owner clearly approves or asks to deploy what `develop`
-holds now; a simplify pass or review already running stops for a change request only if it has just started, the owner
-told, else it keeps running while the agent asks the owner whether to stop it, saying how long it has run, how far it
-has got, what stopping would lose and what it recommends; every approved task, done or in progress, releases together: a
-task approved while `develop` is open joins it and a release in flight waits for it, and the release waits for each
-approved task still in progress or unable to join yet unless the owner explicitly approves releasing the rest apart, the
-agent asking and saying why; a task not approved yet stays on its branch. A fix that cannot wait branches from `main`,
-with the owner's word, under the same steps. (7) Once `main` holds the work, each merged feature branch is deleted here
-and on origin, with its worktree and the temporary files the work made, then the clean state is checked: `main` and
-`develop` match `origin` and nothing the work made is left; any other branch, worktree or stash is reported, never
-deleted; `develop` stays. The simplest design that does what was asked comes first; a harder one is named as an option,
-never built unasked.
+suite, then commit, push `develop` and wait for CI on all platforms (CI runs on each push to `develop` and each pull
+request into it, never on `main`, the owner's choice of 2026-12-18); merge only when CI is green, then delete the branch
+and its worktree. Steps 1–5 are skipped for a version-number bump, a very small change or a docs-only change, which the
+agent decides and says why; steps 6 and 7 always apply. `main` is production and `develop` gathers the work: each
+approved task on its own feature branch from `develop`, joining it with no gate or CI run of its own, both run once on
+`develop`; steps 1–5 run once over `develop` before it merges into `main`, never once a task, and never while any
+feature or request the owner asked for is still in progress, unless the owner clearly approves or asks to deploy what
+`develop` holds now; a simplify pass or review already running stops for a change request only if it has just started,
+the owner told, else it keeps running while the agent asks the owner whether to stop it, saying how long it has run, how
+far it has got, what stopping would lose and what it recommends; every approved task, done or in progress, releases
+together: a task approved while `develop` is open joins it and a release in flight waits for it, and the release waits
+for each approved task still in progress or unable to join yet unless the owner explicitly approves releasing the rest
+apart, the agent asking and saying why; a task not approved yet stays on its branch. A fix that cannot wait branches
+from `main`, with the owner's word, under the same steps. (7) Once `main` holds the work, each merged feature branch is
+deleted here and on origin, with its worktree and the temporary files the work made, then the clean state is checked:
+`main` and `develop` match `origin` and nothing the work made is left; any other branch, worktree or stash is reported,
+never deleted; `develop` stays. The simplest design that does what was asked comes first; a harder one is named as an
+option, never built unasked.
 
 ## How a change is made here
 

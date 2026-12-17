@@ -759,10 +759,12 @@ takes it in.
 Here, a finding about what an import, a base, a member or a call resolves to is validated against CPython, and one about
 a fixture against pytest's `--fixtures-per-test` (`.github/skills/cpython-ground-truth`), and a fix that changes answers
 is measured with the corpus diff (`.github/skills/validate-change`). The gate is the CI gate under Commands. A feature
-joins `develop` rebased onto it and merged with `git merge --ff-only`; the gate runs on `develop`, and CI runs on every
-pushed branch, so `develop` is pushed and green on Windows, Ubuntu and macOS before `main` fast-forwards to it. A
-dependency pin moved with its lock is a version-number change unless it forces code to change. GitHub Copilot follows
-the same steps with `.github/skills/simplify` and `.github/skills/code-review`, which state them for this repository.
+joins `develop` rebased onto it and merged with `git merge --ff-only`; the gate runs on `develop`, and CI runs on each
+push to `develop` and each pull request into it, never on `main`, which fast-forwards only to a commit `develop` passed
+(the owner's choice of 2026-12-18), so `develop` is pushed and green on Windows, Ubuntu and macOS before `main`
+fast-forwards to it; a fix branched from `main` gets its CI through a pull request into `develop`. A dependency pin
+moved with its lock is a version-number change unless it forces code to change. GitHub Copilot follows the same steps
+with `.github/skills/simplify` and `.github/skills/code-review`, which state them for this repository.
 
 ## Conventions
 

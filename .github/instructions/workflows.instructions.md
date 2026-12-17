@@ -16,6 +16,10 @@ applyTo: ".github/workflows/**"
   `pytest -q`, on Windows, Ubuntu and macOS. A new step keeps that order. `copilot-setup-steps.yml` syncs the same.
   The sync installs the project itself, whose console scripts `tests/rag/test_scripts.py` runs: no
   `--no-install-project`.
+- `ci.yml` runs on each push to `develop` and each pull request into it (where `.github/dependabot.yml` sends its
+  proposals), never on `main` or a feature branch: `main` fast-forwards only to a commit `develop` passed, so a run
+  there would test it again (the owner's choice of 2026-12-18). A fix branched from `main` gets its CI through a pull
+  request into `develop`.
 - A release waits for the run of the workflow named `ci` on the pushed commit, never the commit's first run: a change
   to `copilot-setup-steps.yml` runs that workflow too (`.github/skills/release`).
 - `copilot-setup-steps.yml` prepares Copilot's cloud agent: it must keep a single job named `copilot-setup-steps`,
