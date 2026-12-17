@@ -49,7 +49,7 @@ import ast
 import builtins
 from bisect import bisect_left
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -410,11 +410,17 @@ class _Walk:
         if isinstance(value, ast.Constant) and value.value is None:
             return None
         if isinstance(value, ast.Call) and (callee := _chain(value.func)) is not None:
-            made = self._class_named(scope, callee, line, exact=True)
-            return self._passed(scope, value, line, owner) or RawType(owner, line, *made)
+            return self._call_value(scope, value, callee, line, owner)
         if isinstance(value, ast.Name) and scope.kind == "function":
             return self._local_class(scope, value, line, owner)
         return RawType(owner, line, *_UNKNOWN_TYPE)
+
+    def _call_value(self, scope: _Scope, call: ast.Call, callee: tuple[str, ...], line: int, owner: str) -> RawType:
+        """The class of what a call gives `owner`: what a standard library function returns as it was given
+        (`_passed`), else a constructor's object or a function's return (`_class_named`, `link` reads which). One
+        reading for a statement's value (`_given`) and a `return`'s (`_valued`)."""
+        passed = self._passed(scope, call, line, owner)
+        return passed or RawType(owner, line, *self._class_named(scope, callee, line, exact=True))
 
     def _passed(self, scope: _Scope, call: ast.Call, line: int, owner: str = "") -> RawType | None:
         """What a call returns where it may be the standard library's function returning an object it is given, by its
@@ -430,19 +436,24 @@ class _Walk:
         """Whether a callee may be the standard library's function returning an object it is given (`_PASSING`): its
         last name as written one of theirs, its first a name the module's top binds, as `link` reads the file's imports
         that run there (`Graph._imported_as`)."""
-        return callee[-1] in _PASSING and self._type(scope, callee, line) == (("module", callee), 0)
+        return callee[-1] in _PASSING and self._top_bound(scope, callee, line)
+
+    def _top_bound(self, scope: _Scope, chain: tuple[str, ...], line: int) -> bool:
+        """Whether a dotted name's first name, read from `scope` at `line`, is one the module's top binds, never a
+        function's, a class body's or a builtin's: a callee `link` reads by the file's imports (`_may_pass`), a
+        module's variable (`_valued`)."""
+        return self._type(scope, chain, line) == (("module", chain), 0)
 
     def _as_made(self, ways: list[_How]) -> list[_How]:
         """`ways`, each binding to a call whose callee may not return its argument (`_may_pass`: one a function binds
-        itself, `self.state.copy()`) read as a constructor's object, as it was before such a call was read."""
-        if not any(how[0] == "passed" for how in ways):  # as most are
-            return ways
-        return [
-            ("made", *how[1:4])
-            if how[0] == "passed" and not self._may_pass(how[2], _plain_call(how[1]), how[3])
-            else how
-            for how in ways
-        ]
+        itself, `self.state.copy()`) read as a constructor's object, as it was before such a call was read
+        (`_unpassed`)."""
+        return _unpassed(ways, self._passes_on)
+
+    def _passes_on(self, how: _How) -> bool:
+        """Whether a binding to a call that may return its argument is kept so: its callee may be the standard library's
+        function (`_may_pass`), read past what marks a `with`'s target (`_plain_call`)."""
+        return self._may_pass(how[2], _plain_call(how[1]), how[3])
 
     def _argument(self, scope: _Scope, call: ast.Call, last: str, line: int) -> _Given:
         """The class of what `typing.cast`, `copy.copy`, `copy.deepcopy`, `dataclasses.replace` or `contextlib.closing`
@@ -525,24 +536,23 @@ class _Walk:
         by: a literal's or a display's type of Python's own; a call's result, the module `import_module` of a literal
         names (`_module_of`), what a standard library function returns as given (`_passed`), a constructor's object or
         a function's return (`_class_named`, `link` reads which, a helper's undeclared return among them); a local's
-        class (`_local_class`), or the module it is bound once to (`_module_bound`); a name of the module's top, its
+        class (`_ways_class`), or the module it is bound once to (`_module_bound`); a name of the module's top, its
         value (`VALUE_OF`: a singleton's object, read in `link` as the variable's); `unknown` for any other."""
         if (made := _literal(value)) is not None:
             return RawType(owner, line, "python", (made,), 0, True)
         if isinstance(value, ast.Call) and (callee := _chain(value.func)) is not None:
             if (parts := _module_of(value)) is not None:
                 return RawType(owner, line, "dynamic", parts, len(parts), True)
-            passed = self._passed(scope, value, line, owner)
-            return passed or RawType(owner, line, *self._class_named(scope, callee, line, exact=True))
+            return self._call_value(scope, value, callee, line, owner)
         if not isinstance(value, ast.Name):
             return RawType(owner, line, *_UNKNOWN_TYPE)
         where, binder = self._where(scope, value.id, line)
         if where == "local":
-            parts = _module_bound(self._resolved(self._reaching(binder, value.id, value)))
-            if parts is not None:
+            ways = self._resolved(self._reaching(binder, value.id, value))
+            if (parts := _module_bound(ways)) is not None:
                 return RawType(owner, line, "dynamic", parts, len(parts), True)
-            return self._local_class(scope, value, line, owner)
-        if where == "module" and self._type(scope, (value.id,), line) == (("module", (value.id,)), 0):
+            return self._ways_class(ways, line, owner)
+        if where == "module" and self._top_bound(scope, (value.id,), line):
             return RawType(owner, line, "module", (value.id, VALUE_OF), 0, True)
         return RawType(owner, line, *_UNKNOWN_TYPE)
 
@@ -619,7 +629,12 @@ class _Walk:
         where, binder = self._where(scope, value.id, line)
         if where != "local":
             return RawType(owner, line, *_UNKNOWN_TYPE)
-        ways = self._resolved(self._reaching(binder, value.id, value))
+        return self._ways_class(self._resolved(self._reaching(binder, value.id, value)), line, owner)
+
+    def _ways_class(self, ways: list[_How], line: int, owner: str) -> RawType:
+        """`_local_class`'s reading of the bindings that reach a local, as `owner`'s: what the one call that may return
+        its argument they stand for returns (`_passed_one`), else the class every one gives (`_typed_local`). Apart, so
+        that a `return` of a local (`_valued`) reads the ways it already has once."""
         if (held := self._passed_one(ways, owner)) is not None and not held[1]:
             return held[0]
         return RawType(owner, line, *self._typed_local(self._as_made(ways)))
@@ -833,12 +848,8 @@ class _Walk:
         """A function's assignment: each name it binds keeps how, and each attribute it sets on an object by name
         (`self.x = ...`) the value it is given (`given`); any other target is walked, its object read. A tuple's or a
         list's part given its own element (`_paired`) is set as by an assignment of its own."""
-        for target in targets:
-            if (pairs := _paired(node, target)) is None:
-                self._set(target, node, scope, user)
-                continue
-            for one, alone in pairs:
-                self._set(one, alone, scope, user)
+        for one, alone in _pairs(node, targets):
+            self._set(one, alone, scope, user)
 
     def _set(self, one: ast.expr, node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scope, user: str) -> None:
         """What a function's assignment `node` does to one target (`_assign_local`)."""
@@ -1109,6 +1120,8 @@ class _Walk:
             return None
         if ways and {how[0] for how in ways} - {"none"} == {"class"}:  # the class it made, as a call of None raises
             return RawUse(*head, "own", (*_made_here(ways), *chain[1:])[:PARTS])
+        if not _passes(ways):  # as most are: no call that may return its argument to read (`_passed_use`, `_as_made`)
+            return self._by_ways(head, chain, binder, call, ways)
         if len(chain) > 1 and (passed := self._passed_use(head, chain, ways)) is not None:
             return passed
         return self._by_ways(head, chain, binder, call, self._as_made(ways))
@@ -1609,13 +1622,26 @@ def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scop
     return ("other",)
 
 
-def _unpassed(ways: list[_How]) -> list[_How]:
+def _unpassed(ways: list[_How], keep: Callable[[_How], bool] | None = None) -> list[_How]:
     """`ways`, each binding to a call that may return its argument read as a constructor's object (`made`), as it was
-    before such a call was read, for a `with` over a name bound so (`_Walk._element`): `link` reads the standard
-    library's as of no class known (`_UNTYPED`), `contextlib.closing`'s as its `closing` object."""
-    if not any(how[0] == "passed" for how in ways):  # as most are
+    before such a call was read, but one `keep` keeps: with none, every one, for a `with` over a name bound so
+    (`_Walk._element`: `link` reads the standard library's as of no class known, `_UNTYPED`, `contextlib.closing`'s as
+    its `closing` object); with `_Walk._as_made`'s, each whose callee may be no such function, for a local's class."""
+    if not _passes(ways):  # as most are
         return ways
-    return [("made", *how[1:4]) if how[0] == "passed" else how for how in ways]
+    return [("made", *how[1:4]) if how[0] == "passed" and not (keep and keep(how)) else how for how in ways]
+
+
+def _passes(ways: list[_How]) -> bool:
+    """Whether any of `ways` is a call that may return its argument (`passed`): asked of every load of a local
+    (`_Walk._local`), most holding none, so a plain loop, which makes no generator as `any` of one does (the simplify
+    pass over 0.5.2)."""
+    for how in ways:
+        if how[0] == "passed":
+            break
+    else:
+        return False
+    return True
 
 
 #: The decorators, by their dotted name as written, that leave what a function returns as it is: its undeclared
@@ -1642,34 +1668,30 @@ def _keeps(decorator: ast.expr, fixture: bool, stored: Collection[str]) -> bool:
 
 
 def _returned_by(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
-    """What each `return` of a function's own code gives, in order, a bare one left out (None), read with an explicit
-    stack over its statements, never a nested function's or class's."""
-    found: list[ast.expr] = []
-    stack: list[ast.stmt] = list(reversed(node.body))
-    while stack:
-        one = stack.pop()
-        if isinstance(one, ast.Return):
-            found += [one.value] if one.value is not None else []
-        elif not isinstance(one, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            stack += reversed(_blocks(one))
-    return found
+    """What each `return` of a function's own code gives, in order, a bare one left out (None)."""
+    return [one.value for one in _own_statements(node) if isinstance(one, ast.Return) and one.value is not None]
 
 
 def _yielded_by(node: ast.FunctionDef | ast.AsyncFunctionDef, yields: int) -> list[ast.expr] | None:
     """What each `yield` of a generator fixture gives, a bare one left out (None), where each of the `yields` its own
     code holds is a statement (`yield store`), as pytest passes the first one's value; None where any is a `yield
     from` or stands in an expression (`x = yield y`), not read."""
-    found: list[ast.expr] = []
-    count = 0
-    stack: list[ast.stmt] = list(reversed(node.body))
+    held = [
+        one.value for one in _own_statements(node) if isinstance(one, ast.Expr) and isinstance(one.value, ast.Yield)
+    ]
+    return [one.value for one in held if one.value is not None] if len(held) == yields else None
+
+
+def _own_statements(function: ast.FunctionDef | ast.AsyncFunctionDef) -> Iterator[ast.stmt]:
+    """Each statement of a function's own code, in order, a nested function's or class's never (its statement given,
+    its body not entered), with an explicit stack, never by recursion: one walk for what its `return`s give
+    (`_returned_by`), its statement `yield`s (`_yielded_by`) and the names it declares `global` (`declared_global`)."""
+    stack: list[ast.stmt] = list(reversed(function.body))
     while stack:
         one = stack.pop()
-        if isinstance(one, ast.Expr) and isinstance(one.value, ast.Yield):
-            count += 1
-            found += [one.value.value] if one.value.value is not None else []
-        elif not isinstance(one, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+        yield one
+        if not isinstance(one, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
             stack += reversed(_blocks(one))
-    return found if count == yields else None
 
 
 def _plain_call(chain: tuple[str, ...]) -> tuple[str, ...]:
@@ -2170,13 +2192,22 @@ def _assigned_names(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Sc
     name unpacked `other`."""
     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
     found: list[tuple[str, ast.AST, _How]] = []
-    for target in targets:
-        for one, alone in _paired(node, target) or ((target, node),):
-            if isinstance(one, ast.Name):
-                found.append((one.id, one, _assigned_how(alone, scope)))
-            else:
-                found += [(held.id, held, _OTHER) for held in _names(one)]
+    for one, alone in _pairs(node, targets):
+        if isinstance(one, ast.Name):
+            found.append((one.id, one, _assigned_how(alone, scope)))
+        else:
+            found += [(held.id, held, _OTHER) for held in _names(one)]
     return found
+
+
+def _pairs(
+    node: ast.Assign | ast.AnnAssign | ast.AugAssign, targets: list[ast.expr]
+) -> Iterator[tuple[ast.expr, ast.Assign | ast.AnnAssign | ast.AugAssign]]:
+    """Each target of an assignment with the assignment it stands for: itself, or each part of a tuple or list given its
+    own element with an assignment of its own (`_paired`). The walk (`_Walk._assign_local`) and the flow
+    (`_assigned_names`) loop over it alike, each reading a pair its own way, so both find the same bindings."""
+    for target in targets:
+        yield from _paired(node, target) or ((target, node),)
 
 
 def _parameter_hows(arguments: ast.arguments, receiver: ast.arg | None, outer: _Scope) -> list[tuple[ast.arg, _How]]:
@@ -2534,15 +2565,7 @@ def declared_global(function: ast.FunctionDef | ast.AsyncFunctionDef) -> frozens
     """The names a function's own statements declare `global`, never a nested definition's: a class it makes under one
     of them is bound at the module's top, as CPython 3.14 names it (`__qualname__` `C`, never `f.<locals>.C`).
     extract.py reads it too, so the two name the same classes."""
-    found: set[str] = set()
-    stack: list[ast.stmt] = list(function.body)
-    while stack:
-        node = stack.pop()
-        if isinstance(node, ast.Global):
-            found.update(node.names)
-        elif not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
-            stack += _blocks(node)
-    return frozenset(found)
+    return frozenset(name for one in _own_statements(function) if isinstance(one, ast.Global) for name in one.names)
 
 
 def _made_here(ways: list[_How]) -> tuple[str, ...]:
