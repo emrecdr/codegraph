@@ -370,7 +370,7 @@ empty): a patch's target, checked by patching it under CPython.
   module's singleton, another function's return, `import_module` of a literal's module, `link._MODULE`, or the class
   itself where it returns a class here or a type alias of one, `return Repo`, `return Alias`, so `kind().create()` is
   `Repo.create`, `on` `class`: `link._Uses._named_value`, codegraph 0.5.3; a name outside the repository not read, as
-  it may be a function, a limit), a `return` of
+  it may be a function, nor a variable whose value is one itself, `L = loads; return L`, a limit), a `return` of
   None or a bare one none, as `Optional` is read (`uses._Walk._undeclared`, the owner's approval of 2026-12-17: 118
   calls of adk-spec and 311 of adk-review resolved, built with their configuration), never where a decorator but
   `staticmethod`, `classmethod`, `functools.cache` or `lru_cache` (by its name as written) may change it, the module
@@ -401,19 +401,26 @@ empty): a patch's target, checked by patching it under CPython.
   Depends(get)]`, `Alias: TypeAlias = Repo`, `type Dep = Service`, `Uni = A | B`), is read as its class where it
   annotates, here or through an import (uses.py's `ALIASED`, `link._Uses._aliased`; the owner's approval of
   2026-12-17), a union's as the union declared in its place; an alias of an alias (`B = Alias`, `C = B`) as the alias
-  it names, as deep as the chain goes, read with an explicit stack (`_alias_read`, codegraph 0.5.3), each step an alias
+  it names, as deep as the chain goes, read with an explicit stack (`_aliased`, codegraph 0.5.3), each step an alias
   so bound, a union's or `Annotated`'s part too, a class a declared type's alone where any step was, a chain that comes
   back to itself none; where the alias is the class itself, a dotted name past `Annotated`, its call makes the class's
   object and `Alias.m` is the class's member, `on` `class` (CPython 3.14: typing's alias passes both on), and the call
   itself is two records, as `Alias.m()` is: a `read` of the alias's variable, the definition passed, and the call
   reaching the class exactly as `Repo()`'s does, so `callers(Repo)`, its `__init__`, `impact` and `diff`'s misfits read
-  it (`_Uses._made`, codegraph 0.5.3, the shape put to adk-review); a `type` statement, a union and `Optional` are none
+  it (`_Uses._made`, codegraph 0.5.3, the shape put to adk-review), and so is a call of any variable whose value is
+  one class itself, not dispatching (`K = kind()`, `kind` returning `Repo`: review round 1 of 0.5.3); a read of a member
+  every class holds (`__name__`, `__mro__`: `link._EVERY_TYPE`) on a value that is the class itself is no use, as one
+  every object holds is (review round 1 of 0.5.3); a `type` statement, a union and `Optional` are none
   Python calls (TypeError), so their calls read no class, one call reaching the variable. An alias of a subscripted
   generic, `type[...]`, a builtin's or a string is none. Named limits: an alias of an alias's or of a variable's
   value's member is not read (`link._Uses.naming`, so that no alias is read by recursion); an alias of a name outside
   reads as the name does, a call through it as the direct call (`loads = json.loads`, then `loads(t)` as
   `json.loads(t)`, `external`, beside the read of `loads`, and `loads(t).get()` as `json.loads(t).get()`, review round
-  2 of 0.5.2).
+  2 of 0.5.2); a class whose base is an alias of a class here (`class Sub(Alias)`) has its `Inherit` reach the alias's
+  variable, which `open_bases` reads as a base outside, so `Sub().save()` is `external` where CPython runs
+  `Repo.save` (review round 1 of 0.5.3, kept as it is: `Inherit` is a stored record every lookup, override and diff
+  reads; measured for 0.5.3: 19 classes in the standard library, none in site-packages, adk-spec, adk-review or
+  codegraph).
   Where each binding gives a
   declared class but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as
   `lookup` gives it (`uses._Walk._classes`, `link._Uses._among`, `link._between`; adk-review's ask, amb #1234, its yes

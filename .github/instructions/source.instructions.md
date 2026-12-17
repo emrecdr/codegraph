@@ -58,10 +58,15 @@ applyTo: "src/codegraph/**/*.py"
   class, a union's as the union, where it annotates, here or through an import (`uses.ALIASED`, `link._Uses._aliased`);
   only one that is the class itself makes its object when called (a `type` statement, a union and `Optional` raise
   TypeError), and its call is a `read` of the alias's variable beside the call of the class, exactly as `Repo()`
-  records it (`_Uses._made`, codegraph 0.5.3); the others' call reaches the variable alone. An alias of an alias is
-  read as deep as the chain goes, with an explicit stack (`_alias_read`), never by recursion: an alias of an alias's or
-  a variable's value's member is not read (`_Uses.naming`, a limit); an alias of a name outside reads as the name
-  does, a call through it as the direct call (review round 2 of 0.5.2).
+  records it (`_Uses._made`, codegraph 0.5.3; so is a call of a variable whose value is one class itself, not
+  dispatching, `K = kind()`, review round 1 of 0.5.3); the others' call reaches the variable alone. A read of a member
+  every class holds (`_EVERY_TYPE`) on a value that is the class itself is no use, as one every object holds is. An
+  alias of an alias is read as deep as the chain goes, with an explicit stack (`_aliased`), never by recursion: an
+  alias of an alias's or a variable's value's member is not read (`_Uses.naming`, a limit); an alias of a name outside
+  reads as the name does, a call through it as the direct call (review round 2 of 0.5.2). A limit, named: a class
+  over an alias base (`class Sub(Alias)`) has its `Inherit` reach the variable, read as a base outside, so its members
+  past the alias are `external` (kept: `Inherit` is a stored record; measured for 0.5.3: 19 classes in the standard
+  library, none in site-packages, adk-spec, adk-review or codegraph).
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
   `unresolved`, a call kept by its name as written, and a read of a member an object's known class (`self`/`cls`, a
   declared type, a constructor's object) lacks, no base outside (`link._Uses._object`'s `read`, review round 2 of

@@ -813,14 +813,19 @@ statement's, a union's and `Optional`'s alias raise when called, so their calls 
 alias of a subscripted generic (`list[Repo]`, `type[Repo]`), of a builtin or of a string reads as before. Limits,
 named: an alias of an alias's or of a variable's value's member (`Inner = Alias.Inner`) is not read; an alias of a
 name outside reads as that name does, so a call through it gives what the direct call gives (`loads = json.loads`:
-`external`, beside the read of `loads`). Where each binding gives a declared class but not one (`n =
-Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it: `ambiguous` between
-two definitions or more, their ids its `candidates`, a "may" answer as an import two files answer is, each a call's
-`callers` list, or `local` where they are one (a method each inherits), a class whose object lacks the member adding
-none (it raises there), and where none here holds it, outside where a class is outside, else unresolved; a value of no
-class read here gives none, nor does a member past an attribute of each class (`n.billing.charge()`, none in the
-corpus). A declared union of classes, a parameter's or a function's annotated variable's (`bill: Billing | Card`,
-`Optional[Union[Billing, Card]]`, quoted or not), is read as its classes bound on branches apart are (0.5.1,
+`external`, beside the read of `loads`); and a class whose base is an alias (`class Sub(Alias)`) reads that base as
+one outside, so `Sub().save()` is `external` where CPython runs `Repo.save` (measured for 0.5.3: 19 classes in the
+standard library, none in site-packages, adk-spec, adk-review or codegraph). A variable bound to a function's return
+of a class (`K = kind()`) is called as the class is, `K()` a call of `Repo`; `__name__`, `__mro__` and the other
+members every class holds, read on the class itself (`cls.__name__`), are no use. Where each binding gives a declared
+class but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives
+it: `ambiguous` between two definitions or more, their ids its `candidates`, a "may" answer as an import two files
+answer is, each a call's `callers` list, or `local` where they are one (a method each inherits), a class whose object
+lacks the member adding none (it raises there), and where none here holds it, outside where a class is outside, else
+unresolved; a value of no class read here gives none, nor does a member past an attribute of each class
+(`n.billing.charge()`, none in the corpus). A declared union of classes, a parameter's or a function's annotated
+variable's (`bill: Billing | Card`, `Optional[Union[Billing, Card]]`, quoted or not), is read as its classes bound on
+branches apart are (0.5.1,
 adk-review's ask, amb #1294): `bill.charge()` is `ambiguous` between `Billing.charge` and `Card.charge`, each method's
 `callers` listing it, `Billing | Billing` is `Billing`, and a union of Python's own types is Python's own. A union
 naming typing's `Self` or `Any`, or `Optional` of two, gives no class, and a test's parameter so declared, or declared

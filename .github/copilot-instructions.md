@@ -290,12 +290,16 @@ by patching it under CPython.
   element of a declared container, a
   `with`'s target by `__enter__`, a type alias bound once at a module's top as a singleton is guarded (`Alias = Repo`,
   `Dep = Annotated[Repo, ...]`, `X: TypeAlias = Repo`, `type X = Repo`, a union's as the union, an alias of an alias as
-  deep as the chain goes, read with an explicit stack, `_alias_read`, 0.5.3), where it annotates, here or through an
+  deep as the chain goes, read with an explicit stack, `_aliased`, 0.5.3), where it annotates, here or through an
   import, and, where the alias is the class itself, its call's object and `Alias.m` the class's, the call itself a
   `read` of the alias's variable beside the call of the class, as `Repo()` records it (`_Uses._made`, 0.5.3: `callers`
-  of the class list it) (a `type` statement, a union, `Optional`: none Python calls, their call reaching the variable;
-  uses.py's `ALIASED`, `link._Uses._aliased`; limits: an alias of an alias's or a variable's value's member is not
-  read, `naming`; an alias of a name outside read as the name, a call through it as the direct call, `external`);
+  of the class list it; so is a call of a variable whose value is one class itself, `K = kind()`, review round 1 of
+  0.5.3), a read of a member every class holds on the class itself no use (`_EVERY_TYPE`) (a `type` statement, a union,
+  `Optional`: none Python calls, their call reaching the variable; uses.py's `ALIASED`, `link._Uses._aliased`; limits:
+  an alias of an alias's or a variable's value's member is not read, `naming`; an alias of a name outside read as the
+  name, a call through it as the direct call, `external`; a class over an alias base, `class Sub(Alias)`, reads it as
+  a base outside, `Inherit` kept, measured for 0.5.3: 19 classes in the standard library, none in site-packages,
+  adk-spec, adk-review or codegraph);
   where each binding
   gives a declared class but not one, `ambiguous` between each class's member as `lookup` gives it, their definition ids
   its `candidates` (an ambiguous import's are files), dispatching to each candidate's overrides where a subclass's

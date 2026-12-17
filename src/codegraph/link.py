@@ -1335,7 +1335,7 @@ class _Uses:
                 self.typed.setdefault(f"{path}::{one.owner}", []).append((path, one))
         self.values: dict[str, _Typed] = {}
         #: The classes each type alias names, by the alias's id (`_aliased`), and whether one is being read now
-        #: (`naming`), when no variable's value is read on the way: a chain is read by `_alias_read`'s own stack.
+        #: (`naming`), when no variable's value is read on the way: a chain is read by `_aliased`'s own stack.
         self.aliases: dict[str, tuple[tuple[str, bool], ...]] = {}
         self.naming = False
         #: While `_settle` reads values: the definitions whose reading waits on another's, read first, and the values
