@@ -788,11 +788,12 @@ one's, is not read, so `b.step().go()` on `b: B` stays unresolved, 0-2 calls a r
 module's top with no return annotation where every `return` gives one class by these rules (`def make(): return
 Repo()`, a module's singleton, another such function's call, `import_module("a.b")`'s module), or the class itself
 where it returns a class here or a type alias of one (`def kind(): return Repo`, so `kind().create()` is
-`Repo.create`; a name outside the repository is not read, as it may be a function), a `return` of None none, never
-through a decorator but `staticmethod`, `classmethod`, `functools.cache` or `lru_cache`, a name the module binds
-again, a generator or a coroutine (a method's undeclared return is not read, a limit: an override may return
-another), a pytest fixture's declared return or yield for the test requesting it, or with no annotation what it returns
-or yields (`Iterator[Repo]`; pytest's own fixture's object is outside; none
+`Repo.create`; a name outside the repository is not read, as it may be a function; a name bound only under
+`TYPE_CHECKING` is read as bound, as every call and member read reads it, though CPython raises NameError, a limit), a
+`return` of None none, never through a decorator but `staticmethod`, `classmethod`, `functools.cache` or `lru_cache`, a
+name the module binds again, a generator or a coroutine (a method's undeclared return is not read, a limit: an override
+may return another), a pytest fixture's declared return or yield for the test requesting it, or with no annotation what
+it returns or yields (`Iterator[Repo]`; pytest's own fixture's object is outside; none
 where pytest may pass the parameter a value not read: a `pytest_generate_tests` hook in its file or a conftest.py above,
 a `parametrize` mark imported or given names that are no literal, and, for a fixture's parameter, any of these or a
 `parametrize` of its name in a file the fixture serves, each reaching its own by imports and each below a conftest.py
@@ -814,29 +815,29 @@ alias of a subscripted generic (`list[Repo]`, `type[Repo]`), of a builtin or of 
 named: an alias of an alias's or of a variable's value's member (`Inner = Alias.Inner`) is not read; a member the class
 lacks, read directly (`Repo.missing`), is one `read` of `Repo`, the member dropped, where read through an alias or a
 returned class (`Alias.missing`, `kind().missing`) it is `unresolved`, though CPython raises AttributeError for both
-(review round 3 of 0.5.3, older than 0.5.3); an alias of a
-name outside reads as that name does, so a call through it gives what the direct call gives (`loads = json.loads`:
-`external`, beside the read of `loads`); and a class whose base is an alias (`class Sub(Alias)`) reads that base as
-one outside, so `Sub().save()` is `external` where CPython runs `Repo.save` (measured for 0.5.3: 19 classes in the
-standard library, none in site-packages, adk-spec, adk-review or codegraph). A variable bound to a function's return
+(review round 3 of 0.5.3, `Alias.missing` older than 0.5.3, `kind().missing` new in it, as 0.5.2 gave it no record); an
+alias of a name outside reads as that name does, so a call through it gives what the direct call gives (`loads =
+json.loads`: `external`, beside the read of `loads`); and a class whose base is an alias (`class Sub(Alias)`) reads that
+base as one outside, so `Sub().save()` is `external` where CPython runs `Repo.save` (measured for 0.5.3: 19 classes in
+the standard library, none in site-packages, adk-spec, adk-review or codegraph). A variable bound to a function's return
 of a class (`K = kind()`) is called as the class is, `K()` a call of `Repo`; `__name__`, `__mro__` and the other
 members every class holds, read on the class itself (`cls.__name__`), are no use, as those every object holds are,
-`self.__dict__` among them (a limit: a class whose `__slots__` name neither gives objects with no `__dict__` or
-`__weakref__` and is itself without `__weakref__` (CPython 3.14: AttributeError), and their reads are no use all the
-same (review round 3 of 0.5.3, measured: round 2's change touched no record of the corpora)). Where each binding gives a
-declared class but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as
-`lookup` gives it: `ambiguous` between two definitions or more, their ids its `candidates`, a "may" answer as an import
-two files answer is, each a call's `callers` list, or `local` where they are one (a method each inherits), a class whose
-object lacks the member adding none (it raises there), and where none here holds it, outside where a class is outside,
-else unresolved; a value of no class read here gives none, nor does a member past an attribute of each class
-(`n.billing.charge()`, none in the corpus). A declared union of classes, a parameter's or a function's annotated
-variable's (`bill: Billing | Card`, `Optional[Union[Billing, Card]]`, quoted or not), is read as its classes bound on
-branches apart are (0.5.1,
-adk-review's ask, amb #1294): `bill.charge()` is `ambiguous` between `Billing.charge` and `Card.charge`, each method's
-`callers` listing it, `Billing | Billing` is `Billing`, and a union of Python's own types is Python's own. A union
-naming typing's `Self` or `Any`, or `Optional` of two, gives no class, and a test's parameter so declared, or declared
-as a union in which no class settles (`Config | dict`), takes its fixture's value as an undeclared one does. Limits,
-named: a declared return's, an attribute's, a module variable's or a container element's union (a union alias's in a
+`self.__dict__` among them (a limit: a class all of whose classes up its method order but `object` declare `__slots__`
+naming neither gives objects with no `__dict__` or `__weakref__` and is itself without `__weakref__` (CPython 3.14:
+AttributeError), and their reads are no use all the same (review round 3 of 0.5.3, measured: round 2's change touched no
+record of the corpora)). Where each binding gives a declared class but not one (`n = Email()` on one branch, `n = Sms()`
+on the other), the member is each class's as `lookup` gives it: `ambiguous` between two definitions or more, their ids
+its `candidates`, a "may" answer as an import two files answer is, each a call's `callers` list, or `local` where they
+are one (a method each inherits), a class whose object lacks the member adding none (it raises there), and where none
+here holds it, outside where a class is outside, else unresolved; a value of no class read here gives none, nor does a
+member past an attribute of each class (`n.billing.charge()`, none in the corpus). A declared union of classes, a
+parameter's or a function's annotated variable's (`bill: Billing | Card`, `Optional[Union[Billing, Card]]`, quoted or
+not), is read as its classes bound on branches apart are (0.5.1, adk-review's ask, amb #1294): `bill.charge()` is
+`ambiguous` between `Billing.charge` and `Card.charge`, each method's `callers` listing it, `Billing | Billing` is
+`Billing`, and a union of Python's own types is Python's own. A union naming typing's `Self` or `Any`, or `Optional` of
+two, gives no class, and a test's parameter so declared, or declared as a union in which no class settles (`Config |
+dict`), takes its fixture's value as an undeclared one does. Limits, named: a declared return's, an attribute's, a
+module variable's or a container element's union (a union alias's in a
 return or an attribute too; one a container's element names is read), and `type[A] | type[B]`, give no class, and a
 test's parameter whose union names a `TypeVar` or a variable here takes no fixture's value. A patch of a member no class
 of the object defines is kept, `unresolved`, as on one class's object, and so is one on a fixture's value. A class that

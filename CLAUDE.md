@@ -352,49 +352,48 @@ empty): a patch's target, checked by patching it under CPython.
   (`link._UNKNOWN`), so `from pkg import mod` reads no submodule where such a package may bind `mod` itself. Files that
   could not be read go in `unparsed()` with why, so every answer means "at least", never "none". Whether a name is bound
   two ways is asked of the imports that run alone (`_runs`); where it leads is followed through all. A limit, named: a
-  name bound only under `TYPE_CHECKING` (an import, or a class defined there) is read as bound wherever code uses it,
-  a call, a member read and a function's returned class alike, though CPython raises NameError (review round 3 of
-  0.5.3: round 2's guard for a returned class alone read a star or a function's `global` import that binds it at
-  runtime as none; measured: a returned one in none of the five corpora, where round 2's guard changed no record). A
-  use is never resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not reach
-  stays `unresolved` (a call of it kept, by its name as written, and a read of a member the object's class here lacks,
-  no base outside: review round 2 of 0.4.1), and a member of an object only where the object's class is one the code
-  declares or makes, read from the bindings that may reach the use, each giving the same class (`uses._Flow`, codegraph
-  0.5.0, item 1, amb #1214/#1215/#1223-#1226: a parameter bound again by a loop types no use the loop's binding reaches;
-  a declaration with no value binds nothing; a `nonlocal` name no binding types): a parameter's or a variable's
-  annotation (`Optional` and `X | None` among them; None is no class, as a call on it raises; `Annotated[T, ...]` read
-  as `T` wherever a declared type is, PEP 593, `uses._annotated`, the owner's approval of 2026-12-17), the class's
-  constructor (one whose `__new__` is defined here may give a subclass's object), `self`/`cls`, `super()`; an attribute
-  every declaration and `self.x =` of the class, the classes above it and, where a subclass's object may be it, those
-  below agree on (`uses.RawType`, `link._Uses._attribute`); a function's declared return, and a method's called on
-  `self`, `cls` or its
-  class by name (`-> T`, `-> Self`), never a generator's or a coroutine's call (a limit: a method's called on any other
-  object, `b.step().go()` on `b: B`, is not read, 0-2 calls a repository, measured); a function at the module's top
-  with no return annotation, the one class every `return` gives by these rules (a constructor's object, a local's, a
-  module's singleton, another function's return, `import_module` of a literal's module, `link._MODULE`, or the class
-  itself where it returns a class here or a type alias of one, `return Repo`, `return Alias`, so `kind().create()` is
-  `Repo.create`, `on` `class`: `link._Uses._named_value`, codegraph 0.5.3; a name outside the repository not read, as
-  it may be a function, nor a variable whose value is one itself, `L = loads; return L`, a limit), a `return` of
-  None or a bare one none, as `Optional` is read (`uses._Walk._undeclared`, the owner's approval of 2026-12-17: 118
-  calls of adk-spec and 311 of adk-review resolved, built with their configuration), never where a decorator but
-  `staticmethod`, `classmethod`, `functools.cache` or `lru_cache` (by its name as written) may change it, the module
-  binds the name again, or its call gives a generator or a coroutine; a method's undeclared return is not read (a limit:
-  an override may return another, `return self` among them); a value's class read through another's, as deep as the
-  code goes, with an explicit stack (`link._Uses._settle`: the prototype's recursion raised RecursionError at 500
-  helpers), a reading that waits on a value not read yet keeping nothing (`_once`); a builtin container's subscript
-  (`d: dict[str, int]`) is the builtin, as `d: dict` is (`uses._as_builtin`); a fixture's declared return or yield, or
-  with no annotation, at the module's top, what it returns or each statement `yield` gives (`x = yield y` and `yield
-  from` not read), for the test or fixture requesting it (pytest's own fixture's object is outside; none where pytest
-  may pass a value not read, `link._Fixtures.unseen`: a `pytest_generate_tests` hook in the file or a conftest.py above,
-  a `parametrize` mark whose names are no literal or a decorator of a test that may be a mark stored elsewhere,
-  uses.py's `UNREAD`, and for a fixture's parameter any of these or a `parametrize` of its name in a file it serves
-  (`_served`: each reaching its file
-  by imports, a module imported by name or by a star among them, review round 2 of 0.5.0, and each below a conftest.py
-  among them); review round 1 of 0.5.0; a fixture a stored `fixture(...)` call marks is one, `uses._fixture_call`); a
-  module's object one bare constructor makes once at its top, bound once, by a bare name (a tuple's or a list's part is
-  its own element's, never the whole value's: review round 1 of 0.5.2, `(x,) = [Repo()]` read `x` as the list), under
-  no condition, with no `global` or star import that may bind it again (Graphify's guards); a loop's element of a
-  declared container (`list[T]`, `dict[K, V]`'s
+  name bound only under `TYPE_CHECKING` (an import, or a class defined there) is read as bound by the uses' walk, a
+  call, a member read, a constructed object and a function's returned class alike, though CPython raises NameError (the
+  patch and fixture rules, `_Uses._patcher` and `_Fixtures._bound`, read such an import as not run) (review round 3 of
+  0.5.3: round 2's guard for a returned class alone read a star import, or a function's `global` import, that binds the
+  name at runtime as none; measured: a returned one in none of the five corpora, where round 2's guard changed no
+  record). A use is never resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not
+  reach stays `unresolved` (a call of it kept, by its name as written, and a read of a member the object's class here
+  lacks, no base outside: review round 2 of 0.4.1), and a member of an object only where the object's class is one the
+  code declares or makes, read from the bindings that may reach the use, each giving the same class (`uses._Flow`,
+  codegraph 0.5.0, item 1, amb #1214/#1215/#1223-#1226: a parameter bound again by a loop types no use the loop's
+  binding reaches; a declaration with no value binds nothing; a `nonlocal` name no binding types): a parameter's or a
+  variable's annotation (`Optional` and `X | None` among them; None is no class, as a call on it raises; `Annotated[T,
+  ...]` read as `T` wherever a declared type is, PEP 593, `uses._annotated`, the owner's approval of 2026-12-17), the
+  class's constructor (one whose `__new__` is defined here may give a subclass's object), `self`/`cls`, `super()`; an
+  attribute every declaration and `self.x =` of the class, the classes above it and, where a subclass's object may be
+  it, those below agree on (`uses.RawType`, `link._Uses._attribute`); a function's declared return, and a method's
+  called on `self`, `cls` or its class by name (`-> T`, `-> Self`), never a generator's or a coroutine's call (a limit:
+  a method's called on any other object, `b.step().go()` on `b: B`, is not read, 0-2 calls a repository, measured); a
+  function at the module's top with no return annotation, the one class every `return` gives by these rules (a
+  constructor's object, a local's, a module's singleton, another function's return, `import_module` of a literal's
+  module, `link._MODULE`, or the class itself where it returns a class here or a type alias of one, `return Repo`,
+  `return Alias`, so `kind().create()` is `Repo.create`, `on` `class`: `link._Uses._named_value`, codegraph 0.5.3; a
+  name outside the repository not read, as it may be a function, nor a variable whose value is one itself, `L = loads;
+  return L`, a limit), a `return` of None or a bare one none, as `Optional` is read (`uses._Walk._undeclared`, the
+  owner's approval of 2026-12-17: 118 calls of adk-spec and 311 of adk-review resolved, built with their configuration),
+  never where a decorator but `staticmethod`, `classmethod`, `functools.cache` or `lru_cache` (by its name as written)
+  may change it, the module binds the name again, or its call gives a generator or a coroutine; a method's undeclared
+  return is not read (a limit: an override may return another, `return self` among them); a value's class read through
+  another's, as deep as the code goes, with an explicit stack (`link._Uses._settle`: the prototype's recursion raised
+  RecursionError at 500 helpers), a reading that waits on a value not read yet keeping nothing (`_once`); a builtin
+  container's subscript (`d: dict[str, int]`) is the builtin, as `d: dict` is (`uses._as_builtin`); a fixture's declared
+  return or yield, or with no annotation, at the module's top, what it returns or each statement `yield` gives (`x =
+  yield y` and `yield from` not read), for the test or fixture requesting it (pytest's own fixture's object is outside;
+  none where pytest may pass a value not read, `link._Fixtures.unseen`: a `pytest_generate_tests` hook in the file or a
+  conftest.py above, a `parametrize` mark whose names are no literal or a decorator of a test that may be a mark stored
+  elsewhere, uses.py's `UNREAD`, and for a fixture's parameter any of these or a `parametrize` of its name in a file it
+  serves (`_served`: each reaching its file by imports, a module imported by name or by a star among them, review round
+  2 of 0.5.0, and each below a conftest.py among them); review round 1 of 0.5.0; a fixture a stored `fixture(...)` call
+  marks is one, `uses._fixture_call`); a module's object one bare constructor makes once at its top, bound once, by a
+  bare name (a tuple's or a list's part is its own element's, never the whole value's: review round 1 of 0.5.2, `(x,) =
+  [Repo()]` read `x` as the list), under no condition, with no `global` or star import that may bind it again
+  (Graphify's guards); a loop's element of a declared container (`list[T]`, `dict[K, V]`'s
   keys, values, items) and a `with`'s target by its context manager's declared `__enter__`. A tuple or list target
   given a tuple or list display of as many parts, no star on either side, binds each part as an assignment of its own
   would (`a, b = A(), B()` as `a = A()` and `b = B()`, CPython 3.14; `uses._paired`, nested ones alike, the walk and
@@ -414,16 +413,17 @@ empty): a patch's target, checked by patching it under CPython.
   it (`_Uses._made`, codegraph 0.5.3, the shape put to adk-review), and so is a call of any variable whose value is
   one class itself, not dispatching (`K = kind()`, `kind` returning `Repo`: review round 1 of 0.5.3); a read of a member
   every class holds (`__name__`, `__mro__`: `link._EVERY_TYPE`) on a value that is the class itself is no use, as one
-  every object holds is (review round 1 of 0.5.3; a limit, named, for objects and classes alike: a class whose
-  `__slots__` name neither gives objects with no `__dict__` or `__weakref__` and is itself without `__weakref__`
-  (CPython 3.14: AttributeError), and their reads are no use all the same (review round 3 of 0.5.3, measured: round 2's
-  change touched no record of the corpora)); a `type` statement, a union and `Optional` are none Python calls
-  (TypeError), so their calls read no class, one call reaching the variable. An alias of a subscripted generic,
-  `type[...]`, a builtin's or a string is none. Named limits: an alias of an alias's or of a variable's value's member
-  is not read (`link._Uses.naming`, so that no alias is read by recursion); a member the class lacks, read directly
-  (`Repo.missing`), is one `read` of `Repo`, the member dropped, where read through an alias or a returned class
-  (`Alias.missing`, `kind().missing`) it is `unresolved`, though CPython raises AttributeError for both (review round 3
-  of 0.5.3, older than 0.5.3); an alias of a name outside reads as the name does, a call through it as the direct call
+  every object holds is (review round 1 of 0.5.3; a limit, named, for objects and classes alike: a class all of whose
+  classes up its method order but `object` declare `__slots__` naming neither gives objects with no `__dict__` or
+  `__weakref__` and is itself without `__weakref__` (CPython 3.14: AttributeError), and their reads are no use all the
+  same (review round 3 of 0.5.3, measured: round 2's change touched no record of the corpora)); a `type` statement, a
+  union and `Optional` are none Python calls (TypeError), so their calls read no class, one call reaching the variable.
+  An alias of a subscripted generic, `type[...]`, a builtin's or a string is none. Named limits: an alias of an alias's
+  or of a variable's value's member is not read (`link._Uses.naming`, so that no alias is read by recursion); a member
+  the class lacks, read directly (`Repo.missing`), is one `read` of `Repo`, the member dropped, where read through an
+  alias or a returned class (`Alias.missing`, `kind().missing`) it is `unresolved`, though CPython raises AttributeError
+  for both (review round 3 of 0.5.3, `Alias.missing` older than 0.5.3, `kind().missing` new in it, as 0.5.2 gave it no
+  record); an alias of a name outside reads as the name does, a call through it as the direct call
   (`loads = json.loads`, then `loads(t)` as `json.loads(t)`, `external`, beside the read of `loads`, and
   `loads(t).get()` as `json.loads(t).get()`, review round 2 of 0.5.2); a class whose base is an alias of a class here
   (`class Sub(Alias)`) has its `Inherit` reach the alias's variable, which `open_bases` reads as a base outside, so

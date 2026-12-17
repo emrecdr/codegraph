@@ -61,18 +61,19 @@ applyTo: "src/codegraph/**/*.py"
   records it (`_Uses._made`, codegraph 0.5.3; so is a call of a variable whose value is one class itself, not
   dispatching, `K = kind()`, review round 1 of 0.5.3); the others' call reaches the variable alone. A read of a member
   every class holds (`_EVERY_TYPE`) on a value that is the class itself is no use, as one every object holds is; a
-  limit, named, for objects and classes alike: a class whose `__slots__` name neither gives objects with no `__dict__`
-  or `__weakref__` and is itself without `__weakref__` (CPython 3.14: AttributeError), and their reads are no use all
+  limit, named, for objects and classes alike: a class all of whose classes up its method order but `object` declare
+  `__slots__` naming neither gives objects with no `__dict__` or `__weakref__`
+  and is itself without `__weakref__` (CPython 3.14: AttributeError), and their reads are no use all
   the same (review round 3 of 0.5.3, measured: round 2's change touched no record of the corpora). An
   alias of an alias is read as deep as the chain goes, with an explicit stack (`_aliased`), never by recursion: an
   alias of an alias's or a variable's value's member is not read (`_Uses.naming`, a limit); a member the class lacks,
   read directly (`Repo.missing`), is one `read` of `Repo`, the member dropped, where read through an alias or a returned
   class (`Alias.missing`, `kind().missing`) it is `unresolved`, though CPython raises AttributeError for both (review
-  round 3 of 0.5.3, older than 0.5.3), a limit; an alias of a name outside
-  reads as the name does, a call through it as the direct call (review round 2 of 0.5.2). A limit, named: a class
-  over an alias base (`class Sub(Alias)`) has its `Inherit` reach the variable, read as a base outside, so its members
-  past the alias are `external` (kept: `Inherit` is a stored record; measured for 0.5.3: 19 classes in the standard
-  library, none in site-packages, adk-spec, adk-review or codegraph).
+  round 3 of 0.5.3, `Alias.missing` older than 0.5.3, `kind().missing` new in it, as 0.5.2 gave it no record), a limit;
+  an alias of a name outside reads as the name does, a call through it as the direct call (review round 2 of 0.5.2). A
+  limit, named: a class over an alias base (`class Sub(Alias)`) has its `Inherit` reach the variable, read as a base
+  outside, so its members past the alias are `external` (kept: `Inherit` is a stored record; measured for 0.5.3: 19
+  classes in the standard library, none in site-packages, adk-spec, adk-review or codegraph).
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
   `unresolved`, a call kept by its name as written, and a read of a member an object's known class (`self`/`cls`, a
   declared type, a constructor's object) lacks, no base outside (`link._Uses._object`'s `read`, review round 2 of
@@ -122,10 +123,13 @@ applyTo: "src/codegraph/**/*.py"
   `import_module` imports, a member `getattr` reads, or a patch's target.
 - Never guess. Where Python's answer depends on what runs first, or two answers stand, the answer is unknown (`""`,
   `link._UNKNOWN`, `ambiguous` with `candidates`), never one picked. A limit, named: a name bound only under
-  `TYPE_CHECKING` (an import, or a class defined there) is read as bound wherever code uses it, a call, a member read
-  and a function's returned class alike, though CPython raises NameError (review round 3 of 0.5.3, measured: a returned
-  one in none of the five corpora, where round 2's guard changed no record). A use's `candidates` are files for an
-  ambiguous import, definition ids for a member of an object of one of several declared classes (codegraph 0.5.0, amb
+  `TYPE_CHECKING` (an import, or a class defined there) is read as bound by the uses' walk, a call, a member read, a
+  constructed object and a function's returned class alike, though CPython raises NameError (the patch and fixture
+  rules, `_Uses._patcher` and `_Fixtures._bound`, read such an import as not run) (review round 3 of 0.5.3: round 2's
+  guard for a returned class alone read a star import, or a function's `global` import, that binds the name at runtime
+  as none; measured: a returned one in none of the five corpora, where round 2's guard changed no record). A use's
+  `candidates` are files for an ambiguous import, definition ids for a member of an object of one of several declared
+  classes (codegraph 0.5.0, amb
   #1234): every reader tells the two apart by whether the graph lists the candidate as a file (`model._named`,
   `_uses_hold`, `delta._judged`), and reads a definition candidate as it reads a symbol (`Graph._runs`, `callers`).
   Python's own is no use only where every binding shows it (codegraph 0.5.0, amb #1258): a builtin function's result

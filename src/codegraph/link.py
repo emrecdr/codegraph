@@ -1217,8 +1217,9 @@ _NOWHERE: _Reach = ("unresolved", "", "", (), False)
 #: The members every object holds, Python's own as a builtin's name is: a read of one its class here does not define,
 #: no base outside, `self.__class__` or `self.__dict__`, is no use, as it was (`_Uses._object`'s `read`: 534 of the
 #: 4,959 reads kept otherwise in the standard library, site-packages and five repositories, review round 2 of 0.4.1).
-#: A limit, named: a class whose `__slots__` name neither gives objects with no `__dict__` or `__weakref__`, and is
-#: itself without `__weakref__` (CPython 3.14: AttributeError), and their reads are no use all the same, here and in
+#: A limit, named: a class all of whose classes up its method order but `object` declare `__slots__` naming neither
+#: gives objects with no `__dict__` or `__weakref__`, and is itself without `__weakref__` (CPython 3.14: AttributeError;
+#: one over a plain base inherits both), and their reads are no use all the same, here and in
 #: `_EVERY_TYPE` (review round 3 of 0.5.3: taking `__weakref__` out of `_EVERY_TYPE` kept every class's read
 #: unresolved, an ordinary class's too, and changed no record of the corpora, measured).
 _EVERY_OBJECT = frozenset(dir(object)) | {"__dict__", "__module__", "__weakref__"}
