@@ -678,17 +678,20 @@ def test_a_member_every_class_holds_read_on_the_class_itself_is_no_use() -> None
     ]
 
 
-def test_a_weak_reference_slot_read_on_the_class_itself_is_kept_as_a_slotted_class_lacks_it() -> None:
-    """Review round 2 of 0.5.3: `__weakref__` is no member every class holds: a class whose `__slots__` names none
-    lacks it (CPython 3.14: `Alias.__weakref__` raises AttributeError), so its read on the class itself is kept
-    unresolved, as a member the class lacks, for a graph diff to pair; `__dict__`, which every class holds, is no
-    use."""
-    code = "class Repo:\n    __slots__ = ()\n\n\nAlias = Repo\n\n\ndef f():\n"
-    code += "    return Alias.__weakref__, Alias.__dict__\n"
+def test_a_slotted_class_s_missing_weak_reference_and_dict_read_as_every_value_s_a_limit() -> None:
+    """A limit, named (review round 3 of 0.5.3): a class whose `__slots__` name neither gives objects with no
+    `__dict__` or `__weakref__` and is itself without `__weakref__` (CPython 3.14: AttributeError), and their reads are
+    no use all the same, as for every object and class (`_EVERY_OBJECT`, `_EVERY_TYPE`). Review round 2 took
+    `__weakref__` out of `_EVERY_TYPE`, which kept every class's read unresolved, an ordinary class's too, where CPython
+    gives the descriptor, and changed no record of the corpora (measured)."""
+    code = (
+        "class Repo:\n    __slots__ = ()\n\n\nclass Plain:\n    pass\n\n\nAlias = Repo\nOther = Plain\n\n\n"
+        "def f(o: Repo):\n    return Alias.__weakref__, Other.__weakref__, o.__dict__, o.__weakref__\n"
+    )
     g = graph({"m.py": code})
-    assert [one[:4] for one in sites(g, "m.py::f", "read")] == [
-        (9, "Alias", "read", "local"),
-        (9, "Alias.__weakref__", "read", "unresolved"),
+    assert [one[1:4] for one in sites(g, "m.py::f", "read")] == [
+        ("Alias", "read", "local"),
+        ("Other", "read", "local"),
     ]
 
 

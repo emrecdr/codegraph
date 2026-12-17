@@ -221,40 +221,34 @@ def test_a_returned_alias_of_a_name_outside_is_not_read_as_a_class_outside() -> 
     ]
 
 
-def test_a_name_bound_only_under_type_checking_returned_gives_no_class() -> None:
-    """Review round 2 of 0.5.3: an import under `if TYPE_CHECKING:` never runs, so a function returning a name it alone
-    binds raises NameError when called (CPython 3.14), and gives no class: `return Repo`, `return Alias` and a
-    module's singleton `return REPO` alike, and so `K = kind()` binds none. 0.5.3 read `kind().create()` as
-    `Repo.create` and `K()` as a call of `Repo`. The same names imported where the import runs are read as before, and
-    an annotation reads such an import as it did."""
+def test_a_name_bound_only_under_type_checking_is_read_as_bound_a_limit() -> None:
+    """A limit, named (review round 3 of 0.5.3): an import under `if TYPE_CHECKING:` never runs, so a function
+    returning a name it alone binds raises NameError when called (CPython 3.14); the name is read as bound all the
+    same, as every use reads it, a call, a member read and a function's returned class alike: `kind().create()`,
+    `kind_alias().create()`, `single().create()` and `K()` read as with the import that runs. Review round 2's guard
+    for the returned class alone read a star import or a function's `global` import that binds it at runtime as none,
+    a class defined under `TYPE_CHECKING` as bound, and changed no record of the corpora (measured)."""
     repo = "class Repo:\n    @classmethod\n    def create(cls):\n        pass\nAlias = Repo\nREPO = Repo()\n"
     body = (
         "def kind():\n    return Repo\ndef kind_alias():\n    return Alias\ndef single():\n    return REPO\n"
         "K = kind()\n"
         "def go(r: Repo):\n    kind().create()\n    K()\n    kind_alias().create()\n    single().create()\n"
-        "    r.create()\n"
+        "    r.create()\n    Repo.create()\n"
     )
     checking = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from repo import Alias, REPO, Repo\n"
     found = {}
     for name, head in (("checking", checking), ("running", "from repo import Alias, REPO, Repo\n")):
         g = graph({"repo.py": repo, "m.py": head + body})
-        found[name] = [(one.name, one.kind, one.symbol) for one in g.uses if one.user == "go" and "." in one.name]
-        found[name] += [(one.name, one.kind, one.symbol) for one in g.uses if one.user == "go" and one.name == "K"]
+        found[name] = [(one.name, one.kind, one.symbol) for one in g.uses if one.user == "go" and one.kind == "call"]
     create = "repo.py::Repo.create"
-    assert found["checking"] == [
-        ("kind().create", "call", ""),
-        ("kind_alias().create", "call", ""),
-        ("single().create", "call", ""),
-        ("r.create", "call", create),
-        ("K", "call", "m.py::K"),
-    ]
-    assert found["running"] == [
+    assert found["checking"] == found["running"]
+    assert [one for one in found["checking"] if "." in one[0] or one[0] == "K"] == [
         ("kind().create", "call", create),
+        ("K", "call", "repo.py::Repo"),
         ("kind_alias().create", "call", create),
         ("single().create", "call", create),
         ("r.create", "call", create),
-        ("K", "call", "repo.py::Repo"),
-        ("K", "read", "m.py::K"),
+        ("Repo.create", "call", create),
     ]
 
 

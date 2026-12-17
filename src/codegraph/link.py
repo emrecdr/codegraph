@@ -1217,14 +1217,16 @@ _NOWHERE: _Reach = ("unresolved", "", "", (), False)
 #: The members every object holds, Python's own as a builtin's name is: a read of one its class here does not define,
 #: no base outside, `self.__class__` or `self.__dict__`, is no use, as it was (`_Uses._object`'s `read`: 534 of the
 #: 4,959 reads kept otherwise in the standard library, site-packages and five repositories, review round 2 of 0.4.1).
+#: A limit, named: a class whose `__slots__` name neither gives objects with no `__dict__` or `__weakref__`, and is
+#: itself without `__weakref__` (CPython 3.14: AttributeError), and their reads are no use all the same, here and in
+#: `_EVERY_TYPE` (review round 3 of 0.5.3: taking `__weakref__` out of `_EVERY_TYPE` kept every class's read
+#: unresolved, an ordinary class's too, and changed no record of the corpora, measured).
 _EVERY_OBJECT = frozenset(dir(object)) | {"__dict__", "__module__", "__weakref__"}
 #: The members every class holds, `type`'s own beside every object's: a read of one on a value that is the class itself
 #: (`cls.__name__`, `Alias.__qualname__`, `kind().__mro__`) is no use, as one of `_EVERY_OBJECT` is (review round 1 of
-#: 0.5.3, CPython 3.14: kept unresolved, it read 'C' as missing). None of these, as a class may lack it
-#: (AttributeError): `__abstractmethods__`, where it defines no abstract method, and `__weakref__`, where its
-#: `__slots__` name none (review round 2 of 0.5.3: `_EVERY_OBJECT`'s, so the read was no use, and a diff could not
-#: pair it).
-_EVERY_TYPE = (_EVERY_OBJECT | frozenset(dir(type))) - {"__abstractmethods__", "__weakref__"}
+#: 0.5.3, CPython 3.14: kept unresolved, it read 'C' as missing). `__abstractmethods__` is none: a class that defines
+#: no abstract method lacks it (AttributeError).
+_EVERY_TYPE = (_EVERY_OBJECT | frozenset(dir(type))) - {"__abstractmethods__"}
 _OUTSIDE: _Reach = ("external", "", "", (), False)
 #: What `_Uses._python` gives for a member of an object of a type of Python's own: no use (`of`), and where it is read
 #: for the class of an object it gives (`_object`: `x = d.get(k); x.run()`), an object of no class known.
@@ -2204,10 +2206,8 @@ class _Uses:
         owner's approval of 2026-12-17, CPython 3.14: `kind().create()` runs `Repo.create`, looked up on the class).
         None where the name reaches anything else: one outside the repository may be a function (`return loads`, a
         limit, named), and so may a variable whose value is a name outside itself (`L = loads; return L`, review round
-        1 of 0.5.3: read as a class outside, `f().get()` was external), which is no class here; and a name the
-        module's top binds by imports under `TYPE_CHECKING` alone, which never run (`_checking_only`)."""
-        if one.root == "module" and self._checking_only(path, one.chain[0]):
-            return None
+        1 of 0.5.3: read as a class outside, `f().get()` was external), which is no class here. A limit, named: a name
+        bound only under `TYPE_CHECKING` is read as bound, as every use reads it (review round 3 of 0.5.3)."""
         reached = self._one_reach(path, one, one.chain[:-1])
         if reached is None or reached[0] != "local":
             return None
@@ -2218,14 +2218,6 @@ class _Uses:
             return None
         cls, on = _classness(typed[0])
         return None if on == "class" and cls not in self.kinds else typed
-
-    def _checking_only(self, path: str, name: str) -> bool:
-        """Whether the module's top binds `name` by imports alone, each under `if TYPE_CHECKING:`, which never runs: a
-        function returning it raises NameError when called (CPython 3.14), so its value is of no class, `return
-        Repo`, `return Alias` and a singleton's `return REPO` alike (review round 2 of 0.5.3: read as the class, as an
-        annotation reads the name, `kind().create()` reached `Repo.create`). No definition of the file binds it."""
-        held = self._binders_of(path).get((0, name), [])
-        return bool(held) and all(one.type_checking for one in held) and name not in self.index.defined[path]
 
     def _annotation(self, path: str, line: int, root: Root, chain: tuple[str, ...], at: int) -> list[_Reach]:
         """What a name reaches, read as an annotation of its line is, apart from the use being read: what that use
