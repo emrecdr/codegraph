@@ -375,3 +375,54 @@ def test_a_patch_told_to_create_or_not_to_raise_reads_its_target_and_is_no_use_w
         ("test_lenient", 16, "pkg.mod.old", "unresolved", ""),
     ]
     assert [one for one in reads(graph(files), "tests/test_lenient.py") if one[2].startswith("mod.Thing.")] == []
+
+
+PASSED_REPO = {
+    "pkg/__init__.py": "",
+    "pkg/repo.py": (
+        "class Repo:\n    def go(self):\n        pass\ndef make():\n    return Repo()\n"
+        "def replace(x: Repo) -> Repo:\n    return x\n"
+    ),
+}
+
+
+def test_a_lenient_patch_of_what_a_passing_call_returns_is_no_use_where_its_member_is_missing() -> None:
+    """Review round 1 of 0.5.2, checked under pytest 9.2: a patch told to let a missing member be (`raising=False`,
+    `create=True`) of what `typing.cast` or `copy.copy` returns runs, as on any object, and is no use (`build` raised
+    IndexError, reading the object with no member); one that is not raises AttributeError, and is kept, unresolved."""
+    files = {
+        **PASSED_REPO,
+        "tests/test_passed.py": (
+            "import copy\nfrom typing import cast\nfrom unittest import mock\nfrom pkg.repo import Repo, make\n"
+            "def test_lenient(monkeypatch):\n"
+            "    y = cast(Repo, make())\n"
+            "    monkeypatch.setattr(y, 'missing', 1, raising=False)\n"
+            "    z = copy.copy(Repo())\n"
+            "    monkeypatch.setattr(z, 'gone', 1, raising=False)\n"
+            "    mock.patch.object(z, 'old', create=True)\n"
+            "    monkeypatch.setattr(z, 'nope', 1)\n"
+        ),
+    }
+    assert reads(graph(files), "tests/test_passed.py") == [("test_lenient", 11, "z.nope", "unresolved", "")]
+
+
+def test_a_patch_of_what_a_function_here_named_like_a_passing_one_returns_keeps_its_target() -> None:
+    """Review round 1 of 0.5.2, checked under CPython 3.14: where the callee is a function here named like one of the
+    standard library's that return what they are given (`replace`), its call's object is read, and a patch's target
+    is kept as one: a member the class lacks raises AttributeError, and is kept, unresolved (it left no record, so a
+    comparison of two graphs never found it)."""
+    files = {
+        **PASSED_REPO,
+        "tests/test_named.py": (
+            "from unittest import mock\nfrom pkg.repo import Repo, replace\n"
+            "def test_named_alike():\n"
+            "    r = replace(Repo())\n"
+            "    mock.patch.object(r, 'missing')\n"
+            "    mock.patch.object(r, 'go')\n"
+            "    mock.patch.object(r, 'old', create=True)\n"
+        ),
+    }
+    assert reads(graph(files), "tests/test_named.py") == [
+        ("test_named_alike", 5, "r.missing", "unresolved", ""),
+        ("test_named_alike", 6, "r.go", "local", "pkg/repo.py::Repo.go"),
+    ]

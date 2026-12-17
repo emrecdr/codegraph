@@ -1463,8 +1463,10 @@ class _Uses:
         AttributeError or ImportError (review round 1 of 0.4.1, pytest 9.2 and CPython 3.14)."""
         if not any(one[5] == "unresolved" for one in rows) or not (raw.members or len(raw.chain) > 1):
             return rows
-        if len(raw.members) == 1 and raw.root in ("parameter", "candidates"):  # the owner is the object, which exists
-            return [one for one in rows if one[5] != "unresolved"]  # (review rounds 2 and 4 of 0.5.1)
+        # the owner is the object, which exists (review rounds 2 and 4 of 0.5.1; `passed`, `cast(Repo, x)`'s object,
+        # review round 1 of 0.5.2: read with no member, `build` raised IndexError)
+        if len(raw.members) == 1 and raw.root in ("parameter", "candidates", "passed"):
+            return [one for one in rows if one[5] != "unresolved"]
         owner = replace(raw, members=raw.members[:-1]) if raw.members else replace(raw, chain=raw.chain[:-1])
         if any(one[0] == "unresolved" for one in self._reach(path, owner)):
             return rows
@@ -1510,14 +1512,18 @@ class _Uses:
         """`raw.members` of what a call returns that may be the standard library's function returning an object it is
         given (uses.py's `passed`): where the callee, `raw.classes`' one's `via`, is that function (`_passing`), of the
         argument's class that `RawType` names (`_given_back`), `contextlib.closing`'s only past its `__enter__`; else
-        of what the callee's call returns, as any call's object is read (`_member`), a `closing` object among them."""
+        of what the callee's call returns, as any call's object is read (`_member`), a `closing` object among them, a
+        patch's target kept as one (`patcher`, `lenient`: review round 1 of 0.5.2, a function here named `replace`
+        lost a missing target's record). With no member, the object itself, which exists: no record, nothing missing
+        (`_let_be`'s owner; review round 1 of 0.5.2, `members[0]` raised IndexError)."""
+        if not (members := raw.members):
+            return []
         one = raw.classes[0]
-        called, members = self._passing(path, one.via), raw.members
+        called = self._passing(path, one.via)
         if called == CLOSING and members[0] == ENTERED and len(members) > 1:
             members = members[1:]
         elif not called or called == CLOSING:
-            made = RawUse(raw.user, raw.line, raw.name, raw.kind, "module", one.via, members, on="object")
-            return self._reach(path, made, read=read)
+            return self._reach(path, replace(raw, root="module", chain=one.via, classes=(), on="object"), read=read)
         if (typed := self._given_back(path, replace(one, via=()), called)) is None:
             return [] if read else [_NOWHERE]
         return self._on(typed, members, strict=bool(raw.patcher), read=read)
