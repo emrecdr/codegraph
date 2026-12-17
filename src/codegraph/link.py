@@ -1218,6 +1218,12 @@ _NOWHERE: _Reach = ("unresolved", "", "", (), False)
 #: no base outside, `self.__class__` or `self.__dict__`, is no use, as it was (`_Uses._object`'s `read`: 534 of the
 #: 4,959 reads kept otherwise in the standard library, site-packages and five repositories, review round 2 of 0.4.1).
 _EVERY_OBJECT = frozenset(dir(object)) | {"__dict__", "__module__", "__weakref__"}
+#: The members every class holds, `type`'s own beside every object's: a read of one on a value that is the class itself
+#: (`cls.__name__`,
+#: `Alias.__qualname__`, `kind().__mro__`) is no use, as one of `_EVERY_OBJECT` is (review round 1 of 0.5.3, CPython
+#: 3.14: kept unresolved, it read 'C' as missing). `__abstractmethods__` is none: a class that defines no abstract
+#: method lacks it (AttributeError).
+_EVERY_TYPE = (_EVERY_OBJECT | frozenset(dir(type))) - {"__abstractmethods__"}
 _OUTSIDE: _Reach = ("external", "", "", (), False)
 #: What `_Uses._python` gives for a member of an object of a type of Python's own: no use (`of`), and where it is read
 #: for the class of an object it gives (`_object`: `x = d.get(k); x.run()`), an object of no class known.
@@ -1425,7 +1431,8 @@ class _Uses:
         base = self.bases.get(f"{path}::{raw.user}\0{raw.line}\0{raw.name}") if raw.kind == "base" else None
         if base:
             return [(path, raw.user, raw.line, raw.name, raw.kind, "local", "", base, (), False)]  # `Inherit`'s
-        read = raw.kind == "read" and bool(raw.members) and not raw.patcher and raw.root != "super"
+        # a member read, not called: an object's (`members`), or a value's a name reaches past it (`Alias.__name__`)
+        read = raw.kind == "read" and bool(raw.members or raw.chain[1:]) and not raw.patcher and raw.root != "super"
         user = raw.user if raw.root == "parameter" else ""  # a request is the user's own (`_requested`)
         patched = bool(raw.patcher)
         key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, patched, read, user, raw.classes, raw.on)
@@ -1497,7 +1504,8 @@ class _Uses:
         return [one for one in rows if one[5] != "unresolved"]
 
     def _reach(self, path: str, raw: RawUse, *, read: bool = False) -> list[_Reach]:
-        """What a use reaches; `read` for an object's member read, not called (`_object`)."""
+        """What a use reaches; `read` for a member read, not called: an object's (`_object`), or past a variable a
+        name reaches, its value's (`_on`)."""
         match raw.root:
             case "module" | "builtin" | "import" | "own" | "dynamic" | "patch":
                 place = self._start(path, raw)
@@ -1520,7 +1528,8 @@ class _Uses:
         if raw.members:
             return self._member(path, raw, place, read=read)
         # `cls()` in a class method: the class, or a subclass's, made
-        return [(*one[:4], raw.dispatch and bool(one[2])) for one in self._walk(place, strict=bool(raw.patcher))]
+        walked = self._walk(place, strict=bool(raw.patcher), read=read)
+        return [(*one[:4], raw.dispatch and bool(one[2])) for one in walked]
 
     def _member(self, path: str, raw: RawUse, place: _Place | _Reach, *, read: bool) -> list[_Reach]:
         """`raw.members` of the object `place` names a class of: an object of a final type of Python's own where a call
@@ -1993,7 +2002,8 @@ class _Uses:
             if strict and (self.on == "class" or not self._late(cls)):  # a patch its object may answer runs
                 return [self._stop(cls, False, past=True)]
             reached = self._outside(cls)
-            return [] if read and reached == _NOWHERE and members[0] in _EVERY_OBJECT else [reached]
+            held = _EVERY_TYPE if self.on == "class" else _EVERY_OBJECT
+            return [] if read and reached == _NOWHERE and members[0] in held else [reached]
         variable = len(found) == 1 and len(members) > 1 and self.kinds.get(found[0]) == "variable"
         if variable and (held := self._attribute(cls, members[0], dispatch)) is not None:
             self.passed.append((found[0], len(members) - 1))

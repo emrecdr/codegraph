@@ -653,6 +653,31 @@ def test_a_member_read_that_the_object_s_known_class_lacks_is_kept_unresolved() 
     assert sites(g, "m.py::f", "read") == [(16, "y.go", "read", "unresolved", "")]
 
 
+def test_a_member_every_class_holds_read_on_the_class_itself_is_no_use() -> None:
+    """Review round 1 of 0.5.3: a member every class holds from `type` (`__name__`, `__qualname__`, `__mro__`), read on
+    a value that is the class itself (a class method's `cls`, `c: type[C]`, a type alias, a function returning the
+    class), was kept unresolved, as a member the class lacks; CPython 3.14 gives 'C', so it is no use, as one every
+    object holds is. Kept: the same read on the class's object (AttributeError), `__abstractmethods__`, which a class
+    defining none lacks (AttributeError), and a call (`C.mro()` stays as a call of a member every object holds does).
+    The alias's variable is read beside its member, as any value's is."""
+    code = (
+        "class C:\n    @classmethod\n    def make(cls):\n        return cls.__name__\n\n\n"
+        "Alias = C\n\n\ndef kind():\n    return C\n\n\n"
+        "def f(c: type[C], o: C):\n    return (c.__qualname__, c.__mro__, Alias.__name__, kind().__bases__,\n"
+        "            o.__name__, Alias.__abstractmethods__, c.mro())\n"
+    )
+    g = graph({"m.py": code})
+    assert sites(g, "m.py::C.make", "read") == []
+    assert [one[:4] for one in sites(g, "m.py::f", "read", "call")] == [
+        (15, "Alias", "read", "local"),
+        (15, "kind", "call", "local"),
+        (16, "Alias", "read", "local"),
+        (16, "Alias.__abstractmethods__", "read", "unresolved"),
+        (16, "c.mro", "call", "unresolved"),
+        (16, "o.__name__", "read", "unresolved"),
+    ]
+
+
 AGENTS = {
     "agent.py": (
         "class Agent:\n    def run_async(self):\n        pass\n    def step(self):\n        pass\n"
