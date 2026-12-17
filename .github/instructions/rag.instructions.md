@@ -84,6 +84,16 @@ applyTo: "src/codegraph_rag/**/*.py"
   where its MRR interval is above zero on the kind of question it aims at, with no loss beyond its interval on the
   others. Embeddings need 5 points of recall@10 on questions with the code words taken out (the owner's gates of
   2026-12-08).
+- `repository.py` is one repository's search with no workspace and no git (adk-spec's ask, amb #1316): `indexed` makes
+  the records and links them by `repository.linked`, which `workspace._linked` calls too, and `ranked` calls
+  `search.answer` with `search.near(graph)` and `search.named(ids)`, as `find` does: one rule, never a copy, so a change
+  to its ranking is `find`'s, under the benchmark's gate, and `tests/rag/test_repository.py` holds its answers to
+  `find`'s. A record's JSON value (`record_to_json`) is in JSON's own shape, keyed by its path, a hash of its text,
+  `VERSION` and `cache.records_key()`, the one read it makes, in `cache.py`; `record_from_json` reads it back field by
+  field, None where any differs (review round 1 of 0.5.2). The package's `__init__` imports its names at their first
+  use (PEP 562), so importing `codegraph_rag.repository`, or a worker of the records' pool, loads none of the
+  workspace's queries: a new public name goes in each of its lists (the type checker's imports, `__all__`, `_FROM`),
+  which `tests/rag/test_repository.py` holds alike.
 - `context` gives each line once: a definition whose lines shown overlap those of one given from its file is skipped,
   never counted as left out for the budget (an outside report on 0.4.1: a method, then its class, gave lines 2-3
   twice); a method below the lines its class shows is still given.

@@ -23,15 +23,17 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    workflows); the body says what changed, why, where the finding came from (a review, a message such as
    `amb #764`), and what was measured: the tests that fail before, the records real code changes.
 4. **Review.** Before the merge, the owner's rule in CLAUDE.md ("Before a branch merges into main"): one simplify
-   pass, then review rounds by validated majors, at most three; skipped for a version-number bump (a dependency pin
-   moved with its lock is one, unless it forces code to change), a very small change or a docs-only change, which the
-   agent decides and says why. Run once over one branch that holds every approved task done in one go, never once a
-   task, and never while a feature or request the owner asked for is still in progress, unless the owner clearly
-   approves or asks to deploy what `develop` holds now: a feature joins `develop` by a rebase onto it and
-   `git merge --ff-only`, with no gate or CI run of its own; the gate (step 2) runs on `develop`, and a release pushes
-   `develop`, waits for its CI as step 5 says, and fast-forwards `main` to it; `develop` stays. Every approved task
-   releases together: one still in progress holds the release, unless the owner explicitly approves releasing the rest
-   apart.
+   pass, then review rounds by validated majors, at most three, then a fourth and a fifth, code review alone, only
+   where the round before found a major the previous round's own fixes caused, never a sixth; skipped for a
+   version-number bump (a dependency pin moved with its lock is one, unless it forces code to change), a very small
+   change or a docs-only change, which the agent decides and says why. Run once over one branch that holds every
+   approved task done in one go, never once a task, and never while a feature or request the owner asked for is still
+   in progress, unless the owner clearly approves or asks to deploy what `develop` holds now; one already running
+   stops for a change request only if it has just started, else the agent asks the owner first. A feature joins
+   `develop` by a rebase onto it and `git merge --ff-only`, with no gate or CI run of its own; the gate (step 2) runs
+   on `develop`, and a release pushes `develop`, waits for its CI as step 5 says, and fast-forwards `main` to it;
+   `develop` stays. Every approved task releases together: one still in progress holds the release, unless the owner
+   explicitly approves releasing the rest apart.
 5. **CI on `develop`, then merge** only on the owner's word: push `develop`, then find the run of the `ci` workflow
    on the pushed commit by its name, `gh run list --workflow ci --branch develop --commit <sha>`, never the commit's
    first run, which may be `copilot-setup-steps` (it runs when its own file changes, and once moved `main` before the

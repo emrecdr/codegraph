@@ -41,6 +41,25 @@ applyTo: "src/codegraph/**/*.py"
   function's return, a fixture's value), each `unknown` where no class is read, agreed in `link` (`_agreed`): exactly
   one class, or none. A definition passed on the way to its value's member is read by the name written up to it
   (`_written_up_to`), so two reads of one name never stand for two definitions, and `delta._reads_called` pairs it.
+- A declared union of classes, a parameter's or a function's annotated variable's (`bill: Billing | Card`,
+  `Optional[Union[A, B]]`, quoted), is read as its classes bound on branches apart are (`uses._union`, `_spread`,
+  `link._Uses._among`; codegraph 0.5.1, amb #1294): `ambiguous` between two definitions or more, `local` where they are
+  one. A union naming `Self` or `Any`, a return's, an attribute's, a module variable's or a container element's is of
+  no class, named limits; a parameter's in which no class settles (`Config | dict`) reads as an undeclared one. A class
+  lacking the member but defining `__getattr__` or `__getattribute__` here, its own or a base's, may answer it as the
+  code runs: an object of several classes is then of no class known, never where the value is the class itself
+  (`_Uses._late`, review rounds 3 to 5 of 0.5.1). `x: A | B = A()` holds an `A` (`uses._narrowed`).
+- A tuple or list target given a display of as many parts, no star on either side, binds each part as an assignment of
+  its own would (`a, b = A(), B()`, `uses._paired`, codegraph 0.5.2), the walk and `_Flow` reading the same bindings;
+  a part is never the whole value's singleton (`(x,) = [Repo()]`, review round 1 of 0.5.2); any other unpacking binds
+  no class, a limit. `Annotated[T, ...]` is `T` wherever a declared type is (`uses._annotated`). A type alias bound
+  once at a module's top, under no condition, with no star import or `global` that may bind it again (`Alias = Repo`,
+  `Dep = Annotated[Service, Depends(get)]`, `X: TypeAlias = Repo`, `type X = Repo`, `Uni = A | B`), is read as its
+  class, a union's as the union, where it annotates, here or through an import (`uses.ALIASED`, `link._Uses._aliased`);
+  only one that is the class itself makes its object when called (a `type` statement, a union and `Optional` raise
+  TypeError). One deep: an alias of an alias is not read, so no chain is followed by recursion (`_Uses.naming`); a call
+  of an alias reaches its variable, never the class; an alias of a name outside reads as the name does, a call through
+  it as the direct call (review round 2 of 0.5.2).
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
   `unresolved`, a call kept by its name as written, and a read of a member an object's known class (`self`/`cls`, a
   declared type, a constructor's object) lacks, no base outside (`link._Uses._object`'s `read`, review round 2 of

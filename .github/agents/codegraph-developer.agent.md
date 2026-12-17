@@ -34,10 +34,12 @@ Work in this order, and do not skip a step:
    `.github/copilot-instructions.md` alike for the rules, `.github/instructions/` for the files they guard;
    docstrings that say why and cite where the finding came from.
 8. **Review before the merge**, as CLAUDE.md asks: one pass of `.github/skills/simplify`, then rounds of
-   `.github/skills/code-review` by validated majors, at most three; skipped for a version bump, a very small change
-   or docs only, which you decide and say why. Build each approved task on a feature branch from `develop`,
-   and run them once over `develop` before it merges into `main`, never once a task, and never while a task the owner
-   asked for is still in progress, unless the owner clearly approves or asks to deploy what `develop` holds now.
+   `.github/skills/code-review` by validated majors, at most three, then a fourth and a fifth, code review alone, only
+   where the round before found a major the previous round's own fixes caused, never a sixth; skipped for a version
+   bump, a very small change or docs only, which you decide and say why. Build each approved task on a feature branch
+   from `develop`, and run them once over `develop` before it merges into `main`, never once a task, and never while a
+   task the owner asked for is still in progress, unless the owner clearly approves or asks to deploy what `develop`
+   holds now; one already running stops for a change request only if it has just started, else ask the owner first.
 9. **Commit** on a branch with a `codegraph:` subject and a body that gives the rationale and the measurements. Never
    merge or push without the owner's word; `main` moves only once the `ci` workflow on `develop` is green on all
    three systems (`.github/skills/release`).
