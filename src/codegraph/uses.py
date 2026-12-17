@@ -274,7 +274,8 @@ class _Walk:
         #: only where it has arguments or ends on a later line, as most loads are a name on one line.
         self.shapes: dict[int, _Shape] = {}
         self.load_shapes: dict[int, _Shape] = {}
-        #: The module's assignments that stand at its top, under no condition, by identity (a singleton's, `_types`).
+        #: The module's assignments and `type` statements that stand at its top, under no condition, by identity (a
+        #: singleton's and a type alias's, `_types`).
         self.tops: set[int] = set()
         #: Each dotted name loaded, one tuple a name however often it is loaded: a module names the same few many times.
         self.chains: dict[tuple[str, ...], tuple[str, ...]] = {}
@@ -327,7 +328,7 @@ class _Walk:
         }
 
     def walk(self, tree: ast.Module) -> list[RawUse]:
-        self.tops = {id(one) for one in tree.body if isinstance(one, ast.Assign | ast.AnnAssign)}
+        self.tops = {id(one) for one in tree.body if isinstance(one, ast.Assign | ast.AnnAssign | ast.TypeAlias)}
         self._push(tree.body, self.module, "", False)
         nodes, scopes, users, typed, handlers = self.nodes, self.scopes, self.users, self.typed, self.handlers
         while nodes:
@@ -369,6 +370,9 @@ class _Walk:
                 continue
             if name == _SINGLETON:
                 found += self._singleton(scope, node, member)
+                continue
+            if name == _ALIASED:
+                found += self._aliased(scope, node, member)
                 continue
             if name:
                 where, binder = self._where(scope, name, line)
@@ -430,6 +434,32 @@ class _Walk:
             return []
         held = self._class_named(scope, (callee,), node.lineno, exact=True)
         return [] if held[0] == "unknown" else [RawType(name, node.lineno, *held)]
+
+    def _aliased(self, scope: _Scope, node: ast.stmt | None, name: str) -> list[RawType]:
+        """A type alias at the module's top (the owner's approval of 2026-12-17): `Alias = Repo`, `Dep =
+        Annotated[Service, Depends(get)]`, `Alias: TypeAlias = Repo` or `type Dep = Service` (`_aliasing`), as
+        `RawType`s of `name` and `ALIASED`, for `link` to read where the alias annotates or is called
+        (`_Uses._aliased`): the class its value names, as a declaration's is (`_declared`), or each class of a union
+        (`_union`). `exact` where the alias is the class itself, its dotted name after `Annotated`, so that a call makes
+        the class's object and a member is the class's (CPython 3.14: typing's alias passes both on); a `type`
+        statement, a union and `Optional` are none Python calls (TypeError). Guarded as a singleton is: bound once,
+        under no condition (`tops`), and no star import or function's `global` may bind it again; a value that names no
+        class, a builtin's or a subscripted generic's (`list[Repo]`, `type[Repo]`), is none, as before."""
+        value = getattr(node, "value", None)
+        if self.stars or name in self.again or node is None or value is None:
+            return []
+        chain = _declared(value)
+        chains = (chain,) if chain else _union(value)
+        if not chains or CLASS_OF in chains[0]:  # `Alias = type[Repo]`: the class itself, a generic's subscript
+            return []
+        itself = not isinstance(node, ast.TypeAlias) and _chain(_unannotated(value)) is not None
+        found: list[RawType] = []
+        for one in chains:
+            held = self._class_named(scope, one, node.lineno, exact=itself)
+            if held[0] in ("unknown", "python"):  # a builtin's, Python's own type: as before
+                return []
+            found.append(RawType(f"{name}{ALIASED}", node.lineno, *held))
+        return found
 
     def _own_once(self, scope: _Scope, node: ast.stmt, value: ast.expr | None, callee: str) -> _Given | None:
         """What a module's top binds a name to once where it may be of a type of Python's own: a builtin's
@@ -631,13 +661,14 @@ class _Walk:
         self._push(targets, scope, user, False)  # each name bound, an attribute's or a subscript's object read
         names = [one.id for target in targets for one in _names(target)]
         if scope.kind == "class" and scope.owner:  # a class body's own name: its declared class, or its value's
-            for one in targets:
-                if isinstance(one, ast.Name):
-                    self.given += (scope, "", one.id, node, node.lineno)
+            for one, alone in _named(node, targets):
+                self.given += (scope, "", one.id, alone, node.lineno)
         if scope.kind == "module":
             self.defined.update(names)
             if id(node) in self.tops and (_singly(node) or isinstance(node, ast.AnnAssign)):
                 self.given += (scope, _SINGLETON, ",".join(names), node, node.lineno)
+            if id(node) in self.tops:
+                self._at_top(node, targets, names, scope)
             if isinstance(node, ast.Assign) and (parts := _module_of(node.value)) is not None:
                 self.modules.update((one.id, parts) for one in targets if isinstance(one, ast.Name))
             if isinstance(node, ast.Assign) and _fixture_call(node.value):
@@ -647,22 +678,45 @@ class _Walk:
             self._push([node.value], scope, one, False)
             self._push([annotation], scope, one, True)
 
+    def _at_top(
+        self, node: ast.Assign | ast.AnnAssign | ast.AugAssign, targets: list[ast.expr], names: list[str], scope: _Scope
+    ) -> None:
+        """What an assignment at the module's top, under no condition, gives its names besides a singleton's of the
+        whole (`_assign`), for `_types` to read: each name a tuple's part binds to a bare name's call or a literal, as
+        a singleton (`_unpacked`, `_singleton`), and a type alias (`_aliasing`, `_aliased`)."""
+        for one, alone in _unpacked(node, targets):
+            if _singly(alone):
+                self.given += (scope, _SINGLETON, one.id, alone, node.lineno)
+        if _aliasing(node):
+            self.given += (scope, _ALIASED, names[0], node, node.lineno)
+
     def _assign_local(
         self, node: ast.Assign | ast.AnnAssign | ast.AugAssign, targets: list[ast.expr], scope: _Scope, user: str
     ) -> None:
         """A function's assignment: each name it binds keeps how, and each attribute it sets on an object by name
-        (`self.x = ...`) the value it is given (`given`); any other target is walked, its object read."""
-        for one in targets:
-            if isinstance(one, ast.Name):
-                self._bind(scope, one.id, _assigned_how(node, scope), node.lineno)
-            elif isinstance(one, ast.Attribute) and isinstance(one.value, ast.Name):
-                self.given += (scope, one.value.id, one.attr, node, node.lineno)
-                self._one(one.value, scope, user, False)
-            else:
-                self._one(one, scope, user, False)
+        (`self.x = ...`) the value it is given (`given`); any other target is walked, its object read. A tuple's or a
+        list's part given its own element (`_paired`) is set as by an assignment of its own."""
+        for target in targets:
+            if (pairs := _paired(node, target)) is None:
+                self._set(target, node, scope, user)
+                continue
+            for one, alone in pairs:
+                self._set(one, alone, scope, user)
+
+    def _set(self, one: ast.expr, node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scope, user: str) -> None:
+        """What a function's assignment `node` does to one target (`_assign_local`)."""
+        if isinstance(one, ast.Name):
+            self._bind(scope, one.id, _assigned_how(node, scope), node.lineno)
+        elif isinstance(one, ast.Attribute) and isinstance(one.value, ast.Name):
+            self.given += (scope, one.value.id, one.attr, node, node.lineno)
+            self._one(one.value, scope, user, False)
+        else:
+            self._one(one, scope, user, False)
 
     def _alias(self, node: ast.TypeAlias, scope: _Scope, user: str, _typed: bool) -> None:
         self._bind(scope, node.name.id, ("def",), node.lineno)
+        if id(node) in self.tops and not node.type_params:  # a type alias at the module's top (`_aliased`)
+            self.given += (scope, _ALIASED, node.name.id, node, node.lineno)
         qualname = self._qualname(scope, node.name.id, user)
         self._one(node.value, self._parameters(node.type_params, scope, qualname), qualname, True)
 
@@ -1412,9 +1466,14 @@ _ITEMS = 8
 _OTHER: _How = ("other",)
 #: How a function binds a name to None: no class, so a call on it raises (`_typed` reads past it).
 _NONE: _How = ("none",)
-#: `_Walk.given`'s name of the object for a function's return, and for a module's singleton: no name can be either.
+#: `_Walk.given`'s name of the object for a function's return, for a module's singleton, and for a module's type alias
+#: (`_Walk._aliased`): no name can be any of them.
 _RETURNS = "()"
 _SINGLETON = "=()"
+_ALIASED = "=type"
+#: What follows a type alias's name in a `RawType`'s owner for the classes the alias names (`_Walk._aliased`), which
+#: `link` reads where the alias annotates or is called: no qualified name holds it.
+ALIASED = ".<alias>"
 #: How a binding gives a class: declared, a constructor's object, and `import_module`'s value bound otherwise than
 #: once, read as a constructor's as before.
 _CLASSED = frozenset({"typed", "made", "module"})
@@ -1818,13 +1877,7 @@ def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
     a capture's or one deleted `other`; an import's; a definition's."""
     match node:
         case ast.Assign() | ast.AnnAssign() | ast.AugAssign():
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            way = _assigned_how(node, scope)
-            found: list[tuple[str, ast.AST, _How]] = [
-                (one.id, one, way) for one in targets if isinstance(one, ast.Name)
-            ]
-            unpacked = [one for target in targets if not isinstance(target, ast.Name) for one in _names(target)]
-            return found + [(one.id, one, ("other",)) for one in unpacked]
+            return _assigned_names(node, scope)
         case ast.For() | ast.AsyncFor() | ast.With() | ast.AsyncWith():
             return [(one.id, one, how) for one, how in _target_hows(node, scope)]
         case ast.Delete():
@@ -1843,6 +1896,21 @@ def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
         case ast.match_case():
             return [(name, one, ("other",)) for one in ast.walk(node.pattern) if (name := _captured(one))]
     return []
+
+
+def _assigned_names(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
+    """The names an assignment binds, each with its node and its way, as `_Walk._assign_local` binds them: a name
+    target its value's way, a tuple's or a list's part given its own element (`_paired`) that element's, and any other
+    name unpacked `other`."""
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+    found: list[tuple[str, ast.AST, _How]] = []
+    for target in targets:
+        for one, alone in _paired(node, target) or ((target, node),):
+            if isinstance(one, ast.Name):
+                found.append((one.id, one, _assigned_how(alone, scope)))
+            else:
+                found += [(held.id, held, _OTHER) for held in _names(one)]
+    return found
 
 
 def _parameter_hows(arguments: ast.arguments, receiver: ast.arg | None, outer: _Scope) -> list[tuple[ast.arg, _How]]:
@@ -1916,9 +1984,9 @@ def _module_of(value: ast.expr | None) -> tuple[str, ...] | None:
 
 
 def _declared(node: ast.expr | None) -> tuple[str, ...] | None:
-    """The one class a declared type names: `T`, `m.T`, `"T"`, `T | None`, `Optional[T]`, `Union[T, None]` or
-    `type[T]`, the last ending `CLASS_OF`, as its value is the class itself, never its object (codegraph 0.5.0, amb
-    #1271: `Use.on`); None for any other. Unwrapped with a loop, never by recursion."""
+    """The one class a declared type names: `T`, `m.T`, `"T"`, `T | None`, `Optional[T]`, `Union[T, None]`,
+    `Annotated[T, ...]` (`_annotated`) or `type[T]`, the last ending `CLASS_OF`, as its value is the class itself, never
+    its object (codegraph 0.5.0, amb #1271: `Use.on`); None for any other. Unwrapped with a loop, never by recursion."""
     itself = False
     for _ in range(PARTS):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -1930,10 +1998,30 @@ def _declared(node: ast.expr | None) -> tuple[str, ...] | None:
             node = node.slice
         elif isinstance(node, ast.Subscript) and _last(node.value) == "Union":
             node = _without_none(node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice], quoted=True)
+        elif (inner := _annotated(node)) is not None:
+            node = inner
         else:
             chain = _chain(node) if node is not None else None
             return (*chain, CLASS_OF) if chain and itself else chain
     return None
+
+
+def _annotated(node: ast.expr | None) -> ast.expr | None:
+    """The type `Annotated[T, ...]` declares, `T`, as PEP 593 and `typing.get_type_hints` read it (the owner's approval
+    of 2026-12-17); None for any other node, `Annotated[T]` among them, which raises TypeError."""
+    if not (isinstance(node, ast.Subscript) and _last(node.value) == "Annotated"):
+        return None
+    held = node.slice
+    return held.elts[0] if isinstance(held, ast.Tuple) and len(held.elts) > 1 else None
+
+
+def _unannotated(node: ast.expr) -> ast.expr:
+    """`node` past every `Annotated[...]` around it (`_annotated`), unwound with a loop."""
+    for _ in range(PARTS):
+        if (inner := _annotated(node)) is None:
+            break
+        node = inner
+    return node
 
 
 #: Where a union's member stands (`_union`): the annotation itself, or a quoted one's text; beside a bar; in
@@ -1973,11 +2061,12 @@ _UNCLASSED_NAMES = frozenset({"Self", "Any"})
 
 def _members(one: ast.expr, stands: int) -> list[tuple[ast.expr | None, int]] | None:
     """What a union's member unwinds to for `_union`, each with where it stands: nothing for None (`is_none`), a
-    quoted one's expression, a bar's two sides, `Optional[...]`'s one member or `Union[...]`'s; None where it is no
-    union, a class's name or no class's. A quoted "None" beside a bar is no None, `is_none`'s one rule for every
-    declared type (`_declared` reads `A | "None"` as of no class), and `Optional` holds one member (`_declared` reads
-    two as none): each unwinds to a member that names no class, which `_union` refuses. A quoted class beside a bar is
-    read, as `_declared` reads `"A" | None` (review round 3 of 0.5.1: the rule is `_declared`'s, not a TypeError's)."""
+    quoted one's expression, a bar's two sides, `Annotated[T, ...]`'s type, `Optional[...]`'s one member or
+    `Union[...]`'s; None where it is no union, a class's name or no class's. A quoted "None" beside a bar is no None,
+    `is_none`'s one rule for every declared type (`_declared` reads `A | "None"` as of no class), and `Optional` holds
+    one member (`_declared` reads two as none): each unwinds to a member that names no class, which `_union` refuses. A
+    quoted class beside a bar is read, as `_declared` reads `"A" | None` (review round 3 of 0.5.1: the rule is
+    `_declared`'s, not a TypeError's)."""
     if is_none(one, quoted=stands == _SUBSCRIPT):
         return []
     if isinstance(one, ast.Constant) and isinstance(one.value, str):
@@ -1985,6 +2074,8 @@ def _members(one: ast.expr, stands: int) -> list[tuple[ast.expr | None, int]] | 
         return [(None if stands == _BAR and text is not None and is_none(text, quoted=False) else text, _TOP)]
     if isinstance(one, ast.BinOp) and isinstance(one.op, ast.BitOr):
         return [(one.right, _BAR), (one.left, _BAR)]
+    if (inner := _annotated(one)) is not None:  # its type, a type expression of its own, as the annotation itself is
+        return [(inner, _TOP)]
     if isinstance(one, ast.Subscript) and _last(one.value) in ("Optional", "Union"):
         members = one.slice.elts if isinstance(one.slice, ast.Tuple) else [one.slice]
         if _last(one.value) == "Optional" and len(members) != 1:
@@ -2042,9 +2133,10 @@ def _agreeing(chains: list[tuple[str, ...]]) -> tuple[str, ...]:
 
 def _yielded(node: ast.expr | None) -> tuple[str, ...] | None:
     """The one class a generator's declared type says it yields: `Iterator[T]`, `Generator[T, ...]` and their async
-    kin; None for any other."""
+    kin, past `Annotated` (`_annotated`); None for any other."""
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         node = _expression(node.value)
+    node = _annotated(node) or node
     if not isinstance(node, ast.Subscript) or _last(node.value) not in _YIELDING:
         return None
     held = node.slice.elts if isinstance(node.slice, ast.Tuple) else [node.slice]
@@ -2104,7 +2196,8 @@ def _entered(node: ast.expr, scope: _Scope, marker: str) -> _How:
 
 
 def _container(node: ast.expr | None) -> ast.Subscript | None:
-    """A declared container, `list[T]` or `dict[K, V]` and their kin, past a string, `| None` and `Optional`."""
+    """A declared container, `list[T]` or `dict[K, V]` and their kin, past a string, `| None`, `Optional` and
+    `Annotated`."""
     for _ in range(PARTS):
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
             node = _expression(node.value)
@@ -2112,6 +2205,8 @@ def _container(node: ast.expr | None) -> ast.Subscript | None:
             node = _without_none([node.left, node.right], quoted=False)
         elif isinstance(node, ast.Subscript) and _last(node.value) == "Optional":
             node = node.slice
+        elif (inner := _annotated(node)) is not None:
+            node = inner
         else:
             break
     if isinstance(node, ast.Subscript) and _last(node.value) in _SEQUENCES | _MAPPINGS | {"tuple", "Tuple"}:
@@ -2454,6 +2549,58 @@ def _names(target: ast.expr) -> list[ast.Name]:
     """The names an assignment's target binds, nested or starred among them: `(a, (b, *c)) = ...` binds each (the
     audit of v0.2.5: only `a` was read, and a star import's `b` could answer for the module's own)."""
     return [one for one in _leaves([target]) if isinstance(one, ast.Name)]
+
+
+def _paired(node: ast.stmt, target: ast.expr) -> list[tuple[ast.expr, ast.Assign]] | None:
+    """`a, b = A(), B()`: each part a tuple or list target sets, with the assignment of its own it stands for, `a =
+    A()` and `b = B()`, where the value is a tuple or list display of as many parts and no star stands on either side,
+    nested ones alike, as CPython 3.14 binds each part to its element (the owner's approval of 2026-12-17: 0.5.1 read
+    each as bound otherwise); None for any other target or value, any other unpacking, read as before. The walk
+    (`_Walk._assign`, `_assign_local`) and the flow (`_bound_by`) read it alike, so both find the same bindings.
+    Unwound with a stack, never by recursion."""
+    if not isinstance(node, ast.Assign) or (parts := _parts(target, node.value)) is None:
+        return None
+    found: list[tuple[ast.expr, ast.Assign]] = []
+    stack = parts[::-1]
+    while stack:
+        one, value = stack.pop()
+        if (inner := _parts(one, value)) is not None:
+            stack += inner[::-1]
+        else:
+            found.append((one, ast.copy_location(ast.Assign(targets=[one], value=value), node)))
+    return found
+
+
+def _parts(target: ast.expr, value: ast.expr) -> list[tuple[ast.expr, ast.expr]] | None:
+    """Each part of a tuple or list target with its element of a tuple or list display of as many parts, no star on
+    either side (`_paired`); None for any other target or value."""
+    if not (isinstance(target, ast.Tuple | ast.List) and isinstance(value, ast.Tuple | ast.List)):
+        return None
+    if len(target.elts) != len(value.elts) or any(type(one) is ast.Starred for one in (*target.elts, *value.elts)):
+        return None
+    return list(zip(target.elts, value.elts, strict=True))
+
+
+def _unpacked(node: ast.stmt, targets: list[ast.expr]) -> list[tuple[ast.Name, ast.Assign]]:
+    """Each name a tuple or list target binds to its own element (`_paired`), with the assignment it stands for."""
+    return [(one, alone) for target in targets for one, alone in _paired(node, target) or () if type(one) is ast.Name]
+
+
+def _named(node: ast.stmt, targets: list[ast.expr]) -> list[tuple[ast.Name, ast.stmt]]:
+    """Each name an assignment's targets bind to a value of its own, with the statement that gives it: a name target
+    the assignment itself, a tuple's or a list's part its own element's (`_unpacked`)."""
+    return [(one, node) for one in targets if isinstance(one, ast.Name)] + _unpacked(node, targets)
+
+
+def _aliasing(node: ast.Assign | ast.AnnAssign | ast.AugAssign) -> bool:
+    """Whether a statement at a module's top may bind a type alias (`_Walk._aliased`): one name given a dotted name, a
+    subscript or a bar (`Alias = Repo`, `Dep = Annotated[Service, Depends(get)]`), never a string, which binds a str
+    (`Alias = "Repo"`), nor a call, whose result is an object; or one declared `TypeAlias` (PEP 613) given a value."""
+    if isinstance(node, ast.AnnAssign):
+        return node.value is not None and isinstance(node.target, ast.Name) and _last(node.annotation) == "TypeAlias"
+    if not isinstance(node, ast.Assign) or len(node.targets) != 1 or not isinstance(node.targets[0], ast.Name):
+        return False
+    return isinstance(node.value, ast.Name | ast.Attribute | ast.Subscript | ast.BinOp)
 
 
 # pytest's fixtures: what a test or a fixture requests, read by statements alone, as pytest reads a module's top and its

@@ -128,6 +128,7 @@ from .model import (
 from .sign import Signs
 from .uses import _ENTERING as ENTERING
 from .uses import (
+    ALIASED,
     BUILTIN,
     CLASS_OF,
     EITHER_OF,
@@ -1304,6 +1305,10 @@ class _Uses:
             for one in held.types:
                 self.typed.setdefault(f"{path}::{one.owner}", []).append((path, one))
         self.values: dict[str, _Typed] = {}
+        #: The classes each type alias names, by the alias's id (`_aliased`), and whether one is being read now
+        #: (`naming`), when no variable's value is read on the way, so no chain of aliases is followed.
+        self.aliases: dict[str, tuple[tuple[str, bool], ...]] = {}
+        self.naming = False
         self.attributes: dict[tuple[str, str, bool], _Typed] = {}
         self.passed: list[tuple[str, int]] = []
         self.made: dict[str, bool] = {}  # whether a class's `__new__` is defined here, by its id (`_on`)
@@ -1491,13 +1496,18 @@ class _Uses:
         patch's target is read `strict`, as on one class's object (`_object`): a class that lacks the member adds none,
         its object raising, and where every class lacks it the target is kept, its stop at a class (`_target`), a base
         outside's first, which may hold it (review round 1 of 0.5.1: it left no record, so `diff` never found it)."""
+        classes = (self._class_of(path, one) for one in raw.classes)  # each read as its turn comes, as before
+        return self._joined(classes, raw.members, strict=bool(raw.patcher), read=read)
+
+    def _joined(self, classes: Iterable[_Typed], members: tuple[str, ...], *, strict: bool, read: bool) -> list[_Reach]:
+        """`members` read on an object of one of several classes, each as `_class_of` gives it, None for one of no
+        class known (`_among`, and a type alias's union, `_through_alias`), joined as `_among` says."""
         kept = self.passed
         held: list[list[_Reach]] = []
         lacking: list[_Reach] = []
         on: set[str] = set()
-        strict = bool(raw.patcher)
-        for one in raw.classes:
-            if (read_one := self._read_on(path, one, raw.members, strict=strict, read=read)) is None:
+        for typed in classes:
+            if typed is None or (read_one := self._read_on(typed, members, strict=strict, read=read)) is None:
                 self.passed = kept
                 return [] if read else [_NOWHERE]
             answer, lacks = read_one
@@ -1513,17 +1523,13 @@ class _Uses:
         return _between(held)
 
     def _read_on(
-        self, path: str, one: RawType, members: tuple[str, ...], *, strict: bool, read: bool
+        self, typed: tuple[str, bool], members: tuple[str, ...], *, strict: bool, read: bool
     ) -> tuple[list[_Reach], bool] | None:
-        """One class's reading of `members` for `_among`, and whether it is a patch's member the class lacks; None
-        where it leaves the object of no class known: the class is none here, the reading goes past an attribute's
-        value (before a patch's lacking member is weighed, review round 3 of 0.5.1: one rule whether or not a class's
-        attribute holds it) or stops with parts left, or the class lacks the member but may answer it as the code runs
-        (`_answers_late`)."""
+        """One class's reading of `members` for `_joined`, and whether it is a patch's member the class lacks; None
+        where it leaves the object of no class known: the reading goes past an attribute's value (before a patch's
+        lacking member is weighed, review round 3 of 0.5.1: one rule whether or not a class's attribute holds it) or
+        stops with parts left, or the class lacks the member but may answer it as the code runs (`_answers_late`)."""
         self.passed = []
-        typed = self._class_of(path, one)
-        if typed is None:
-            return None
         answer = self._on(typed, members, strict=strict, read=read)
         if self.passed:
             return None
@@ -1752,10 +1758,11 @@ class _Uses:
         function or a variable, or a member no class here defines, the definition itself, the parts left past it
         (`_stop`); a diamond's several, each. `dispatch`, an object's member's (`_object`), stays where the use stops
         at `here` itself, as a subclass's object may hold its own. Past a variable whose value is of one class
-        (`_value`), the rest are that object's members (`_on`), and the variable is read (`passed`); not `valued`, an
-        object's attribute `here` is, whose class `_attribute` read already."""
+        (`_value`), or is a class itself (a type alias, `_itself`), the rest are that object's members (`_on`), and the
+        variable is read (`passed`); not `valued`, an object's attribute `here` is, whose class `_attribute` read
+        already."""
         for at, part in enumerate(rest):
-            if (at or valued) and self.kinds.get(here) == "variable" and (typed := self._value(here)) is not None:
+            if (at or valued) and self.kinds.get(here) == "variable" and (typed := self._valued(here)) is not None:
                 self.passed.append((here, len(rest) - at))
                 return self._on(typed, rest[at:], strict=strict, read=read)
             if self.kinds.get(here) != "class" or not (found := self.graph.lookup(here, part)):
@@ -1814,11 +1821,33 @@ class _Uses:
             kept = [one for one in classes[:1] if one[0] in ("external", "ambiguous") and not _past(one)]
             return kept or (nowhere if classes else [])
         cls = classes[0][2]
+        itself = _ITSELF if on == "class" else "" if on == "object" else _EITHER  # what the bindings say (uses.py)
+        if self.kinds.get(cls) == "variable" and (aliased := self._aliased(cls)):  # a type alias's class (uses.py)
+            return self._through_alias(aliased, itself, members, dispatch, strict=strict, read=read)
         if self.kinds.get(cls) != "class":  # a function's declared return, its object's class (`_value`)
             typed = self._value(cls) if self.kinds.get(cls) in _CALLABLE else None
             return nowhere if typed is None else self._on(typed, members, strict=strict, read=read)
-        itself = _ITSELF if on == "class" else "" if on == "object" else _EITHER  # what the bindings say (uses.py)
         return self._on((f"{itself}{cls}", dispatch), members, strict=strict, read=read)
+
+    def _through_alias(
+        self,
+        aliased: tuple[tuple[str, bool], ...],
+        itself: str,
+        members: tuple[str, ...],
+        dispatch: bool,
+        *,
+        strict: bool,
+        read: bool,
+    ) -> list[_Reach]:
+        """`members` of an object a type alias names (`_aliased`): declared, `x: Alias`, each class's, a subclass's
+        object maybe, as a declared union's members are read where the alias names two classes or more (`_joined`);
+        made, `Alias()`, its one class's exactly, where the alias is the class itself, else of no class known, as
+        Python calls no `type` statement, union or `Optional` (TypeError, CPython 3.14)."""
+        if dispatch and len(aliased) > 1:
+            return self._joined(((f"{itself}{cls}", True) for cls, _only in aliased), members, strict=strict, read=read)
+        if dispatch or not aliased[0][1]:
+            return self._on((f"{itself}{aliased[0][0]}", dispatch), members, strict=strict, read=read)
+        return [] if read else [_NOWHERE]
 
     def _on(self, typed: tuple[str, bool], members: tuple[str, ...], *, strict: bool, read: bool) -> list[_Reach]:
         """`members` read on an object of the class `typed` names, a subclass's where it dispatches: `lookup`'s on
@@ -1865,6 +1894,37 @@ class _Uses:
             self.values[symbol] = None
             self.values[symbol] = self._agreed(self.typed.get(symbol, []))
         return self.values[symbol]
+
+    def _valued(self, variable: str) -> tuple[str, bool] | None:
+        """What a variable's value is, read past it (`_members`): an object of one class (`_value`), or the class
+        itself a type alias is (`Alias.make()`, CPython 3.14: `Alias.make is Repo.make`); none while a type alias's own
+        value is read (`naming`), so that no chain of aliases is followed by recursion."""
+        if self.naming:
+            return None
+        if (typed := self._value(variable)) is not None:
+            return typed
+        held = self._alias_class(variable, made=True)
+        return None if held is None else (f"{_ITSELF}{held[0]}", False)
+
+    def _aliased(self, symbol: str) -> tuple[tuple[str, bool], ...]:
+        """The classes a type alias names (uses.py's `ALIASED`, the owner's approval of 2026-12-17), each with whether
+        the alias is a declared type's alone, never the class itself (a `type` statement, a union, `Optional`): read
+        where the alias was written by its name alone (`_class_read`'s `named`), a class here or one outside the
+        repository. None where any names no class: an alias of a function, of a variable's value or of another alias
+        reads as before, one deep, so no chain of aliases is followed by recursion (a limit, named)."""
+        if (held := self.aliases.get(symbol)) is None:
+            found = [self._class_read(path, one, named=True) for path, one in self.typed.get(f"{symbol}{ALIASED}", ())]
+            held = self.aliases[symbol] = () if None in found else tuple(one for one in found if one is not None)
+        return held
+
+    def _alias_class(self, symbol: str, *, made: bool) -> tuple[str, bool] | None:
+        """The class of an object a type alias declares (`self.repo: Alias`) or makes (`Alias()`), and whether a
+        subclass's object may be it: the alias's one class; none for a union's, as for a declared union's value, nor
+        for an object made by an alias Python does not call."""
+        aliased = self._aliased(symbol)
+        if len(aliased) != 1 or (made and aliased[0][1]):
+            return None
+        return aliased[0][0], not made
 
     def _attribute(self, cls: str, name: str, dispatch: bool) -> tuple[str, bool] | None:
         """The one class an attribute `name` of an object of `cls` is of: every declaration and assignment of it in the
@@ -1914,9 +1974,12 @@ class _Uses:
             self.classes[key] = self._class_read(path, one)
         return self.classes[key]
 
-    def _class_read(self, path: str, one: RawType) -> tuple[str, bool] | None:
+    def _class_read(self, path: str, one: RawType, *, named: bool = False) -> tuple[str, bool] | None:
         """`_class_of`'s reading, the class itself (`type[C]`, uses.py's `CLASS_OF`) or either (`EITHER_OF`) marked
-        before it (`_ITSELF`, `_EITHER`), as a declaration says, whatever the class reads as."""
+        before it (`_ITSELF`, `_EITHER`), as a declaration says, whatever the class reads as. A variable a type alias
+        binds is read as its class (`_alias_class`). `named`, a type alias's own value (`_aliased`): a class here or
+        outside by its name alone, no variable's value read on the way (`naming`), never a function's return or
+        another alias's class."""
         if one.chain and one.chain[-1] in (CLASS_OF, EITHER_OF):
             mark = _ITSELF if one.chain[-1] == CLASS_OF else _EITHER
             held = self._class_of(path, replace(one, chain=one.chain[:-1]))
@@ -1925,9 +1988,9 @@ class _Uses:
             return None
         if root == "python":
             return f"{_PYTHON_CLASS}{'|'.join(one.chain)}", not one.exact
-        kept, on, self.passed = self.passed, self.on, []
+        kept, on, naming, self.passed, self.naming = self.passed, self.on, self.naming, [], named
         reached = self._reach(path, RawUse("", one.line, "", "annotation", root, one.chain, at=one.at))
-        self.passed, self.on = kept, on
+        self.passed, self.on, self.naming = kept, on, naming
         if len(reached) != 1:
             return None
         status, _target, symbol, _candidates, _dispatch = reached[0]
@@ -1935,8 +1998,11 @@ class _Uses:
             return (f"{_PYTHON_CLASS}{final}", False) if self._of_stdlib(path, one.chain[0]) else None
         if status == "external":
             return f"{_OUTSIDE_CLASS}{self.graph._imported_as(path, '.'.join(one.chain))}", not one.exact
-        if status == "local" and self.kinds.get(symbol) in _CALLABLE:  # its call's result: its declared return
+        kind = self.kinds.get(symbol) if status == "local" and not named else None
+        if kind in _CALLABLE:  # its call's result: its declared return
             return self._value(symbol)
+        if kind == "variable":  # a type alias's class
+            return self._alias_class(symbol, made=one.exact)
         return (symbol, not one.exact) if status == "local" and self.kinds.get(symbol) == "class" else None
 
     def _super(self, path: str, chain: tuple[str, ...], members: tuple[str, ...], on: str) -> list[_Reach]:

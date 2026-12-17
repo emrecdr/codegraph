@@ -544,12 +544,12 @@ def test_a_member_read_that_the_object_s_known_class_lacks_is_kept_unresolved() 
     object of a class here (`self`, a declared type, a constructor's object) that defines no such member, the read is
     kept, unresolved, as a patch's strict read is (CPython 3.14: AttributeError); outside where a base is, as Python may
     find it there; and an untyped object's member, one of an object whose type is no class here, or one every object
-    holds (`self.__class__`), is no use still."""
+    holds (`self.__class__`), is no use still. A type alias is its class (the owner's approval of 2026-12-17)."""
     code = (
         "from json import JSONDecoder\n\n\nclass C:\n    def run(self, other: 'C', loose):\n"
         "        made = C()\n        return self.go, other.go, made.go, loose.go, self.run, self.__class__\n\n\n"
         "class D(JSONDecoder):\n    def run(self):\n        return self.go\n\n\n"
-        "def f(x: int, y: 'Alias'):\n    return x.real, y.go\n\n\nAlias = C\n"
+        "def f(x: int, y: 'Alias', z: 'Made'):\n    return x.real, y.go, z.go\n\n\nAlias = C\nMade = C()\n"
     )
     g = graph({"m.py": code})
     assert sites(g, "m.py::C.run", "read") == [
@@ -559,7 +559,7 @@ def test_a_member_read_that_the_object_s_known_class_lacks_is_kept_unresolved() 
         (7, "self.run", "read", "local", "m.py::C.run"),
     ]
     assert sites(g, "m.py::D.run", "read") == [(12, "self.go", "read", "external", "")]
-    assert sites(g, "m.py::f", "read") == []
+    assert sites(g, "m.py::f", "read") == [(16, "y.go", "read", "unresolved", "")]
 
 
 AGENTS = {

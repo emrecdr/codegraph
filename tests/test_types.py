@@ -299,7 +299,8 @@ def test_an_attribute_every_method_sets_to_one_class_types_its_method_s_call() -
         ("class Cart:\n    billing: Billing\n    def reset(self):\n        self.billing = Other()\n", False),
         ("class Cart:\n    def __init__(self, billing):\n        self.billing = billing\n", False),
         ("class Cart:\n    def __init__(self):\n        self.billing = make()\n", False),
-        ("class Cart:\n    def __init__(self):\n        self.billing, self.n = Billing(), 1\n", False),
+        ("class Cart:\n    def __init__(self):\n        self.billing, self.n = Billing(), 1\n", True),
+        ("class Cart:\n    def __init__(self, many):\n        self.billing, self.n = many\n", False),
         ("class Cart:\n    def __init__(self, many):\n        for self.billing in many:\n            pass\n", False),
         (
             "class Base:\n    def reset(self):\n        self.billing = Other()\nclass Cart(Base):\n"
@@ -322,7 +323,8 @@ def test_an_attribute_every_method_sets_to_one_class_types_its_method_s_call() -
         "an annotation and another class",
         "an untyped parameter set on the object",
         "a function's result",
-        "a tuple unpacked",
+        "a tuple given a display, each part its element",
+        "a tuple unpacked from a value no display",
         "a loop's target",
         "another class a base's method sets",
         "another class a subclass's method sets",

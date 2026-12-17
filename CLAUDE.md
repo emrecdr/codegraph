@@ -356,10 +356,12 @@ empty): a patch's target, checked by patching it under CPython.
   makes, read from the bindings that may reach the use, each giving the same class (`uses._Flow`, codegraph 0.5.0, item
   1, amb #1214/#1215/#1223-#1226: a parameter bound again by a loop types no use the loop's binding reaches; a
   declaration with no value binds nothing; a `nonlocal` name no binding types): a parameter's or a variable's annotation
-  (`Optional` and `X | None` among them; None is no class, as a call on it raises), the class's constructor (one whose
-  `__new__` is defined here may give a subclass's object), `self`/`cls`, `super()`; an attribute every declaration and
-  `self.x =` of the class, the classes above it and, where a subclass's object may be it, those below agree on
-  (`uses.RawType`, `link._Uses._attribute`); a function's declared return, and a method's called on `self`, `cls` or its
+  (`Optional` and `X | None` among them; None is no class, as a call on it raises; `Annotated[T, ...]` read as `T`
+  wherever a declared type is, PEP 593, `uses._annotated`, the owner's approval of 2026-12-17), the class's constructor
+  (one whose `__new__` is defined here may give a subclass's object), `self`/`cls`, `super()`; an attribute every
+  declaration and `self.x =` of the class, the classes above it and, where a subclass's object may be it, those below
+  agree on (`uses.RawType`, `link._Uses._attribute`); a function's declared return, and a method's called on `self`,
+  `cls` or its
   class by name (`-> T`, `-> Self`), never a generator's or a coroutine's call (a limit: a method's called on any other
   object, `b.step().go()` on `b: B`, is not read, 0-2 calls a repository, measured); a builtin container's subscript
   (`d: dict[str, int]`) is the builtin, as `d: dict` is (`uses._as_builtin`); a fixture's declared return or yield, for
@@ -371,7 +373,22 @@ empty): a patch's target, checked by patching it under CPython.
   among them); review round 1 of 0.5.0; a fixture a stored `fixture(...)` call marks is one, `uses._fixture_call`); a
   module's object one bare constructor makes once at its top, bound once, under no condition, with no `global` or star
   import that may bind it again (Graphify's guards); a loop's element of a declared container (`list[T]`, `dict[K, V]`'s
-  keys, values, items) and a `with`'s target by its context manager's declared `__enter__`. Where each binding gives a
+  keys, values, items) and a `with`'s target by its context manager's declared `__enter__`. A tuple or list target
+  given a tuple or list display of as many parts, no star on either side, binds each part as an assignment of its own
+  would (`a, b = A(), B()` as `a = A()` and `b = B()`, CPython 3.14; `uses._paired`, nested ones alike, the walk and
+  `_Flow` reading the same bindings; the owner's approval of 2026-12-17): a function's names and attributes, a class
+  body's and a module's names; any other unpacking binds its names otherwise, a star's among them (a limit). A type
+  alias bound once at a module's top, under no condition, with no star import or `global` that may bind it again, to
+  one class's dotted name past `Annotated` or a union `_union` reads (`Alias = Repo`, `Dep = Annotated[Service,
+  Depends(get)]`, `Alias: TypeAlias = Repo`, `type Dep = Service`, `Uni = A | B`), is read as its class where it
+  annotates, here or through an import (uses.py's `ALIASED`, `link._Uses._aliased`; the owner's approval of
+  2026-12-17), a union's as the union declared in its place; where the alias is the class itself, a dotted name past
+  `Annotated`, its call makes the class's object and `Alias.m` is the class's member, `on` `class` (CPython 3.14:
+  typing's alias passes both on); a `type` statement, a union and `Optional` are none Python calls (TypeError), so
+  their calls read no class. An alias of a subscripted generic, `type[...]`, a builtin's or a string is none. Named
+  limits: an alias of an alias, or of a variable's value's member, is not read, one deep, so that no chain of aliases is
+  followed by recursion (`link._Uses.naming`); a call of an alias reaches its variable, never the class, so
+  `callers(Repo)` lists no `Alias()`. Where each binding gives a
   declared class but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as
   `lookup` gives it (`uses._Walk._classes`, `link._Uses._among`, `link._between`; adk-review's ask, amb #1234, its yes
   on the shape in #1240): `ambiguous` between two definitions or more, their ids its `candidates` (an ambiguous import's
@@ -384,8 +401,9 @@ empty): a patch's target, checked by patching it under CPython.
   adk-review's ask, amb #1294): `A | A` is `A`, a union of Python's own types is Python's own, and a parameter's union
   in which `uses` settles no class (`Config | dict`) is read as an undeclared parameter, by a fixture's value too; a
   union naming typing's `Self` or `Any`, `Optional` of two, or a quoted None beside a bar is of no class (review round
-  1 of 0.5.1); a declared return's, an attribute's, a module variable's or a container element's union, a union alias
-  (`Note = A | B`) and `type[A] | type[B]` are of no class, named limits, as is a test's parameter whose union names
+  1 of 0.5.1); a declared return's, an attribute's, a module variable's or a container element's union (a union
+  alias's in a return or an attribute too; one a container's element names is read) and `type[A] | type[B]` are of no
+  class, named limits, as is a test's parameter whose union names
   something here that is no class (a `TypeVar`, a variable), which `link` finds of no class after `uses` read it, so
   its fixture's value is not read (review round 2 of 0.5.1). A patch of a member none of an object's classes defines
   is kept, `unresolved`, as on one class's object, and is no use where told to let it be (`link._Uses._among`, review

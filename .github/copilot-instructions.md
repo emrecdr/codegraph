@@ -272,25 +272,32 @@ by patching it under CPython.
   imports and `lookup` do not reach stays `unresolved` (a call kept by its name as written, and a read of a member the
   object's known class lacks, review round 2 of 0.4.1); an object's member only where its class is one the code declares
   or makes, read from the bindings that may reach the use, each giving the same (`uses._Flow`, codegraph 0.5.0, item 1,
-  amb #1223-#1226): declared, constructed, `self`, `cls`, `super()`, an attribute every declaration and `self.x =` of
-  its classes agree on, a function's declared return and a method's on `self`, `cls` or its class by name (not on
-  another object: a limit), a fixture's declared value (none where pytest may pass a value not read: a
-  `pytest_generate_tests` hook, a `parametrize` mark whose names are not read, review round 1 of 0.5.0), a module's
-  object one constructor makes once at its top (Graphify's guards), a loop's element of a declared container, a `with`'s
-  target by `__enter__`; where each binding gives a declared class but not one, `ambiguous` between each class's member
-  as `lookup` gives it, their definition ids its `candidates` (an ambiguous import's are files), dispatching to each
-  candidate's overrides where a subclass's object may be one's, `local` where they are one, a class lacking the member
-  adding none (amb #1234/#1240; limits: a candidate set holds this project's classes alone, and a member past an
-  attribute of each class is untyped); a declared union of classes, a parameter's or a function's annotated
-  variable's (`bill: Billing | Card`), read as its classes bound on branches apart are (`uses._union`, `_spread`;
-  0.5.1, amb #1294; one naming `Self` or `Any` of no class; a parameter's in which `uses` settles no class, as an
-  undeclared parameter, by a fixture's value too; a patch of a member no class of the object defines kept
-  `unresolved`, as on one class's object; limits: a declared return's, an attribute's, a module variable's or a
-  container element's union, a union alias, `type[A] | type[B]`, of no class, and a test's parameter whose union names
-  a `TypeVar` or a variable here takes no fixture's value; a class lacking the member but defining `__getattr__` or
-  `__getattribute__` here leaves the object of no class, for a call and a patch alike, and a patch of it no use
-  (never where the value is the class itself; a subclass defining it not weighed, a limit); `x: A | B = A()` holds an
-  `A`, as `x: A = A()` does); a member of
+  amb #1223-#1226): declared (`Annotated[T, ...]` as `T`, `uses._annotated`), constructed, each part of a tuple or list
+  target given a display of as many parts with no star, as an assignment of its own (`a, b = A(), B()`, `uses._paired`,
+  the walk and `_Flow` alike; the owner's approval of 2026-12-17), `self`, `cls`, `super()`, an attribute every
+  declaration and `self.x =` of its classes agree on, a function's declared return and a method's on `self`, `cls` or
+  its class by name (not on another object: a limit), a fixture's declared value (none where pytest may pass a value not
+  read: a `pytest_generate_tests` hook, a `parametrize` mark whose names are not read, review round 1 of 0.5.0), a
+  module's object one constructor makes once at its top (Graphify's guards), a loop's element of a declared container, a
+  `with`'s target by `__enter__`, a type alias bound once at a module's top as a singleton is guarded (`Alias = Repo`,
+  `Dep = Annotated[Repo, ...]`, `X: TypeAlias = Repo`, `type X = Repo`, a union's as the union), where it annotates,
+  here or through an import, and, where the alias is the class itself, its call's object and `Alias.m` the class's (a
+  `type` statement, a union, `Optional`: none Python calls; uses.py's `ALIASED`, `link._Uses._aliased`; limits: an alias
+  of an alias, one deep, `naming`, and a call of an alias reaching its variable, never the class); where each binding
+  gives a declared class but not one, `ambiguous` between each class's member as `lookup` gives it, their definition ids
+  its `candidates` (an ambiguous import's are files), dispatching to each candidate's overrides where a subclass's
+  object may be one's, `local` where they are one, a class lacking the member adding none (amb #1234/#1240; limits: a
+  candidate set holds this project's classes alone, and a member past an attribute of each class is untyped); a declared
+  union of classes, a parameter's or a function's annotated variable's (`bill: Billing | Card`), read as its classes
+  bound on branches apart are (`uses._union`, `_spread`; 0.5.1, amb #1294; one naming `Self` or `Any` of no class; a
+  parameter's in which `uses` settles no class, as an undeclared parameter, by a fixture's value too; a patch of a
+  member no class of the object defines kept `unresolved`, as on one class's object; limits: a declared return's, an
+  attribute's, a module variable's or a container element's union (a union alias's in a return or an attribute too, one
+  a container's element names read), `type[A] | type[B]`, of no class, and a test's parameter whose union names a
+  `TypeVar` or a variable here takes no fixture's value; a class lacking the member but defining `__getattr__` or
+  `__getattribute__` here leaves the object of no class, for a call and a patch alike, and a patch of it no use (never
+  where the value is the class itself; a subclass defining it not weighed, a limit); `x: A | B = A()` holds an `A`, as
+  `x: A = A()` does); a member of
   an object of a type of Python's own (a literal or display, a builtin
   type declared or made, a builtin function's documented own result, `re.compile`'s and `re.match`'s, a declared builtin
   return, such an attribute or module name) is no use, never `external`, unless the object may be a subclass's and a

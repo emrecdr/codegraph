@@ -778,8 +778,9 @@ a.b`, `import a.b as c`, a function's own import), through re-exports, packages 
 `cls` as `lookup` gives it for the method's class, of `super()` for its bases; a member of an object whose class the
 code declares or makes, read from the bindings that may reach the use, each giving the same (a parameter declared `Repo`
 and bound again by a loop is no `Repo` in it, after it, or past an `if` that rebinds it; a declaration with no value
-binds nothing; None is no class): declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, a variable's
-annotation), made by the class (`r = Repo()`, `Repo().save()`), an attribute every class-body declaration, dataclass
+binds nothing; None is no class): declared (`r: Repo`, `Optional[Repo]`, `Repo | None`, `"Repo"`, `Annotated[Repo,
+...]`, a variable's annotation), made by the class (`r = Repo()`, `Repo().save()`, and each part of `r, o = Repo(),
+Other()`), an attribute every class-body declaration, dataclass
 field and `self.x = ...` of its classes agree on (`self.repo.save()`), a function's declared return, and a method's
 called on `self`, `cls` or its class by name (`make().save()`, `self.load().save()`, `Repo.load().save()`, `-> Self`;
 never a generator's or a coroutine's call; a limit: a method's called on any other object, a declared or a constructed
@@ -791,7 +792,18 @@ a `parametrize` mark imported or given names that are no literal, and, for a fix
 among them; a hook a plugin defines and a mark a call returns are not read, a limit), a module's object one bare
 constructor makes once at its top (`REPO = Repo()`, bound once, under no condition), a loop's element of a declared
 container (`for r in repos` over `list[Repo]`, a dict's keys, `.values()`, `.items()`) and a `with`'s target by its
-context manager's declared `__enter__`; where each binding gives a declared class but not one (`n = Email()` on one
+context manager's declared `__enter__`. A tuple or list target given a tuple or list display of as many parts, no star
+on either side, binds each part as an assignment of its own would (`a, b = Repo(), Other()`, `self.a, self.b = repo,
+[]`, nested ones alike), in a function, a class body or a module's top; any other unpacking (`a, *b = ...`, `a, b =
+pair()`) binds its names to no class known. A type alias bound once at a module's top, under no condition, with no
+star import or `global` that may bind it again, reads as its class where it annotates, here or through an import:
+`Alias = Repo`, `Dep = Annotated[Repo, Depends(get)]`, `Alias: TypeAlias = Repo`, `type Alias = Repo`, and a union's
+(`Either = Repo | Other`) as the union declared in its place. Where the alias is the class itself (the first three),
+`Alias()` makes a `Repo` and `Alias.load()` is `Repo.load`, as CPython runs them; a `type` statement's, a union's and
+`Optional`'s alias raise when called, so their calls read no class. An alias of a subscripted generic (`list[Repo]`,
+`type[Repo]`), of a builtin or of a string reads as before. Limits, named: an alias of an alias, or of a variable's
+value's member, is not read (one deep); and a call of an alias reaches the alias's variable, never the class, so
+`callers` of `Repo` does not list `Alias()`. Where each binding gives a declared class but not one (`n = Email()` on one
 branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it: `ambiguous` between two definitions
 or more, their ids its `candidates`, a "may" answer as an import two files answer is, each a call's `callers` list, or
 `local` where they are one (a method each inherits), a class whose object lacks the member adding none (it raises
@@ -803,12 +815,13 @@ Card]]`, quoted or not), is read as its classes bound on branches apart are (0.5
 `Billing | Billing` is `Billing`, and a union of Python's own types is Python's own. A union naming typing's `Self` or
 `Any`, or `Optional` of two, gives no class, and a test's parameter so declared, or declared as a union in which no
 class settles (`Config | dict`), takes its fixture's value as an undeclared one does. Limits, named: a declared
-return's, an attribute's, a module variable's or a container element's union, a union alias (`Note = Billing | Card`),
-and `type[A] | type[B]`, give no class, and a test's parameter whose union names a `TypeVar` or a variable here takes
-no fixture's value. A patch of a member no class of the object defines is kept, `unresolved`, as on one class's
-object, and so is one on a fixture's value. A class that lacks the member but defines `__getattr__` here may answer
-it, so the object is of no class known and a patch of it runs (a subclass that defines it is not weighed). A variable
-declared `x: Billing | Card = Billing()` holds a `Billing`, as `x: Billing = Billing()` does. A member of an
+return's, an attribute's, a module variable's or a container element's union (a union alias's in a return or an
+attribute too; one a container's element names is read), and `type[A] | type[B]`, give no class, and a test's parameter
+whose union names a `TypeVar` or a variable here takes no fixture's value. A patch of a member no class of the object
+defines is kept, `unresolved`, as on one class's object, and so is one on a fixture's value. A class that lacks the
+member but defines `__getattr__` here may answer it, so the object is of no class known and a patch of it runs (a
+subclass that defines it is not weighed). A variable declared `x: Billing | Card = Billing()` holds a `Billing`, as
+`x: Billing = Billing()` does. A member of an
 object of a type of Python's own is no use, never outside, as `", ".join()` is (codegraph 0.5.0, the owner's approval of
 2026-12-15, adk-review's yes on the shape in amb #1258), where every binding that may reach it gives one: a literal, a
 display or a comprehension (`x = []`, whatever the module binds `list` to), a builtin type declared (`d: dict`, `d:

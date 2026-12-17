@@ -4536,6 +4536,142 @@
           ]
         }
       }
+    },
+    {
+      "name": "a tuple given a display of as many parts binds each part to its element, as an assignment of its own would; the flow replaces a binding before it and joins one on another branch",
+      "from": "The owner's approval of 2026-12-17 (tuple unpacking), against CPython 3.14: Holder(Repo()).go() returns ('repo', 'run') and pair() ('repo', 'run'), as `a, b = Repo(), Other()` binds a to the Repo and b to the Other, a method's attributes too, a declared parameter among the values; pick(True) returns 'repo' and pick(False) 'other', so the binding before the statement is replaced where it runs and joins it on the other branch. codegraph 0.5.1 read each part as bound otherwise, of no class, so none of these calls resolved. Real call: adk-review's adk_review/judge/rules/callers.py line 125, `imports.bound(path)` after `imports, gone = _Imports(tree, changed), _Gone(tree)` on line 122 (and codegraph's src/codegraph/reach.py line 203, `heads.touched(...)` after line 200's `heads, bases = _Read(...), _Read(...)`)",
+      "files": {
+        "m.py": "class Repo:\n    def save(self):\n        return \"repo\"\n\n\nclass Other:\n    def save(self):\n        return \"other\"\n\n    def run(self):\n        return \"run\"\n\n\nclass Holder:\n    def __init__(self, repo: Repo):\n        self.repo, self.other = repo, Other()\n\n    def go(self):\n        return self.repo.save(), self.other.run()\n\n\ndef pair():\n    a, b = Repo(), Other()\n    return a.save(), b.run()\n\n\ndef pick(flag):\n    a = Other()\n    if flag:\n        a, b = Repo(), Other()\n    return a.save()\n"
+      },
+      "callers": {
+        "m.py::Repo.save": [
+          "m.py::Holder.go",
+          "m.py::pair",
+          "m.py::pick"
+        ],
+        "m.py::Other.save": [
+          "m.py::pick"
+        ],
+        "m.py::Other.run": [
+          "m.py::Holder.go",
+          "m.py::pair"
+        ]
+      },
+      "callees": {
+        "m.py::pair": [
+          "m.py::Other",
+          "m.py::Other.run",
+          "m.py::Repo",
+          "m.py::Repo.save"
+        ],
+        "m.py::pick": [
+          "m.py::Other",
+          "m.py::Other.save",
+          "m.py::Repo",
+          "m.py::Repo.save"
+        ],
+        "m.py::Holder.go": [
+          "m.py::Other.run",
+          "m.py::Repo.save"
+        ]
+      },
+      "reads": {
+        "m.py::pick": {
+          "a.save": [
+            [
+              "ambiguous",
+              ""
+            ]
+          ]
+        },
+        "m.py::Holder.go": {
+          "self.repo.save": [
+            [
+              "local",
+              "m.py::Repo.save"
+            ]
+          ],
+          "self.other.run": [
+            [
+              "local",
+              "m.py::Other.run"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "Annotated declares the type it holds, and a type alias bound once at a module's top its class, here or through an import; a union alias each class; an alias that is the class itself makes its object when called",
+      "from": "The owner's approval of 2026-12-17 (Annotated and type aliases), against CPython 3.14: annotated, declared and handle run Repo.save, either runs Repo.save or Other.save as its object is, and typing.get_type_hints reads Annotated[Repo, 'x'], Alias, Dep and Explicit as Repo (it keeps the `type` statement's Stmt, which a type checker reads as Repo); made() returns ('repo', 'repo', 'repo'): Alias() and Dep() make a Repo and Alias.save is Repo.save, where Stmt() and Either() raise TypeError ('typing.TypeAliasType' object is not callable). A call of an alias reaches its variable, never the class (Alias and Dep among made's callees), a named limit. codegraph 0.5.1 read each declaration here as of no class. Real calls: the standard library's logging/config.py line 947, `dictConfigClass(config).configure()` after line 943's `dictConfigClass = DictConfigurator`; mcp 2.3.0's mcp/server/mcpserver/utilities/func_metadata.py line 146, `self.arg_model.model_validate(...)` on an attribute declared `Annotated[type[ArgModelBase], WithJsonSchema(None)]`; cryptography's hazmat/primitives/serialization/ssh.py line 1779, `private_key.public_key()` on a parameter declared by the union alias `SSHCertPrivateKeyTypes`",
+      "files": {
+        "models.py": "from typing import Annotated, TypeAlias\n\n\nclass Repo:\n    def save(self):\n        return \"repo\"\n\n\nclass Other:\n    def save(self):\n        return \"other\"\n\n\nAlias = Repo\nDep = Annotated[Repo, \"dep\"]\nExplicit: TypeAlias = Repo\ntype Stmt = Repo\ntype Either = Repo | Other\n\n\ndef annotated(r: Annotated[Repo, \"x\"]):\n    return r.save()\n\n\ndef declared(a: Alias, d: Dep, e: Explicit, s: Stmt):\n    return a.save(), d.save(), e.save(), s.save()\n\n\ndef either(x: Either):\n    return x.save()\n\n\ndef made():\n    return Alias().save(), Dep().save(), Alias.save(Repo())\n",
+        "service.py": "from models import Dep\n\n\ndef handle(d: Dep):\n    return d.save()\n"
+      },
+      "callers": {
+        "models.py::Repo.save": [
+          "models.py::annotated",
+          "models.py::declared",
+          "models.py::either",
+          "models.py::made",
+          "service.py::handle"
+        ],
+        "models.py::Other.save": [
+          "models.py::either"
+        ]
+      },
+      "callees": {
+        "models.py::annotated": [
+          "models.py::Repo.save"
+        ],
+        "models.py::declared": [
+          "models.py::Repo.save"
+        ],
+        "models.py::either": [
+          "models.py::Other.save",
+          "models.py::Repo.save"
+        ],
+        "models.py::made": [
+          "models.py::Alias",
+          "models.py::Dep",
+          "models.py::Repo",
+          "models.py::Repo.save"
+        ],
+        "service.py::handle": [
+          "models.py::Repo.save"
+        ]
+      },
+      "reads": {
+        "models.py::either": {
+          "x.save": [
+            [
+              "ambiguous",
+              ""
+            ]
+          ]
+        },
+        "models.py::declared": {
+          "s.save": [
+            [
+              "local",
+              "models.py::Repo.save"
+            ]
+          ]
+        },
+        "models.py::made": {
+          "Alias.save": [
+            [
+              "local",
+              "models.py::Repo.save"
+            ]
+          ],
+          "Dep().save": [
+            [
+              "local",
+              "models.py::Repo.save"
+            ]
+          ]
+        }
+      }
     }
   ]
 }

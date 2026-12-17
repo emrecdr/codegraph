@@ -1,0 +1,298 @@
+"""What a tuple unpacking binds each name to, and what `Annotated` and a type alias declare (the owner's approval of
+2026-12-17), read as CPython 3.14 runs the code and `typing.get_type_hints` reads it."""
+
+from __future__ import annotations
+
+import pytest
+from conftest import graph
+
+from codegraph import Graph
+
+MODELS = (
+    "from typing import Annotated, Optional, TypeAlias, Union\n\n\n"
+    "class Repo:\n    def save(self):\n        return 1\n\n\n"
+    "class Other:\n    def save(self):\n        return 2\n\n    def run(self):\n        return 3\n\n\n"
+)
+REPO, OTHER = "m.py::Repo.save", "m.py::Other.save"
+
+
+def reached(g: Graph, name: str, path: str = "m.py") -> tuple[str, str | tuple[str, ...]]:
+    """What the one call written `name` in `path` reaches: its status, and its definition or its candidates."""
+    (call,) = [one for one in g.uses if (one.path, one.name, one.kind) == (path, name, "call")]
+    return call.status, call.candidates or call.symbol
+
+
+@pytest.mark.parametrize(
+    ("code", "name", "expected"),
+    [
+        ("def use():\n    a, b = Repo(), Other()\n    b.run()\n", "b.run", ("local", "m.py::Other.run")),
+        ("def use():\n    [a, b] = [Repo(), Other()]\n    a.save()\n", "a.save", ("local", REPO)),
+        ("def use():\n    (a, b), c = (Other(), Repo()), Other()\n    b.save()\n", "b.save", ("local", REPO)),
+        ("def use():\n    x = a, b = Repo(), Other()\n    a.save()\n", "a.save", ("local", REPO)),
+        (
+            "class H:\n    def __init__(self, repo: Repo):\n        self.a, self.b = repo, Other()\n\n"
+            "    def go(self):\n        self.a.save()\n",
+            "self.a.save",
+            ("local", REPO),
+        ),
+        (
+            "class K:\n    a, b = Repo(), Other()\n\n\ndef use():\n    K.b.run()\n",
+            "K.b.run",
+            ("local", "m.py::Other.run"),
+        ),
+        ("A, B = Repo(), Other()\n\n\ndef use():\n    B.run()\n", "B.run", ("local", "m.py::Other.run")),
+        ("def use():\n    a = Other()\n    a, b = Repo(), Other()\n    a.save()\n", "a.save", ("local", REPO)),
+        (
+            "def use(flag):\n    a = Other()\n    if flag:\n        a, b = Repo(), Other()\n    a.save()\n",
+            "a.save",
+            ("ambiguous", (OTHER, REPO)),
+        ),
+        ("def use():\n    a, a = Repo(), Other()\n    a.save()\n", "a.save", ("local", OTHER)),
+    ],
+    ids=[
+        "a function's names",
+        "a list target given a list display",
+        "nested pairs",
+        "a second target beside a name",
+        "a method's attributes, a declared parameter among the values",
+        "a class body's names",
+        "a module's names",
+        "a binding before it replaced",
+        "a binding on one branch beside one before it",
+        "one name twice, the last part binding it",
+    ],
+)
+def test_a_tuple_given_a_display_of_as_many_parts_binds_each_part_to_its_element(
+    code: str, name: str, expected: tuple[str, str | tuple[str, ...]]
+) -> None:
+    """`a, b = A(), B()` binds `a` to the `A` and `b` to the `B` (CPython 3.14), so each is read as `a = A()` and `b =
+    B()` would be, a function's, a class body's, a module's or an attribute's on an object; 0.5.1 read each as bound
+    otherwise, its object of no class. The flow that reads which binding reaches a load finds the same bindings: one
+    before the statement is replaced, one on another branch still reaches, and a name given twice is bound by its last
+    part, as Python binds the parts left to right."""
+    assert reached(graph({"m.py": MODELS + code}), name) == expected
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "a, *b = Repo(), Other(), Other()",
+        "*b, a = Other(), Other(), Repo()",
+        "a, b = Repo(), Other(), Other()",
+        "a, b = pair()",
+        "a, b = (Repo(), Other())[0]",
+    ],
+    ids=["a star in the target", "a star first", "a display of more parts", "a call's result", "a subscript"],
+)
+def test_any_other_unpacking_binds_its_names_as_before(other: str) -> None:
+    """Only a tuple or list display of as many parts, no star on either side, is read part by part: a star gives a
+    list, a display of more parts raises ValueError (CPython 3.14), and any other value's parts are not read, so each
+    name is bound otherwise, its object of no class known, as before; the display beside them is read."""
+    code = (
+        f"def pair():\n    return Repo(), Other()\n\n\ndef use():\n    p, q = Repo(), Other()\n    q.run()\n"
+        f"    {other}\n    a.save()\n"
+    )
+    g = graph({"m.py": MODELS + code})
+    assert (reached(g, "q.run"), reached(g, "a.save")) == (("local", "m.py::Other.run"), ("unresolved", ""))
+
+
+def test_a_tuple_given_literals_binds_each_name_to_python_s_own_type() -> None:
+    """`seen, out = set(), []` binds a set and a list, whose methods are Python's own: no use, as `seen = set()` is."""
+    g = graph({"m.py": "def use():\n    seen, out = set(), []\n    seen.add(1)\n    out.append(1)\n"})
+    assert g.uses == ()
+
+
+@pytest.mark.parametrize(
+    ("declared", "expected"),
+    [
+        ('Annotated[Repo, "x"]', ("local", REPO)),
+        ('Annotated["Repo", "x"]', ("local", REPO)),
+        ('Optional[Annotated[Repo, "x"]]', ("local", REPO)),
+        ('Annotated[Repo | None, "x"]', ("local", REPO)),
+        ('Annotated[Annotated[Repo, "x"], "y"]', ("local", REPO)),
+        ('Annotated[Repo | Other, "x"]', ("ambiguous", (OTHER, REPO))),
+        ('Annotated[Repo, "x"] | Other', ("ambiguous", (OTHER, REPO))),
+        ('Union[Annotated[Repo, "x"], "None"]', ("local", REPO)),
+    ],
+)
+def test_annotated_declares_the_type_it_holds(declared: str, expected: tuple[str, str | tuple[str, ...]]) -> None:
+    """`Annotated[T, ...]` declares `T` (PEP 593; `typing.get_type_hints` gives `T`), so a parameter declared so is
+    read as one declared `T` is, a union inside or around it among them; 0.5.1 read it as of no class."""
+    g = graph({"m.py": f"{MODELS}def use(r: {declared}):\n    r.save()\n"})
+    assert reached(g, "r.save") == expected
+
+
+def test_annotated_is_read_wherever_a_declared_type_is() -> None:
+    """A container's element (`list[Annotated[T, ...]]`, `Annotated[list[T], ...]`), a return, an attribute declared in
+    the class body and a fixture's declared value are read past `Annotated` too; `Annotated[T]` alone raises TypeError
+    as it is evaluated (CPython 3.14), so it declares nothing."""
+    code = (
+        'def items(rs: list[Annotated[Repo, "x"]], ts: Annotated[list[Repo], "x"]):\n'
+        "    for r in rs:\n        r.save()\n    for t in ts:\n        t.save()\n\n\n"
+        'def make() -> Annotated[Repo, "x"]:\n    return Repo()\n\n\n'
+        'class S:\n    held: Annotated[Repo, "x"]\n\n'
+        "    def go(self):\n        self.held.save()\n        make().save()\n\n\n"
+        "def alone(s: Annotated[Repo]):\n    s.save()\n"
+    )
+    files = {
+        "m.py": MODELS + code,
+        "tests/conftest.py": "import pytest\nfrom m import Repo\nfrom typing import Annotated, Iterator\n\n\n"
+        '@pytest.fixture\ndef repo() -> Annotated[Iterator[Repo], "x"]:\n    yield Repo()\n',
+        "tests/test_m.py": "def test_save(repo):\n    repo.save()\n",
+    }
+    g = graph(files)
+    found = [reached(g, name) for name in ("r.save", "t.save", "self.held.save", "make().save", "s.save")]
+    assert found == [("local", REPO)] * 4 + [("unresolved", "")]
+    assert reached(g, "repo.save", "tests/test_m.py") == ("local", REPO)
+
+
+ALIASES = {
+    "a class's name": "Alias = Repo",
+    "Annotated": 'Alias = Annotated[Repo, "dep"]',
+    "TypeAlias": "Alias: TypeAlias = Repo",
+    "a type statement": "type Alias = Repo",
+    "Optional": "Alias = Optional[Repo]",
+    "a type statement of one class or None": "type Alias = Repo | None",
+}
+#: Whether CPython 3.14 calls the alias, making the class's object, and passes its members on: the class's own name,
+#: and typing's `Annotated` alias, do; a `type` statement and a union (`Optional`) raise TypeError and AttributeError.
+CALLED = {"a class's name": True, "Annotated": True, "TypeAlias": True}
+
+
+@pytest.mark.parametrize("form", ALIASES)
+def test_a_type_alias_declares_its_class(form: str) -> None:
+    """A type alias bound once at a module's top reads as its class where it annotates, here or through an import, as
+    a type checker reads it (`typing.get_type_hints` gives the class but for a `type` statement's alias, which it
+    keeps); 0.5.1 read a parameter declared so as of no class."""
+    files = {
+        "m.py": f"{MODELS}{ALIASES[form]}\n\n\ndef use(r: Alias):\n    r.save()\n",
+        "n.py": "from m import Alias\n\n\ndef use(r: Alias):\n    r.save()\n",
+    }
+    g = graph(files)
+    assert (reached(g, "r.save"), reached(g, "r.save", "n.py")) == (("local", REPO), ("local", REPO))
+    assert {one.on for one in g.uses if one.name == "r.save"} == {"object"}
+
+
+@pytest.mark.parametrize("form", ALIASES)
+def test_a_call_of_a_type_alias_makes_its_class_s_object_where_python_calls_it(form: str) -> None:
+    """`Alias()` makes the class's object, and `Alias.save` is the class's own (CPython 3.14), where the alias is the
+    class's name or typing's `Annotated` alias of it; a `type` statement's alias and a union raise TypeError when called
+    and AttributeError for a member, so their calls read no class, as before, though each declares the class. The call
+    of the alias itself still reaches the alias's variable, never the class (a limit, named)."""
+    code = (
+        f"{MODELS}{ALIASES[form]}\n\n\ndef use(r: Repo, declared: Alias):\n    declared.save()\n    Alias().save()\n"
+        "    made = Alias()\n    made.save()\n    Alias.save(r)\n"
+    )
+    g = graph({"m.py": code})
+    called = CALLED.get(form, False)
+    expected = ("local", REPO) if called else ("unresolved", "")
+    assert reached(g, "declared.save") == ("local", REPO)
+    assert [reached(g, name) for name in ("Alias().save", "made.save", "Alias.save")] == [expected] * 3
+    assert {(one.status, one.symbol) for one in g.uses if (one.name, one.kind) == ("Alias", "call")} == {
+        ("local", "m.py::Alias")
+    }
+    assert [one.on for one in g.uses if one.name == "Alias.save" and one.kind == "call"] == ["class" if called else ""]
+
+
+@pytest.mark.parametrize(
+    "union",
+    [
+        "Alias = Repo | Other",
+        "Alias = Union[Repo, Other]",
+        "type Alias = Repo | Other",
+        'Alias = Annotated[Repo | Other, "x"]',
+    ],
+)
+def test_a_type_alias_of_a_union_declares_each_class(union: str) -> None:
+    """An alias of a union reads as the union declared in its place: the object is of each class (adk-review, amb
+    #1294), the call ambiguous between their members, a container's element so declared too; a call of the alias raises
+    TypeError (CPython 3.14), and an attribute or a return declared so is of no one class, as one declared `Repo |
+    Other` is."""
+    code = (
+        f"{MODELS}{union}\n\n\ndef use(r: Alias, rs: list[Alias]):\n    r.save()\n    Alias().save()\n"
+        "    for one in rs:\n        one.save()\n    make().save()\n\n\ndef make() -> Alias:\n    return Repo()\n\n\n"
+        "class S:\n    held: Alias\n\n    def go(self):\n        self.held.save()\n"
+    )
+    g = graph({"m.py": code})
+    assert (reached(g, "r.save"), reached(g, "one.save")) == (
+        ("ambiguous", (OTHER, REPO)),
+        ("ambiguous", (OTHER, REPO)),
+    )
+    unread = [reached(g, name) for name in ("Alias().save", "self.held.save", "make().save")]
+    assert unread == [("unresolved", "")] * 3
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "Alias = Repo\nAlias = Other",
+        "import sys\nif sys.maxsize:\n    Alias = Repo",
+        "from os import *\nAlias = Repo",
+        "Alias = Repo\n\n\ndef bind():\n    global Alias\n    Alias = Other",
+        "Alias = list[Repo]",
+        "Alias = type[Repo]",
+        "Alias = dict",
+        'Alias = "Repo"',
+        "type Alias[T] = list[T]",
+        "Alias = Repo()",
+        "def Make():\n    return Repo()\n\n\nAlias = Make",
+        "First = Repo\nAlias = First",
+        "Made = Repo()\nAlias = Made.save",
+    ],
+    ids=[
+        "bound twice",
+        "under a condition",
+        "beside a star import",
+        "bound again by a function's global",
+        "a subscripted generic",
+        "the class itself",
+        "a builtin container",
+        "a string",
+        "a type statement with a type parameter",
+        "an object",
+        "a function",
+        "another alias, one deep, a limit",
+        "a variable's value's member",
+    ],
+)
+def test_a_name_bound_otherwise_than_as_a_type_alias_is_read_as_before(other: str) -> None:
+    """An alias is read only where its name is bound once at the module's top, under no condition, with no star import
+    or `global` that may bind it again, to one class's dotted name past `Annotated`, or a union `_union` reads: any
+    other is read as before, its object of no class known. An alias of an alias is not read (one deep): no chain of
+    aliases is followed by recursion. The alias in n.py beside it is read."""
+    files = {
+        "m.py": f"{MODELS}{other}\n\n\ndef use(r: Alias):\n    r.save()\n",
+        "n.py": "class Mine:\n    def save(self):\n        return 4\n\n\nGood = Mine\n\n\n"
+        "def use(r: Good):\n    r.save()\n",
+    }
+    g = graph(files)
+    assert (reached(g, "r.save"), reached(g, "r.save", "n.py")) == (("unresolved", ""), ("local", "n.py::Mine.save"))
+
+
+def test_a_value_a_type_alias_declares_or_makes_is_of_its_class() -> None:
+    """An attribute declared by an alias or set to its call's object, a function's declared return and a fixture's
+    value are of the alias's class, as one declared or made by the class itself is."""
+    code = (
+        'Alias = Annotated[Repo, "dep"]\n\n\nclass S:\n    held: Alias\n\n    def __init__(self):\n'
+        "        self.made = Alias()\n\n    def go(self):\n        self.held.save()\n        self.made.save()\n"
+        "        make().save()\n\n\ndef make() -> Alias:\n    return Repo()\n"
+    )
+    files = {
+        "m.py": MODELS + code,
+        "tests/conftest.py": "import pytest\nfrom m import Alias, Repo\n\n\n"
+        "@pytest.fixture\ndef repo() -> Alias:\n    return Repo()\n",
+        "tests/test_m.py": "def test_save(repo):\n    repo.save()\n",
+    }
+    g = graph(files)
+    assert [reached(g, name) for name in ("self.held.save", "self.made.save", "make().save")] == [("local", REPO)] * 3
+    assert reached(g, "repo.save", "tests/test_m.py") == ("local", REPO)
+
+
+def test_chains_of_aliases_build_in_time_and_read_one_deep() -> None:
+    """An alias of an alias, or of an alias's member, is not read, so a chain of thousands builds without recursion
+    (no recursion over input); the first alias of the chain is read."""
+    for written in ("A{0} = A{1}", "A{0} = A{1}.x"):
+        lines = [MODELS, "A0 = Repo\n", *(written.format(at, at - 1) + "\n" for at in range(1, 3000))]
+        lines += ["\n\ndef use(r: A0, s: A2999):\n    r.save()\n    s.save()\n"]
+        g = graph({"m.py": "".join(lines)})
+        assert (reached(g, "r.save"), reached(g, "s.save")) == (("local", REPO), ("unresolved", ""))
