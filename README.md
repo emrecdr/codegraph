@@ -683,10 +683,10 @@ These shapes hold from one release to the next:
   `Graph.open_bases(cls) -> tuple[str, ...]`, sorted, the bases up from `cls` that are no class here, each by the
   dotted name of the import that binds it, else as written, or by its id where another kind of definition stands
   there, never `object`.
-- adk-spec's: `codegraph.extract.PYTHON` (`(".py", ".pyi")`), `codegraph.model.stem_of(path)`,
-  `codegraph.model.module_parts(path)` and `codegraph.words.words_of(text)`; and `codegraph.store.save(graph, root) ->
-  Path`, the graph written whole or not at all at `<root>/.codegraph/graph.json`, `root` a string or any path-like,
-  `store.StoreError` where it could not be written.
+- adk-spec's: `codegraph.extract.PYTHON` (`(".py", ".pyi")`), `codegraph.model.stem_of(path)` and
+  `codegraph.model.LOCALS` (`"<locals>"`, the part CPython's `__qualname__` gives a definition made in a function); and
+  `codegraph.store.save(graph, root) -> Path`, the graph written whole or not at all at `<root>/.codegraph/graph.json`,
+  `root` a string or any path-like, `store.StoreError` where it could not be written.
 - Both tools': `codegraph.config.NAMES`, a frozenset of the basenames `build`'s `config` reads (`pytest.toml`,
   `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg` and `setup.py`), by which each
   picks the configuration files it passes; and adk-review's `codegraph.VERSION`, the release's version as a string
