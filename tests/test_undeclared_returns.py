@@ -156,6 +156,44 @@ def test_import_module_returned_is_the_module_a_literal_names_or_of_no_class_nev
     ]
 
 
+def test_an_undeclared_return_of_a_class_or_its_type_alias_is_the_class_itself() -> None:
+    """`return Repo`, a class here, and `return Alias`, a type alias of it, give the class itself, never its object,
+    each checked under CPython 3.14: `kind().create()` runs `Repo.create`, looked up on the class. `return Alias()`
+    makes the class's object, a parameter the alias declares is its object, and a `type` statement's call raises
+    TypeError, so `stmt()` gives no class. A name reaching something outside the repository stays unread, as it may be
+    a function (`return loads`, a limit, named); so does a name the module binds two ways."""
+    g = graph(
+        {
+            "m.py": "from json import JSONDecoder, loads\n"
+            "class Repo:\n    def save(self):\n        pass\n    @classmethod\n    def create(cls):\n        pass\n"
+            "class Other:\n    def save(self):\n        pass\n"
+            "Alias = Repo\ntype Kind = Repo\nTwice = Repo\nTwice = Other\n"
+            "def made():\n    return Alias()\n"
+            "def kind():\n    return Repo\n"
+            "def kind_alias():\n    return Alias\n"
+            "def typed(x: Alias):\n    return x\n"
+            "def stmt():\n    return Kind()\n"
+            "def outside():\n    return JSONDecoder\n"
+            "def function():\n    return loads\n"
+            "def twice():\n    return Twice\n"
+            "def use():\n    made().save()\n    kind().create()\n    kind_alias().create()\n    typed(1).save()\n"
+            "    stmt().save()\n    outside().decode()\n    function().get()\n    twice().create()\n"
+        }
+    )
+    assert reached(g, "use") == [
+        ("made().save", "m.py::Repo.save"),
+        ("kind().create", "m.py::Repo.create"),
+        ("kind_alias().create", "m.py::Repo.create"),
+        ("typed().save", "m.py::Repo.save"),
+        ("stmt().save", ""),
+        ("outside().decode", ""),
+        ("function().get", ""),
+        ("twice().create", ""),
+    ]
+    on = {one.name: one.on for one in g.uses if one.user == "use" and one.kind == "call" and one.symbol}
+    assert (on["kind().create"], on["kind_alias().create"], on["made().save"]) == ("class", "class", "object")
+
+
 def test_a_long_chain_of_helpers_is_read_without_recursion_and_a_cycle_gives_none() -> None:
     """Each helper returns the next one's call, as deep as the code goes, read with an explicit stack (link's
     `_settle`): the prototype read them by recursion, and 500 raised RecursionError. Two helpers that return each

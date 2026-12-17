@@ -2122,14 +2122,21 @@ class _Uses:
         return self._named_value(path, one) if one.chain[-1:] == (VALUE_OF,) else self._class_read(path, one)
 
     def _named_value(self, path: str, one: RawType) -> _Typed:
-        """The class of a variable's value a name reaches (uses.py's `VALUE_OF`: `return PROVIDER`, a module's
-        singleton, `_Walk._valued`), read as the variable's own (`_value`); None where the name reaches no variable."""
+        """The value a name of the module's top reaches (uses.py's `VALUE_OF`: `return PROVIDER`, a module's
+        singleton, `_Walk._valued`): a variable's, read as a variable's value is read past it (`_valued`), an object of
+        its one class or the class itself a type alias is; a class here itself (`return Repo`, `return Alias`, the
+        owner's approval of 2026-12-17, CPython 3.14: `kind().create()` runs `Repo.create`, looked up on the class).
+        None where the name reaches anything else: one outside the repository may be a function (`return loads`, a
+        limit, named)."""
         if one.root == "unknown":
             return None
         reached = self._annotation(path, one.line, one.root, one.chain[:-1], one.at)
-        if len(reached) != 1 or reached[0][0] != "local" or self.kinds.get(reached[0][2]) != "variable":
+        if len(reached) != 1 or reached[0][0] != "local":
             return None
-        return self._value(reached[0][2])
+        symbol = reached[0][2]
+        if (kind := self.kinds.get(symbol)) == "class":
+            return f"{_ITSELF}{symbol}", False
+        return self._valued(symbol) if kind == "variable" else None
 
     def _annotation(self, path: str, line: int, root: Root, chain: tuple[str, ...], at: int) -> list[_Reach]:
         """What a name reaches, read as an annotation of its line is, apart from the use being read: what that use
