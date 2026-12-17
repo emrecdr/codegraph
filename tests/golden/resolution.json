@@ -3203,8 +3203,8 @@
       }
     },
     {
-      "name": "a function's declared return types the object its call gives, a subclass's maybe: called at once, bound to a local, a method's on its own object, and Self; one with no annotation gives none",
-      "from": "codegraph 0.5.0, item 1 (amb #1214/#1215): under CPython 3.14, at_once (31), bound (36) and Shop.close (27) run Billing.charge, and made runs Shop.close on the Shop that Shop.create returns; untyped (40) runs it too, but nothing the code declares says so, so its call stays unresolved (at least). Real call: adk-review's code, a helper annotated `-> Tree` whose result's method is called",
+      "name": "a function's declared return types the object its call gives, a subclass's maybe: called at once, bound to a local, a method's on its own object, and Self; one with no annotation, what its returns give",
+      "from": "codegraph 0.5.0, item 1 (amb #1214/#1215): under CPython 3.14, at_once (31), bound (36) and Shop.close (27) run Billing.charge, and made runs Shop.close on the Shop that Shop.create returns; untyped (40) runs it too, but nothing the code declares says so, so its call stays unresolved (at least). Real call: adk-review's code, a helper annotated `-> Tree` whose result's method is called. Since the owner's approval of 2026-12-17 (codegraph's next release, accuracy item 3), a function at the module's top with no return annotation gives what every return gives, so untyped's call runs Billing.charge, as CPython does.",
       "files": {
         "shop/__init__.py": "",
         "shop/billing.py": "class Billing:\n    def charge(self, n):\n        return n\n",
@@ -3214,7 +3214,8 @@
         "shop/billing.py::Billing.charge": [
           "shop/made.py::Shop.close",
           "shop/made.py::at_once",
-          "shop/made.py::bound"
+          "shop/made.py::bound",
+          "shop/made.py::untyped"
         ],
         "shop/made.py::Shop.close": [
           "shop/made.py::made"
@@ -3224,8 +3225,8 @@
         "shop/made.py::untyped": {
           "plain().charge": [
             [
-              "unresolved",
-              ""
+              "local",
+              "shop/billing.py::Billing.charge"
             ]
           ]
         }
@@ -3233,7 +3234,7 @@
     },
     {
       "name": "a fixture's declared return, or what a yield fixture's Iterator yields, types the parameter of the test that requests it; pytest's own fixture is pytest's object",
-      "from": "codegraph 0.5.0, item 1 (amb #1214/#1215), against pytest 9.2's --fixtures-per-test and a run: test_save takes conftest's store (-> Store), test_stream its stream (-> Iterator[Store], yielded), test_plain its plain (no annotation, so its call stays unresolved: at least), test_own TestOwn's own store (-> Other), and test_out pytest's capsys (_pytest/capture.py), whose readouterr is pytest's code. Real request: adk-review tests, a conftest fixture annotated with the class it returns",
+      "from": "codegraph 0.5.0, item 1 (amb #1214/#1215), against pytest 9.2's --fixtures-per-test and a run: test_save takes conftest's store (-> Store), test_stream its stream (-> Iterator[Store], yielded), test_plain its plain (no annotation, so its call stays unresolved: at least), test_own TestOwn's own store (-> Other), and test_out pytest's capsys (_pytest/capture.py), whose readouterr is pytest's code. Real request: adk-review tests, a conftest fixture annotated with the class it returns. Since the owner's approval of 2026-12-17 (codegraph's next release, accuracy item 3), a function at the module's top with no return annotation gives what every return gives and a fixture with none what it returns, so test_plain's call runs Store.save, as pytest does.",
       "files": {
         "app/__init__.py": "",
         "app/store.py": "class Store:\n    def save(self):\n        return \"store\"\n\n\nclass Other:\n    def save(self):\n        return \"other\"\n",
@@ -3245,6 +3246,7 @@
       },
       "callers": {
         "app/store.py::Store.save": [
+          "tests/test_store.py::test_plain",
           "tests/test_store.py::test_save",
           "tests/test_store.py::test_stream"
         ],
@@ -3264,8 +3266,8 @@
         "tests/test_store.py::test_plain": {
           "plain.save": [
             [
-              "unresolved",
-              ""
+              "local",
+              "app/store.py::Store.save"
             ]
           ]
         }
