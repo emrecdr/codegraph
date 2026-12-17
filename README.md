@@ -606,8 +606,8 @@ parsing. Any other file is read as it is.
 
 ### The API adk-review and adk-spec rely on
 
-adk-review builds its review of a change on codegraph, pinned by commit and tag; adk-spec imports four of its helpers,
-and codegraph_rag's one-repository search is made for it (amb #1316).
+adk-review builds its review of a change on codegraph, pinned by commit and tag; adk-spec builds its reading of a
+repository on it too, and codegraph_rag's one-repository search is made for it (amb #1316).
 These shapes hold from one release to the next:
 
 - `build(sources, *, commit, tests=looks_like_test, unread=None, extracted=None, config=None, installed=()) -> Graph`,
@@ -671,8 +671,26 @@ These shapes hold from one release to the next:
   function and its members (0.5.0, the id agreed with adk-review in amb #1219): `path::outer.<locals>.Cls` and
   `path::outer.<locals>.Cls.m`, as CPython's `__qualname__` gives them, `<locals>` after each function on the way
   (`Cls.m.<locals>.Inner`).
+- The graph's own records and lookups (read by name in both tools' code, checked on 2026-12-17): `Graph.files`,
+  `imports` and `uses`, the graph's sorted tuples of `File(path, test, parsed, why, main)`, `Import` and `Use`, adk-spec
+  reading a file's `path`, `test` and `parsed` and an import's `local`, adk-review a file's `path` and `parsed` and each
+  use; `Import.local`, whether the import names another file here (`missing` among them since 0.5.0, as Python runs
+  that file before it raises); `Graph.unparsed() -> tuple[File, ...]`, the files not parsed, each with its `why`;
+  `Graph.importers(path, *, transitive=False, tests=False, candidates=False)` and `users(path, *, tests=False)`, each a
+  sorted tuple of paths, `users` adding the files that take a definition of `path` through another file's re-export;
+  `Graph.lookup(cls, name) -> tuple[str, ...]`, the ids that define `name` for the class `cls`: its own, else the
+  nearest up each base here, every one, a private `__x` the class's own alone; and
+  `Graph.open_bases(cls) -> tuple[str, ...]`, sorted, the bases up from `cls` that are no class here, each by the
+  dotted name of the import that binds it, else as written, or by its id where another kind of definition stands
+  there, never `object`.
 - adk-spec's: `codegraph.extract.PYTHON` (`(".py", ".pyi")`), `codegraph.model.stem_of(path)`,
-  `codegraph.model.module_parts(path)` and `codegraph.words.words_of(text)`.
+  `codegraph.model.module_parts(path)` and `codegraph.words.words_of(text)`; and `codegraph.store.save(graph, root) ->
+  Path`, the graph written whole or not at all at `<root>/.codegraph/graph.json`, `root` a string or any path-like,
+  `store.StoreError` where it could not be written.
+- Both tools': `codegraph.config.NAMES`, a frozenset of the basenames `build`'s `config` reads (`pytest.toml`,
+  `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg` and `setup.py`), by which each
+  picks the configuration files it passes; and adk-review's `codegraph.VERSION`, the release's version as a string
+  (`"X.Y.Z"`), which its code map's cache key holds beside a hash of codegraph's own code.
 - adk-spec's one-repository search (amb #1316), `codegraph_rag.repository`: `indexed(sources, *, commit, config=None,
   unread=None, kept=None) -> Indexed`, `Indexed(graph, words, records)`, `records` a mapping of path to `Record`
   (opaque, handed back to `indexed` as `kept` and to `record_to_json` alone) and `words` a `Words(files, definitions)`
