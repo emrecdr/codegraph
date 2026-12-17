@@ -401,7 +401,9 @@ empty): a patch's target, checked by patching it under CPython.
   their calls read no class. An alias of a subscripted generic, `type[...]`, a builtin's or a string is none. Named
   limits: an alias of an alias, or of a variable's value's member, is not read, one deep, so that no chain of aliases is
   followed by recursion (`link._Uses.naming`); a call of an alias reaches its variable, never the class, so
-  `callers(Repo)` lists no `Alias()`. Where each binding gives a
+  `callers(Repo)` lists no `Alias()`; an alias of a name outside reads as the name does, a call through it as the
+  direct call (`loads = json.loads`, then `loads(t).get()` as `json.loads(t).get()`, review round 2 of 0.5.2).
+  Where each binding gives a
   declared class but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as
   `lookup` gives it (`uses._Walk._classes`, `link._Uses._among`, `link._between`; adk-review's ask, amb #1234, its yes
   on the shape in #1240): `ambiguous` between two definitions or more, their ids its `candidates` (an ambiguous import's
@@ -591,7 +593,7 @@ empty): a patch's target, checked by patching it under CPython.
   holds every record whole (the audit of 0.4.0: cut at its end, `duplicate_groups` lost its not-parsed files and
   `impact` a repository's tests to run). The command line refuses what the MCP schema refuses, exit 2 (`cli._between`,
   its bounds shared; a group of `connections` one of `query.GROUP_NAMES`, `--group`'s choices and the schema's enum),
-  and the API a limit, a budget or a depth below 1 (`query.at_least_one`).
+  and the API a limit, a budget or a depth below 1 (`model.at_least_one`).
 - **Asked on several threads at once**: each MCP tool runs on a worker thread, and Claude Code sends read-only tools in
   parallel. One open runs at a time (`workspace.Opener`): a call that comes while one runs waits, then shares one more
   open with every call that came meanwhile, given the newest workspace as `previous`, so an answer is never older than

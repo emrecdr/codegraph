@@ -288,7 +288,8 @@ by patching it under CPython.
   `Dep = Annotated[Repo, ...]`, `X: TypeAlias = Repo`, `type X = Repo`, a union's as the union), where it annotates,
   here or through an import, and, where the alias is the class itself, its call's object and `Alias.m` the class's (a
   `type` statement, a union, `Optional`: none Python calls; uses.py's `ALIASED`, `link._Uses._aliased`; limits: an alias
-  of an alias, one deep, `naming`, and a call of an alias reaching its variable, never the class); where each binding
+  of an alias, one deep, `naming`, and a call of an alias reaching its variable, never the class; an alias of a name
+  outside read as the name, a call through it as the direct call); where each binding
   gives a declared class but not one, `ambiguous` between each class's member as `lookup` gives it, their definition ids
   its `candidates` (an ambiguous import's are files), dispatching to each candidate's overrides where a subclass's
   object may be one's, `local` where they are one, a class lacking the member adding none (amb #1234/#1240; limits: a
@@ -411,7 +412,7 @@ by patching it under CPython.
   where `detailed`; `impact` gives the changed repository first, then the soonest reached, and every repository's tests
   to run before any long list; JSON holds every record. The command line refuses what the MCP schema refuses, exit 2
   (`cli._between`; a group one of `query.GROUP_NAMES`, `--group`'s choices and the schema's enum), and the API a limit,
-  a budget or a depth below 1 (`query.at_least_one`).
+  a budget or a depth below 1 (`model.at_least_one`).
 - Asked on several threads at once (each MCP tool runs on a worker thread; Claude Code sends read-only tools in
   parallel): one open at a time (`workspace.Opener`), a call that comes meanwhile sharing the next one, given the
   newest workspace as `previous`, so an answer is never older than the call and nothing is built twice, an open's

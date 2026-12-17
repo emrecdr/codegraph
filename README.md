@@ -808,55 +808,54 @@ star import or `global` that may bind it again, reads as its class where it anno
 `Optional`'s alias raise when called, so their calls read no class. An alias of a subscripted generic (`list[Repo]`,
 `type[Repo]`), of a builtin or of a string reads as before. Limits, named: an alias of an alias, or of a variable's
 value's member, is not read (one deep); and a call of an alias reaches the alias's variable, never the class, so
-`callers` of `Repo` does not list `Alias()`. Where each binding gives a declared class but not one (`n = Email()` on one
-branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it: `ambiguous` between two definitions
-or more, their ids its `candidates`, a "may" answer as an import two files answer is, each a call's `callers` list, or
-`local` where they are one (a method each inherits), a class whose object lacks the member adding none (it raises
-there), and where none here holds it, outside where a class is outside, else unresolved; a value of no class read here
-gives none, nor does a member past an attribute of each class (`n.billing.charge()`, none in the corpus). A declared
-union of classes, a parameter's or a function's annotated variable's (`bill: Billing | Card`, `Optional[Union[Billing,
-Card]]`, quoted or not), is read as its classes bound on branches apart are (0.5.1, adk-review's ask, amb #1294):
-`bill.charge()` is `ambiguous` between `Billing.charge` and `Card.charge`, each method's `callers` listing it,
-`Billing | Billing` is `Billing`, and a union of Python's own types is Python's own. A union naming typing's `Self` or
-`Any`, or `Optional` of two, gives no class, and a test's parameter so declared, or declared as a union in which no
-class settles (`Config | dict`), takes its fixture's value as an undeclared one does. Limits, named: a declared
-return's, an attribute's, a module variable's or a container element's union (a union alias's in a return or an
-attribute too; one a container's element names is read), and `type[A] | type[B]`, give no class, and a test's parameter
-whose union names a `TypeVar` or a variable here takes no fixture's value. A patch of a member no class of the object
-defines is kept, `unresolved`, as on one class's object, and so is one on a fixture's value. A class that lacks the
-member but defines `__getattr__` here may answer it, so the object is of no class known and a patch of it runs (a
-subclass that defines it is not weighed). A variable declared `x: Billing | Card = Billing()` holds a `Billing`, as
-`x: Billing = Billing()` does. A member of an
-object of a type of Python's own is no use, never outside, as `", ".join()` is (codegraph 0.5.0, the owner's approval of
-2026-12-15, adk-review's yes on the shape in amb #1258), where every binding that may reach it gives one: a literal, a
-display or a comprehension (`x = []`, whatever the module binds `list` to), a builtin type declared (`d: dict`, `d:
-dict[str, int]`) or made (`dict()`, `dict(x)`, `dict.fromkeys(x)`), a builtin function's result CPython documents as its
-own type (`open()`, `sorted()`, `vars()`, `len()`, ...), what the standard library's `re.compile`, `re.match`,
-`re.search` and `re.fullmatch` give (final types), a function's declared builtin return (`-> bytes`), an attribute every
-assignment of which is one (`self.items = []`), or a module's name one binds once at its top (`NAMES: list[str] = []`,
-`TABLE = dict()`); where the object may be a subclass's (declared, or made by `str(x)`, `bytes(x)`, `int(x)`,
-`float(x)`, `complex(x)`, `repr(x)` or `format(x)`, which give what the value's own method returns) and a class here
-below that type, by its bases on up, defines the member called, the call stays, unresolved, a lead (adk-review's rule: a
-`CaseInsensitiveDict(dict)` that defines `get`), and a read is no use; a test file's such class counts only where a way
-leads its object to the call, as a test's override is weighed for a dispatching call. Never a logger
-(`logging.setLoggerClass` may make it a class here's), an object declared `Mapping`, `Iterable` or `Sequence`, which a
-class here may implement, nor one of `object` or `type`; and what a member of Python's own object returns (`d.get(k)`)
-is of no class known. Any other builtin function's result (`next(it)`, `getattr(o, "a")`, `max(items)`, `type(o)`,
-`__import__`) may be an object of a class here: a member's call on it is kept, unresolved (0.4.1 dropped it). Never by a
-call past it (`Repo.load()`, a classmethod's or an outside factory's undeclared result, is of no class here). A module
-`importlib.import_module("a.b")` or `__import__` names, and a name bound once to `import_module("a.b")`, a function's
-local or the module's own, or a call of its result (`import_module("a.b").f()`, where the file's imports make the
-callee importlib's: a method or a function here of the name is not), as that module (CPython's answer); any
-other `import_module` result, a name bound twice or to no literal, is of no class known, never outside, as the module
-may be a file here; the object `typing.cast(T, x)` (declared a `T`), `copy.copy(x)`, `copy.deepcopy(x)` and
-`dataclasses.replace(x, ...)` return, of `x`'s class, and the one `with contextlib.closing(x) as y` binds, `x` (as
-`with y as z` does, `y = closing(x)`), by the
-callee's dotted name as the file imports it, of no class known where a class here defines `__copy__` (`__deepcopy__`),
-`__reduce_ex__` or `__reduce__` or the argument is not read, never outside; a member `getattr(x, "m")` names; a
-patch's target, a `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)`
-or `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members),
-or of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names,
-read
+`callers` of `Repo` does not list `Alias()`; an alias of a name outside reads as that name does, so a call through it
+gives what the direct call gives (`loads = json.loads`). Where each binding gives a declared class but not one (`n =
+Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it: `ambiguous` between
+two definitions or more, their ids its `candidates`, a "may" answer as an import two files answer is, each a call's
+`callers` list, or `local` where they are one (a method each inherits), a class whose object lacks the member adding
+none (it raises there), and where none here holds it, outside where a class is outside, else unresolved; a value of no
+class read here gives none, nor does a member past an attribute of each class (`n.billing.charge()`, none in the
+corpus). A declared union of classes, a parameter's or a function's annotated variable's (`bill: Billing | Card`,
+`Optional[Union[Billing, Card]]`, quoted or not), is read as its classes bound on branches apart are (0.5.1,
+adk-review's ask, amb #1294): `bill.charge()` is `ambiguous` between `Billing.charge` and `Card.charge`, each method's
+`callers` listing it, `Billing | Billing` is `Billing`, and a union of Python's own types is Python's own. A union
+naming typing's `Self` or `Any`, or `Optional` of two, gives no class, and a test's parameter so declared, or declared
+as a union in which no class settles (`Config | dict`), takes its fixture's value as an undeclared one does. Limits,
+named: a declared return's, an attribute's, a module variable's or a container element's union (a union alias's in a
+return or an attribute too; one a container's element names is read), and `type[A] | type[B]`, give no class, and a
+test's parameter whose union names a `TypeVar` or a variable here takes no fixture's value. A patch of a member no class
+of the object defines is kept, `unresolved`, as on one class's object, and so is one on a fixture's value. A class that
+lacks the member but defines `__getattr__` here may answer it, so the object is of no class known and a patch of it runs
+(a subclass that defines it is not weighed). A variable declared `x: Billing | Card = Billing()` holds a `Billing`, as
+`x: Billing = Billing()` does. A member of an object of a type of Python's own is no use, never outside, as `",
+".join()` is (codegraph 0.5.0, the owner's approval of 2026-12-15, adk-review's yes on the shape in amb #1258), where
+every binding that may reach it gives one: a literal, a display or a comprehension (`x = []`, whatever the module binds
+`list` to), a builtin type declared (`d: dict`, `d: dict[str, int]`) or made (`dict()`, `dict(x)`, `dict.fromkeys(x)`),
+a builtin function's result CPython documents as its own type (`open()`, `sorted()`, `vars()`, `len()`, ...), what the
+standard library's `re.compile`, `re.match`, `re.search` and `re.fullmatch` give (final types), a function's declared
+builtin return (`-> bytes`), an attribute every assignment of which is one (`self.items = []`), or a module's name one
+binds once at its top (`NAMES: list[str] = []`, `TABLE = dict()`); where the object may be a subclass's (declared, or
+made by `str(x)`, `bytes(x)`, `int(x)`, `float(x)`, `complex(x)`, `repr(x)` or `format(x)`, which give what the value's
+own method returns) and a class here below that type, by its bases on up, defines the member called, the call stays,
+unresolved, a lead (adk-review's rule: a `CaseInsensitiveDict(dict)` that defines `get`), and a read is no use; a test
+file's such class counts only where a way leads its object to the call, as a test's override is weighed for a
+dispatching call. Never a logger (`logging.setLoggerClass` may make it a class here's), an object declared `Mapping`,
+`Iterable` or `Sequence`, which a class here may implement, nor one of `object` or `type`; and what a member of Python's
+own object returns (`d.get(k)`) is of no class known. Any other builtin function's result (`next(it)`, `getattr(o,
+"a")`, `max(items)`, `type(o)`, `__import__`) may be an object of a class here: a member's call on it is kept,
+unresolved (0.4.1 dropped it). Never by a call past it (`Repo.load()`, a classmethod's or an outside factory's
+undeclared result, is of no class here). A module `importlib.import_module("a.b")` or `__import__` names, and a name
+bound once to `import_module("a.b")`, a function's local or the module's own, or a call of its result
+(`import_module("a.b").f()`, where the file's imports make the callee importlib's: a method or a function here of the
+name is not), as that module (CPython's answer); any other `import_module` result, a name bound twice or to no literal,
+is of no class known, never outside, as the module may be a file here; the object `typing.cast(T, x)` (declared a `T`),
+`copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)` return, of `x`'s class, and the one `with
+contextlib.closing(x) as y` binds, `x` (as `with y as z` does, `y = closing(x)`), by the callee's dotted name as the
+file imports it, of no class known where a class here defines `__copy__` (`__deepcopy__`), `__reduce_ex__` or
+`__reduce__` or the argument is not read, never outside; a member `getattr(x, "m")` names; a patch's target, a `read` of
+what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
+`monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members), or
+of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names, read
 as any member is, where `unittest.mock` or the `mock` package binds the callee by every import of it, or pytest passes
 its own `monkeypatch` or pytest-mock's `mocker`: a patch reads its target and replaces it, never calls it, and one a
 module binds no way, or a class here does not define, is kept, `unresolved`, as entering the patch raises AttributeError

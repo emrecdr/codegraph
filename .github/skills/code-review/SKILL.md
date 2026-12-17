@@ -122,7 +122,7 @@ Read each of these with its tests, and probe what the tests do not hold:
   only as a last resort. Look for a list that pushes another out, an offset past the end, a count that disagrees with
   what was listed, and a JSON answer that is cut (it holds every record whole). The command line refuses what the MCP
   schema refuses (`cli._between`, its bounds shared with `mcp_server`), and the API a limit, a budget or a depth below
-  1 (`query.at_least_one`); every tool answers in text alone (`mcp_server._TextServer`).
+  1 (`model.at_least_one`); every tool answers in text alone (`mcp_server._TextServer`).
 
 ### The discipline
 

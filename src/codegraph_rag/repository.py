@@ -119,8 +119,9 @@ def ranked(graph: Graph, words: Words, text: str, *, limit: int = 10, tests: Tes
     over their words and their definitions' with one step along the imports, fused. `tests` says how a test file
     ranks (`Tests`). Why, in the library's words: the definitions it holds that the question names (`defines `X``),
     else the question's words its names, comments and docstrings hold (`mentions`), else the file next to it by an
-    import whose definitions the question names, which lifts it (`imports `Y``, `imported by `Y``). `ValueError` for
-    a limit below 1 or another `tests`."""
+    import whose definitions the question names, which lifts it (`imports `Y``, `imported by `Y``). With tests left
+    out, a test still lifts its neighbours, as `find` ranks them, but no why names one (review round 2 of 0.5.2).
+    `ValueError` for a limit below 1 or another `tests`."""
     at_least_one(limit=limit)
     if tests not in get_args(Tests):
         raise ValueError(f"tests are {', '.join(map(repr, get_args(Tests)))}, not {tests!r}")
@@ -137,7 +138,7 @@ def ranked(graph: Graph, words: Words, text: str, *, limit: int = 10, tests: Tes
     )
     if tests == "left out":
         hits = [hit for hit in hits if hit.file not in testing][:limit]
-    whys = _whys(graph, hits, definitions, text, near)
+    whys = _whys(graph, hits, definitions, text, near, testing if tests == "left out" else frozenset())
     return [Ranked(rank, hit.file, why) for rank, (hit, why) in enumerate(zip(hits, whys, strict=True), 1)]
 
 
@@ -173,10 +174,18 @@ def record_from_json(value: object, path: str, text: str) -> Record | None:
     return records.read(path, value["record"])
 
 
-def _whys(graph: Graph, hits: Sequence[Hit], definitions: Index, text: str, near: Mapping[str, set[str]]) -> list[str]:
+def _whys(
+    graph: Graph,
+    hits: Sequence[Hit],
+    definitions: Index,
+    text: str,
+    near: Mapping[str, set[str]],
+    apart: frozenset[str],
+) -> list[str]:
     """Each hit's why (`ranked`). A file neither of whose definitions nor of whose words the question names is in the
     answer by the one step along the imports alone: the neighbour named is the one whose definitions score best,
-    `search.search`'s own step, the first by path among equals."""
+    `search.search`'s own step, the first by path among equals, never one of `apart`, the test files an answer
+    leaves out."""
     lifted = any(not hit.definitions and not hit.matched for hit in hits)
     best = search.best_by_file(definitions.scores(search.question(text))) if lifted else {}
     imports = {(importer, file) for importer, files in search.edges(graph) for file in files} if lifted else set()
@@ -186,7 +195,7 @@ def _whys(graph: Graph, hits: Sequence[Hit], definitions: Index, text: str, near
             whys.append("defines " + ", ".join(f"`{name_of(key)}`" for key in hit.definitions))
         elif hit.matched:
             whys.append("mentions " + ", ".join(hit.matched))
-        elif other := min(near.get(hit.file, ()), key=lambda one: (-best.get(one, 0.0), one), default=""):
+        elif other := min(near.get(hit.file, set()) - apart, key=lambda one: (-best.get(one, 0.0), one), default=""):
             whys.append(f"imports `{other}`" if (hit.file, other) in imports else f"imported by `{other}`")
         else:
             whys.append("next to a file the question names")

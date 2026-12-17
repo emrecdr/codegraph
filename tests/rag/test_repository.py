@@ -227,3 +227,20 @@ def test_the_package_s_names_are_its_modules_own_as_its_imports_for_a_type_check
         assert getattr(codegraph_rag, name) is getattr(sys.modules[f"codegraph_rag.{module}"], name), name
     with pytest.raises(AttributeError):
         _ = codegraph_rag.not_a_name  # type: ignore[attr-defined]
+
+
+def test_a_file_a_test_lifts_names_no_test_where_tests_are_left_out() -> None:
+    """Review round 2 of 0.5.2: with tests left out, a file the one step along the imports lifts from a test is still
+    ranked as `find` ranks it (one order for both), but its why names no test file, which the answer leaves out."""
+    from codegraph_rag.repository import indexed, ranked
+
+    sources = {
+        "pkg/__init__.py": "",
+        "pkg/store.py": "class Store:\n    def save(self):\n        pass\n",
+        "pkg/api.py": "def serve():\n    pass\n",
+        "tests/test_store.py": "from pkg.store import Store\n\n\ndef test_save():\n    Store().save()\n",
+    }
+    made = indexed(sources, commit="x")
+    answer = ranked(made.graph, made.words, "where are orders saved Store", tests="left out")
+    assert all(not one.path.startswith("tests/") for one in answer)
+    assert all("tests/" not in one.why for one in answer), [(one.path, one.why) for one in answer]
