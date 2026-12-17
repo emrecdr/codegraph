@@ -67,7 +67,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   stays this package's. A use that reads the asked definition as a value (a patch's target among them, which no record
   marks, so said "read, not called (passed on, kept, compared or patched)", review round 2 of 0.4.1) is listed apart
   from its callers (`Callers.values`), never a caller, nor the read half of a call written past it (`f.cache_clear()`,
-  its call resolved nowhere or outside, `query._called_past`, review round 1 of 0.4.1), though the read beside a call
+  its call resolved nowhere or outside, or `Made()` of a type alias, its call reaching another definition, review
+  round 1 of 0.5.3; `query._called_past`, review round 1 of 0.4.1), though the read beside a call
   that reaches it, `f(f)`'s, in its graph or through the links, is (review round 2 of 0.4.1); `callees` reads the uses
   down (`calls.down`), a dispatching call marked, a folder's or a repository's collected tests read only with `tests`, a
   file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). `impact`'s answer by file stays

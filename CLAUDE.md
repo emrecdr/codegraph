@@ -584,8 +584,9 @@ empty): a patch's target, checked by patching it under CPython.
   `PossibleCall`, in the files the answer by file or by definition lists, the rest counted. A use that reads the asked
   definition as a value (a callback passed on, a `key=`, a patch's target, which no record marks: "read, not called
   (passed on, kept, compared or patched)", review round 2 of 0.4.1) is listed apart from its callers (`Callers.values`),
-  never a caller; the read half of a call written past it (`f.cache_clear()`, its call resolved nowhere or outside) is
-  none (`query._called_past`, review round 1 of 0.4.1), but the read beside a call that reaches it, `f(f)`'s, in its
+  never a caller; the read half of a call written past it (`f.cache_clear()`, its call resolved nowhere or outside, or
+  `Made()` of a type alias `Made = Order`, its call reaching another definition: review round 1 of 0.5.3) is none
+  (`query._called_past`, review round 1 of 0.4.1), but the read beside a call that reaches it, `f(f)`'s, in its
   graph or through the links, is a value (review round 2 of 0.4.1). `callees` reads the same uses down (`calls.down`), a
   class call's `__init__` and a dispatching call's overrides among them, each `through` what it reaches, its code's
   unresolved calls counted; a folder's or a repository's collected tests read only with `tests`, a file or a definition
