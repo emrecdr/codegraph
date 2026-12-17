@@ -2204,7 +2204,10 @@ class _Uses:
         owner's approval of 2026-12-17, CPython 3.14: `kind().create()` runs `Repo.create`, looked up on the class).
         None where the name reaches anything else: one outside the repository may be a function (`return loads`, a
         limit, named), and so may a variable whose value is a name outside itself (`L = loads; return L`, review round
-        1 of 0.5.3: read as a class outside, `f().get()` was external), which is no class here."""
+        1 of 0.5.3: read as a class outside, `f().get()` was external), which is no class here; and a name the
+        module's top binds by imports under `TYPE_CHECKING` alone, which never run (`_checking_only`)."""
+        if one.root == "module" and self._checking_only(path, one.chain[0]):
+            return None
         reached = self._one_reach(path, one, one.chain[:-1])
         if reached is None or reached[0] != "local":
             return None
@@ -2215,6 +2218,14 @@ class _Uses:
             return None
         cls, on = _classness(typed[0])
         return None if on == "class" and cls not in self.kinds else typed
+
+    def _checking_only(self, path: str, name: str) -> bool:
+        """Whether the module's top binds `name` by imports alone, each under `if TYPE_CHECKING:`, which never runs: a
+        function returning it raises NameError when called (CPython 3.14), so its value is of no class, `return
+        Repo`, `return Alias` and a singleton's `return REPO` alike (review round 2 of 0.5.3: read as the class, as an
+        annotation reads the name, `kind().create()` reached `Repo.create`). No definition of the file binds it."""
+        held = self._binders_of(path).get((0, name), [])
+        return bool(held) and all(one.type_checking for one in held) and name not in self.index.defined[path]
 
     def _annotation(self, path: str, line: int, root: Root, chain: tuple[str, ...], at: int) -> list[_Reach]:
         """What a name reaches, read as an annotation of its line is, apart from the use being read: what that use

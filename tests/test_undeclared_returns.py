@@ -221,6 +221,43 @@ def test_a_returned_alias_of_a_name_outside_is_not_read_as_a_class_outside() -> 
     ]
 
 
+def test_a_name_bound_only_under_type_checking_returned_gives_no_class() -> None:
+    """Review round 2 of 0.5.3: an import under `if TYPE_CHECKING:` never runs, so a function returning a name it alone
+    binds raises NameError when called (CPython 3.14), and gives no class: `return Repo`, `return Alias` and a
+    module's singleton `return REPO` alike, and so `K = kind()` binds none. 0.5.3 read `kind().create()` as
+    `Repo.create` and `K()` as a call of `Repo`. The same names imported where the import runs are read as before, and
+    an annotation reads such an import as it did."""
+    repo = "class Repo:\n    @classmethod\n    def create(cls):\n        pass\nAlias = Repo\nREPO = Repo()\n"
+    body = (
+        "def kind():\n    return Repo\ndef kind_alias():\n    return Alias\ndef single():\n    return REPO\n"
+        "K = kind()\n"
+        "def go(r: Repo):\n    kind().create()\n    K()\n    kind_alias().create()\n    single().create()\n"
+        "    r.create()\n"
+    )
+    checking = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from repo import Alias, REPO, Repo\n"
+    found = {}
+    for name, head in (("checking", checking), ("running", "from repo import Alias, REPO, Repo\n")):
+        g = graph({"repo.py": repo, "m.py": head + body})
+        found[name] = [(one.name, one.kind, one.symbol) for one in g.uses if one.user == "go" and "." in one.name]
+        found[name] += [(one.name, one.kind, one.symbol) for one in g.uses if one.user == "go" and one.name == "K"]
+    create = "repo.py::Repo.create"
+    assert found["checking"] == [
+        ("kind().create", "call", ""),
+        ("kind_alias().create", "call", ""),
+        ("single().create", "call", ""),
+        ("r.create", "call", create),
+        ("K", "call", "m.py::K"),
+    ]
+    assert found["running"] == [
+        ("kind().create", "call", create),
+        ("kind_alias().create", "call", create),
+        ("single().create", "call", create),
+        ("r.create", "call", create),
+        ("K", "call", "repo.py::Repo"),
+        ("K", "read", "m.py::K"),
+    ]
+
+
 def test_a_call_of_a_name_bound_to_a_class_a_function_returns_is_a_call_of_the_class() -> None:
     """Review round 1 of 0.5.3: `K = kind()`, `kind` returning `Repo`, binds the class itself, so `K.create()` ran
     `Repo.create` while `K()` reached the variable `K` alone, and `callers` of `Repo` and of its `__init__`, `impact`
