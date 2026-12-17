@@ -1219,11 +1219,12 @@ _NOWHERE: _Reach = ("unresolved", "", "", (), False)
 #: 4,959 reads kept otherwise in the standard library, site-packages and five repositories, review round 2 of 0.4.1).
 _EVERY_OBJECT = frozenset(dir(object)) | {"__dict__", "__module__", "__weakref__"}
 #: The members every class holds, `type`'s own beside every object's: a read of one on a value that is the class itself
-#: (`cls.__name__`,
-#: `Alias.__qualname__`, `kind().__mro__`) is no use, as one of `_EVERY_OBJECT` is (review round 1 of 0.5.3, CPython
-#: 3.14: kept unresolved, it read 'C' as missing). `__abstractmethods__` is none: a class that defines no abstract
-#: method lacks it (AttributeError).
-_EVERY_TYPE = (_EVERY_OBJECT | frozenset(dir(type))) - {"__abstractmethods__"}
+#: (`cls.__name__`, `Alias.__qualname__`, `kind().__mro__`) is no use, as one of `_EVERY_OBJECT` is (review round 1 of
+#: 0.5.3, CPython 3.14: kept unresolved, it read 'C' as missing). None of these, as a class may lack it
+#: (AttributeError): `__abstractmethods__`, where it defines no abstract method, and `__weakref__`, where its
+#: `__slots__` name none (review round 2 of 0.5.3: `_EVERY_OBJECT`'s, so the read was no use, and a diff could not
+#: pair it).
+_EVERY_TYPE = (_EVERY_OBJECT | frozenset(dir(type))) - {"__abstractmethods__", "__weakref__"}
 _OUTSIDE: _Reach = ("external", "", "", (), False)
 #: What `_Uses._python` gives for a member of an object of a type of Python's own: no use (`of`), and where it is read
 #: for the class of an object it gives (`_object`: `x = d.get(k); x.run()`), an object of no class known.

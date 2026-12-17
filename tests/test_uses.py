@@ -678,6 +678,20 @@ def test_a_member_every_class_holds_read_on_the_class_itself_is_no_use() -> None
     ]
 
 
+def test_a_weak_reference_slot_read_on_the_class_itself_is_kept_as_a_slotted_class_lacks_it() -> None:
+    """Review round 2 of 0.5.3: `__weakref__` is no member every class holds: a class whose `__slots__` names none
+    lacks it (CPython 3.14: `Alias.__weakref__` raises AttributeError), so its read on the class itself is kept
+    unresolved, as a member the class lacks, for a graph diff to pair; `__dict__`, which every class holds, is no
+    use."""
+    code = "class Repo:\n    __slots__ = ()\n\n\nAlias = Repo\n\n\ndef f():\n"
+    code += "    return Alias.__weakref__, Alias.__dict__\n"
+    g = graph({"m.py": code})
+    assert [one[:4] for one in sites(g, "m.py::f", "read")] == [
+        (9, "Alias", "read", "local"),
+        (9, "Alias.__weakref__", "read", "unresolved"),
+    ]
+
+
 AGENTS = {
     "agent.py": (
         "class Agent:\n    def run_async(self):\n        pass\n    def step(self):\n        pass\n"
