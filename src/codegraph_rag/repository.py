@@ -19,6 +19,7 @@ imports its names at their first use."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, get_args
@@ -143,14 +144,18 @@ def ranked(graph: Graph, words: Words, text: str, *, limit: int = 10, tests: Tes
 def record_to_json(record: Record, text: str) -> dict[str, object]:
     """The file's record (`Indexed.records`) as a JSON value, under its key: its path, a hash of `text` (the text it
     was made from, as given to `indexed`), `VERSION`, and a hash of Python's version and of the code that makes a
-    record (`records.MAKERS`), so another release's or another code's record is never read back."""
-    return {
+    record (`records.MAKERS`), so another release's or another code's record is never read back. The value is in
+    JSON's own shape, lists and dictionaries of its own, so it reads back as it is, kept in memory or pickled as well
+    as through JSON, and an edit to it changes nothing else (review round 1 of 0.5.2: `records.written`'s tuples read
+    back as no record, and its `code` was the process's own key, `cache.records_key`'s)."""
+    value = {
         "path": record.facts.file.path,
         "text": records.digest(text),
         "version": VERSION,
         "code": cache.records_key(),
         "record": records.written(record),
     }
+    return json.loads(json.dumps(value))
 
 
 def record_from_json(value: object, path: str, text: str) -> Record | None:

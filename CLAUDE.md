@@ -450,7 +450,13 @@ empty): a patch's target, checked by patching it under CPython.
   test's patch) is not read, a limit; never through a call or a type that goes past a class (`Model.model_validate()`'s
   result, `x: Model.Missing`), which is of no class here. A name bound once, by assignment, to `import_module` of a
   literal, a function's local or at the module's top, is the module the string names, read on as an import's binding
-  (amb #1176), and so is a call of such a call's result (`import_module("a.b").f()`, `uses._Walk._made`); any other
+  (amb #1176), and so is a call of such a call's result (`import_module("a.b").f()`, `uses._Walk._made`) where an
+  import binds the callee, the module's or the function's own, and the file's imports make it `importlib.import_module`
+  (`link._Uses._member`), and a module function's `return` of it where the module's top binds the callee
+  (`uses._Walk._imported`, `_Uses._passing`); a method or a function here of the name is no importlib's, its result read
+  as any call's (review round 1 of 0.5.2: `loader.import_module("m").run()` ran `m.run`). Limits, named: a name bound
+  to it reads the callee by its last name alone, and a `return` of it under a function's own import is not read; any
+  other
   result of `importlib.import_module` (a name bound twice or beside a star, a name that is no literal, a relative one,
   an attribute's) is of no class known, never an object of a class outside, as the module may be a file here
   (`link._UNTYPED`, the owner's approval of 2026-12-17: 29 of adk-review's calls read `external`); `__import__`, the top

@@ -1144,7 +1144,9 @@ for answer in ranked(made.graph, made.words, "where are orders written to disk",
   or `` imported by `a/b.py` `` (the file next to it by import whose definitions the question names, which lifts it).
   `ValueError` for a limit below 1 or another `tests`.
 - `record_to_json(record, text)` gives a file's record as a JSON value under its key: its path, a hash of the text,
-  `VERSION`, and a hash of Python's version and of the code that makes a record; `record_from_json(value, path, text)`
+  `VERSION`, and a hash of Python's version and of the code that makes a record, in JSON's own shape (lists, and
+  dictionaries of its own), so it reads back kept in memory or pickled as well as through JSON;
+  `record_from_json(value, path, text)`
   reads it back field by field, each of its type, or None where the key or a field differs, or where this process
   cannot read its own code's source (a zipapp), so a record of another release, code or text is made again.
 

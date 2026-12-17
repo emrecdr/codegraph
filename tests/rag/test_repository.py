@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import json
+import pickle
 import subprocess
 import sys
 from pathlib import Path
@@ -139,6 +140,25 @@ def test_a_record_reads_back_from_its_json_and_is_parsed_no_more(monkeypatch: py
     fresh = build(changed, commit="c")
     assert again.graph.to_json() == fresh.to_json()
     assert again.words == search.words_of_repo("", changed, fresh)
+
+
+def test_a_record_s_value_reads_back_as_it_is_kept_in_memory_pickled_or_through_json() -> None:
+    """Review round 1 of 0.5.2: the value `record_to_json` gives is in JSON's own shape, so a caller that keeps it in
+    memory or pickles it reads the record back, as through JSON (its tuples, `astuple`'s, read back as no record, and
+    each file was parsed again); and an edit to it changes nothing else (its `code` was the process's own key, read
+    once a process, `cache.records_key`)."""
+    made = _indexed()
+    for path, one in made.records.items():
+        value = record_to_json(one, FILES[path])
+        assert record_from_json(value, path, FILES[path]) == one
+        assert record_from_json(pickle.loads(pickle.dumps(value)), path, FILES[path]) == one
+        assert record_from_json(json.loads(json.dumps(value)), path, FILES[path]) == one
+    path = "shop/store.py"
+    key = dict(cache.records_key() or {})
+    edited = record_to_json(made.records[path], FILES[path])
+    edited["code"]["source"] = "another"
+    assert cache.records_key() == key
+    assert record_from_json(record_to_json(made.records[path], FILES[path]), path, FILES[path]) is not None
 
 
 def _written() -> tuple[str, dict]:

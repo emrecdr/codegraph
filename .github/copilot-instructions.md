@@ -311,10 +311,14 @@ by patching it under CPython.
   result (`next`, `getattr`, `type(o)`) is of no class known, its member's call kept; never a logger, a `Mapping`, an
   `Iterable` or a `Sequence`; a value of no class read here gives none; never a call or a type past a class
   (`Model.model_validate()`'s result); a name bound once to `import_module` of a literal is the module it names, read on
-  as an import's binding (amb #1176), and so is a call of such a call's result; any other `importlib.import_module`
-  result is of no class known, never outside (`link._UNTYPED`, the owner's approval of 2026-12-17); what `typing.cast`,
-  `copy.copy`, `copy.deepcopy` and `dataclasses.replace` return is the argument's class (`cast`'s declared type), and
-  `with contextlib.closing(x) as y` binds `x`, by the callee's dotted name as the file imports it (`uses.PASSING`,
+  as an import's binding (amb #1176), and so is a call of such a call's result where an import binds the callee and the
+  file's imports make it `importlib.import_module` (`link._Uses._member`), and a module function's `return` of it where
+  the module's top binds the callee (`uses._Walk._imported`): a method or a function here of the name is no importlib's
+  (review round 1 of 0.5.2; a name bound to it reads the callee by its last name alone, a limit); any other
+  `importlib.import_module` result is of no class known, never outside (`link._UNTYPED`, the owner's approval of
+  2026-12-17); what `typing.cast`, `copy.copy`, `copy.deepcopy` and `dataclasses.replace` return is the argument's class
+  (`cast`'s declared type), and `with contextlib.closing(x) as y` binds `x`, as does `with y as z` over a name bound
+  once to `closing(x)` (review round 1 of 0.5.2), by the callee's dotted name as the file imports it (`uses.PASSING`,
   uses.py's `RawType.via`), none where a class here may give another (`__copy__`, `__reduce_ex__`, ...) or the argument
   is not read, never outside. A call past a function, a variable, a method or a class whose rest no class here
   defines reads it and calls what no graph resolves, the signal taken where the walk stops with parts left, never by
