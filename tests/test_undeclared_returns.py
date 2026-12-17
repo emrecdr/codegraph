@@ -8,7 +8,7 @@ import time
 
 from conftest import graph
 
-from codegraph import Graph
+from codegraph import Graph, diff
 
 MODELS = (
     "import functools\nimport importlib\n"
@@ -192,6 +192,30 @@ def test_an_undeclared_return_of_a_class_or_its_type_alias_is_the_class_itself()
     ]
     on = {one.name: one.on for one in g.uses if one.user == "use" and one.kind == "call" and one.symbol}
     assert (on["kind().create"], on["kind_alias().create"], on["made().save"]) == ("class", "class", "object")
+
+
+def test_a_call_of_a_name_bound_to_a_class_a_function_returns_is_a_call_of_the_class() -> None:
+    """Review round 1 of 0.5.3: `K = kind()`, `kind` returning `Repo`, binds the class itself, so `K.create()` ran
+    `Repo.create` while `K()` reached the variable `K` alone, and `callers` of `Repo` and of its `__init__`, `impact`
+    and misfits missed it. `K()` is now read as `Alias()` is: a read of `K` beside the call of the class. Checked under
+    CPython 3.14: `K()` makes a `Repo`, and `K(a=2)` raises TypeError once `__init__` takes `b`. A variable declared
+    `type[Repo]` may hold a subclass, so its call stays one call reaching the variable."""
+    files = {
+        "m.py": "class Repo:\n    def __init__(self, a=1):\n        self.a = a\n"
+        "def kind():\n    return Repo\n"
+        "K = kind()\nT: type[Repo] = Repo\n"
+        "def use():\n    K(a=2)\n    T()\n"
+    }
+    g = graph(files)
+    found = sorted((one.name, one.kind, one.status, one.symbol) for one in g.uses if one.user == "use")
+    assert found == [
+        ("K", "call", "local", "m.py::Repo"),
+        ("K", "read", "local", "m.py::K"),
+        ("T", "call", "local", "m.py::T"),
+    ]
+    assert [one.user for one in g.callers("m.py::Repo.__init__")] == ["use"]
+    head = graph({"m.py": files["m.py"].replace("a=1):\n        self.a = a", "b=1):\n        self.b = b")})
+    assert [(one.use.name, one.why, one.name) for one in diff(g, head).misfits] == [("K", "unknown keyword", "a")]
 
 
 def test_a_long_chain_of_helpers_is_read_without_recursion_and_a_cycle_gives_none() -> None:

@@ -1462,19 +1462,23 @@ class _Uses:
         return rows
 
     def _made(self, reached: _Reach) -> _Reach | None:
-        """What a call of a type alias that is the class itself runs (`Alias()`, the owner's approval of 2026-12-17,
-        the shape put to adk-review; CPython 3.14: it makes the class's object, its arguments passed on whole): the
-        class here, as a call of the class reaches it, so `callers`, a class call's `__init__`, `impact` and `diff`'s
-        misfits read it as `Repo()`; outside the repository where the class is, as its direct call is (`Alias.m()` is
-        read so). `of` reads the alias's variable beside it, as the definition passed (`self.writer` beside
-        `self.writer.run()`). None for any other reach, an alias Python does not call among them (a `type`
-        statement, a union, `Optional`: TypeError), whose call reaches its variable, as before."""
+        """What a call of a variable that holds one class itself runs, as `_valued` reads its value past it: a type
+        alias that is the class itself (`Alias()`, the owner's approval of 2026-12-17, the shape put to adk-review), or
+        a name bound to a function's return of the class (`K = kind()`, review round 1 of 0.5.3: `K.create()` ran
+        `Repo.create` and `K()` reached `K` alone); CPython 3.14: it makes the class's object, its arguments passed on
+        whole. The class here, as a call of the class reaches it, so `callers`, a class call's `__init__`, `impact` and
+        `diff`'s misfits read it as `Repo()`; outside the repository where the class is, as its direct call is
+        (`Alias.m()` is read so). `of` reads the variable beside it, as the definition passed (`self.writer` beside
+        `self.writer.run()`). None for any other value: an object, a class that may be a subclass (`T: type[Repo]`),
+        an alias Python does not call (a `type` statement, a union, `Optional`: TypeError), whose call reaches its
+        variable, as before."""
         status, _target, symbol, _candidates, _dispatch = reached
-        if status != "local" or self.kinds.get(symbol) != "variable":
+        if status != "local" or self.kinds.get(symbol) != "variable" or (typed := self._valued(symbol)) is None:
             return None
-        if (held := self._alias_class(symbol, made=True)) is None:
+        cls, on = _classness(typed[0])
+        if on != "class" or typed[1]:
             return None
-        return self._stop(held[0], False, past=False) if held[0] in self.kinds else _OUTSIDE
+        return self._stop(cls, False, past=False) if cls in self.kinds else _OUTSIDE
 
     def _let_be(self, path: str, raw: RawUse, rows: list[tuple]) -> list[tuple]:
         """A patch told to make a missing target or let it be (`RawUse.lenient`: `create=True`, `raising=False`): no use
