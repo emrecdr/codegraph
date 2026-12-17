@@ -270,20 +270,22 @@ by patching it under CPython.
   a "may" answer; a name bound two ways (a star after a definition among them), or passed on differently, or by a file
   not read or a star from outside, is unknown, and is never a package's submodule; unparsed files go in `unparsed()`, so
   every answer means "at least". Whether a name is bound two ways is asked of the imports that run alone (`_runs`);
-  where it leads is followed through all of them. A use is never resolved by a name matched across files: what scopes,
-  imports and `lookup` do not reach stays `unresolved` (a call kept by its name as written, and a read of a member the
-  object's known class lacks, review round 2 of 0.4.1); an object's member only where its class is one the code declares
-  or makes, read from the bindings that may reach the use, each giving the same (`uses._Flow`, codegraph 0.5.0, item 1,
-  amb #1223-#1226): declared (`Annotated[T, ...]` as `T`, `uses._annotated`), constructed, each part of a tuple or list
-  target given a display of as many parts with no star, as an assignment of its own (`a, b = A(), B()`, `uses._paired`,
-  the walk and `_Flow` alike; the owner's approval of 2026-12-17), never the whole value's at a module's top (review
-  round 1 of 0.5.2: `(x,) = [Repo()]` read `x` as the list), `self`, `cls`, `super()`, an attribute every
+  where it leads is followed through all of them. A limit, named: a name bound only under `TYPE_CHECKING` (an import,
+  or a class defined there) is read as bound wherever code uses it, a call, a member read and a function's returned
+  class alike, though CPython raises NameError (review round 3 of 0.5.3, measured: a returned one in none of the five
+  corpora, where round 2's guard changed no record). A use is never resolved by a name matched across files: what
+  scopes, imports and `lookup` do not reach stays `unresolved` (a call kept by its name as written, and a read of a
+  member the object's known class lacks, review round 2 of 0.4.1); an object's member only where its class is one the
+  code declares or makes, read from the bindings that may reach the use, each giving the same (`uses._Flow`, codegraph
+  0.5.0, item 1, amb #1223-#1226): declared (`Annotated[T, ...]` as `T`, `uses._annotated`), constructed, each part of a
+  tuple or list target given a display of as many parts with no star, as an assignment of its own (`a, b = A(), B()`,
+  `uses._paired`, the walk and `_Flow` alike; the owner's approval of 2026-12-17), never the whole value's at a module's
+  top (review round 1 of 0.5.2: `(x,) = [Repo()]` read `x` as the list), `self`, `cls`, `super()`, an attribute every
   declaration and `self.x =` of its classes agree on, a function's declared return and a method's on `self`, `cls` or
   its class by name (not on another object: a limit), a module-level function's undeclared return where every `return`
   gives one class by these rules, or the class itself where it returns a class here or a type alias of one (`return
   Repo`, `link._Uses._named_value`, 0.5.3; a name outside not read, nor a variable whose value is one itself, `L =
-  loads; return L`, review round 1 of 0.5.3, nor a name only imports under `TYPE_CHECKING` bind, review round 2 of
-  0.5.3) (`uses._Walk._undeclared`; no decorator but
+  loads; return L`, review round 1 of 0.5.3) (`uses._Walk._undeclared`; no decorator but
   `staticmethod`, `classmethod`,
   `functools.cache`/`lru_cache`, no generator or coroutine, a name bound once; a method's not read, a limit), read with
   an explicit stack (`link._Uses._settle`), a fixture's declared value or, undeclared, what it returns or yields (none
@@ -296,12 +298,17 @@ by patching it under CPython.
   import, and, where the alias is the class itself, its call's object and `Alias.m` the class's, the call itself a
   `read` of the alias's variable beside the call of the class, as `Repo()` records it (`_Uses._made`, 0.5.3: `callers`
   of the class list it; so is a call of a variable whose value is one class itself, `K = kind()`, review round 1 of
-  0.5.3), a read of a member every class holds on the class itself no use (`_EVERY_TYPE`) (a `type` statement, a union,
-  `Optional`: none Python calls, their call reaching the variable; uses.py's `ALIASED`, `link._Uses._aliased`; limits:
-  an alias of an alias's or a variable's value's member is not read, `naming`; an alias of a name outside read as the
-  name, a call through it as the direct call, `external`; a class over an alias base, `class Sub(Alias)`, reads it as
-  a base outside, `Inherit` kept, measured for 0.5.3: 19 classes in the standard library, none in site-packages,
-  adk-spec, adk-review or codegraph);
+  0.5.3), a read of a member every class holds on the class itself no use (`_EVERY_TYPE`; a limit, named: a class whose
+  `__slots__` name neither gives objects with no `__dict__` or `__weakref__` and is itself without `__weakref__`
+  (CPython 3.14: AttributeError), and their reads are no use all the same (review round 3 of 0.5.3, measured: round 2's
+  change touched no record of the corpora)) (a `type` statement, a union, `Optional`: none Python calls, their call
+  reaching the variable; uses.py's `ALIASED`, `link._Uses._aliased`; limits: an alias of an alias's or a variable's
+  value's member is not read, `naming`; a member the class lacks, read directly (`Repo.missing`), is one `read` of
+  `Repo`, the member dropped, where read through an alias or a returned class (`Alias.missing`, `kind().missing`) it is
+  `unresolved`, though CPython raises AttributeError for both (review round 3 of 0.5.3, older than 0.5.3); an alias of a
+  name outside read as the name, a call through it as the direct call, `external`; a class over an alias base, `class
+  Sub(Alias)`, reads it as a base outside, `Inherit` kept, measured for 0.5.3: 19 classes in the standard library, none
+  in site-packages, adk-spec, adk-review or codegraph);
   where each binding
   gives a declared class but not one, `ambiguous` between each class's member as `lookup` gives it, their definition ids
   its `candidates` (an ambiguous import's are files), dispatching to each candidate's overrides where a subclass's

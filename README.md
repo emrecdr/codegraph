@@ -811,18 +811,24 @@ chain of them), `Alias()` is a call of `Repo`, as `Repo()` is, beside a `read` o
 of `Repo` and of its `__init__` list it, and `Alias.load()` is `Repo.load`, as CPython runs them; a `type`
 statement's, a union's and `Optional`'s alias raise when called, so their calls reach the alias's variable alone. An
 alias of a subscripted generic (`list[Repo]`, `type[Repo]`), of a builtin or of a string reads as before. Limits,
-named: an alias of an alias's or of a variable's value's member (`Inner = Alias.Inner`) is not read; an alias of a
+named: an alias of an alias's or of a variable's value's member (`Inner = Alias.Inner`) is not read; a member the class
+lacks, read directly (`Repo.missing`), is one `read` of `Repo`, the member dropped, where read through an alias or a
+returned class (`Alias.missing`, `kind().missing`) it is `unresolved`, though CPython raises AttributeError for both
+(review round 3 of 0.5.3, older than 0.5.3); an alias of a
 name outside reads as that name does, so a call through it gives what the direct call gives (`loads = json.loads`:
 `external`, beside the read of `loads`); and a class whose base is an alias (`class Sub(Alias)`) reads that base as
 one outside, so `Sub().save()` is `external` where CPython runs `Repo.save` (measured for 0.5.3: 19 classes in the
 standard library, none in site-packages, adk-spec, adk-review or codegraph). A variable bound to a function's return
 of a class (`K = kind()`) is called as the class is, `K()` a call of `Repo`; `__name__`, `__mro__` and the other
-members every class holds, read on the class itself (`cls.__name__`), are no use. Where each binding gives a declared
-class but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives
-it: `ambiguous` between two definitions or more, their ids its `candidates`, a "may" answer as an import two files
-answer is, each a call's `callers` list, or `local` where they are one (a method each inherits), a class whose object
-lacks the member adding none (it raises there), and where none here holds it, outside where a class is outside, else
-unresolved; a value of no class read here gives none, nor does a member past an attribute of each class
+members every class holds, read on the class itself (`cls.__name__`), are no use, as those every object holds are,
+`self.__dict__` among them (a limit: a class whose `__slots__` name neither gives objects with no `__dict__` or
+`__weakref__` and is itself without `__weakref__` (CPython 3.14: AttributeError), and their reads are no use all the
+same (review round 3 of 0.5.3, measured: round 2's change touched no record of the corpora)). Where each binding gives a
+declared class but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as
+`lookup` gives it: `ambiguous` between two definitions or more, their ids its `candidates`, a "may" answer as an import
+two files answer is, each a call's `callers` list, or `local` where they are one (a method each inherits), a class whose
+object lacks the member adding none (it raises there), and where none here holds it, outside where a class is outside,
+else unresolved; a value of no class read here gives none, nor does a member past an attribute of each class
 (`n.billing.charge()`, none in the corpus). A declared union of classes, a parameter's or a function's annotated
 variable's (`bill: Billing | Card`, `Optional[Union[Billing, Card]]`, quoted or not), is read as its classes bound on
 branches apart are (0.5.1,

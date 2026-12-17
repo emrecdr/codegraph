@@ -351,28 +351,30 @@ empty): a patch's target, checked by patching it under CPython.
   following, and a star from it, or from outside the repository, makes unknown any name it may pass on
   (`link._UNKNOWN`), so `from pkg import mod` reads no submodule where such a package may bind `mod` itself. Files that
   could not be read go in `unparsed()` with why, so every answer means "at least", never "none". Whether a name is bound
-  two ways is asked of the imports that run alone (`_runs`); where it leads is followed through all. A use is never
-  resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not reach stays
-  `unresolved` (a call of it kept, by its name as written, and a read of a member the object's class here lacks, no base
-  outside: review round 2 of 0.4.1), and a member of an object only where the object's class is one the code declares or
-  makes, read from the bindings that may reach the use, each giving the same class (`uses._Flow`, codegraph 0.5.0, item
-  1, amb #1214/#1215/#1223-#1226: a parameter bound again by a loop types no use the loop's binding reaches; a
-  declaration with no value binds nothing; a `nonlocal` name no binding types): a parameter's or a variable's annotation
-  (`Optional` and `X | None` among them; None is no class, as a call on it raises; `Annotated[T, ...]` read as `T`
-  wherever a declared type is, PEP 593, `uses._annotated`, the owner's approval of 2026-12-17), the class's constructor
-  (one whose `__new__` is defined here may give a subclass's object), `self`/`cls`, `super()`; an attribute every
-  declaration and `self.x =` of the class, the classes above it and, where a subclass's object may be it, those below
-  agree on (`uses.RawType`, `link._Uses._attribute`); a function's declared return, and a method's called on `self`,
-  `cls` or its
+  two ways is asked of the imports that run alone (`_runs`); where it leads is followed through all. A limit, named: a
+  name bound only under `TYPE_CHECKING` (an import, or a class defined there) is read as bound wherever code uses it,
+  a call, a member read and a function's returned class alike, though CPython raises NameError (review round 3 of
+  0.5.3: round 2's guard for a returned class alone read a star or a function's `global` import that binds it at
+  runtime as none; measured: a returned one in none of the five corpora, where round 2's guard changed no record). A
+  use is never resolved by a name matched across files: what Python's scopes, the imports and `lookup` do not reach
+  stays `unresolved` (a call of it kept, by its name as written, and a read of a member the object's class here lacks,
+  no base outside: review round 2 of 0.4.1), and a member of an object only where the object's class is one the code
+  declares or makes, read from the bindings that may reach the use, each giving the same class (`uses._Flow`, codegraph
+  0.5.0, item 1, amb #1214/#1215/#1223-#1226: a parameter bound again by a loop types no use the loop's binding reaches;
+  a declaration with no value binds nothing; a `nonlocal` name no binding types): a parameter's or a variable's
+  annotation (`Optional` and `X | None` among them; None is no class, as a call on it raises; `Annotated[T, ...]` read
+  as `T` wherever a declared type is, PEP 593, `uses._annotated`, the owner's approval of 2026-12-17), the class's
+  constructor (one whose `__new__` is defined here may give a subclass's object), `self`/`cls`, `super()`; an attribute
+  every declaration and `self.x =` of the class, the classes above it and, where a subclass's object may be it, those
+  below agree on (`uses.RawType`, `link._Uses._attribute`); a function's declared return, and a method's called on
+  `self`, `cls` or its
   class by name (`-> T`, `-> Self`), never a generator's or a coroutine's call (a limit: a method's called on any other
   object, `b.step().go()` on `b: B`, is not read, 0-2 calls a repository, measured); a function at the module's top
   with no return annotation, the one class every `return` gives by these rules (a constructor's object, a local's, a
   module's singleton, another function's return, `import_module` of a literal's module, `link._MODULE`, or the class
   itself where it returns a class here or a type alias of one, `return Repo`, `return Alias`, so `kind().create()` is
   `Repo.create`, `on` `class`: `link._Uses._named_value`, codegraph 0.5.3; a name outside the repository not read, as
-  it may be a function, nor a variable whose value is one itself, `L = loads; return L`, a limit, nor a name the
-  module's top binds by imports under `TYPE_CHECKING` alone, which never run, `_checking_only`, review round 2 of
-  0.5.3), a `return` of
+  it may be a function, nor a variable whose value is one itself, `L = loads; return L`, a limit), a `return` of
   None or a bare one none, as `Optional` is read (`uses._Walk._undeclared`, the owner's approval of 2026-12-17: 118
   calls of adk-spec and 311 of adk-review resolved, built with their configuration), never where a decorator but
   `staticmethod`, `classmethod`, `functools.cache` or `lru_cache` (by its name as written) may change it, the module
@@ -412,25 +414,29 @@ empty): a patch's target, checked by patching it under CPython.
   it (`_Uses._made`, codegraph 0.5.3, the shape put to adk-review), and so is a call of any variable whose value is
   one class itself, not dispatching (`K = kind()`, `kind` returning `Repo`: review round 1 of 0.5.3); a read of a member
   every class holds (`__name__`, `__mro__`: `link._EVERY_TYPE`) on a value that is the class itself is no use, as one
-  every object holds is (review round 1 of 0.5.3); a `type` statement, a union and `Optional` are none
-  Python calls (TypeError), so their calls read no class, one call reaching the variable. An alias of a subscripted
-  generic, `type[...]`, a builtin's or a string is none. Named limits: an alias of an alias's or of a variable's
-  value's member is not read (`link._Uses.naming`, so that no alias is read by recursion); an alias of a name outside
-  reads as the name does, a call through it as the direct call (`loads = json.loads`, then `loads(t)` as
-  `json.loads(t)`, `external`, beside the read of `loads`, and `loads(t).get()` as `json.loads(t).get()`, review round
-  2 of 0.5.2); a class whose base is an alias of a class here (`class Sub(Alias)`) has its `Inherit` reach the alias's
-  variable, which `open_bases` reads as a base outside, so `Sub().save()` is `external` where CPython runs
-  `Repo.save` (review round 1 of 0.5.3, kept as it is: `Inherit` is a stored record every lookup, override and diff
-  reads; measured for 0.5.3: 19 classes in the standard library, none in site-packages, adk-spec, adk-review or
-  codegraph).
-  Where each binding gives a
-  declared class but not one (`n = Email()` on one branch, `n = Sms()` on the other), the member is each class's as
-  `lookup` gives it (`uses._Walk._classes`, `link._Uses._among`, `link._between`; adk-review's ask, amb #1234, its yes
-  on the shape in #1240): `ambiguous` between two definitions or more, their ids its `candidates` (an ambiguous import's
-  are files: `from_json` reads a candidate the graph lists as a file as one, else as a definition's id), dispatching to
-  each candidate's overrides where a subclass's object may be one's, and each a call's `callers` list it; `local` where
-  they are one definition; a class whose object lacks the member adds none, as it raises there; where none here holds
-  it, outside where a class is, else unresolved; `diff` lists a candidate gone in `ambiguous`, never broken. A declared
+  every object holds is (review round 1 of 0.5.3; a limit, named, for objects and classes alike: a class whose
+  `__slots__` name neither gives objects with no `__dict__` or `__weakref__` and is itself without `__weakref__`
+  (CPython 3.14: AttributeError), and their reads are no use all the same (review round 3 of 0.5.3, measured: round 2's
+  change touched no record of the corpora)); a `type` statement, a union and `Optional` are none Python calls
+  (TypeError), so their calls read no class, one call reaching the variable. An alias of a subscripted generic,
+  `type[...]`, a builtin's or a string is none. Named limits: an alias of an alias's or of a variable's value's member
+  is not read (`link._Uses.naming`, so that no alias is read by recursion); a member the class lacks, read directly
+  (`Repo.missing`), is one `read` of `Repo`, the member dropped, where read through an alias or a returned class
+  (`Alias.missing`, `kind().missing`) it is `unresolved`, though CPython raises AttributeError for both (review round 3
+  of 0.5.3, older than 0.5.3); an alias of a name outside reads as the name does, a call through it as the direct call
+  (`loads = json.loads`, then `loads(t)` as `json.loads(t)`, `external`, beside the read of `loads`, and
+  `loads(t).get()` as `json.loads(t).get()`, review round 2 of 0.5.2); a class whose base is an alias of a class here
+  (`class Sub(Alias)`) has its `Inherit` reach the alias's variable, which `open_bases` reads as a base outside, so
+  `Sub().save()` is `external` where CPython runs `Repo.save` (review round 1 of 0.5.3, kept as it is: `Inherit` is a
+  stored record every lookup, override and diff reads; measured for 0.5.3: 19 classes in the standard library, none in
+  site-packages, adk-spec, adk-review or codegraph). Where each binding gives a declared class but not one (`n =
+  Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it
+  (`uses._Walk._classes`, `link._Uses._among`, `link._between`; adk-review's ask, amb #1234, its yes on the shape in
+  #1240): `ambiguous` between two definitions or more, their ids its `candidates` (an ambiguous import's are files:
+  `from_json` reads a candidate the graph lists as a file as one, else as a definition's id), dispatching to each
+  candidate's overrides where a subclass's object may be one's, and each a call's `callers` list it; `local` where they
+  are one definition; a class whose object lacks the member adds none, as it raises there; where none here holds it,
+  outside where a class is, else unresolved; `diff` lists a candidate gone in `ambiguous`, never broken. A declared
   union of classes, a parameter's or a function's annotated variable's (`bill: Billing | Card`, `Optional[Union[A,
   B]]`, quoted), is read as its classes bound on branches apart are (`uses._union`, `_spread`; codegraph 0.5.1,
   adk-review's ask, amb #1294): `A | A` is `A`, a union of Python's own types is Python's own, and a parameter's union

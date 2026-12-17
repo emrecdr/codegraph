@@ -60,9 +60,15 @@ applyTo: "src/codegraph/**/*.py"
   TypeError), and its call is a `read` of the alias's variable beside the call of the class, exactly as `Repo()`
   records it (`_Uses._made`, codegraph 0.5.3; so is a call of a variable whose value is one class itself, not
   dispatching, `K = kind()`, review round 1 of 0.5.3); the others' call reaches the variable alone. A read of a member
-  every class holds (`_EVERY_TYPE`) on a value that is the class itself is no use, as one every object holds is. An
+  every class holds (`_EVERY_TYPE`) on a value that is the class itself is no use, as one every object holds is; a
+  limit, named, for objects and classes alike: a class whose `__slots__` name neither gives objects with no `__dict__`
+  or `__weakref__` and is itself without `__weakref__` (CPython 3.14: AttributeError), and their reads are no use all
+  the same (review round 3 of 0.5.3, measured: round 2's change touched no record of the corpora). An
   alias of an alias is read as deep as the chain goes, with an explicit stack (`_aliased`), never by recursion: an
-  alias of an alias's or a variable's value's member is not read (`_Uses.naming`, a limit); an alias of a name outside
+  alias of an alias's or a variable's value's member is not read (`_Uses.naming`, a limit); a member the class lacks,
+  read directly (`Repo.missing`), is one `read` of `Repo`, the member dropped, where read through an alias or a returned
+  class (`Alias.missing`, `kind().missing`) it is `unresolved`, though CPython raises AttributeError for both (review
+  round 3 of 0.5.3, older than 0.5.3), a limit; an alias of a name outside
   reads as the name does, a call through it as the direct call (review round 2 of 0.5.2). A limit, named: a class
   over an alias base (`class Sub(Alias)`) has its `Inherit` reach the variable, read as a base outside, so its members
   past the alias are `external` (kept: `Inherit` is a stored record; measured for 0.5.3: 19 classes in the standard
@@ -86,8 +92,7 @@ applyTo: "src/codegraph/**/*.py"
   and a fixture's, is the one class every `return` (a fixture's statement `yield`) gives by these rules, or the class
   itself where it returns a class here or a type alias of one (`return Repo`, `_Uses._named_value`, codegraph 0.5.3; a
   name outside not read, as it may be a function, nor a variable whose value is one itself, `L = loads; return L`,
-  review round 1 of 0.5.3, nor a name only imports under `TYPE_CHECKING` bind, which never run, `_checking_only`,
-  review round 2 of 0.5.3) (`uses._Walk._undeclared`; never through a decorator not read, a name
+  review round 1 of 0.5.3) (`uses._Walk._undeclared`; never through a decorator not read, a name
   bound again, a generator or a coroutine; a method's not read, a limit); a value's class is read through another's
   with an explicit stack (`link._Uses._settle`),
   never by recursion. A fixture request resolves as
@@ -116,14 +121,17 @@ applyTo: "src/codegraph/**/*.py"
   none so too (`make().run`); a string is read only where it is a dotted name, and only as a module
   `import_module` imports, a member `getattr` reads, or a patch's target.
 - Never guess. Where Python's answer depends on what runs first, or two answers stand, the answer is unknown (`""`,
-  `link._UNKNOWN`, `ambiguous` with `candidates`), never one picked. A use's `candidates` are files for an ambiguous
-  import, definition ids for a member of an object of one of several declared classes (codegraph 0.5.0, amb #1234):
-  every reader tells the two apart by whether the graph lists the candidate as a file (`model._named`, `_uses_hold`,
-  `delta._judged`), and reads a definition candidate as it reads a symbol (`Graph._runs`, `callers`). Python's own is no
-  use only where every binding shows it (codegraph 0.5.0, amb #1258): a builtin function's result that may be any object
-  (`next`, `getattr`, `type(o)`) is of no class known, never Python's own. `diff` (delta.py) calls a record broken only
-  where Python raises, each rule a golden case run in CPython at both sides; what may not raise is `ambiguous` or a
-  lead.
+  `link._UNKNOWN`, `ambiguous` with `candidates`), never one picked. A limit, named: a name bound only under
+  `TYPE_CHECKING` (an import, or a class defined there) is read as bound wherever code uses it, a call, a member read
+  and a function's returned class alike, though CPython raises NameError (review round 3 of 0.5.3, measured: a returned
+  one in none of the five corpora, where round 2's guard changed no record). A use's `candidates` are files for an
+  ambiguous import, definition ids for a member of an object of one of several declared classes (codegraph 0.5.0, amb
+  #1234): every reader tells the two apart by whether the graph lists the candidate as a file (`model._named`,
+  `_uses_hold`, `delta._judged`), and reads a definition candidate as it reads a symbol (`Graph._runs`, `callers`).
+  Python's own is no use only where every binding shows it (codegraph 0.5.0, amb #1258): a builtin function's result
+  that may be any object (`next`, `getattr`, `type(o)`) is of no class known, never Python's own. `diff` (delta.py)
+  calls a record broken only where Python raises, each rule a golden case run in CPython at both sides; what may not
+  raise is `ambiguous` or a lead.
 - `impact` (reach.py, codegraph 0.5.0, item 2, amb #1214/#1215) holds no text: a changed line is mapped to the
   innermost definition holding it on its own side's graph, a line outside every one to its file, so a comment or a
   blank line reads as code (more, never less); `code_lines` is the rule for a caller with the text. Users are read
