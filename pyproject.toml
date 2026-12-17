@@ -28,7 +28,7 @@ mcp = ["mcp==2.3.0"]
 packages = ["src/codegraph", "src/codegraph_rag"]
 
 [dependency-groups]
-dev = ["pytest>=8.0", "ruff==0.17.6", "pyrefly==1.5.2"]
+dev = ["pytest>=8.0", "ruff==0.17.7", "pyrefly==1.5.3"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
