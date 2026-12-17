@@ -696,10 +696,13 @@ These shapes hold from one release to the next:
   (opaque, handed back to `indexed` as `kept` and to `record_to_json` alone) and `words` a `Words(files, definitions)`
   (opaque, handed to `ranked` alone); `ranked(graph, words, text, *, limit=10, tests="demoted") -> list[Ranked]`,
   `Ranked(rank, path, why)`, `tests` one of `"demoted"`, `"left out"` and `"as code"`, `why` one of `` defines `X` ``
-  (up to three, comma-separated), `mentions w1, w2`, `` imports `path` `` and `` imported by `path` ``;
-  `record_to_json(record, text) -> dict`, its keys `path`, `text`, `version`, `code` and `record`, and
-  `record_from_json(value, path, text) -> Record | None`. Its ranking is `find`'s: a change to it is a change to
-  `find`'s, under the rag-benchmark's gate, and is told to adk-spec before it lands.
+  (up to three, comma-separated), `mentions w1, w2`, `` imports `path` ``, `` imported by `path` `` and `next to a file
+  the question names` (a file a left-out test lifts); `record_to_json(record, text) -> dict`, its keys `path`, `text`,
+  `version`, `code` and `record`, and `record_from_json(value, path, text) -> Record | None`. Its ranking is `find`'s: a
+  change to it is a change to `find`'s, under the rag-benchmark's gate, and is told to adk-spec before it lands. And
+  `codegraph_rag.search.question(text) -> list[str]`, a request's words as code's are split
+  (`codegraph.words.words_of`), those that name nothing (`search.STOP`) left out, by which adk-spec names the words a
+  file shares with a request.
 
 A change to any of these shapes is told to adk-review and adk-spec on the messageboard before it lands. `SCHEMA` moves
 with the shape of a graph's JSON, and `VERSION` with what extraction or linking gives, as callers key their caches by

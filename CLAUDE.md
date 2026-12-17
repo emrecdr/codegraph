@@ -8,11 +8,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 only the standard library's `ast`. Two tools sit on top of it: **adk-spec** (reads the files git lists in a working
 tree) and **adk-review** (reads git objects at a commit, and parses on several threads). The README's examples are the
 public API; adk-spec also imports `extract.PYTHON`, `model.stem_of`, `model.LOCALS`, `config.NAMES`, `store` and
-`codegraph_rag.repository`'s search directly (`adk_spec/workspace/`), and adk-review `config.NAMES` and `VERSION`.
-README's "The API adk-review and adk-spec rely on" writes down each name the two read, with its shape (codegraph 0.5.0,
-adk-review's code map, amb #1214/#1215; the graph's own records and lookups added on 2026-12-17, from both tools' code):
-a change of any of them is told to both on the messageboard before it lands, and each release is an annotated tag
-`vX.Y.Z` on `main` from 0.4.1 on.
+`codegraph_rag.repository`'s search and `codegraph_rag.search.question` directly (`adk_spec/workspace/`), and adk-review
+`config.NAMES` and `VERSION`. README's "The API adk-review and adk-spec rely on" writes down each name the two read,
+with its shape (codegraph 0.5.0, adk-review's code map, amb #1214/#1215; the graph's own records and lookups added on
+2026-12-17, from both tools' code): a change of any of them is told to both on the messageboard before it lands, and
+each release is an annotated tag `vX.Y.Z` on `main` from 0.4.1 on.
 
 `codegraph_rag` (`src/codegraph_rag`, in the same distribution) answers questions about several repositories at once,
 from codegraph's graphs: who depends on a repository and at which pin; what a change reaches, in its repository and in
