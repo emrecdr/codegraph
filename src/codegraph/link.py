@@ -1474,7 +1474,7 @@ class _Uses:
             return None
         if (held := self._alias_class(symbol, made=True)) is None:
             return None
-        return ("local", "", held[0], (), False) if held[0] in self.kinds else _OUTSIDE
+        return self._stop(held[0], False, past=False) if held[0] in self.kinds else _OUTSIDE
 
     def _let_be(self, path: str, raw: RawUse, rows: list[tuple]) -> list[tuple]:
         """A patch told to make a missing target or let it be (`RawUse.lenient`: `create=True`, `raising=False`): no use
@@ -2038,8 +2038,8 @@ class _Uses:
     def _valued(self, variable: str) -> tuple[str, bool] | None:
         """What a variable's value is, read past it (`_members`): an object of one class (`_value`), or the class
         itself a type alias is (`Alias.make()`, CPython 3.14: `Alias.make is Repo.make`); none while a type alias's own
-        value is read (`naming`), so that no alias is read by recursion: an alias of an alias's member is not read (a
-        limit, named)."""
+        value is read (`naming`), so that no alias is read by recursion: an alias of an alias's or of a variable's
+        value's member is not read (a limit, named)."""
         if self.naming:
             return None
         if (typed := self._value(variable)) is not None:
@@ -2051,68 +2051,59 @@ class _Uses:
         """The classes a type alias names (uses.py's `ALIASED`, the owner's approval of 2026-12-17), each with whether
         the alias is a declared type's alone, never the class itself (a `type` statement, a union, `Optional`, at any
         step of a chain): a class here or one outside the repository, read by its name alone, or each class another type
-        alias it names gives, as deep as the chain goes (`_alias_read`, the owner's approval of 2026-12-17). None where
-        any names neither: an alias of a function, or of a variable's value's member, reads as before (`naming`, a
-        limit, named). Each read once, and kept as read: an alias's reading rests on no value `_settle` waits for, as
-        `naming` stops `_valued` and its `RawType`s name a module's names alone."""
-        if (held := self.aliases.get(symbol)) is None:
-            held = self._alias_read(symbol)
-        return held
-
-    def _alias_read(self, symbol: str) -> tuple[tuple[str, bool], ...]:
-        """`_aliased`'s reading: each type alias an alias names read first, with an explicit stack, never by recursion
-        (no recursion over input: a chain of thousands builds), so each step holds the one-step alias's guards, bound
-        once at its module's top, under no condition, no star or `global` binding it again (uses.py's `_aliased`). One
-        that comes back to an alias being read names none, as Python raises NameError at the chain's first line."""
-        stack, steps = [symbol], {}
+        alias it names gives, as deep as the chain goes. Each alias a part names is read first, with an explicit stack,
+        never by recursion (no recursion over input: a chain of thousands builds), so each step holds the one-step
+        alias's guards, bound once at its module's top, under no condition, no star or `global` binding it again
+        (uses.py's `_aliased`); one that comes back to an alias being read names none, as Python raises NameError at the
+        chain's first line. None where any part names neither: an alias of an alias's or of a variable's value's member
+        is not read (`naming`, a limit, named). Each read once, and kept as read: an alias's reading rests on no value
+        `_settle` waits for, as `naming` stops `_valued` and its `RawType`s name a module's names alone."""
+        stack, steps = [] if symbol in self.aliases else [symbol], {}
         while stack:
             top = stack[-1]
             if top not in steps:
                 steps[top] = self._alias_steps(top)
-            held = steps[top]
-            waiting = next((one for one, _exact, alias in held or () if alias and one not in self.aliases), None)
+            waiting = next((one for one, _exact, alias in steps[top] if alias and one not in self.aliases), None)
             if waiting is not None and waiting not in steps:  # read first; one in `steps` is on the stack: a cycle
                 stack.append(waiting)
                 continue
-            self.aliases[top] = () if held is None or waiting is not None else self._alias_classes(held)
+            self.aliases[top] = self._alias_classes(steps[top])
             stack.pop()
         return self.aliases[symbol]
 
-    def _alias_steps(self, alias: str) -> list[tuple[str, bool, bool]] | None:
+    def _alias_steps(self, alias: str) -> list[tuple[str, bool, bool]]:
         """What each part of a type alias's value names (uses.py's `ALIASED`: the one class, or a union's each), with
         whether it was written as the class itself (`RawType.exact`) and whether it is another type alias, read in its
         place (`_alias_classes`): read by its name alone, no variable's value read on the way (`naming`), a class here
-        or outside (`_reached_class`'s `named`); None where any names neither."""
+        or outside (`_outside_class`), never a function's return or a module; none where any names neither."""
         found: list[tuple[str, bool, bool]] = []
         naming, self.naming = self.naming, True
         try:
             for path, one in self.typed.get(f"{alias}{ALIASED}", ()):
-                if one.root == "unknown":
-                    return None
-                if len(reached := self._annotation(path, one.line, one.root, one.chain, one.at)) != 1:
-                    return None
-                if reached[0][0] == "local" and f"{reached[0][2]}{ALIASED}" in self.typed:
-                    found.append((reached[0][2], one.exact, True))
-                elif (held := self._reached_class(path, one, reached[0], named=True)) is not None:
+                if (reached := self._one_reach(path, one, one.chain)) is None:
+                    return []
+                status, symbol = reached[0], reached[2]
+                if status == "local" and f"{symbol}{ALIASED}" in self.typed:
+                    found.append((symbol, one.exact, True))
+                elif status == "local" and self.kinds.get(symbol) == "class":
+                    found.append((symbol, one.exact, False))
+                elif status == "external" and (held := self._outside_class(path, one)) is not None:
                     found.append((held[0], one.exact, False))
                 else:
-                    return None
+                    return []
         finally:
             self.naming = naming
         return found
 
     def _alias_classes(self, steps: list[tuple[str, bool, bool]]) -> tuple[tuple[str, bool], ...]:
-        """A type alias's classes from its parts (`_alias_steps`), each another alias's read already: a class a declared
-        type's alone where any step on its way was (`Kind = C` of `type C = Repo`), each once (`A | A` is `A`), none
-        where an alias a part names names none."""
+        """A type alias's classes from its parts (`_alias_steps`), a class part its own, another alias's as read
+        already: a class a declared type's alone where any step on its way was (`Kind = C` of `type C = Repo`), each
+        once (`A | A` is `A`), none where an alias a part names names none or is still being read (a cycle)."""
         found: list[tuple[str, bool]] = []
         for one, exact, alias in steps:
-            if not alias:
-                found.append((one, not exact))
-            elif held := self.aliases[one]:
-                found += [(cls, only or not exact) for cls, only in held]
-            else:
+            if not (held := self.aliases.get(one) if alias else ((one, False),)):
                 return ()
+            found += [(cls, only or not exact) for cls, only in held]
         return tuple(dict.fromkeys(found))
 
     def _alias_class(self, symbol: str, *, made: bool) -> tuple[str, bool] | None:
@@ -2198,12 +2189,10 @@ class _Uses:
         owner's approval of 2026-12-17, CPython 3.14: `kind().create()` runs `Repo.create`, looked up on the class).
         None where the name reaches anything else: one outside the repository may be a function (`return loads`, a
         limit, named)."""
-        if one.root == "unknown":
+        reached = self._one_reach(path, one, one.chain[:-1])
+        if reached is None or reached[0] != "local":
             return None
-        reached = self._annotation(path, one.line, one.root, one.chain[:-1], one.at)
-        if len(reached) != 1 or reached[0][0] != "local":
-            return None
-        symbol = reached[0][2]
+        symbol = reached[2]
         if (kind := self.kinds.get(symbol)) == "class":
             return f"{_ITSELF}{symbol}", False
         return self._valued(symbol) if kind == "variable" else None
@@ -2215,6 +2204,14 @@ class _Uses:
         reached = self._reach(path, RawUse("", line, "", "annotation", root, chain, at=at))
         self.passed, self.on = kept, on
         return reached
+
+    def _one_reach(self, path: str, one: RawType, chain: tuple[str, ...]) -> _Reach | None:
+        """The one place a `RawType`'s name (`chain`, its parts) reaches, read as an annotation of its line is
+        (`_annotation`); None where its root names nothing known, or where two places answer or none does."""
+        if one.root == "unknown":
+            return None
+        reached = self._annotation(path, one.line, one.root, chain, one.at)
+        return reached[0] if len(reached) == 1 else None
 
     def _passed_class(self, path: str, one: RawType) -> _Typed:
         """What a call returns that may be a standard library function's that returns its argument (uses.py's
@@ -2233,29 +2230,26 @@ class _Uses:
             mark = _ITSELF if one.chain[-1] == CLASS_OF else _EITHER
             held = self._class_of(path, replace(one, chain=one.chain[:-1]))
             return None if held is None else (f"{mark}{_classness(held[0])[0]}", held[1])
-        if (root := one.root) == "unknown":
-            return None
-        if root == "python":
+        if one.root == "python":
             return f"{_PYTHON_CLASS}{'|'.join(one.chain)}", not one.exact
-        reached = self._annotation(path, one.line, root, one.chain, one.at)
-        return self._reached_class(path, one, reached[0], named=False) if len(reached) == 1 else None
+        reached = self._one_reach(path, one, one.chain)
+        return None if reached is None else self._reached_class(path, one, reached)
 
-    def _reached_class(self, path: str, one: RawType, reached: _Reach, *, named: bool) -> _Typed:
+    def _reached_class(self, path: str, one: RawType, reached: _Reach) -> _Typed:
         """`_class_read`'s reading of the one place a `RawType`'s name reaches: one outside (`_outside_class`), a
         function's return (`_value`, declared or not), a type alias's class (`_alias_class`), a class here; and a
-        module, where `import_module` of a literal names one here (`dynamic`, `_MODULE`). `named`, a part of a type
-        alias's own value (`_alias_steps`): a class here or outside alone, never a function's return or a module."""
+        module, where `import_module` of a literal names one here (`dynamic`, `_MODULE`)."""
         status, target, symbol, _candidates, _dispatch = reached
         if status == "external":
             return self._outside_class(path, one)
-        kind = self.kinds.get(symbol) if status == "local" and not named else None
+        kind = self.kinds.get(symbol) if status == "local" else None
         if kind in _CALLABLE:  # its call's result: its return
             return self._value(symbol)
         if kind == "variable":  # a type alias's class
             return self._alias_class(symbol, made=one.exact)
-        if status == "local" and self.kinds.get(symbol) == "class":
+        if kind == "class":
             return symbol, not one.exact
-        module = status == "local" and not symbol and target and one.root == "dynamic" and not named
+        module = status == "local" and not symbol and target and one.root == "dynamic"
         return (f"{_MODULE}{target}", False) if module else None
 
     def _outside_class(self, path: str, one: RawType) -> _Typed:

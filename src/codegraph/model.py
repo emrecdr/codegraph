@@ -865,15 +865,15 @@ class Graph:
     @cached_property
     def _words(self) -> list[tuple[Symbol, set[str]]]:
         """Each definition's words: its qualified name's, CPython's `<locals>` none of them (a local class's), and its
-        module's own name's (`_named_parts`: a package's `__main__.py` by its package)."""
-        return [
-            (
-                symbol,
-                set(words_of(symbol.qualname.replace(LOCALS, "")))
-                | set(words_of(" ".join(_named_parts(symbol.path)[-1:]))),
-            )
-            for symbol in self.symbols
-        ]
+        module's own name's (`_named_parts`), read once a file (the simplify pass of 0.5.3, measured on the standard
+        library: once a definition took about twice as long)."""
+        modules: dict[str, frozenset[str]] = {}
+        found = []
+        for symbol in self.symbols:
+            if (module := modules.get(symbol.path)) is None:
+                module = modules[symbol.path] = frozenset(words_of(" ".join(_named_parts(symbol.path)[-1:])))
+            found.append((symbol, set(words_of(symbol.qualname.replace(LOCALS, ""))) | module))
+        return found
 
 
 class _Ways:

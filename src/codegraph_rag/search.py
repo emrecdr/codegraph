@@ -37,6 +37,7 @@ callers."""
 from __future__ import annotations
 
 import ast
+import functools
 import io
 import math
 import re
@@ -364,8 +365,10 @@ def _docstrings(tree: ast.Module) -> dict[int, str]:
     return found
 
 
-def _module_words(path: str) -> list[str]:
-    """A module's words, a package's by its folder, never `init`, which matched every package's definitions
-    (codegraph's measured reason, `Graph.matching`), nor a `__main__.py`'s `main` (codegraph's `_named_parts`, one rule
-    for both: adk-spec's finding on 0.5.2, amb #1370)."""
-    return [word for part in _named_parts(path) for word in words_of(part)]
+@functools.lru_cache(maxsize=1)
+def _module_words(path: str) -> tuple[str, ...]:
+    """A module's words, by codegraph's `_named_parts`, one rule for both: a package's by its folder, never `init` nor
+    a `__main__.py`'s `main` (`Graph.matching`'s measured reason). The last path's kept alone: a file's definitions
+    are read one after another (`records.record`, `words_of_repo` over the graph's sorted ids), so each file's are made
+    once (the simplify pass of 0.5.3, measured on the standard library: about half of `definition_words`' time)."""
+    return tuple(word for part in _named_parts(path) for word in words_of(part))
