@@ -4778,6 +4778,64 @@
           ]
         }
       }
+    },
+    {
+      "name": "a function at the module's top with no return annotation gives the class every return gives, a fixture with none what it returns, a module where it returns import_module of a literal; a decorator not read gives none",
+      "from": "The owner's approval of 2026-12-17 (codegraph's next release, accuracy item 3), against CPython 3.14 and pytest 9.2's --fixtures-per-test (test_it takes conftest's repo and cli): use() runs Repo.save, pkg.mod.f and, through wrap, Other.save; test_it runs Repo.save and pkg.mod.f. Real request: adk-review tests/conftest.py:962, the `cli` fixture returning `load_command(monkeypatch)`, which returns `importlib.import_module(\"adk_review.review\")` bound to a local (tests/conftest.py:956-958)",
+      "files": {
+        "pkg/__init__.py": "",
+        "pkg/mod.py": "def f():\n    return \"mod.f\"\n",
+        "m.py": "import importlib\n\n\nclass Repo:\n    def save(self):\n        return \"Repo.save\"\n\n\nclass Other:\n    def save(self):\n        return \"Other.save\"\n\n\ndef make():\n    return Repo()\n\n\ndef load():\n    module = importlib.import_module(\"pkg.mod\")\n    return module\n\n\ndef wrap(function):\n    return lambda: Other()\n\n\n@wrap\ndef wrapped():\n    return Repo()\n\n\ndef use():\n    return make().save(), load().f(), wrapped().save()\n",
+        "tests/conftest.py": "import pytest\n\nfrom m import load, make\n\n\n@pytest.fixture\ndef repo():\n    return make()\n\n\n@pytest.fixture\ndef cli():\n    return load()\n",
+        "tests/test_it.py": "def test_it(repo, cli):\n    assert repo.save() == \"Repo.save\"\n    assert cli.f() == \"mod.f\"\n"
+      },
+      "callers": {
+        "m.py::Repo.save": [
+          "m.py::use",
+          "tests/test_it.py::test_it"
+        ],
+        "m.py::Other.save": [],
+        "pkg/mod.py::f": [
+          "m.py::use",
+          "tests/test_it.py::test_it"
+        ]
+      },
+      "reads": {
+        "m.py::use": {
+          "make().save": [
+            [
+              "local",
+              "m.py::Repo.save"
+            ]
+          ],
+          "load().f": [
+            [
+              "local",
+              "pkg/mod.py::f"
+            ]
+          ],
+          "wrapped().save": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        },
+        "tests/test_it.py::test_it": {
+          "repo.save": [
+            [
+              "local",
+              "m.py::Repo.save"
+            ]
+          ],
+          "cli.f": [
+            [
+              "local",
+              "pkg/mod.py::f"
+            ]
+          ]
+        }
+      }
     }
   ]
 }

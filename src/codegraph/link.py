@@ -138,6 +138,7 @@ from .uses import (
     NO_IDENTIFIER,
     PATCHING,
     UNREAD,
+    VALUE_OF,
     RawRequest,
     RawType,
     RawUse,
@@ -1238,6 +1239,10 @@ _PYTHON_CLASS = "\1"
 #: `type[C]` declaration, a class method's `cls`), and one that may be either: what `Use.on` says (codegraph 0.5.0,
 #: amb #1271). Each comes before the marks above, and is taken off first (`_classness`).
 _ITSELF, _EITHER = "\2", "\3"
+#: What a module's file follows where `_Uses._class_of` gives a value that is a module, never an object: what a function
+#: returns that returns `import_module` of a literal (uses.py's `dynamic` root of a `RawType`), its members read in the
+#: module (`_on`). No id of a definition starts so.
+_MODULE = "\4"
 #: What `Use.on` says of each, and of an object of the class: the value's members are looked up on it.
 _ON = {_ITSELF: "class", _EITHER: "", "": "object"}
 #: What a function of the standard library's `re` returns, a final type of Python's own (CPython 3.14: "type
@@ -1332,6 +1337,10 @@ class _Uses:
         #: (`naming`), when no variable's value is read on the way, so no chain of aliases is followed.
         self.aliases: dict[str, tuple[tuple[str, bool], ...]] = {}
         self.naming = False
+        #: While `_settle` reads values: the definitions whose reading waits on another's, read first, and the values
+        #: a reading under way asked for that were not read yet (`_value`); None at any other time.
+        self.waiting: set[str] | None = None
+        self.needs: list[str] = []
         self.attributes: dict[tuple[str, str, bool], _Typed] = {}
         self.passed: list[tuple[str, int]] = []
         self.made: dict[str, bool] = {}  # whether a class's `__new__` is defined here, by its id (`_on`)
@@ -1930,6 +1939,9 @@ class _Uses:
         cls, self.on = _classness(cls)
         if cls.startswith(_OUTSIDE_CLASS):
             return [_OUTSIDE]
+        if cls.startswith(_MODULE):  # a module's names, as an import's binding of it reads them
+            self.on = ""
+            return self._walk(("module", cls[1:], members), strict=strict, read=read)
         if cls.startswith(_PYTHON_CLASS):
             return self._python(tuple(cls[1:].split("|")), members, declared=dispatch, read=read)
         if (
@@ -1957,12 +1969,40 @@ class _Uses:
     # What class a definition's value is of (codegraph 0.5.0, item 1, amb #1214/#1215)
 
     def _value(self, symbol: str) -> tuple[str, bool] | None:
-        """The one class every declaration and assignment of `symbol`'s value gives (a variable's, a class's), and
-        whether a subclass's object may be it; None where none gives one, or two classes are given, or one is of no
-        class read here (`RawType`'s `unknown`). A value whose class rests on itself is of none."""
-        if symbol not in self.values:
-            self.values[symbol] = None
-            self.values[symbol] = self._agreed(self.typed.get(symbol, []))
+        """The one class every declaration and assignment of `symbol`'s value gives (a variable's, a class's, a
+        function's return), and whether a subclass's object may be it; None where none gives one, or two classes are
+        given, or one is of no class read here (`RawType`'s `unknown`). A value whose class rests on itself is of none.
+        Asked while another is read (`_settle`), a value not read yet is noted to be read first, None meanwhile."""
+        if symbol in self.values:
+            return self.values[symbol]
+        if self.waiting is None:
+            return self._settle(symbol)
+        if symbol not in self.waiting:  # one waiting on its own reading rests on itself: none
+            self.needs.append(symbol)
+        return None
+
+    def _settle(self, symbol: str) -> _Typed:
+        """`symbol`'s value, each value its reading rests on read first, with an explicit stack, never by recursion: a
+        function's undeclared return may rest on another's, as deep as the code goes (the owner's approval of
+        2026-12-17: the prototype's 500 helpers, each returning the next one's call, raised RecursionError). A reading
+        that asked for a value not read yet (`needs`) keeps nothing (`_kept`), and runs again once those are read;
+        one asked for while it waits rests on itself, and is of none, as a reading that asks for itself was."""
+        stack, self.waiting = [symbol], set()
+        try:
+            while stack:
+                top = stack[-1]
+                if top in self.values:
+                    self.waiting.discard(stack.pop())
+                    continue
+                self.waiting.add(top)
+                self.needs = []
+                held = self._agreed(self.typed.get(top, []))
+                if needs := [one for one in dict.fromkeys(self.needs) if one not in self.values]:
+                    stack += reversed(needs)
+                    continue
+                self.values[top] = held
+        finally:
+            self.waiting, self.needs = None, []
         return self.values[symbol]
 
     def _valued(self, variable: str) -> tuple[str, bool] | None:
@@ -1983,8 +2023,11 @@ class _Uses:
         repository. None where any names no class: an alias of a function, of a variable's value or of another alias
         reads as before, one deep, so no chain of aliases is followed by recursion (a limit, named)."""
         if (held := self.aliases.get(symbol)) is None:
+            asked = len(self.needs)
             found = [self._class_read(path, one, named=True) for path, one in self.typed.get(f"{symbol}{ALIASED}", ())]
-            held = self.aliases[symbol] = () if None in found else tuple(one for one in found if one is not None)
+            held = () if None in found else tuple(one for one in found if one is not None)
+            if self._kept(asked):  # else read again once the values it rests on are (`_settle`)
+                self.aliases[symbol] = held
         return held
 
     def _alias_class(self, symbol: str, *, made: bool) -> tuple[str, bool] | None:
@@ -1996,6 +2039,11 @@ class _Uses:
             return None
         return aliased[0][0], not made
 
+    def _kept(self, asked: int) -> bool:
+        """Whether a reading begun when `needs` held `asked` values may be kept: none it rests on waits to be read
+        (`_settle`)."""
+        return self.waiting is None or len(self.needs) == asked
+
     def _attribute(self, cls: str, name: str, dispatch: bool) -> tuple[str, bool] | None:
         """The one class an attribute `name` of an object of `cls` is of: every declaration and assignment of it in the
         class, the classes above it (whose methods run on it) and, where a subclass's object may be it, the classes
@@ -2003,9 +2051,13 @@ class _Uses:
         assigns Foo). An attribute a function outside the classes sets (`cart.billing = ...`) is not read: a limit."""
         key = (cls, name, dispatch)
         if key not in self.attributes:
-            self.attributes[key] = None
+            self.attributes[key], asked = None, len(self.needs)
             held = self._up([cls, *(self.graph._subclasses(cls) if dispatch else ())])
-            self.attributes[key] = self._agreed([one for each in held for one in self.typed.get(f"{each}.{name}", [])])
+            found = self._agreed([one for each in held for one in self.typed.get(f"{each}.{name}", [])])
+            if not self._kept(asked):  # read again once the values it rests on are (`_settle`)
+                del self.attributes[key]
+                return None
+            self.attributes[key] = found
         return self.attributes[key]
 
     def _up(self, classes: list[str]) -> list[str]:
@@ -2040,9 +2092,31 @@ class _Uses:
             return None
         key = (path, one.root, one.chain, one.at, one.exact, one.via)
         if key not in self.classes:
-            self.classes[key] = None  # a class whose reading rests on itself is none
-            self.classes[key] = self._passed_class(path, one) if one.via else self._class_read(path, one)
+            self.classes[key], asked = None, len(self.needs)  # a class whose reading rests on itself is none
+            found = (
+                self._passed_class(path, one)
+                if one.via
+                else self._named_value(path, one)
+                if one.chain[-1:] == (VALUE_OF,)
+                else self._class_read(path, one)
+            )
+            if not self._kept(asked):  # read again once the values it rests on are (`_settle`)
+                del self.classes[key]
+                return None
+            self.classes[key] = found
         return self.classes[key]
+
+    def _named_value(self, path: str, one: RawType) -> _Typed:
+        """The class of a variable's value a name reaches (uses.py's `VALUE_OF`: `return PROVIDER`, a module's
+        singleton, `_Walk._valued`), read as the variable's own (`_value`); None where the name reaches no variable."""
+        if one.root == "unknown":
+            return None
+        kept, on, self.passed = self.passed, self.on, []
+        reached = self._reach(path, RawUse("", one.line, "", "annotation", one.root, one.chain[:-1], at=one.at))
+        self.passed, self.on = kept, on
+        if len(reached) != 1 or reached[0][0] != "local" or self.kinds.get(reached[0][2]) != "variable":
+            return None
+        return self._value(reached[0][2])
 
     def _passed_class(self, path: str, one: RawType) -> _Typed:
         """What a call returns that may be a standard library function's that returns its argument (uses.py's
@@ -2070,22 +2144,35 @@ class _Uses:
         kept, on, naming, self.passed, self.naming = self.passed, self.on, self.naming, [], named
         reached = self._reach(path, RawUse("", one.line, "", "annotation", root, one.chain, at=one.at))
         self.passed, self.on, self.naming = kept, on, naming
-        if len(reached) != 1:
-            return None
-        status, _target, symbol, _candidates, _dispatch = reached[0]
-        name = self.graph._imported_as(path, ".".join(one.chain)) if status == "external" else ""
+        return self._reached_class(path, one, reached[0], named=named) if len(reached) == 1 else None
+
+    def _reached_class(self, path: str, one: RawType, reached: _Reach, *, named: bool) -> _Typed:
+        """`_class_read`'s reading of the one place a `RawType`'s name reaches: one outside (`_outside_class`), a
+        function's return (`_value`, declared or not), a type alias's class (`_alias_class`), a class here; and a
+        module, where `import_module` of a literal names one here (`dynamic`, `_MODULE`). `named`, a type alias's own
+        value: never a function's return, another alias's class or a module."""
+        status, target, symbol, _candidates, _dispatch = reached
+        if status == "external":
+            return self._outside_class(path, one)
+        kind = self.kinds.get(symbol) if status == "local" and not named else None
+        if kind in _CALLABLE:  # its call's result: its return
+            return self._value(symbol)
+        if kind == "variable":  # a type alias's class
+            return self._alias_class(symbol, made=one.exact)
+        if status == "local" and self.kinds.get(symbol) == "class":
+            return symbol, not one.exact
+        module = status == "local" and not symbol and target and one.root == "dynamic" and not named
+        return (f"{_MODULE}{target}", False) if module else None
+
+    def _outside_class(self, path: str, one: RawType) -> _Typed:
+        """A `RawType`'s class outside the repository, by its name as the file's import spells it: a final type of
+        Python's own (`_FINAL`), of no class known (`_UNTYPED`), else the class outside."""
+        name = self.graph._imported_as(path, ".".join(one.chain))
         if name in _FINAL:
             return (f"{_PYTHON_CLASS}{_FINAL[name]}", False) if self._of_stdlib(path, one.chain[0]) else None
         if name in _UNTYPED:  # `self.m = importlib.import_module(...)`: of no class known, never outside
             return None
-        if status == "external":
-            return f"{_OUTSIDE_CLASS}{name}", not one.exact
-        kind = self.kinds.get(symbol) if status == "local" and not named else None
-        if kind in _CALLABLE:  # its call's result: its declared return
-            return self._value(symbol)
-        if kind == "variable":  # a type alias's class
-            return self._alias_class(symbol, made=one.exact)
-        return (symbol, not one.exact) if status == "local" and self.kinds.get(symbol) == "class" else None
+        return f"{_OUTSIDE_CLASS}{name}", not one.exact
 
     def _super(self, path: str, chain: tuple[str, ...], members: tuple[str, ...], on: str) -> list[_Reach]:
         """`super().m` in a method: `lookup`'s answer on each base of the method's class here, read on; looked up

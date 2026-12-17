@@ -409,16 +409,17 @@ def test_a_call_through_an_attribute_or_a_module_s_object_is_a_possible_call_nev
     module's object, read as calls of them, so `callers` of `Agent.run_async` neither listed them nor counted them, and
     `callees` of the calling method named the attribute. codegraph reads them now as reads of what they reach and calls
     no graph resolves: each is a possible call of the method, named like it, and counted in what `callees` is at least
-    of, where nothing the code declares gives the value's class (a function's result, unannotated; a constructor's
-    object gives one, codegraph 0.5.0, item 1)."""
+    of, where nothing the code declares gives the value's class (a function's result no `return` of which gives a class
+    read here; a constructor's object gives one, codegraph 0.5.0, item 1, and so does an undeclared function returning
+    one, the owner's approval of 2026-12-17)."""
     code = (
         "from pkg.agent import AGENT, Agent, make\n\n\n"
         "class Orch:\n    def __init__(self):\n        self.writer = make()\n\n"
         "    def by_attribute(self):\n        self.writer.run_async()\n\n\n"
         "def by_singleton():\n    AGENT.run_async()\n"
     )
-    agent = "class Agent:\n    def run_async(self):\n        pass\n\n\ndef make():\n    return Agent()\n\n\n"
-    agent += "AGENT = make()\n"
+    agent = "class Agent:\n    def run_async(self):\n        pass\n\n\ndef make():\n    return MADE[-1]\n\n\n"
+    agent += "MADE = [Agent()]\nAGENT = make()\n"
     files = {"pyproject.toml": '[project]\nname = "r"\n', "pkg/__init__.py": "", "pkg/agent.py": agent}
     repo(tmp_path, "r", files | {"pkg/orch.py": code})
     workspace = Workspace.open(tmp_path)
@@ -444,9 +445,10 @@ def test_a_call_on_another_repository_s_object_is_a_possible_call_of_the_method_
     fix, a read of `ORDER` and the consumer's own `external` call, as its own graph found `ORDER` outside; so it was no
     possible call of `Order.total`, which `callers` lists only from calls no graph resolves. The build with shared
     resolves it as one (past the variable), and that record replaces the consumer's, as a crossing use does. Here
-    `ORDER` is a function's result, unannotated, so no class the code declares types it; a constructor's object would,
-    across repositories too (codegraph 0.5.0, item 1: test_types.py)."""
-    made = "\n\ndef make():\n    return Order()\n\n\nORDER = make()\n"
+    `ORDER` is a function's result no `return` of which gives a class read here, so no class the code declares types
+    it; a constructor's object would, across repositories too (codegraph 0.5.0, item 1: test_types.py), and so would an
+    undeclared function returning one (the owner's approval of 2026-12-17)."""
+    made = "\n\ndef make():\n    return MADE[-1]\n\n\nMADE = [Order()]\nORDER = make()\n"
     shared = {**SHARED, "src/shared/models.py": SHARED["src/shared/models.py"] + made}
     repo(tmp_path, "shared", shared)
     files = service("shared-lib")

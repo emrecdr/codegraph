@@ -1,0 +1,170 @@
+"""What a function at the module's top with no return annotation gives, and a fixture's value with none: the one class
+every `return` (or a fixture's statement `yield`) gives by the rules a binding is read by (the owner's approval of
+2026-12-17). Each layout was run under CPython 3.14, the fixtures under pytest 9.2 with `--fixtures-per-test`."""
+
+from __future__ import annotations
+
+import time
+
+from conftest import graph
+
+from codegraph import Graph
+
+MODELS = (
+    "import functools\nimport importlib\n"
+    "class Repo:\n    def save(self):\n        pass\n"
+    "class Other:\n    def save(self):\n        pass\n"
+    "PROVIDER = Repo()\n"
+)
+PKG = {"pkg/__init__.py": "", "pkg/mod.py": "def f():\n    pass\n"}
+
+
+def reached(g: Graph, user: str) -> list[tuple[str, str]]:
+    """Each call of `user` past a function's result, by its name, with what it reaches."""
+    return [(one.name, one.symbol) for one in g.uses if one.user == user and one.kind == "call" and "()." in one.name]
+
+
+def test_an_undeclared_function_s_call_gives_the_class_every_return_gives() -> None:
+    """`make().save()` and `r = make(); r.save()` run `Repo.save` (CPython 3.14): every `return` gives a `Repo`, a
+    constructor's object, a local's, a module's singleton (`return PROVIDER`) or another function's call; a `return` of
+    None, a bare one or none at the end is none, as `Optional` is read. Two classes, or any value of no class read
+    here, give none, as a declared union or a parameter would (at least: unresolved)."""
+    g = graph(
+        {
+            "m.py": MODELS
+            + "def make():\n    return Repo()\n"
+            + "def maybe(flag):\n    if flag:\n        return None\n    if flag is None:\n        return\n"
+            + "    return Repo()\n"
+            + "def local():\n    made = Repo()\n    return made\n"
+            + "def single():\n    return PROVIDER\n"
+            + "def via():\n    return make()\n"
+            + "def two(flag):\n    if flag:\n        return Repo()\n    return Other()\n"
+            + "def given(x):\n    if x:\n        return x\n    return Repo()\n"
+            + "def use():\n    r = make()\n    r.save()\n"
+            + "    make().save()\n    maybe(0).save()\n    local().save()\n    single().save()\n    via().save()\n"
+            + "    two(1).save()\n    given(1).save()\n"
+        }
+    )
+    save = "m.py::Repo.save"
+    assert [(one.name, one.symbol) for one in g.uses if one.user == "use" and one.name == "r.save"] == [
+        ("r.save", save)
+    ]
+    assert reached(g, "use") == [
+        ("make().save", save),
+        ("maybe().save", save),
+        ("local().save", save),
+        ("single().save", save),
+        ("via().save", save),
+        ("two().save", ""),
+        ("given().save", ""),
+    ]
+
+
+def test_an_undeclared_fixture_s_value_is_what_it_returns_or_each_statement_yield_gives() -> None:
+    """pytest 9.2 passes `repo` the `Repo` the fixture returns, `prov` the module's singleton it yields, and `cli` the
+    module `load` returns, `import_module` of a literal (adk-review's `cli` fixture, `load_command`'s); `sent`'s
+    `yield` stands in an expression, which is not read, so its test's call stays unresolved (at least)."""
+    g = graph(
+        {
+            **PKG,
+            "m.py": MODELS + "def load():\n    module = importlib.import_module('pkg.mod')\n    return module\n",
+            "tests/conftest.py": (
+                "import pytest\nfrom m import PROVIDER, Repo, load\n"
+                "@pytest.fixture\ndef repo():\n    return Repo()\n"
+                "@pytest.fixture\ndef prov():\n    yield PROVIDER\n"
+                "@pytest.fixture\ndef cli():\n    return load()\n"
+                "@pytest.fixture\ndef sent():\n    got = yield Repo()\n"
+            ),
+            "tests/test_it.py": (
+                "def test_it(repo, prov, cli, sent):\n    repo.save()\n    prov.save()\n    cli.f()\n    sent.save()\n"
+            ),
+        }
+    )
+    found = [(one.name, one.status, one.symbol) for one in g.uses if one.path == "tests/test_it.py" and "." in one.name]
+    assert found == [
+        ("repo.save", "local", "m.py::Repo.save"),
+        ("prov.save", "local", "m.py::Repo.save"),
+        ("cli.f", "local", "pkg/mod.py::f"),
+        ("sent.save", "unresolved", ""),
+    ]
+
+
+def test_a_decorator_a_generator_a_coroutine_or_a_name_bound_again_gives_no_undeclared_return() -> None:
+    """Guards (the owner's approval of 2026-12-17), each checked under CPython 3.14: `functools.cache`,
+    `functools.lru_cache` and `staticmethod` leave what a function returns, any other decorator may not (`wrap` here
+    returns an `Other`); a generator's call gives a generator and a coroutine's a coroutine, whatever they return; a
+    name the module binds again may be another function by the time it is called."""
+    g = graph(
+        {
+            "m.py": MODELS
+            + "@functools.cache\ndef cached():\n    return Repo()\n"
+            + "@functools.lru_cache(maxsize=None)\ndef lru():\n    return Repo()\n"
+            + "def wrap(f):\n    return lambda: Other()\n"
+            + "@wrap\ndef wrapped():\n    return Repo()\n"
+            + "def gen():\n    yield Repo()\n    return Repo()\n"
+            + "async def coro():\n    return Repo()\n"
+            + "def again():\n    return Repo()\nagain = wrap(again)\n"
+            + "def use():\n    cached().save()\n    lru().save()\n    wrapped().save()\n    gen().save()\n"
+            + "    coro().save()\n    again().save()\n"
+        }
+    )
+    assert reached(g, "use") == [
+        ("cached().save", "m.py::Repo.save"),
+        ("lru().save", "m.py::Repo.save"),
+        ("wrapped().save", ""),
+        ("gen().save", ""),
+        ("coro().save", ""),
+        ("again().save", ""),
+    ]
+
+
+def test_a_method_s_undeclared_return_is_not_read_a_limit() -> None:
+    """A method's undeclared return is not read, `return self` among them: a subclass's override may return another
+    (a limit, named; the owner's approval of 2026-12-17 leaves it to a later item). A function at the module's top
+    beside it is read."""
+    g = graph(
+        {
+            "m.py": MODELS
+            + "class Holder:\n    def me(self):\n        return self\n    def fresh(self):\n        return Repo()\n"
+            + "    def save(self):\n        pass\n"
+            + "def top():\n    return Repo()\n"
+            + "def use(h: Holder):\n    h.fresh().save()\n    h.me().save()\n    top().save()\n"
+        }
+    )
+    assert reached(g, "use") == [("h.fresh().save", ""), ("h.me().save", ""), ("top().save", "m.py::Repo.save")]
+
+
+def test_import_module_returned_is_the_module_a_literal_names_or_of_no_class_never_outside() -> None:
+    """A function that returns `import_module` of a literal gives that module, called at once or bound first; one of a
+    name that is no literal gives no class, never an object of a class outside (CPython 3.14 runs `pkg.mod.f` each
+    time)."""
+    g = graph(
+        {
+            **PKG,
+            "m.py": MODELS
+            + "def loaded():\n    return importlib.import_module('pkg.mod')\n"
+            + "def bound():\n    module = importlib.import_module('pkg.mod')\n    return module\n"
+            + "def named(name):\n    return importlib.import_module(name)\n"
+            + "def use():\n    loaded().f()\n    bound().f()\n    named('pkg.mod').f()\n",
+        }
+    )
+    found = [(one.name, one.status, one.symbol) for one in g.uses if one.user == "use" and "()." in one.name]
+    assert found == [
+        ("loaded().f", "local", "pkg/mod.py::f"),
+        ("bound().f", "local", "pkg/mod.py::f"),
+        ("named().f", "unresolved", ""),
+    ]
+
+
+def test_a_long_chain_of_helpers_is_read_without_recursion_and_a_cycle_gives_none() -> None:
+    """Each helper returns the next one's call, as deep as the code goes, read with an explicit stack (link's
+    `_settle`): the prototype read them by recursion, and 500 raised RecursionError. Two helpers that return each
+    other's call give no class, as a value resting on itself does."""
+    n = 3_000
+    chain = "".join(f"def f{i}():\n    return f{i - 1}()\n" for i in range(1, n))
+    cycle = "def ping():\n    return pong()\ndef pong():\n    return ping()\n"
+    use = f"def use():\n    f{n - 1}().save()\n    ping().save()\n"
+    started = time.perf_counter()
+    g = graph({"m.py": MODELS + "def f0():\n    return Repo()\n" + chain + cycle + use})
+    assert time.perf_counter() - started < 5.0
+    assert reached(g, "use") == [(f"f{n - 1}().save", "m.py::Repo.save"), ("ping().save", "")]

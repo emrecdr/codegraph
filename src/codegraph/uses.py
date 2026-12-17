@@ -225,8 +225,9 @@ class _Scope:
     #: A function's own statement, whose blocks `_Flow` reads for which bindings reach each load, once a load asks.
     node: ast.FunctionDef | ast.AsyncFunctionDef | None = None
     flow: _Flow | None = None
-    #: Whether the function's own code yields, so that its call gives a generator, whatever its annotation says.
-    yields: bool = False
+    #: How many `yield`s and `yield from`s the function's own code holds: where any, its call gives a generator,
+    #: whatever its annotation says; a fixture's undeclared value is read where each is a statement (`_yielded_by`).
+    yields: int = 0
     #: `owner`'s parts, made once a method's scope asks (`_Walk._received`): `self.m` is a load in most methods.
     parts: tuple[str, ...] = ()
     #: The names whose bindings no flow reads, as none of them may give a class another does not (`_Walk._reaching`).
@@ -480,7 +481,10 @@ class _Walk:
         read in, as `RawType`s: what its call gives, where it is neither a generator's nor a coroutine's, whatever the
         annotation says; and for a fixture, what pytest passes (`FIXTURE_VALUE`): what it returns, or yields, read
         from `Iterator[T]`, `Generator[T, ...]` and their async kin. `-> Self` (typing's) is a method's own class, a
-        subclass's object maybe. None named, no evidence, as a function with no annotation gives none."""
+        subclass's object maybe. None named, no evidence; a function with no annotation, at the module's top, gives what
+        every `return` gives (`_undeclared`)."""
+        if node.returns is None:
+            return self._undeclared(body, node, qualname)
         scope, line = body.parent or body, node.lineno
         chain = _yielded(node.returns) if body.yields else _declared(node.returns) or _subscripted(node.returns)
         if chain and _plain(chain)[-1:] == ("Self",) and "." in qualname:  # `-> type[Self]`: the class itself
@@ -492,6 +496,55 @@ class _Walk:
         called = not body.yields and not isinstance(node, ast.AsyncFunctionDef)
         found = [RawType(qualname, line, *held)] if called else []
         return [*found, RawType(f"{qualname}{FIXTURE_VALUE}", line, *held)] if _fixture(node, self.stored) else found
+
+    def _undeclared(self, body: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, name: str) -> list[RawType]:
+        """What a function at the module's top with no return annotation gives (the owner's approval of 2026-12-17):
+        each value its `return`s give (`_valued`), a `return` of None or a bare one none, as `Optional` is read, so
+        that `link` gives its call the one class every one agrees on (`_Uses._agreed`); for a fixture, what pytest
+        passes, what it returns or, for a generator, each statement `yield` (`FIXTURE_VALUE`). None where its name is
+        bound again (`again`), or a decorator may change what it returns (any but `staticmethod`, `classmethod`,
+        `functools.cache` or `lru_cache`, by its name as written, and a fixture's own, `_KEEPING`), or its call gives a
+        coroutine or a generator (a fixture's generator aside). A method's is not read: a subclass's override may
+        return another, `return self` among them (a limit, named). Measured, built with their configuration: 118 calls
+        of adk-spec and 311 of adk-review resolved, among them adk-review's `cli` fixture's module (`load_command`'s
+        `import_module` of a literal)."""
+        fixture = _fixture(node, self.stored)
+        if name in self.again or isinstance(node, ast.AsyncFunctionDef) or (body.yields and not fixture):
+            return []
+        if not all(_keeps(one, fixture, self.stored) for one in node.decorator_list):
+            return []
+        values = _yielded_by(node, body.yields) if body.yields else _returned_by(node)
+        if values is None:
+            return []
+        owner = f"{name}{FIXTURE_VALUE}" if fixture else name
+        found = [self._valued(body, one, one.lineno, owner) for one in values if not is_none(one, quoted=False)]
+        return [] if any(one.root == "unknown" and not one.via for one in found) else found
+
+    def _valued(self, scope: _Scope, value: ast.expr, line: int, owner: str) -> RawType:
+        """The class of what a `return` (or a fixture's `yield`) gives, as `owner`'s, by the rules a binding is read
+        by: a literal's or a display's type of Python's own; a call's result, the module `import_module` of a literal
+        names (`_module_of`), what a standard library function returns as given (`_passed`), a constructor's object or
+        a function's return (`_class_named`, `link` reads which, a helper's undeclared return among them); a local's
+        class (`_local_class`), or the module it is bound once to (`_module_bound`); a name of the module's top, its
+        value (`VALUE_OF`: a singleton's object, read in `link` as the variable's); `unknown` for any other."""
+        if (made := _literal(value)) is not None:
+            return RawType(owner, line, "python", (made,), 0, True)
+        if isinstance(value, ast.Call) and (callee := _chain(value.func)) is not None:
+            if (parts := _module_of(value)) is not None:
+                return RawType(owner, line, "dynamic", parts, len(parts), True)
+            passed = self._passed(scope, value, line, owner)
+            return passed or RawType(owner, line, *self._class_named(scope, callee, line, exact=True))
+        if not isinstance(value, ast.Name):
+            return RawType(owner, line, *_UNKNOWN_TYPE)
+        where, binder = self._where(scope, value.id, line)
+        if where == "local":
+            parts = _module_bound(self._resolved(self._reaching(binder, value.id, value)))
+            if parts is not None:
+                return RawType(owner, line, "dynamic", parts, len(parts), True)
+            return self._local_class(scope, value, line, owner)
+        if where == "module" and self._type(scope, (value.id,), line) == (("module", (value.id,)), 0):
+            return RawType(owner, line, "module", (value.id, VALUE_OF), 0, True)
+        return RawType(owner, line, *_UNKNOWN_TYPE)
 
     def _singleton(self, scope: _Scope, node: ast.stmt | None, name: str) -> list[RawType]:
         """`ENGINE = Engine()` at a module's top, as Graphify guards it (codegraph 0.5.0, item 1): the constructor a
@@ -673,7 +726,9 @@ class _Walk:
         self._push([node.returns], outer, qualname, True)
         self._push(node.body, body, qualname, False)
         body.start = len(self.named)  # the body is walked next, its loads from here on (`_loads_of`)
-        if node.returns is not None and qualname != user:  # the module's own, as `_qualname` names: its return's class
+        # the module's own, as `_qualname` names: its return's class, declared, or for a function at the module's top
+        # what each `return` gives (`_undeclared`)
+        if qualname != user and (node.returns is not None or scope.kind == "module"):
             self.given += (body, _RETURNS, qualname, node, node.lineno)
 
     def _receiver(self, node: ast.FunctionDef | ast.AsyncFunctionDef, scope: _Scope, body: _Scope) -> ast.arg | None:
@@ -937,7 +992,7 @@ class _Walk:
 
     def _yield(self, node: ast.Yield | ast.YieldFrom, scope: _Scope, user: str, typed: bool) -> None:
         """A `yield` makes the function around it a generator's (`_Scope.yields`), and what it holds is read."""
-        scope.past_comprehensions().yields = True
+        scope.past_comprehensions().yields += 1
         self._children(node, scope, user, typed)
 
     def _walrus(self, node: ast.NamedExpr, scope: _Scope, user: str, typed: bool) -> None:
@@ -1563,6 +1618,60 @@ def _unpassed(ways: list[_How]) -> list[_How]:
     return [("made", *how[1:4]) if how[0] == "passed" else how for how in ways]
 
 
+#: The decorators, by their dotted name as written, that leave what a function returns as it is: its undeclared
+#: return is read through them (`_Walk._undeclared`); any other may wrap it in what returns another.
+_KEEPING = frozenset(
+    {
+        ("staticmethod",),
+        ("classmethod",),
+        ("functools", "cache"),
+        ("functools", "lru_cache"),
+        ("cache",),
+        ("lru_cache",),
+    }
+)
+
+
+def _keeps(decorator: ast.expr, fixture: bool, stored: Collection[str]) -> bool:
+    """Whether a decorator leaves what the function returns as it is (`_KEEPING`), or, on a fixture, makes it one
+    (`_fixture`'s reading): pytest passes what the function returns."""
+    target = decorator.func if isinstance(decorator, ast.Call) else decorator
+    if (chain := _chain(target)) in _KEEPING:
+        return True
+    return fixture and chain is not None and (chain[-1] == "fixture" or (len(chain) == 1 and chain[0] in stored))
+
+
+def _returned_by(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
+    """What each `return` of a function's own code gives, in order, a bare one left out (None), read with an explicit
+    stack over its statements, never a nested function's or class's."""
+    found: list[ast.expr] = []
+    stack: list[ast.stmt] = list(reversed(node.body))
+    while stack:
+        one = stack.pop()
+        if isinstance(one, ast.Return):
+            found += [one.value] if one.value is not None else []
+        elif not isinstance(one, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            stack += reversed(_blocks(one))
+    return found
+
+
+def _yielded_by(node: ast.FunctionDef | ast.AsyncFunctionDef, yields: int) -> list[ast.expr] | None:
+    """What each `yield` of a generator fixture gives, a bare one left out (None), where each of the `yields` its own
+    code holds is a statement (`yield store`), as pytest passes the first one's value; None where any is a `yield
+    from` or stands in an expression (`x = yield y`), not read."""
+    found: list[ast.expr] = []
+    count = 0
+    stack: list[ast.stmt] = list(reversed(node.body))
+    while stack:
+        one = stack.pop()
+        if isinstance(one, ast.Expr) and isinstance(one.value, ast.Yield):
+            count += 1
+            found += [one.value.value] if one.value.value is not None else []
+        elif not isinstance(one, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            stack += reversed(_blocks(one))
+    return found if count == yields else None
+
+
 def _plain_call(chain: tuple[str, ...]) -> tuple[str, ...]:
     """A callee's dotted name without what marks a `with`'s target, `__enter__()` (`_entered`)."""
     return chain[:-1] if chain[-1:] and chain[-1] in _ENTERING else chain
@@ -1607,6 +1716,9 @@ _ENTERING = frozenset({_ENTERED, _AENTERED})
 #: What ends a type's chain whose value is the class itself, never its object (`type[C]`), and one whose bindings
 #: disagree on that (`_agreeing`), read by `link` for `Use.on`; no name is either.
 CLASS_OF, EITHER_OF = "<class>", "<class?>"
+#: What ends a type's chain that names a variable whose value is the object (`return PROVIDER`, `_Walk._valued`):
+#: `link` reads the variable's own value's class, never the name as a class; no name can be it.
+VALUE_OF = "<value>"
 _CLASSNESS = frozenset({CLASS_OF, EITHER_OF})
 #: The decorators, by their last name as written, that leave a method's first parameter what it is: its object, or for
 #: `classmethod` its class (`_Scope.receives`). Any other may make it either (a class property, a hybrid method).

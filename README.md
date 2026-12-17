@@ -784,8 +784,13 @@ Other()`), an attribute every class-body declaration, dataclass
 field and `self.x = ...` of its classes agree on (`self.repo.save()`), a function's declared return, and a method's
 called on `self`, `cls` or its class by name (`make().save()`, `self.load().save()`, `Repo.load().save()`, `-> Self`;
 never a generator's or a coroutine's call; a limit: a method's called on any other object, a declared or a constructed
-one's, is not read, so `b.step().go()` on `b: B` stays unresolved, 0-2 calls a repository, measured), a pytest fixture's
-declared return or yield for the test requesting it (`Iterator[Repo]`; pytest's own fixture's object is outside; none
+one's, is not read, so `b.step().go()` on `b: B` stays unresolved, 0-2 calls a repository, measured), a function at the
+module's top with no return annotation where every `return` gives one class by these rules (`def make(): return
+Repo()`, a module's singleton, another such function's call, `import_module("a.b")`'s module), a `return` of None
+none, never through a decorator but `staticmethod`, `classmethod`, `functools.cache` or `lru_cache`, a name the module
+binds again, a generator or a coroutine (a method's undeclared return is not read, a limit: an override may return
+another), a pytest fixture's declared return or yield for the test requesting it, or with no annotation what it returns
+or yields (`Iterator[Repo]`; pytest's own fixture's object is outside; none
 where pytest may pass the parameter a value not read: a `pytest_generate_tests` hook in its file or a conftest.py above,
 a `parametrize` mark imported or given names that are no literal, and, for a fixture's parameter, any of these or a
 `parametrize` of its name in a file the fixture serves, each reaching its own by imports and each below a conftest.py
@@ -845,10 +850,11 @@ other `import_module` result, a name bound twice or to no literal, is of no clas
 may be a file here; the object `typing.cast(T, x)` (declared a `T`), `copy.copy(x)`, `copy.deepcopy(x)` and
 `dataclasses.replace(x, ...)` return, of `x`'s class, and the one `with contextlib.closing(x) as y` binds, `x`, by the
 callee's dotted name as the file imports it, of no class known where a class here defines `__copy__` (`__deepcopy__`),
-`__reduce_ex__` or `__reduce__` or the argument is not read, never outside; a member `getattr(x, "m")` names; a patch's target, a
-`read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
-`monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members), or
-of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names, read
+`__reduce_ex__` or `__reduce__` or the argument is not read, never outside; a member `getattr(x, "m")` names; a
+patch's target, a `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)`
+or `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members),
+or of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names,
+read
 as any member is, where `unittest.mock` or the `mock` package binds the callee by every import of it, or pytest passes
 its own `monkeypatch` or pytest-mock's `mocker`: a patch reads its target and replaces it, never calls it, and one a
 module binds no way, or a class here does not define, is kept, `unresolved`, as entering the patch raises AttributeError
@@ -888,9 +894,10 @@ no `config`), 60%, 63% and 55% resolve to a definition (66%, 67% and 58% before 
 reaches as unresolved: 2-4% of all call sites). Of all call sites, 35-53% resolve by a name of the module or an import
 (measured before that, 1-3 points fewer since), 1-7% on `self` or `cls`, 1% on a declared type and under 1% on a
 constructor's object; unresolved are calls of a local bound otherwise (9-18%), an untyped parameter (2-9%), an object a
-function returns (3-5%: a function's declared return type is not read), a callee that is no name (3-5%) and a call past
-the definition it reaches (2-4%). A build takes about twice as long as with no uses, and its JSON is 4-7 times the size.
-0.5.0 reads the classes above, item 1: of all call sites, those resolved nowhere fell from 35.3% to 30.0% on adk-review,
+function returns (3-5%: a function's declared return type was not read then), a callee that is no name (3-5%) and a
+call past the definition it reaches (2-4%). A build takes about twice as long as with no uses, and its JSON is 4-7 times
+the size. 0.5.0 reads the classes above, item 1: of all call sites, those resolved nowhere fell from 35.3% to 30.0% on
+adk-review,
 31.7% to 21.5% on adk-spec and 27.8% to 24.6% on codegraph (most to code outside, pytest's fixtures' objects among
 them), and the standard library's build took 2-4% longer. Several declared classes for one name as candidates resolved
 44 calls of the standard library, site-packages and five repositories that were resolved nowhere: 11 ambiguous, 18 to

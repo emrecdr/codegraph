@@ -298,7 +298,11 @@ def test_an_attribute_every_method_sets_to_one_class_types_its_method_s_call() -
         ),
         ("class Cart:\n    billing: Billing\n    def reset(self):\n        self.billing = Other()\n", False),
         ("class Cart:\n    def __init__(self, billing):\n        self.billing = billing\n", False),
-        ("class Cart:\n    def __init__(self):\n        self.billing = make()\n", False),
+        ("class Cart:\n    def __init__(self):\n        self.billing = make()\n", True),
+        (
+            "def other():\n    return MADE[0]\nclass Cart:\n    def __init__(self):\n        self.billing = other()\n",
+            False,
+        ),
         ("class Cart:\n    def __init__(self):\n        self.billing, self.n = Billing(), 1\n", True),
         ("class Cart:\n    def __init__(self, many):\n        self.billing, self.n = many\n", False),
         ("class Cart:\n    def __init__(self, many):\n        for self.billing in many:\n            pass\n", False),
@@ -322,7 +326,8 @@ def test_an_attribute_every_method_sets_to_one_class_types_its_method_s_call() -
         "two classes in two methods",
         "an annotation and another class",
         "an untyped parameter set on the object",
-        "a function's result",
+        "an undeclared function's result of one class",
+        "a function's result of no class read here",
         "a tuple given a display, each part its element",
         "a tuple unpacked from a value no display",
         "a loop's target",
@@ -336,7 +341,8 @@ def test_an_attribute_s_class_is_read_only_where_every_assignment_and_declaratio
     """A class body's annotation, a dataclass field, or every assignment to `self.x` in the methods of the class, of
     the classes above it, and of those below it (its object may be one of theirs) gives the class of `obj.x`; two
     classes, or a value of no class read here, give none (codegraph 0.5.0, item 1: exactly one class, or none). None
-    is no class: a call on it raises."""
+    is no class: a call on it raises. A function's undeclared result of one class gives it (the owner's approval of
+    2026-12-17)."""
     g = shop(
         "from shop.billing import Billing\nclass Other:\n    def charge(self, n):\n        pass\ndef make():\n"
         f"    return Billing()\n{holder}def use(cart: Cart):\n    cart.billing.charge(1)\n"
@@ -385,7 +391,7 @@ def test_a_constructor_s_object_of_a_class_whose_new_is_defined_here_may_be_a_su
             "        self.billing.charge(1)\ndef make() -> Billing:\n    return Billing()\n",
             True,
         ),
-        ("def make():\n    return Billing()\ndef use():\n    make().charge(1)\n", False),
+        ("def make():\n    return Billing()\ndef use():\n    make().charge(1)\n", True),
         ("def make() -> list[Billing]:\n    return []\ndef use():\n    make().charge(1)\n", False),
         ("def make() -> Billing | Other:\n    return Billing()\ndef use():\n    make().charge(1)\n", False),
         ("def use(flag):\n    bill = None\n    if flag:\n        bill = Billing()\n    bill.charge(1)\n", True),
@@ -400,7 +406,7 @@ def test_a_constructor_s_object_of_a_class_whose_new_is_defined_here_may_be_a_su
         "a method called on its own object",
         "a method called on a declared parameter's object, not read",
         "an attribute set to a function's declared return",
-        "no annotation",
+        "no annotation, every return of one class",
         "a list",
         "a union of two classes",
         "a local bound to None, then to one class",
@@ -409,7 +415,8 @@ def test_a_constructor_s_object_of_a_class_whose_new_is_defined_here_may_be_a_su
 )
 def test_a_function_s_declared_return_types_the_object_its_call_gives(code: str, called: bool) -> None:
     """codegraph 0.5.0, item 1: `-> Billing` (or `"Billing"`, `Billing | None`, `Optional[Billing]`) types the object
-    `make()` gives, a subclass's object maybe; no annotation, a container or two classes give none. A local bound to
+    `make()` gives, a subclass's object maybe; a container or two classes give none, and no annotation what every
+    `return` gives (the owner's approval of 2026-12-17: `test_undeclared_returns.py`). A local bound to
     None, as a declared Optional is, is no other class: a call on None raises. A method on a declared parameter's object
     (`shop.bill()`) is not read: a call's result on an object is no name `_type` reads (a limit)."""
     g = shop(f"from shop.billing import Billing\nclass Other:\n    def charge(self, n):\n        pass\n{code}")
@@ -452,7 +459,7 @@ def fixtures(conftest: str, test: str) -> Graph:
         ("@pytest.fixture\ndef store() -> Store:\n    return Store()\n", True),
         ("@pytest.fixture\ndef store() -> Iterator[Store]:\n    yield Store()\n", True),
         ("@pytest.fixture\ndef store() -> Generator[Store, None, None]:\n    yield Store()\n", True),
-        ("@pytest.fixture\ndef store():\n    return Store()\n", False),
+        ("@pytest.fixture\ndef store():\n    return Store()\n", True),
         ("@pytest.fixture\ndef store() -> Iterator[Store]:\n    return iter([Store()])\n", False),
         (
             "@pytest.fixture\ndef made() -> Store:\n    return Store()\n@pytest.fixture\ndef store(made):\n"
@@ -464,15 +471,16 @@ def fixtures(conftest: str, test: str) -> Graph:
         "a fixture's declared return",
         "a yield fixture's Iterator",
         "a yield fixture's Generator",
-        "no annotation",
+        "no annotation, a return of one class",
         "an Iterator returned, not yielded",
         "a fixture returning another's value, unannotated",
     ],
 )
 def test_a_fixture_s_declared_return_types_the_parameter_that_requests_it(conftest: str, called: bool) -> None:
     """codegraph 0.5.0, item 1: pytest passes a test the value its fixture returns, or yields; the fixture's annotation
-    declares it (`-> Store`, `-> Iterator[Store]` or `Generator[Store, ...]` where it yields), so `store.save()` in the
-    test reaches `Store.save` (pytest 9.2's `--fixtures-per-test` answers the request)."""
+    declares it (`-> Store`, `-> Iterator[Store]` or `Generator[Store, ...]` where it yields), or with no annotation
+    what it returns (the owner's approval of 2026-12-17), so `store.save()` in the test reaches `Store.save` (pytest
+    9.2's `--fixtures-per-test` answers the request). A fixture returning another's value, a parameter, gives none."""
     g = fixtures(conftest, "def test_save(store):\n    store.save()\n")
     assert bool(g.callers("app/store.py::Store.save", tests=True)) is called
 
@@ -801,7 +809,7 @@ def notified(first: str, second: str, use: str = "n.send()") -> Graph:
         ("Pager()", "Fax()", "local", "n.py::Base.send"),
         ("Email()", "Mute()", "local", "n.py::Email.send"),
         ("Email()", "None", "local", "n.py::Email.send"),
-        ("Email()", "make()", "unresolved", ""),
+        ("Email()", "make()", "local", "n.py::Email.send"),
         ("Email()", "items", "unresolved", ""),
         ("Mute()", "Mute()", "unresolved", ""),
         ("Outside()", "Remote()", "external", ""),
@@ -813,7 +821,7 @@ def notified(first: str, second: str, use: str = "n.send()") -> Graph:
         "two classes whose method is one inherited definition",
         "a class that lacks the method, whose object raises",
         "None beside one class",
-        "a function's undeclared result beside a class",
+        "a function's undeclared result of the same class beside it",
         "a parameter beside a class",
         "no class with the method",
         "two classes outside",

@@ -363,12 +363,23 @@ empty): a patch's target, checked by patching it under CPython.
   agree on (`uses.RawType`, `link._Uses._attribute`); a function's declared return, and a method's called on `self`,
   `cls` or its
   class by name (`-> T`, `-> Self`), never a generator's or a coroutine's call (a limit: a method's called on any other
-  object, `b.step().go()` on `b: B`, is not read, 0-2 calls a repository, measured); a builtin container's subscript
-  (`d: dict[str, int]`) is the builtin, as `d: dict` is (`uses._as_builtin`); a fixture's declared return or yield, for
-  the test or fixture requesting it (pytest's own fixture's object is outside; none where pytest may pass a value not
-  read, `link._Fixtures.unseen`: a `pytest_generate_tests` hook in the file or a conftest.py above, a `parametrize` mark
-  whose names are no literal or a decorator of a test that may be a mark stored elsewhere, uses.py's `UNREAD`, and for a
-  fixture's parameter any of these or a `parametrize` of its name in a file it serves (`_served`: each reaching its file
+  object, `b.step().go()` on `b: B`, is not read, 0-2 calls a repository, measured); a function at the module's top
+  with no return annotation, the one class every `return` gives by these rules (a constructor's object, a local's, a
+  module's singleton, another function's return, `import_module` of a literal's module, `link._MODULE`), a `return` of
+  None or a bare one none, as `Optional` is read (`uses._Walk._undeclared`, the owner's approval of 2026-12-17: 118
+  calls of adk-spec and 311 of adk-review resolved, built with their configuration), never where a decorator but
+  `staticmethod`, `classmethod`, `functools.cache` or `lru_cache` (by its name as written) may change it, the module
+  binds the name again, or its call gives a generator or a coroutine; a method's undeclared return is not read (a limit:
+  an override may return another, `return self` among them); a value's class read through another's, as deep as the
+  code goes, with an explicit stack (`link._Uses._settle`: the prototype's recursion raised RecursionError at 500
+  helpers), a reading that waits on a value not read yet keeping nothing (`_kept`); a builtin container's subscript
+  (`d: dict[str, int]`) is the builtin, as `d: dict` is (`uses._as_builtin`); a fixture's declared return or yield, or
+  with no annotation, at the module's top, what it returns or each statement `yield` gives (`x = yield y` and `yield
+  from` not read), for the test or fixture requesting it (pytest's own fixture's object is outside; none where pytest
+  may pass a value not read, `link._Fixtures.unseen`: a `pytest_generate_tests` hook in the file or a conftest.py above,
+  a `parametrize` mark whose names are no literal or a decorator of a test that may be a mark stored elsewhere,
+  uses.py's `UNREAD`, and for a fixture's parameter any of these or a `parametrize` of its name in a file it serves
+  (`_served`: each reaching its file
   by imports, a module imported by name or by a star among them, review round 2 of 0.5.0, and each below a conftest.py
   among them); review round 1 of 0.5.0; a fixture a stored `fixture(...)` call marks is one, `uses._fixture_call`); a
   module's object one bare constructor makes once at its top, bound once, under no condition, with no `global` or star

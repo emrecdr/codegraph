@@ -276,9 +276,13 @@ by patching it under CPython.
   target given a display of as many parts with no star, as an assignment of its own (`a, b = A(), B()`, `uses._paired`,
   the walk and `_Flow` alike; the owner's approval of 2026-12-17), `self`, `cls`, `super()`, an attribute every
   declaration and `self.x =` of its classes agree on, a function's declared return and a method's on `self`, `cls` or
-  its class by name (not on another object: a limit), a fixture's declared value (none where pytest may pass a value not
-  read: a `pytest_generate_tests` hook, a `parametrize` mark whose names are not read, review round 1 of 0.5.0), a
-  module's object one constructor makes once at its top (Graphify's guards), a loop's element of a declared container, a
+  its class by name (not on another object: a limit), a module-level function's undeclared return where every `return`
+  gives one class by these rules (`uses._Walk._undeclared`; no decorator but `staticmethod`, `classmethod`,
+  `functools.cache`/`lru_cache`, no generator or coroutine, a name bound once; a method's not read, a limit), read with
+  an explicit stack (`link._Uses._settle`), a fixture's declared value or, undeclared, what it returns or yields (none
+  where pytest may pass a value not read: a `pytest_generate_tests` hook, a `parametrize` mark whose names are not read,
+  review round 1 of 0.5.0), a module's object one constructor makes once at its top (Graphify's guards), a loop's
+  element of a declared container, a
   `with`'s target by `__enter__`, a type alias bound once at a module's top as a singleton is guarded (`Alias = Repo`,
   `Dep = Annotated[Repo, ...]`, `X: TypeAlias = Repo`, `type X = Repo`, a union's as the union), where it annotates,
   here or through an import, and, where the alias is the class itself, its call's object and `Alias.m` the class's (a

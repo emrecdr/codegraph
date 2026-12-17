@@ -618,7 +618,7 @@ def test_a_member_read_that_the_object_s_known_class_lacks_is_kept_unresolved() 
 AGENTS = {
     "agent.py": (
         "class Agent:\n    def run_async(self):\n        pass\n    def step(self):\n        pass\n"
-        "def make():\n    return Agent()\nAGENT = make()\n"
+        "def make():\n    return MADE[-1]\nMADE = [Agent()]\nAGENT = make()\n"
     ),
     "orch.py": (
         "from agent import AGENT, Agent, make\n"
@@ -639,9 +639,10 @@ AGENTS = {
 def test_a_call_through_an_attribute_or_a_module_s_object_reads_it_and_calls_what_no_graph_resolves() -> None:
     """The outside report on 0.4.1: `self.writer.run_async()` reached the attribute `Orch.writer`, `AGENT.run_async()`
     the variable `AGENT`, and `a.step.__name__.upper()` the method `Agent.step`, each read as a call of what it reached,
-    whose value's class nothing the code declares gives (a function's result, unannotated): so they read it, as a plain
-    read of a member past it does, and the call reaches nothing a graph resolves, never `Agent.run_async` by its name.
-    A constructor's object would give one (codegraph 0.5.0, item 1: test_types.py)."""
+    whose value's class nothing the code declares gives (a function's result no `return` of which gives a class read
+    here): so they read it, as a plain read of a member past it does, and the call reaches nothing a graph resolves,
+    never `Agent.run_async` by its name. A constructor's object would give one (codegraph 0.5.0, item 1:
+    test_types.py), and so would an undeclared function returning one (the owner's approval of 2026-12-17)."""
     g = graph(AGENTS)
     assert sites(g, "orch.py::Orch.by_attribute") == [
         (6, "self.writer.run_async", "call", "unresolved", ""),
