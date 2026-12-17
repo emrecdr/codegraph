@@ -522,6 +522,32 @@ def test_a_value_passed_to_a_call_of_its_own_name_in_another_repository_stays_a_
     assert [(one.user, one.line, one.name) for one in found.values] == [(f"{REPORT}::summary", 5, "f")]
 
 
+def test_the_read_beside_a_call_through_a_type_alias_is_no_value_of_the_alias(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.3: `Made()` of `Made = Order` is a read of `Made` and a call of `Order` (codegraph 0.5.3),
+    one user, line and name; the read is the call's own, so `callers` of `Made` listed it as a value, "read, not
+    called", where before 0.5.3 it was a caller. A call of the same user, line and name reaching another definition
+    makes the read its read half, as one resolved nowhere does; `keep`'s `[Made]` stays a value, and so does `f(f)`'s
+    read, whose call reaches `f` itself."""
+    files = {
+        "pyproject.toml": '[project]\nname = "solo"\nversion = "1.0"\n',
+        "solo/__init__.py": "",
+        "solo/models.py": "class Order:\n    def __init__(self):\n        pass\n\n\nMade = Order\n\n\ndef f(x=None):\n"
+        "    return 1\n",
+        "solo/make.py": "from solo.models import Made, f\n\n\ndef make():\n    return Made()\n\n\n"
+        "def keep():\n    return [Made]\n\n\ndef again():\n    return f(f)\n",
+    }
+    repo(tmp_path, "solo", files)
+    workspace = Workspace.open(tmp_path)
+    made = callers(workspace, "solo/solo/models.py::Made")
+    assert (made.callers, [(one.user, one.line) for one in made.values]) == ((), [("solo/solo/make.py::keep", 9)])
+    assert [one.definition for one in callers(workspace, "solo/solo/models.py::Order").callers] == [
+        "solo/solo/make.py::make"
+    ]
+    assert [(one.user, one.line) for one in callers(workspace, "solo/solo/models.py::f").values] == [
+        ("solo/solo/make.py::again", 13)
+    ]
+
+
 def test_possible_callers_inside_a_repository_are_codegraph_s_own(tmp_path: Path) -> None:
     """codegraph_rag keeps no copy of the rule (amb #1180): inside one repository, the calls it lists as possible
     callers of a definition are those its graph's `possible_callers` gives, a class's `__init__` called by the class's

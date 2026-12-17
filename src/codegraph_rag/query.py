@@ -33,7 +33,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from codegraph import File, Graph, Symbol
+from codegraph import File, Graph, Symbol, Use
 from codegraph.config import NAMES
 from codegraph.extract import PYTHON, _parsed, symbols_of
 from codegraph.link import _first_package, _packages_of, _trie  # how link reads roots: one rule for both packages
@@ -395,15 +395,25 @@ def _called_past(workspace: Workspace, read: UseStep) -> bool:
     not called, which it is not: it reads `f` to call what `f` holds). Only a call `unresolved` or `external` is so,
     and only where no link resolves it to what the read reaches: in `f(f)`, the call reaches `f`, in the user's graph
     or, `f` another repository's, through the links, and the read beside it, of the same user, line and name, is a
-    value (review round 2 of 0.4.1)."""
+    value (review round 2 of 0.4.1). So is the read beside a call reaching another definition there: `Made()` of a
+    type alias `Made = Order` reads `Made` to call `Order` (codegraph 0.5.3; review round 1 of 0.5.3: listed as a
+    value of `Made`, where before 0.5.3 it was its caller)."""
     repo, _, user = read.user.partition("/")
     graph = workspace.graphs.get(repo)
     calls = graph.callees(user) if graph is not None else ()
     written = (read.line, read.name)
-    if not any((one.line, one.name) == written and one.kind in _PAST and one.status in _NOWHERE for one in calls):
+    if not any((one.line, one.name) == written and _past_it(one, repo, read.used) for one in calls):
         return False
     reached = workspace.calls.into.get(read.used, ())
     return not any((ref.user, ref.line, ref.name) == (read.user, *written) and ref.kind in _PAST for ref in reached)
+
+
+def _past_it(call: Use, repo: str, used: str) -> bool:
+    """Whether a call or a decorator in its own graph goes past what a read beside it reaches (`used`, a workspace
+    id): resolved nowhere or outside, or reaching a definition other than it, by the graph's id under `repo`."""
+    if call.kind not in _PAST:
+        return False
+    return call.status in _NOWHERE or (bool(call.symbol) and f"{repo}/{call.symbol}" != used)
 
 
 #: The kinds of use a read past a definition is written beside, and the statuses of one past it in its own graph: what
