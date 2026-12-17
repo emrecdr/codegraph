@@ -97,9 +97,10 @@ from __future__ import annotations
 import sys
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
+from typing import Any
 
 from .config import Roots
 from .extract import PYTHON, FileFacts, RawBase, RawImport
@@ -132,16 +133,19 @@ from .uses import (
     ALIASED,
     BUILTIN,
     CLASS_OF,
+    CLOSING,
     EITHER_OF,
     FIXTURE_VALUE,
     GETFIXTUREVALUE,
     NO_IDENTIFIER,
+    PASSING,
     PATCHING,
     UNREAD,
     VALUE_OF,
     RawRequest,
     RawType,
     RawUse,
+    Root,
 )
 from .uses import PARTS as PARTS_READ
 
@@ -1248,28 +1252,16 @@ _ON = {_ITSELF: "class", _EITHER: "", "": "object"}
 #: What a function of the standard library's `re` returns, a final type of Python's own (CPython 3.14: "type
 #: 're.Pattern' is not an acceptable base type"), by the function's dotted name as the file imports it.
 _FINAL = {"re.compile": "re.Pattern", "re.match": "re.Match", "re.search": "re.Match", "re.fullmatch": "re.Match"}
-#: The standard library's functions that return an object they are given (CPython 3.14), by the dotted name the file
-#: imports each by, with the methods a class here on the object's way may define to give back another (`copy` calls
-#: `__copy__`, or reduces the object and makes it again): `typing.cast(T, x)` returns `x`, declared a `T`;
-#: `copy.copy(x)` and `copy.deepcopy(x)` an object of `x`'s class; `dataclasses.replace(x, ...)` one `x.__class__`
-#: makes, as a constructor's object is read (`_on`: one whose `__new__` is defined here may be a subclass's); and
-#: `contextlib.closing(x)` a `closing` object, whose `__enter__` returns `x` (`with closing(x) as y`). uses.py reads the
-#: argument's class (`RawType.via`, `_Walk._passed`); read as an object of a class outside, a member's call of what
-#: they return was `external` (the owner's approval of 2026-12-17: 36 `typing.cast` calls of site-packages).
-_PASSING: dict[str, tuple[str, ...]] = {
-    "typing.cast": (),
-    "copy.copy": ("__copy__", "__reduce_ex__", "__reduce__"),
-    "copy.deepcopy": ("__deepcopy__", "__reduce_ex__", "__reduce__"),
-    "dataclasses.replace": (),
-    "contextlib.closing": (),
-}
 #: The standard library's functions whose result is of no class the callee says, by the function's dotted name as the
 #: file imports it: `importlib.import_module` returns a module, which may be a file here (CPython 3.14), so its result
 #: read as an object of a class outside the repository made each member's call `external` (29 of adk-review's calls;
 #: the owner's approval of 2026-12-17); a name bound once to its call of a literal is the module (uses.py's
-#: `dynamic`). So are `_PASSING`'s, but `contextlib.closing`'s object, where the argument's class is not read: bound
-#: by an alias of the function, by a function's own import, or a name bound to two such calls.
-_UNTYPED = frozenset({"importlib.import_module", *_PASSING}) - {"contextlib.closing"}
+#: `dynamic`). So are those that return an object they are given (uses.py's `PASSING`), but `contextlib.closing`'s
+#: object, where the argument's class is not read: bound by an alias of the function, by a function's own import, or a
+#: name bound to two such calls.
+_UNTYPED = frozenset({"importlib.import_module", *PASSING}) - {CLOSING}
+#: The standard library's functions whose call's result is read apart from a class's object (`_member`, `_called`).
+_APART = frozenset({*_FINAL, *_UNTYPED})
 
 
 class _Uses:
@@ -1494,7 +1486,7 @@ class _Uses:
             case "python":
                 return self._python(raw.chain, raw.members, declared=raw.dispatch, read=read)
             case "passed":
-                return self._passed(path, raw, read=read)
+                return self._from_passing(path, raw, read=read)
             case _:
                 return [_NOWHERE]
         if place is None:
@@ -1508,22 +1500,22 @@ class _Uses:
         """`raw.members` of the object `place` names a class of: an object of a final type of Python's own where a call
         of `raw.chain` is `re`'s that returns one (`_FINAL`), of no class known where it is the standard library's that
         says none (`_UNTYPED`: a member read is no use, a call unresolved), else of the class (`_object`)."""
-        if called := self._called(path, raw.chain, place):
+        if called := self._called(path, raw.chain, _APART, place):
             if called in _UNTYPED:
                 return [] if read else [_NOWHERE]
             return self._python((_FINAL[called],), raw.members, declared=False, read=read)
         return self._object(place, raw.members, raw.dispatch, strict=bool(raw.patcher), read=read, on=raw.on)
 
-    def _passed(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
+    def _from_passing(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
         """`raw.members` of what a call returns that may be the standard library's function returning an object it is
         given (uses.py's `passed`): where the callee, `raw.classes`' one's `via`, is that function (`_passing`), of the
         argument's class that `RawType` names (`_given_back`), `contextlib.closing`'s only past its `__enter__`; else
         of what the callee's call returns, as any call's object is read (`_member`), a `closing` object among them."""
         one = raw.classes[0]
         called, members = self._passing(path, one.via), raw.members
-        if called == "contextlib.closing" and members[0] == ENTERED and len(members) > 1:
+        if called == CLOSING and members[0] == ENTERED and len(members) > 1:
             members = members[1:]
-        elif not called or called == "contextlib.closing":
+        elif not called or called == CLOSING:
             made = RawUse(raw.user, raw.line, raw.name, raw.kind, "module", one.via, members, on="object")
             return self._reach(path, made, read=read)
         if (typed := self._given_back(path, replace(one, via=()), called)) is None:
@@ -1532,24 +1524,21 @@ class _Uses:
 
     def _passing(self, path: str, via: tuple[str, ...]) -> str:
         """The standard library's function a call of `via` is, among those that return an object they are given
-        (`_PASSING`), by its dotted name as the file imports it and its last name as written, where no file here
-        answers it; "" for any other, a function here of the name among them."""
-        name = self.graph._imported_as(path, ".".join(via))
-        if name not in _PASSING or name.rpartition(".")[2] != via[-1] or not self._of_stdlib(path, via[0]):
-            return ""
-        return name if self._reach(path, RawUse("", 0, "", "annotation", "module", via)) == [_OUTSIDE] else ""
+        (uses.py's `PASSING`), as `_called` reads one, of the last name written: uses.py read its arguments by it
+        (`_Walk._argument`); "" for any other, a function here of the name among them."""
+        return self._called(path, via, [name for name in PASSING if name.rpartition(".")[2] == via[-1]])
 
     def _given_back(self, path: str, one: RawType, called: str) -> _Typed:
         """The class of the object `called` returns, given one of the class `one` names: that class, of no class known
         where a class here on its way, or below it where a subclass's object may be it, defines a method by which
-        `copy` gives back another (`_PASSING`: `Own.__copy__` returning a `Cfg`, CPython 3.14)."""
-        if (typed := self._class_of(path, one)) is None or not _PASSING[called]:
+        `copy` gives back another (uses.py's `PASSING`: `Own.__copy__` returning a `Cfg`, CPython 3.14)."""
+        if (typed := self._class_of(path, one)) is None or not PASSING[called]:
             return typed
         cls = _classness(typed[0])[0]
         if self.kinds.get(cls) != "class":
             return typed
         held = [cls, *(self.graph._subclasses(cls) if typed[1] else ())]
-        return None if any(self.graph.lookup(each, name) for each in held for name in _PASSING[called]) else typed
+        return None if any(self.graph.lookup(each, name) for each in held for name in PASSING[called]) else typed
 
     def _start(self, path: str, raw: RawUse) -> _Place | _Reach | None:
         """Where a use's name leads from where its root binds its first part, before its members."""
@@ -1682,15 +1671,22 @@ class _Uses:
             found[name] = list(dict.fromkeys([*held, *(one for cls in held for one in self.graph._subclasses(cls))]))
         return found
 
-    def _called(self, path: str, chain: tuple[str, ...], place: _Place | _Reach) -> str:
-        """The standard library's function a call of `chain` is, by its dotted name as the file imports it, where its
-        result is read apart: a final type of Python's own (`_FINAL`, `re`'s), or of no class the callee says
-        (`_UNTYPED`); "" for any other, a file here answering `import re` among them."""
+    def _called(
+        self, path: str, chain: tuple[str, ...], among: Collection[str], place: _Place | _Reach | None = None
+    ) -> str:
+        """The standard library's function among `among` a call of `chain` is, by its dotted name as the file imports
+        it, where no file here answers it: what `chain` reaches from `place`, else from the module's top, is outside.
+        One reading for a call whose result is read apart (`_member`'s `_APART`: a final type of Python's own,
+        `_FINAL`, `re`'s, or of no class the callee says, `_UNTYPED`) and for one that may return its argument
+        (`_passing`); "" for any other, a file here answering `import re` among them."""
         name = self.graph._imported_as(path, ".".join(chain))
-        if (name not in _FINAL and name not in _UNTYPED) or not self._of_stdlib(path, chain[0]):
+        if name not in among or not self._of_stdlib(path, chain[0]):
             return ""
-        reached = self._walk(place)
-        return name if len(reached) == 1 and reached[0] == _OUTSIDE else ""
+        if place is None:
+            reached = self._reach(path, RawUse("", 0, "", "annotation", "module", chain))
+        else:
+            reached = self._walk(place)
+        return name if reached == [_OUTSIDE] else ""
 
     def _of_stdlib(self, path: str, name: str) -> bool:
         """Whether the import binding `name` in `path` is of a standard library module, no file here answering it."""
@@ -1985,7 +1981,7 @@ class _Uses:
         """`symbol`'s value, each value its reading rests on read first, with an explicit stack, never by recursion: a
         function's undeclared return may rest on another's, as deep as the code goes (the owner's approval of
         2026-12-17: the prototype's 500 helpers, each returning the next one's call, raised RecursionError). A reading
-        that asked for a value not read yet (`needs`) keeps nothing (`_kept`), and runs again once those are read;
+        that asked for a value not read yet (`needs`) keeps nothing (`_once`), and runs again once those are read;
         one asked for while it waits rests on itself, and is of none, as a reading that asks for itself was."""
         stack, self.waiting = [symbol], set()
         try:
@@ -2022,13 +2018,12 @@ class _Uses:
         where the alias was written by its name alone (`_class_read`'s `named`), a class here or one outside the
         repository. None where any names no class: an alias of a function, of a variable's value or of another alias
         reads as before, one deep, so no chain of aliases is followed by recursion (a limit, named)."""
-        if (held := self.aliases.get(symbol)) is None:
-            asked = len(self.needs)
-            found = [self._class_read(path, one, named=True) for path, one in self.typed.get(f"{symbol}{ALIASED}", ())]
-            held = () if None in found else tuple(one for one in found if one is not None)
-            if self._kept(asked):  # else read again once the values it rests on are (`_settle`)
-                self.aliases[symbol] = held
-        return held
+        return self._once(self.aliases, symbol, self._alias_read, symbol, held=False)
+
+    def _alias_read(self, symbol: str) -> tuple[tuple[str, bool], ...]:
+        """`_aliased`'s reading of a type alias's classes, none where any names no class."""
+        found = [self._class_read(path, one, named=True) for path, one in self.typed.get(f"{symbol}{ALIASED}", ())]
+        return () if None in found else tuple(one for one in found if one is not None)
 
     def _alias_class(self, symbol: str, *, made: bool) -> tuple[str, bool] | None:
         """The class of an object a type alias declares (`self.repo: Alias`) or makes (`Alias()`), and whether a
@@ -2039,26 +2034,36 @@ class _Uses:
             return None
         return aliased[0][0], not made
 
-    def _kept(self, asked: int) -> bool:
-        """Whether a reading begun when `needs` held `asked` values may be kept: none it rests on waits to be read
-        (`_settle`)."""
-        return self.waiting is None or len(self.needs) == asked
+    def _once(self, cache: dict[Any, Any], key: object, read: Callable[..., Any], *args: Any, held: bool = True) -> Any:
+        """`cache[key]`, read once (`read(*args)`) and kept where no value the reading rests on waits to be read
+        (`_settle`), else read again once those are. `held`: None stands for it while it is read, so a reading that
+        rests on itself is none, and a reading not kept gives None; a type alias's classes (`_aliased`) hold nothing
+        while read, and a reading of them not kept is given as it is. One rule for the readings `_settle` may run
+        again: an attribute's class, a `RawType`'s, an alias's."""
+        if key in cache:
+            return cache[key]
+        asked = len(self.needs)
+        if held:
+            cache[key] = None
+        found = read(*args)
+        if self.waiting is None or len(self.needs) == asked:
+            cache[key] = found
+        elif held:
+            del cache[key]
+            return None
+        return found
 
     def _attribute(self, cls: str, name: str, dispatch: bool) -> tuple[str, bool] | None:
         """The one class an attribute `name` of an object of `cls` is of: every declaration and assignment of it in the
         class, the classes above it (whose methods run on it) and, where a subclass's object may be it, the classes
         below and theirs above agree (amb #1214/#1215: `self.x = Foo()` gives Foo where every method assigning it
         assigns Foo). An attribute a function outside the classes sets (`cart.billing = ...`) is not read: a limit."""
-        key = (cls, name, dispatch)
-        if key not in self.attributes:
-            self.attributes[key], asked = None, len(self.needs)
-            held = self._up([cls, *(self.graph._subclasses(cls) if dispatch else ())])
-            found = self._agreed([one for each in held for one in self.typed.get(f"{each}.{name}", [])])
-            if not self._kept(asked):  # read again once the values it rests on are (`_settle`)
-                del self.attributes[key]
-                return None
-            self.attributes[key] = found
-        return self.attributes[key]
+        return self._once(self.attributes, (cls, name, dispatch), self._attribute_read, cls, name, dispatch)
+
+    def _attribute_read(self, cls: str, name: str, dispatch: bool) -> _Typed:
+        """`_attribute`'s reading: what every record of the attribute on the classes it may be read on agrees on."""
+        held = self._up([cls, *(self.graph._subclasses(cls) if dispatch else ())])
+        return self._agreed([one for each in held for one in self.typed.get(f"{each}.{name}", [])])
 
     def _up(self, classes: list[str]) -> list[str]:
         """`classes` and every class above them here, in order, once each: each class's walk up
@@ -2090,40 +2095,39 @@ class _Uses:
         the file's import spells it (two classes outside agree only where they are spelled the same)."""
         if one.root == "unknown" and not one.via:
             return None
-        key = (path, one.root, one.chain, one.at, one.exact, one.via)
-        if key not in self.classes:
-            self.classes[key], asked = None, len(self.needs)  # a class whose reading rests on itself is none
-            found = (
-                self._passed_class(path, one)
-                if one.via
-                else self._named_value(path, one)
-                if one.chain[-1:] == (VALUE_OF,)
-                else self._class_read(path, one)
-            )
-            if not self._kept(asked):  # read again once the values it rests on are (`_settle`)
-                del self.classes[key]
-                return None
-            self.classes[key] = found
-        return self.classes[key]
+        return self._once(self.classes, (path, one.key), self._class_reading, path, one)
+
+    def _class_reading(self, path: str, one: RawType) -> _Typed:
+        """`_class_of`'s reading, by what the `RawType` names: what a call that may return its argument returns
+        (`via`), a variable's value (`VALUE_OF`), else a class by its name."""
+        if one.via:
+            return self._passed_class(path, one)
+        return self._named_value(path, one) if one.chain[-1:] == (VALUE_OF,) else self._class_read(path, one)
 
     def _named_value(self, path: str, one: RawType) -> _Typed:
         """The class of a variable's value a name reaches (uses.py's `VALUE_OF`: `return PROVIDER`, a module's
         singleton, `_Walk._valued`), read as the variable's own (`_value`); None where the name reaches no variable."""
         if one.root == "unknown":
             return None
-        kept, on, self.passed = self.passed, self.on, []
-        reached = self._reach(path, RawUse("", one.line, "", "annotation", one.root, one.chain[:-1], at=one.at))
-        self.passed, self.on = kept, on
+        reached = self._annotation(path, one.line, one.root, one.chain[:-1], one.at)
         if len(reached) != 1 or reached[0][0] != "local" or self.kinds.get(reached[0][2]) != "variable":
             return None
         return self._value(reached[0][2])
+
+    def _annotation(self, path: str, line: int, root: Root, chain: tuple[str, ...], at: int) -> list[_Reach]:
+        """What a name reaches, read as an annotation of its line is, apart from the use being read: what that use
+        passes through (`passed`) and what its last member is looked up on (`on`) kept as they were."""
+        kept, on, self.passed = self.passed, self.on, []
+        reached = self._reach(path, RawUse("", line, "", "annotation", root, chain, at=at))
+        self.passed, self.on = kept, on
+        return reached
 
     def _passed_class(self, path: str, one: RawType) -> _Typed:
         """What a call returns that may be a standard library function's that returns its argument (uses.py's
         `RawType.via`): that argument's class where the callee is that function (`_passing`, `_given_back`), else the
         callee's call's result, as a constructor's object is read, a `closing` object among them."""
         called = self._passing(path, one.via)
-        if called and called != "contextlib.closing":
+        if called and called != CLOSING:
             return self._given_back(path, replace(one, via=()), called)
         return self._class_of(path, RawType(one.owner, one.line, "module", one.via, 0, True))
 
@@ -2141,9 +2145,9 @@ class _Uses:
             return None
         if root == "python":
             return f"{_PYTHON_CLASS}{'|'.join(one.chain)}", not one.exact
-        kept, on, naming, self.passed, self.naming = self.passed, self.on, self.naming, [], named
-        reached = self._reach(path, RawUse("", one.line, "", "annotation", root, one.chain, at=one.at))
-        self.passed, self.on, self.naming = kept, on, naming
+        naming, self.naming = self.naming, named
+        reached = self._annotation(path, one.line, root, one.chain, one.at)
+        self.naming = naming
         return self._reached_class(path, one, reached[0], named=named) if len(reached) == 1 else None
 
     def _reached_class(self, path: str, one: RawType, reached: _Reach, *, named: bool) -> _Typed:

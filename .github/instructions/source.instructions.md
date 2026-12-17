@@ -53,7 +53,7 @@ applyTo: "src/codegraph/**/*.py"
   of such a call's result; never one bound twice, beside a star, by `__import__` (the top package) or to a relative
   name, any other `importlib.import_module` result of no class known, never outside (`link._UNTYPED`). What
   `typing.cast`, `copy.copy`, `copy.deepcopy`, `dataclasses.replace` and `with contextlib.closing(x) as y` give is the
-  argument's class (`link._PASSING`, `RawType.via`), by the callee's dotted name as the file imports it, none where a
+  argument's class (`uses.PASSING`, `RawType.via`), by the callee's dotted name as the file imports it, none where a
   class here may give another or the argument is not read, never outside. A module-level function's undeclared return,
   and a fixture's, is the one class every `return` (a fixture's statement `yield`) gives by these rules
   (`uses._Walk._undeclared`; never through a decorator not read, a name bound again, a generator or a coroutine; a

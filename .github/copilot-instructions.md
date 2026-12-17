@@ -313,7 +313,7 @@ by patching it under CPython.
   as an import's binding (amb #1176), and so is a call of such a call's result; any other `importlib.import_module`
   result is of no class known, never outside (`link._UNTYPED`, the owner's approval of 2026-12-17); what `typing.cast`,
   `copy.copy`, `copy.deepcopy` and `dataclasses.replace` return is the argument's class (`cast`'s declared type), and
-  `with contextlib.closing(x) as y` binds `x`, by the callee's dotted name as the file imports it (`link._PASSING`,
+  `with contextlib.closing(x) as y` binds `x`, by the callee's dotted name as the file imports it (`uses.PASSING`,
   uses.py's `RawType.via`), none where a class here may give another (`__copy__`, `__reduce_ex__`, ...) or the argument
   is not read, never outside. A call past a function, a variable, a method or a class whose rest no class here
   defines reads it and calls what no graph resolves, the signal taken where the walk stops with parts left, never by

@@ -372,7 +372,7 @@ empty): a patch's target, checked by patching it under CPython.
   binds the name again, or its call gives a generator or a coroutine; a method's undeclared return is not read (a limit:
   an override may return another, `return self` among them); a value's class read through another's, as deep as the
   code goes, with an explicit stack (`link._Uses._settle`: the prototype's recursion raised RecursionError at 500
-  helpers), a reading that waits on a value not read yet keeping nothing (`_kept`); a builtin container's subscript
+  helpers), a reading that waits on a value not read yet keeping nothing (`_once`); a builtin container's subscript
   (`d: dict[str, int]`) is the builtin, as `d: dict` is (`uses._as_builtin`); a fixture's declared return or yield, or
   with no annotation, at the module's top, what it returns or each statement `yield` gives (`x = yield y` and `yield
   from` not read), for the test or fixture requesting it (pytest's own fixture's object is outside; none where pytest
@@ -456,7 +456,7 @@ empty): a patch's target, checked by patching it under CPython.
   return is of the argument's class (`cast`'s declared `T`, a declaration), and `with contextlib.closing(x) as y` binds
   `x` (`closing(x)` itself is a `closing` object), each by CPython 3.14: read by the callee's last name as written,
   bound at the module's top (`uses._Walk._passed`, `RawType.via`, the root `passed`), and by its dotted name as the
-  file imports it, no file here answering it (`link._PASSING`, `_Uses._passing`), else as the callee's call's result;
+  file imports it, no file here answering it (`uses.PASSING`, `_Uses._passing`), else as the callee's call's result;
   where a class here on the object's way, or below it where a subclass's object may be it, defines `__copy__`
   (`__deepcopy__`), `__reduce_ex__` or `__reduce__`, or the argument is not read (an alias of the function, a
   function's own import of it, `deepcopy`'s `memo`, a name bound to two such calls, one inside another), the result is

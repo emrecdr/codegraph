@@ -114,10 +114,27 @@ BUILTIN = frozenset(dir(builtins)) | {
 #: The callees that read or import what a string names: `getattr(x, "m")`, `importlib.import_module("a.b")`.
 _READERS = frozenset({"getattr", "hasattr"})
 _IMPORTERS = frozenset({"import_module", "__import__"})
-#: The last names of the standard library's functions that return an object they are given, as `link` reads them by
-#: their dotted names (`_Uses._passing`): `typing.cast`, `copy.copy`, `copy.deepcopy`, `dataclasses.replace` and
-#: `contextlib.closing`, whose `__enter__` returns it (the owner's approval of 2026-12-17).
-_PASSING = frozenset({"cast", "copy", "deepcopy", "replace", "closing"})
+#: `contextlib.closing`, named once: its call gives a `closing` object, whose `__enter__` returns the argument (`with
+#: closing(x) as y`), never the argument itself (`link._Uses._from_passing`).
+CLOSING = "contextlib.closing"
+#: The standard library's functions that return an object they are given (CPython 3.14), by the dotted name the file
+#: imports each by, with the methods a class here on the object's way may define to give back another (`copy` calls
+#: `__copy__`, or reduces the object and makes it again): `typing.cast(T, x)` returns `x`, declared a `T`;
+#: `copy.copy(x)` and `copy.deepcopy(x)` an object of `x`'s class; `dataclasses.replace(x, ...)` one `x.__class__`
+#: makes, as a constructor's object is read (`link._Uses._on`: one whose `__new__` is defined here may be a subclass's);
+#: and `contextlib.closing(x)` a `closing` object (`CLOSING`). The walk reads the argument's class (`RawType.via`,
+#: `_Walk._passed`), `link` the callee by its dotted name (`_Uses._passing`); read as an object of a class outside, a
+#: member's call of what they return was `external` (the owner's approval of 2026-12-17: 36 `typing.cast` calls of
+#: site-packages).
+PASSING: dict[str, tuple[str, ...]] = {
+    "typing.cast": (),
+    "copy.copy": ("__copy__", "__reduce_ex__", "__reduce__"),
+    "copy.deepcopy": ("__deepcopy__", "__reduce_ex__", "__reduce__"),
+    "dataclasses.replace": (),
+    CLOSING: (),
+}
+#: Their last names, by which the walk reads a call as one of theirs, as written (`_Walk._passed`, `_argument`).
+_PASSING = frozenset(name.rpartition(".")[2] for name in PASSING)
 #: A method whose first parameter is its class, so calling that makes the class's object.
 _MAKERS = frozenset({"__new__", "__init_subclass__", "__class_getitem__"})
 #: The pytest fixtures whose methods patch what a dotted string names: pytest's own `monkeypatch`, and pytest-mock's
@@ -187,6 +204,12 @@ class RawType:
     #: as that only where `link` finds the callee that function by the file's imports (`_Uses._passing`), else the
     #: callee's call's result, as a constructor's object is (the owner's approval of 2026-12-17).
     via: tuple[str, ...] = ()
+
+    @property
+    def key(self) -> tuple[TypeRoot, tuple[str, ...], int, bool, tuple[str, ...]]:
+        """The class the record names, and how it is read: whatever definition's value it gives, on whichever line,
+        two records alike name one class (`_Walk._classes`, `_passed_one`, `link._Uses._class_of`)."""
+        return self.root, self.chain, self.at, self.exact, self.via
 
 
 #: `RawType`'s root, chain, `at` and `exact`, as `_Walk` reads them for a value given.
@@ -1161,7 +1184,7 @@ class _Walk:
     def _passed_use(self, head: _Head, chain: tuple[str, ...], ways: list[_How]) -> RawUse | None:
         """A member of what a local is bound to, where every binding that reaches it is a call that may return its
         argument and all give one class (`_passed_one`), `with closing(x) as y`'s `y` among them, whose `__enter__`
-        returns `x` (`link._Uses._passed`); None for any other, two such calls giving two classes each then a
+        returns `x` (`link._Uses._from_passing`); None for any other, two such calls giving two classes each then a
         candidate's (`_classes`)."""
         if (held := self._passed_one(ways)) is None:
             return None
@@ -1183,7 +1206,7 @@ class _Walk:
             if (one := self._passed(scope, call, line, owner)) is None:
                 return None
             marker = callee[-1] if callee[-1] in _ENTERING else ""
-            found.setdefault((one.root, one.chain, one.at, one.exact, one.via, marker), (one, marker))
+            found.setdefault((one.key, marker), (one, marker))
         return found.popitem()[1] if len(found) == 1 else None
 
     def _own_of(self, ways: list[_How]) -> tuple[tuple[str, ...], tuple[str, ...]] | None:
@@ -1233,7 +1256,7 @@ class _Walk:
         for how in ways:
             if (one := self._candidate(how)) is None:
                 return ()
-            found.setdefault((one.root, one.chain, one.at, one.exact, one.via), one)
+            found.setdefault(one.key, one)
         return tuple(found.values()) if len(found) > 1 else ()
 
     def _candidate(self, how: _How) -> RawType | None:
