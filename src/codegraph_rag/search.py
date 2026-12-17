@@ -48,7 +48,7 @@ from dataclasses import dataclass
 from codegraph import Graph, Import
 from codegraph.extract import _parsed  # the parse that silences the parser's warnings, one rule for both packages
 from codegraph.model import _MAY_NAME_FILE as MAY_NAME_FILE  # the statuses of a record that may reach a file here
-from codegraph.model import LOCALS, Symbol, module_parts
+from codegraph.model import LOCALS, Symbol, _named_parts
 from codegraph.words import words_of
 
 from .model import Link, file_of, in_repo, name_of
@@ -366,5 +366,6 @@ def _docstrings(tree: ast.Module) -> dict[int, str]:
 
 def _module_words(path: str) -> list[str]:
     """A module's words, a package's by its folder, never `init`, which matched every package's definitions
-    (codegraph's measured reason, `Graph.matching`)."""
-    return [word for part in module_parts(path) for word in words_of(part)]
+    (codegraph's measured reason, `Graph.matching`), nor a `__main__.py`'s `main` (codegraph's `_named_parts`, one rule
+    for both: adk-spec's finding on 0.5.2, amb #1370)."""
+    return [word for part in _named_parts(path) for word in words_of(part)]

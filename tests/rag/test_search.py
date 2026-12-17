@@ -72,6 +72,17 @@ def test_ranks_are_the_same_however_ties_fall() -> None:
     assert ranked({"x": 0.0, "y": 1.0}) == ["y"]
 
 
+def test_a_package_s_main_module_is_read_by_its_package_never_by_main() -> None:
+    """adk-spec's finding on 0.5.2 (amb #1370): every definition in a `__main__.py` had the word `main`, so a request
+    saying "the main database connection" ranked each one; `python -m pkg` runs it, the package's as `__init__.py`
+    is."""
+    texts = {"pkg/__main__.py": "def run():\n    pass\n", "pkg/db.py": "def connect():\n    pass\n"}
+    words = words_of_repo("r", texts, build(texts, commit="c"))
+    files, definitions = Index(words.files), Index(words.definitions)
+    assert definitions.holds("r/pkg/__main__.py::run") == {"pkg", "run"}
+    assert search(question("the main database connection"), files, definitions, {}, 10) == []
+
+
 def test_a_definition_in_an_if_or_a_try_has_its_docstring_s_words() -> None:
     """The review of 0.3.0: a walk of definitions' bodies alone left these without their words."""
     files = {

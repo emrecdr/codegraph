@@ -312,6 +312,17 @@ def test_a_package_s_definitions_match_by_its_name_never_by_init() -> None:
     assert found == [("payments/__init__.py::refund", 2)]
 
 
+def test_a_package_s_main_module_matches_by_its_package_never_by_main() -> None:
+    """adk-spec's finding on 0.5.2 (amb #1370): `python -m pkg` runs `pkg/__main__.py`, the package's as its
+    `__init__.py` is; read by its stem, a request saying "the main database connection" matched every one."""
+    g = graph(
+        {"pkg/__main__.py": "def run(): pass\n", "__main__.py": "def go(): pass\n", "app/db.py": "def x(): pass\n"}
+    )
+    assert g.matching("the main database connection") == ()
+    found = [(symbol.id, shared) for symbol, shared in g.matching("pkg run")]
+    assert found == [("pkg/__main__.py::run", 2)]
+
+
 def test_a_definition_at_the_top_of_the_tree_has_no_module_name_before_it() -> None:
     """The audit of v0.2.5: `.Thing` named the root `__init__.py`'s `Thing`, its module's name being empty."""
     g = graph({"__init__.py": "class Thing: pass\n"})

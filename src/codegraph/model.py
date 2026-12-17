@@ -313,7 +313,8 @@ class Graph:
         """The definitions whose names, or their module's own name, share words with `text` (split on case and
         underscores), with how many: most first, then by id. A package's module is its folder's name, `pkg` for
         `pkg/__init__.py`, never `init`, which matched every package's definitions (the Graphify reading: 38 in
-        adk-spec). A plain lookup: weighing, and leaving tests out, are the caller's."""
+        adk-spec), and `pkg/__main__.py` too, never `main` (`_named_parts`). A plain lookup: weighing, and leaving tests
+        out, are the caller's."""
         wanted = set(words_of(text))
         found = [(symbol, len(wanted & words)) for symbol, words in self._words if wanted & words]
         return tuple(sorted(found, key=lambda one: (-one[1], one[0].id)))
@@ -864,12 +865,12 @@ class Graph:
     @cached_property
     def _words(self) -> list[tuple[Symbol, set[str]]]:
         """Each definition's words: its qualified name's, CPython's `<locals>` none of them (a local class's), and its
-        module's own name's."""
+        module's own name's (`_named_parts`: a package's `__main__.py` by its package)."""
         return [
             (
                 symbol,
                 set(words_of(symbol.qualname.replace(LOCALS, "")))
-                | set(words_of(" ".join(module_parts(symbol.path)[-1:]))),
+                | set(words_of(" ".join(_named_parts(symbol.path)[-1:]))),
             )
             for symbol in self.symbols
         ]
@@ -1325,6 +1326,15 @@ def module_parts(path: str) -> tuple[str, ...]:
     """A file's dotted module parts by its path: `src/pkg/core.py` is `(src, pkg, core)`; a package is its folder."""
     parts = PurePosixPath(path).with_suffix("").parts
     return parts[:-1] if parts and parts[-1] == "__init__" else parts
+
+
+def _named_parts(path: str) -> tuple[str, ...]:
+    """The module parts a file's definitions are matched by in words: a package's `__main__.py`, which `python -m pkg`
+    runs, by its package, as its `__init__.py` is (adk-spec's finding on 0.5.2, amb #1370: read by its stem, a request
+    saying "the main database connection" matched every `__main__.py`). `matching` and codegraph_rag's search read
+    it."""
+    parts = module_parts(path)
+    return parts[:-1] if parts[-1:] == ("__main__",) else parts
 
 
 def _answers_from(path: str, parts: tuple[str, ...], listed: set[str]) -> int:
