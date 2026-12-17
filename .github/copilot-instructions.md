@@ -278,18 +278,23 @@ by patching it under CPython.
   round 1 of 0.5.2: `(x,) = [Repo()]` read `x` as the list), `self`, `cls`, `super()`, an attribute every
   declaration and `self.x =` of its classes agree on, a function's declared return and a method's on `self`, `cls` or
   its class by name (not on another object: a limit), a module-level function's undeclared return where every `return`
-  gives one class by these rules (`uses._Walk._undeclared`; no decorator but `staticmethod`, `classmethod`,
+  gives one class by these rules, or the class itself where it returns a class here or a type alias of one (`return
+  Repo`, `link._Uses._named_value`, 0.5.3; a name outside not read) (`uses._Walk._undeclared`; no decorator but
+  `staticmethod`, `classmethod`,
   `functools.cache`/`lru_cache`, no generator or coroutine, a name bound once; a method's not read, a limit), read with
   an explicit stack (`link._Uses._settle`), a fixture's declared value or, undeclared, what it returns or yields (none
   where pytest may pass a value not read: a `pytest_generate_tests` hook, a `parametrize` mark whose names are not read,
   review round 1 of 0.5.0), a module's object one constructor makes once at its top (Graphify's guards), a loop's
   element of a declared container, a
   `with`'s target by `__enter__`, a type alias bound once at a module's top as a singleton is guarded (`Alias = Repo`,
-  `Dep = Annotated[Repo, ...]`, `X: TypeAlias = Repo`, `type X = Repo`, a union's as the union), where it annotates,
-  here or through an import, and, where the alias is the class itself, its call's object and `Alias.m` the class's (a
-  `type` statement, a union, `Optional`: none Python calls; uses.py's `ALIASED`, `link._Uses._aliased`; limits: an alias
-  of an alias, one deep, `naming`, and a call of an alias reaching its variable, never the class; an alias of a name
-  outside read as the name, a call through it as the direct call); where each binding
+  `Dep = Annotated[Repo, ...]`, `X: TypeAlias = Repo`, `type X = Repo`, a union's as the union, an alias of an alias as
+  deep as the chain goes, read with an explicit stack, `_alias_read`, 0.5.3), where it annotates, here or through an
+  import, and, where the alias is the class itself, its call's object and `Alias.m` the class's, the call itself a
+  `read` of the alias's variable beside the call of the class, as `Repo()` records it (`_Uses._made`, 0.5.3: `callers`
+  of the class list it) (a `type` statement, a union, `Optional`: none Python calls, their call reaching the variable;
+  uses.py's `ALIASED`, `link._Uses._aliased`; limits: an alias of an alias's or a variable's value's member is not
+  read, `naming`; an alias of a name outside read as the name, a call through it as the direct call, `external`);
+  where each binding
   gives a declared class but not one, `ambiguous` between each class's member as `lookup` gives it, their definition ids
   its `candidates` (an ambiguous import's are files), dispatching to each candidate's overrides where a subclass's
   object may be one's, `local` where they are one, a class lacking the member adding none (amb #1234/#1240; limits: a

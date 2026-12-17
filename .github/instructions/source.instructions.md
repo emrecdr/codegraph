@@ -57,9 +57,11 @@ applyTo: "src/codegraph/**/*.py"
   `Dep = Annotated[Service, Depends(get)]`, `X: TypeAlias = Repo`, `type X = Repo`, `Uni = A | B`), is read as its
   class, a union's as the union, where it annotates, here or through an import (`uses.ALIASED`, `link._Uses._aliased`);
   only one that is the class itself makes its object when called (a `type` statement, a union and `Optional` raise
-  TypeError). One deep: an alias of an alias is not read, so no chain is followed by recursion (`_Uses.naming`); a call
-  of an alias reaches its variable, never the class; an alias of a name outside reads as the name does, a call through
-  it as the direct call (review round 2 of 0.5.2).
+  TypeError), and its call is a `read` of the alias's variable beside the call of the class, exactly as `Repo()`
+  records it (`_Uses._made`, codegraph 0.5.3); the others' call reaches the variable alone. An alias of an alias is
+  read as deep as the chain goes, with an explicit stack (`_alias_read`), never by recursion: an alias of an alias's or
+  a variable's value's member is not read (`_Uses.naming`, a limit); an alias of a name outside reads as the name
+  does, a call through it as the direct call (review round 2 of 0.5.2).
 - A use is never resolved by a name matched across files: what scopes, imports and `Graph.lookup` do not reach stays
   `unresolved`, a call kept by its name as written, and a read of a member an object's known class (`self`/`cls`, a
   declared type, a constructor's object) lacks, no base outside (`link._Uses._object`'s `read`, review round 2 of
@@ -76,9 +78,11 @@ applyTo: "src/codegraph/**/*.py"
   contextlib.closing(x) as y` (or `with y as z`, `y = closing(x)`) give is the
   argument's class (`uses.PASSING`, `RawType.via`), by the callee's dotted name as the file imports it, none where a
   class here may give another or the argument is not read, never outside. A module-level function's undeclared return,
-  and a fixture's, is the one class every `return` (a fixture's statement `yield`) gives by these rules
-  (`uses._Walk._undeclared`; never through a decorator not read, a name bound again, a generator or a coroutine; a
-  method's not read, a limit); a value's class is read through another's with an explicit stack (`link._Uses._settle`),
+  and a fixture's, is the one class every `return` (a fixture's statement `yield`) gives by these rules, or the class
+  itself where it returns a class here or a type alias of one (`return Repo`, `_Uses._named_value`, codegraph 0.5.3; a
+  name outside not read, as it may be a function) (`uses._Walk._undeclared`; never through a decorator not read, a name
+  bound again, a generator or a coroutine; a method's not read, a limit); a value's class is read through another's
+  with an explicit stack (`link._Uses._settle`),
   never by recursion. A fixture request resolves as
   pytest 9.2 resolves it (`link._Fixtures`), checked with its `--fixtures-per-test`. A patch's target
   (`uses._patch_target`: `mock.patch("a.b.c")`, `mocker.patch`, `monkeypatch.setattr("a.b.c", v)` and `delattr`,

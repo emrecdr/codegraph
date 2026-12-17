@@ -786,9 +786,11 @@ called on `self`, `cls` or its class by name (`make().save()`, `self.load().save
 never a generator's or a coroutine's call; a limit: a method's called on any other object, a declared or a constructed
 one's, is not read, so `b.step().go()` on `b: B` stays unresolved, 0-2 calls a repository, measured), a function at the
 module's top with no return annotation where every `return` gives one class by these rules (`def make(): return
-Repo()`, a module's singleton, another such function's call, `import_module("a.b")`'s module), a `return` of None
-none, never through a decorator but `staticmethod`, `classmethod`, `functools.cache` or `lru_cache`, a name the module
-binds again, a generator or a coroutine (a method's undeclared return is not read, a limit: an override may return
+Repo()`, a module's singleton, another such function's call, `import_module("a.b")`'s module), or the class itself
+where it returns a class here or a type alias of one (`def kind(): return Repo`, so `kind().create()` is
+`Repo.create`; a name outside the repository is not read, as it may be a function), a `return` of None none, never
+through a decorator but `staticmethod`, `classmethod`, `functools.cache` or `lru_cache`, a name the module binds
+again, a generator or a coroutine (a method's undeclared return is not read, a limit: an override may return
 another), a pytest fixture's declared return or yield for the test requesting it, or with no annotation what it returns
 or yields (`Iterator[Repo]`; pytest's own fixture's object is outside; none
 where pytest may pass the parameter a value not read: a `pytest_generate_tests` hook in its file or a conftest.py above,
@@ -803,13 +805,15 @@ on either side, binds each part as an assignment of its own would (`a, b = Repo(
 pair()`) binds its names to no class known. A type alias bound once at a module's top, under no condition, with no
 star import or `global` that may bind it again, reads as its class where it annotates, here or through an import:
 `Alias = Repo`, `Dep = Annotated[Repo, Depends(get)]`, `Alias: TypeAlias = Repo`, `type Alias = Repo`, and a union's
-(`Either = Repo | Other`) as the union declared in its place. Where the alias is the class itself (the first three),
-`Alias()` makes a `Repo` and `Alias.load()` is `Repo.load`, as CPython runs them; a `type` statement's, a union's and
-`Optional`'s alias raise when called, so their calls read no class. An alias of a subscripted generic (`list[Repo]`,
-`type[Repo]`), of a builtin or of a string reads as before. Limits, named: an alias of an alias, or of a variable's
-value's member, is not read (one deep); and a call of an alias reaches the alias's variable, never the class, so
-`callers` of `Repo` does not list `Alias()`; an alias of a name outside reads as that name does, so a call through it
-gives what the direct call gives (`loads = json.loads`). Where each binding gives a declared class but not one (`n =
+(`Either = Repo | Other`) as the union declared in its place; so does an alias of an alias (`Store = Alias`), as deep
+as the chain goes, each step bound so, a union's part too. Where the alias is the class itself (the first three, and a
+chain of them), `Alias()` is a call of `Repo`, as `Repo()` is, beside a `read` of the alias's variable, so `callers`
+of `Repo` and of its `__init__` list it, and `Alias.load()` is `Repo.load`, as CPython runs them; a `type`
+statement's, a union's and `Optional`'s alias raise when called, so their calls reach the alias's variable alone. An
+alias of a subscripted generic (`list[Repo]`, `type[Repo]`), of a builtin or of a string reads as before. Limits,
+named: an alias of an alias's or of a variable's value's member (`Inner = Alias.Inner`) is not read; an alias of a
+name outside reads as that name does, so a call through it gives what the direct call gives (`loads = json.loads`:
+`external`, beside the read of `loads`). Where each binding gives a declared class but not one (`n =
 Email()` on one branch, `n = Sms()` on the other), the member is each class's as `lookup` gives it: `ambiguous` between
 two definitions or more, their ids its `candidates`, a "may" answer as an import two files answer is, each a call's
 `callers` list, or `local` where they are one (a method each inherits), a class whose object lacks the member adding
