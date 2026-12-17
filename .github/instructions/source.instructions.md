@@ -85,7 +85,9 @@ applyTo: "src/codegraph/**/*.py"
   class here may give another or the argument is not read, never outside. A module-level function's undeclared return,
   and a fixture's, is the one class every `return` (a fixture's statement `yield`) gives by these rules, or the class
   itself where it returns a class here or a type alias of one (`return Repo`, `_Uses._named_value`, codegraph 0.5.3; a
-  name outside not read, as it may be a function) (`uses._Walk._undeclared`; never through a decorator not read, a name
+  name outside not read, as it may be a function, nor a variable whose value is one itself, `L = loads; return L`,
+  review round 1 of 0.5.3, nor a name only imports under `TYPE_CHECKING` bind, which never run, `_checking_only`,
+  review round 2 of 0.5.3) (`uses._Walk._undeclared`; never through a decorator not read, a name
   bound again, a generator or a coroutine; a method's not read, a limit); a value's class is read through another's
   with an explicit stack (`link._Uses._settle`),
   never by recursion. A fixture request resolves as

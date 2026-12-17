@@ -370,7 +370,9 @@ empty): a patch's target, checked by patching it under CPython.
   module's singleton, another function's return, `import_module` of a literal's module, `link._MODULE`, or the class
   itself where it returns a class here or a type alias of one, `return Repo`, `return Alias`, so `kind().create()` is
   `Repo.create`, `on` `class`: `link._Uses._named_value`, codegraph 0.5.3; a name outside the repository not read, as
-  it may be a function, nor a variable whose value is one itself, `L = loads; return L`, a limit), a `return` of
+  it may be a function, nor a variable whose value is one itself, `L = loads; return L`, a limit, nor a name the
+  module's top binds by imports under `TYPE_CHECKING` alone, which never run, `_checking_only`, review round 2 of
+  0.5.3), a `return` of
   None or a bare one none, as `Optional` is read (`uses._Walk._undeclared`, the owner's approval of 2026-12-17: 118
   calls of adk-spec and 311 of adk-review resolved, built with their configuration), never where a decorator but
   `staticmethod`, `classmethod`, `functools.cache` or `lru_cache` (by its name as written) may change it, the module
@@ -587,7 +589,12 @@ empty): a patch's target, checked by patching it under CPython.
   never a caller; the read half of a call written past it (`f.cache_clear()`, its call resolved nowhere or outside, or
   `Made()` of a type alias `Made = Order`, its call reaching another definition: review round 1 of 0.5.3) is none
   (`query._called_past`, review round 1 of 0.4.1), but the read beside a call that reaches it, `f(f)`'s, in its
-  graph or through the links, is a value (review round 2 of 0.4.1). `callees` reads the same uses down (`calls.down`), a
+  graph or through the links, is a value (review round 2 of 0.4.1). A limit, named: where the alias is also passed as a
+  value on the call's line (`register(Alias, Alias())`), that read and the call's are one record, so it is no value
+  either (review round 2 of 0.5.3: telling them apart would change a record's shape; measured for 0.5.3: none in the
+  standard library, site-packages, adk-spec, adk-review or codegraph, by a text scan of each line holding a call through
+  a variable that reaches a class).
+  `callees` reads the same uses down (`calls.down`), a
   class call's `__init__` and a dispatching call's overrides among them, each `through` what it reaches, its code's
   unresolved calls counted; a folder's or a repository's collected tests read only with `tests`, a file or a definition
   asked by name always (`query._read`, review round 1 of 0.4.1). Which unresolved call is named like a definition is

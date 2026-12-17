@@ -281,7 +281,9 @@ by patching it under CPython.
   declaration and `self.x =` of its classes agree on, a function's declared return and a method's on `self`, `cls` or
   its class by name (not on another object: a limit), a module-level function's undeclared return where every `return`
   gives one class by these rules, or the class itself where it returns a class here or a type alias of one (`return
-  Repo`, `link._Uses._named_value`, 0.5.3; a name outside not read) (`uses._Walk._undeclared`; no decorator but
+  Repo`, `link._Uses._named_value`, 0.5.3; a name outside not read, nor a variable whose value is one itself, `L =
+  loads; return L`, review round 1 of 0.5.3, nor a name only imports under `TYPE_CHECKING` bind, review round 2 of
+  0.5.3) (`uses._Walk._undeclared`; no decorator but
   `staticmethod`, `classmethod`,
   `functools.cache`/`lru_cache`, no generator or coroutine, a name bound once; a method's not read, a limit), read with
   an explicit stack (`link._Uses._settle`), a fixture's declared value or, undeclared, what it returns or yields (none
@@ -408,7 +410,11 @@ by patching it under CPython.
   half of a call written past it (`f.cache_clear()`, its call resolved nowhere or outside, or `Made()` of a type alias,
   its call reaching another definition, review round 1 of 0.5.3) is none (`query._called_past`, review round 1 of
   0.4.1), but the read beside a call that reaches it, `f(f)`'s, in its graph or through the links, is a value (review
-  round 2 of 0.4.1). `callees` reads the same uses down (`calls.down`), a class
+  round 2 of 0.4.1); a limit, named: an alias also passed as a value on the line of a call through it
+  (`register(Alias, Alias())`) is one record with the call's read, so no value either (review round 2 of 0.5.3,
+  measured for 0.5.3: none in the standard library, site-packages, adk-spec, adk-review or codegraph, by a text scan of
+  each line holding a call through a variable that reaches a class). `callees` reads the same uses down (`calls.down`),
+  a class
   call's `__init__` and a dispatching call's overrides among them; a folder's or a repository's collected tests read
   only with `tests`, a file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). `impact`
   given definitions adds the answer by definition beside the answer by file, which stays as it was: narrower, and never

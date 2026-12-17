@@ -397,7 +397,11 @@ def _called_past(workspace: Workspace, read: UseStep) -> bool:
     or, `f` another repository's, through the links, and the read beside it, of the same user, line and name, is a
     value (review round 2 of 0.4.1). So is the read beside a call reaching another definition there: `Made()` of a
     type alias `Made = Order` reads `Made` to call `Order` (codegraph 0.5.3; review round 1 of 0.5.3: listed as a
-    value of `Made`, where before 0.5.3 it was its caller)."""
+    value of `Made`, where before 0.5.3 it was its caller). A limit, named: where the alias is also passed as a value
+    on that line (`register(Made, Made())`), the two reads are one record, as `link` makes them alike, so that value is
+    left out too (review round 2 of 0.5.3: telling them apart would change a record's shape, adk-review's contract;
+    measured for 0.5.3: none in the standard library, site-packages, adk-spec, adk-review or codegraph, by a text scan
+    of each line holding a call through a variable that reaches a class)."""
     repo, _, user = read.user.partition("/")
     graph = workspace.graphs.get(repo)
     calls = graph.callees(user) if graph is not None else ()

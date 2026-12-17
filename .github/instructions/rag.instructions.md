@@ -69,7 +69,12 @@ applyTo: "src/codegraph_rag/**/*.py"
   from its callers (`Callers.values`), never a caller, nor the read half of a call written past it (`f.cache_clear()`,
   its call resolved nowhere or outside, or `Made()` of a type alias, its call reaching another definition, review
   round 1 of 0.5.3; `query._called_past`, review round 1 of 0.4.1), though the read beside a call
-  that reaches it, `f(f)`'s, in its graph or through the links, is (review round 2 of 0.4.1); `callees` reads the uses
+  that reaches it, `f(f)`'s, in its graph or through the links, is (review round 2 of 0.4.1); a limit, named: an alias
+  also passed as a value on the line of a call through it (`register(Alias, Alias())`) is one record with the call's
+  read, so no value either (review round 2 of 0.5.3: telling them apart would change a record's shape; measured for
+  0.5.3: none in the standard library, site-packages, adk-spec, adk-review or codegraph, by a text scan of each line
+  holding a call through a variable that reaches a class);
+  `callees` reads the uses
   down (`calls.down`), a dispatching call marked, a folder's or a repository's collected tests read only with `tests`, a
   file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). `impact`'s answer by file stays
   exactly as it was; the answer by definition comes beside it.
