@@ -1,13 +1,13 @@
 """The workspace's caches, beside a graph `codegraph.store` may keep there, in `<workspace>/.codegraph/`: each
 repository's graph and words, keyed by the commit label it was read at and the code that makes them (`made_by`); each
 repository's files' records and their fingerprints of copies, by path, each with a hash of the text it was made from,
-under a key of the code that makes it (`code_key`); each repository's documents' links, keyed by its two labels; each
-consumer's links, keyed by the labels of the consumer and of every repository it depends on, and the code that makes
-them; and each repository's history, keyed by HEAD's commit. Read and
-written by `codegraph.store`'s own steps (whole or not at all, never through a link, a folder that ignores itself, a
-graph of another commit refused from its first bytes), so the two packages keep one set of rules. A cache is a cache:
-one that cannot be read or written is built again (the owner's choice of 2026-12-08: JSON caches loaded in memory),
-and one past what a reader takes, built again at every open, is a finding (`past_cap`)."""
+under a key of the code that makes it (`code_key`, `records_key`); each repository's documents' links, keyed by its two
+labels; each consumer's links, keyed by the labels of the consumer and of every repository it depends on, and the code
+that makes them; and each repository's history, keyed by HEAD's commit. Read and written by `codegraph.store`'s own
+steps (whole or not at all, never through a link, a folder that ignores itself, a graph of another commit refused from
+its first bytes), so the two packages keep one set of rules. A cache is a cache: one that cannot be read or written is
+built again (the owner's choice of 2026-12-08: JSON caches loaded in memory), and one past what a reader takes, built
+again at every open, is a finding (`past_cap`)."""
 
 from __future__ import annotations
 
@@ -24,6 +24,8 @@ from typing import Any
 
 from codegraph import VERSION, Graph
 from codegraph.store import GRAPH_DIR, LOAD_MAX_BYTES, StoreError, _load_at, _read, _refuse_link, _write
+
+from . import records
 
 #: Every cache file's name starts so, beside `graph.json`.
 PREFIX = "rag."
@@ -162,9 +164,16 @@ def source_hash(modules: Iterable[ModuleType]) -> str | None:
 def code_key(modules: Iterable[ModuleType]) -> dict[str, str] | None:
     """What a cache of what `modules` make of a file's text is kept under, beside `VERSION`: Python's version, whose
     parser reads the text, and the hash of their source (`source_hash`); None, and nothing kept, where that cannot be
-    read. The files' records' key (`records.MAKERS`), and the fingerprints' (`clones.prints`)."""
+    read. The files' records' key (`records_key`), and the fingerprints' (`clones.prints`)."""
     made_by = source_hash(modules)
     return None if made_by is None else {"python": sys.version, "source": made_by}
+
+
+@functools.cache
+def records_key() -> dict[str, str] | None:
+    """The files' records' key (`code_key` of `records.MAKERS`), read once a process, as `made_by` is: one key for the
+    workspace's record cache (`workspace._built`) and one repository's records' JSON (`repository.record_to_json`)."""
+    return code_key(records.MAKERS)
 
 
 def _target(workspace: Path, name: str) -> Path:

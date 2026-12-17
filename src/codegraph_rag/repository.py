@@ -4,22 +4,21 @@ files a question names, best first, each with why in the library's words (`ranke
 to a JSON value and read back, checked, so a caller keeps the records where it keeps its own and parses only the files
 whose text changed (`record_to_json`, `record_from_json`).
 
-The search is the workspace's own, by the same functions (`search.search`, `search.near`, `search.named`, the words
-`records` makes): for the same repository, the same files in the same order as `find`, only named by the graph's own
-ids (a path, a definition's `path::qualname`), never under the repository's name. Replayed on codegraph's history
-before and after (each commit's subject the question, the graph built at its parent; 212 requests, measured for amb
-#1316), every answer was the same, and MRR@12 0.772 on each side. Measured on adk-spec's 159 files (best of 3), the
-graph and words took 0.54 s against 0.78 s for `build` and `words_of_repo`, and 0.24 s with every record read back from
-its JSON; a question, 10 ms.
+The search is the workspace's own, by the same functions (`search.answer`, `search.near`, `search.named`, the words
+`records` makes, the graph and words linked by `linked`): for the same repository, the same files in the same order as
+`find`, only named by the graph's own ids (a path, a definition's `path::qualname`), never under the repository's name.
+Replayed on codegraph's history before and after (each commit's subject the question, the graph built at its parent; 212
+requests, measured for amb #1316), every answer was the same, and MRR@12 0.772 on each side. Measured on adk-spec's 159
+files (best of 3), the graph and words took 0.54 s against 0.78 s for `build` and `words_of_repo`, and 0.24 s with every
+record read back from its JSON; a question, 10 ms.
 
-No I/O: the caller passes the texts and stores the JSON. The one read is of this package's own modules, once a
-process, for the hash of the code that makes a record (`cache.code_key`), as the workspace's record cache keys them.
-Importing this module loads codegraph and the modules a record is made by, never the workspace's queries: the
-package's `__init__` imports its names at their first use."""
+No I/O: the caller passes the texts and stores the JSON. The one read is of this package's own modules, once a process,
+for the hash of the code that makes a record (`cache.records_key`), as the workspace's record cache keys them. Importing
+this module loads codegraph and the modules a record is made by, never the workspace's queries: the package's `__init__`
+imports its names at their first use."""
 
 from __future__ import annotations
 
-import functools
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, get_args
@@ -91,9 +90,26 @@ def indexed(
     fresh = [path for path in wanted if path not in held]
     made = dict(zip(fresh, records.made([(path, sources[path]) for path in fresh]), strict=True))
     every = {path: made[path] if path in made else held[path] for path in wanted}
-    facts = {path: one.facts for path, one in every.items()}
-    graph = build(sources, commit=commit, unread=unread, extracted=facts, config=config)
-    return Indexed(graph, records.words_of("", every, graph), every)
+    graph, words = linked("", every, sources, commit=commit, unread=unread, config=config)
+    return Indexed(graph, words, every)
+
+
+def linked(
+    repo: str,
+    made: Mapping[str, Record],
+    sources: Mapping[str, str],
+    *,
+    commit: str,
+    unread: Mapping[str, str] | None,
+    config: Mapping[str, str] | None,
+) -> tuple[Graph, Words]:
+    """A repository's graph, linked whole from its files' records (`build`'s `extracted`), and its words
+    (`records.words_of`), by the workspace's ids under `repo`, else by the graph's own: one rule for one repository's
+    search (`indexed`) and a workspace's (`workspace._linked`)."""
+    graph = build(
+        sources, commit=commit, unread=unread, extracted={path: one.facts for path, one in made.items()}, config=config
+    )
+    return graph, records.words_of(repo, made, graph)
 
 
 def ranked(graph: Graph, words: Words, text: str, *, limit: int = 10, tests: Tests = "demoted") -> list[Ranked]:
@@ -108,20 +124,19 @@ def ranked(graph: Graph, words: Words, text: str, *, limit: int = 10, tests: Tes
     if tests not in get_args(Tests):
         raise ValueError(f"tests are {', '.join(map(repr, get_args(Tests)))}, not {tests!r}")
     testing = frozenset(one.path for one in graph.files if one.test)
-    asked = search.question(text)
     files, definitions, near = Index(words.files), Index(words.definitions), search.near(graph)
-    hits = search.search(
-        asked,
+    hits = search.answer(
+        text,
         files,
         definitions,
         near,
         len(graph.files) if tests == "left out" else limit,
         demoted=frozenset() if tests == "as code" else testing,
-        named=search.defining(search.names(text), search.named(one.id for one in graph.symbols)),
+        named=lambda: search.named(one.id for one in graph.symbols),
     )
     if tests == "left out":
         hits = [hit for hit in hits if hit.file not in testing][:limit]
-    whys = _whys(graph, hits, definitions, asked, near)
+    whys = _whys(graph, hits, definitions, text, near)
     return [Ranked(rank, hit.file, why) for rank, (hit, why) in enumerate(zip(hits, whys, strict=True), 1)]
 
 
@@ -133,7 +148,7 @@ def record_to_json(record: Record, text: str) -> dict[str, object]:
         "path": record.facts.file.path,
         "text": records.digest(text),
         "version": VERSION,
-        "code": _code(),
+        "code": cache.records_key(),
         "record": records.written(record),
     }
 
@@ -145,7 +160,7 @@ def record_from_json(value: object, path: str, text: str) -> Record | None:
     trusted. A record taken so is `indexed`'s `kept`."""
     if not isinstance(value, dict) or value.keys() != _KEYS:
         return None
-    code = _code()
+    code = cache.records_key()
     if code is None or (value["path"], value["version"], value["code"]) != (path, VERSION, code):
         return None
     if value["text"] != records.digest(text):
@@ -153,20 +168,12 @@ def record_from_json(value: object, path: str, text: str) -> Record | None:
     return records.read(path, value["record"])
 
 
-@functools.cache
-def _code() -> dict[str, str] | None:
-    """The key of the code that makes a record, as the workspace's record cache keys them, read once a process."""
-    return cache.code_key(records.MAKERS)
-
-
-def _whys(
-    graph: Graph, hits: Sequence[Hit], definitions: Index, asked: list[str], near: Mapping[str, set[str]]
-) -> list[str]:
+def _whys(graph: Graph, hits: Sequence[Hit], definitions: Index, text: str, near: Mapping[str, set[str]]) -> list[str]:
     """Each hit's why (`ranked`). A file neither of whose definitions nor of whose words the question names is in the
     answer by the one step along the imports alone: the neighbour named is the one whose definitions score best,
     `search.search`'s own step, the first by path among equals."""
     lifted = any(not hit.definitions and not hit.matched for hit in hits)
-    best = search.best_by_file(definitions.scores(asked)) if lifted else {}
+    best = search.best_by_file(definitions.scores(search.question(text))) if lifted else {}
     imports = {(importer, file) for importer, files in search.edges(graph) for file in files} if lifted else set()
     whys = []
     for hit in hits:

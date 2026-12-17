@@ -27,6 +27,7 @@ from codegraph_rag import (
     path,
     query,
     render,
+    repository,
 )
 from codegraph_rag import workspace as workspace_module
 from codegraph_rag.cache import folder_of
@@ -131,8 +132,8 @@ def test_a_cache_made_by_other_code_of_the_same_version_is_built_again(
     root = editable(tmp_path)
     first = Workspace.open(root)
     built: list[str] = []
-    real_build, real_links = workspace_module.build, link.consumer_links
-    monkeypatch.setattr(workspace_module, "build", lambda *one, **kw: built.append("graph") or real_build(*one, **kw))
+    real_build, real_links = repository.build, link.consumer_links
+    monkeypatch.setattr(repository, "build", lambda *one, **kw: built.append("graph") or real_build(*one, **kw))
     monkeypatch.setattr(link, "consumer_links", lambda *one: built.append("links") or real_links(*one))
     real_words = workspace_module.records.words_of
     monkeypatch.setattr(workspace_module.records, "words_of", lambda *one: built.append("words") or real_words(*one))

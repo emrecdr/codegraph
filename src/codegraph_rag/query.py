@@ -650,16 +650,15 @@ def find(workspace: Workspace, text: str, limit: int = 10, *, tests: bool = Fals
     """The files a question names, best first, with their best definitions: those that define a name it spells as
     code first; a test counting for half, unless `tests` ranks tests as code. `ValueError` for a limit below 1."""
     at_least_one(limit=limit)
-    words = search.question(text)
     demoted = frozenset() if tests else workspace.tests
-    return search.search(
-        words,
+    return search.answer(
+        text,
         workspace.file_index,
         workspace.definition_index,
         workspace.near,
         limit,
         demoted=demoted,
-        named=search.defining(search.names(text), workspace.named),
+        named=lambda: workspace.named,
     )
 
 

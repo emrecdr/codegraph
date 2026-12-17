@@ -620,18 +620,19 @@ empty): a patch's target, checked by patching it under CPython.
 - **One repository's search is the workspace's** (`repository.py`, adk-spec's ask, amb #1316, items 1 and 4): `indexed`
   makes each file's record (`records.made`, one parse for facts and words, kept records used as they are), links them
   with `build(extracted=...)`, and keys the words by the graph's own ids (`model.in_repo` with no repository); `ranked`
-  calls `search.search` with `search.near(graph)` and `search.named(ids)`, the functions `Workspace.near` (each
-  repository's `search.edges`, and the links' imports, through `search.neighbours`) and `Workspace.named` read: one
-  rule, never a copy, so for one repository it gives `find`'s files in `find`'s order (`tests/rag/test_repository.py`;
-  replayed on codegraph's history, every answer the same before and after), and a change to its ranking is `find`'s,
-  under the benchmark's gate. Tests `"demoted"`, `"left out"` (dropped after ranking, the others' order kept) or `"as
-  code"`; each answer's why from what the search knows (`defines`, `mentions`, else the neighbour whose definitions
-  score best, `search.best_by_file`, by import either way). A record's JSON value (`record_to_json`) is keyed by its
-  path, a hash of its text, `VERSION` and `cache.code_key(records.MAKERS)` (read once a process: the one read it makes,
-  of this package's own modules), read back by `records.read`, None where any differs or the code's source cannot be
-  read; the caller keeps the JSON. The package's `__init__` imports its names at their first use (PEP 562), so `import
-  codegraph_rag.repository`, and each interpreter of the records' pool, loads none of the workspace's queries; its
-  three lists (the imports a type checker reads, `__all__`, `_FROM`) are held alike by the same test.
+  calls `search.answer` with `search.near(graph)` and `search.named(ids)`, as `find` calls it with `Workspace.near` (its
+  imports' one list, `forward`, through `search.neighbours`) and `Workspace.named`, the graph and the words linked by
+  `repository.linked` for both: one rule, never a copy, so for one repository it gives `find`'s files in `find`'s order
+  (`tests/rag/test_repository.py`; replayed on codegraph's history, every answer the same before and after), and a
+  change to its ranking is `find`'s, under the benchmark's gate. Tests `"demoted"`, `"left out"` (dropped after ranking,
+  the others' order kept) or `"as code"`; each answer's why from what the search knows (`defines`, `mentions`, else the
+  neighbour whose definitions score best, `search.best_by_file`, by import either way). A record's JSON value
+  (`record_to_json`) is keyed by its path, a hash of its text, `VERSION` and `cache.records_key()` (read once a process:
+  the one read it makes, of this package's own modules), read back by `records.read`, None where any differs or the
+  code's source cannot be read; the caller keeps the JSON. The package's `__init__` imports its names at their first use
+  (PEP 562), so `import codegraph_rag.repository`, and each interpreter of the records' pool, loads none of the
+  workspace's queries; its three lists (the imports a type checker reads, `__all__`, `_FROM`) are held alike by the same
+  test.
 - **Copies are leads with scores, never links** (`clones.py`: `duplicates`, `duplicate_groups`, `similar`). Its cache,
   `rag.<repo>.clones.json`, holds per function, method and class two 8-byte hashes of its tree (`exact`; `renamed`,
   names numbered and literals reduced to their type), its statements of logic, the names its body loads that its file

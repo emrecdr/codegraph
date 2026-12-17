@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import contextlib
 import copy
-import itertools
 import os
 import threading
 from collections import defaultdict
@@ -16,7 +15,7 @@ from dataclasses import astuple, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from codegraph import Graph, Use, build
+from codegraph import Graph, Use
 from codegraph.model import _MAY_NAME_FILE as MAY_NAME_FILE  # the statuses of a record that may reach a file here
 
 from . import cache, discover, link, records, search
@@ -26,6 +25,7 @@ from .manifest import Requirement, dist_name, pinned, requirements
 from .model import Finding, Link, Pin, Repo
 from .once import Once, _lock_of
 from .packages import exported
+from .repository import linked
 
 if TYPE_CHECKING:
     from .clones import Clones
@@ -163,12 +163,10 @@ class Workspace:
 
     @Once
     def near(self) -> dict[str, set[str]]:
-        """Each file's neighbours, both ways, for search's one step along the graph: each repository's
-        (`search.edges`, one rule with one repository's search) and the links' imports between them."""
-        links = (one for one in self.links if one.kind == "imports")
-        crossing = ((one.source, {*search.files_named(one), *one.packages}) for one in links)
-        inside = (edge for name, graph in sorted(self.graphs.items()) for edge in search.edges(graph, name))
-        return search.neighbours(itertools.chain(inside, crossing))
+        """Each file's neighbours, both ways, for search's one step along the graph: its imports' one list (`forward`,
+        each repository's and the links' between them), read both ways by `search.neighbours`, one rule with one
+        repository's search (`search.near`)."""
+        return search.neighbours((importer, [hop.file for hop in hops]) for importer, hops in self.forward.items())
 
     def history(self, repo: str) -> tuple[tuple[str, ...], ...]:
         """The Python files each of the repository's last commits changed (`discover.history`), read the first time
@@ -326,7 +324,7 @@ def _built(
             built[source.member.name] = held
         else:
             wanted.append(source)
-    key = cache.code_key(records.MAKERS) if use_cache and wanted else None
+    key = cache.records_key() if use_cache and wanted else None
     kept = {source.member.name: _records_kept(root, source, key) for source in wanted}
     work = [(one, path) for one in wanted for path in _recorded(one) if path not in kept[one.member.name][0]]
     fresh = records.made([(path, source.files[path]) for source, path in work])
@@ -402,14 +400,12 @@ def _linked(
 ) -> tuple[Graph, search.Words]:
     """The repository's graph, linked whole from its records, and its words; kept in the caches where they are used
     (`use_cache`), the records only under their `key`, None where the cache held them all, so a commit that touched no
-    Python file writes none, or where the code that makes them cannot be read (`cache.code_key`). Review round 1 of
+    Python file writes none, or where the code that makes them cannot be read (`cache.records_key`). Review round 1 of
     0.4.0, F11: the graph and the words were kept under the records' key too, so where the package's source cannot be
     read (a zipapp) none was kept, where 0.3.3 kept them under `use_cache`."""
     name = source.member.name
     held = {path: one for path, (_written, one) in kept.items()}
-    facts = {path: one.facts for path, one in held.items()}
-    graph = build(source.files, commit=source.commit, unread=source.unread, extracted=facts, config=_config(source))
-    words = records.words_of(name, held, graph)
+    graph, words = linked(name, held, source.files, commit=source.commit, unread=source.unread, config=_config(source))
     if use_cache:
         cache.save_graph(root, name, graph)
         cache.save(root, f"{name}.words.json", source.commit, {"files": words.files, "definitions": words.definitions})

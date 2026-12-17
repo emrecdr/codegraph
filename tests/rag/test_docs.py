@@ -16,8 +16,7 @@ import pytest
 from rag_helpers import SHARED, commit, editable, repo, text_of, write
 
 from codegraph import build
-from codegraph_rag import Workspace, find, impact, link, render
-from codegraph_rag import workspace as workspace_module
+from codegraph_rag import Workspace, find, impact, link, render, repository
 from codegraph_rag.cache import folder_of
 from codegraph_rag.cli import main
 from codegraph_rag.discover import members, read
@@ -269,7 +268,7 @@ def test_a_document_edited_alone_keeps_the_graph_and_the_links(tmp_path: Path, m
     workspace = documented(tmp_path)
     first = Workspace.open(workspace)
     write(workspace / "shared", {"README.md": "# Shared\n\n`make_order` makes one.\n"})
-    monkeypatch.setattr(workspace_module, "build", lambda *_args, **_kwargs: pytest.fail("a graph built again"))
+    monkeypatch.setattr(repository, "build", lambda *_args, **_kwargs: pytest.fail("a graph built again"))
     monkeypatch.setattr(link, "consumer_links", lambda *_args: pytest.fail("the links built again"))
     for again in (Workspace.open(workspace), Workspace.open(workspace, previous=first)):
         assert again.repos == first.repos and again.graphs == first.graphs and again.links == first.links

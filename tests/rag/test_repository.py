@@ -15,7 +15,7 @@ from rag_helpers import repo
 
 import codegraph_rag
 from codegraph import VERSION, build
-from codegraph_rag import Workspace, find, records, repository, search
+from codegraph_rag import Workspace, cache, find, records, repository, search
 from codegraph_rag.repository import indexed, ranked, record_from_json, record_to_json
 
 #: A repository whose questions take each way into an answer: a name spelled as code, a definition's docstring, a
@@ -175,7 +175,7 @@ def test_a_record_is_refused_for_another_text_or_path_and_where_the_code_cannot_
     assert record_from_json(value, "shop/api.py", FILES[path]) is None
     assert record_from_json([value], path, FILES[path]) is None
     assert value["version"] == VERSION
-    monkeypatch.setattr(repository, "_code", lambda: None)  # a zipapp: the code's source cannot be read
+    monkeypatch.setattr(cache, "records_key", lambda: None)  # a zipapp: the code's source cannot be read
     assert record_from_json(value, path, FILES[path]) is None
 
 

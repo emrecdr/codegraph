@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import types
+from collections.abc import Iterator
 from concurrent.futures.interpreter import BrokenInterpreterPool
 from pathlib import Path
 
@@ -20,8 +21,7 @@ import codegraph
 from codegraph import build
 from codegraph.extract import _parsed, extract
 from codegraph.uses import RawValue
-from codegraph_rag import Workspace, cache, records, search
-from codegraph_rag import workspace as workspace_module
+from codegraph_rag import Workspace, cache, records, repository, search
 from codegraph_rag.cache import folder_of
 from codegraph_rag.records import made, read, record, words_of, written
 
@@ -221,7 +221,17 @@ def test_records_all_kept_are_not_written_again(tmp_path: Path, monkeypatch: pyt
     assert (paths, "r.files.json" in saved) == (["a.py"], True)
 
 
+@pytest.fixture
+def records_key() -> Iterator[None]:
+    """The records' key is read once a process (`cache.records_key`): read again under what a test patches, and again
+    after it."""
+    cache.records_key.cache_clear()
+    yield
+    cache.records_key.cache_clear()
+
+
 @pytest.mark.parametrize("change", ["version", "python", "source"])
+@pytest.mark.usefixtures("records_key")
 def test_every_record_is_made_again_under_another_library_python_or_record_code(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -235,6 +245,7 @@ def test_every_record_is_made_again_under_another_library_python_or_record_code(
         monkeypatch.setattr(sys, "version", "3.99.0 (another build)")
     else:
         monkeypatch.setattr(cache, "source_hash", lambda _modules: "another")
+    cache.records_key.cache_clear()  # read again, as a process of the other library, Python or code reads it
     paths = counting(monkeypatch)
     write(tmp_path / "r", {"c.py": "import a\n"})  # the repository's own caches miss: its records are read
     again = Workspace.open(tmp_path)
@@ -262,6 +273,7 @@ def test_the_code_that_makes_a_record_is_all_hashed() -> None:
         assert not made_of(module) - hashed, module.__name__
 
 
+@pytest.mark.usefixtures("records_key")
 def test_no_record_is_kept_where_the_code_that_makes_one_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
@@ -272,6 +284,7 @@ def test_no_record_is_kept_where_the_code_that_makes_one_cannot_be_read(
     assert _answers(workspace) == _answers(Workspace.open(tmp_path, use_cache=False))
 
 
+@pytest.mark.usefixtures("records_key")
 def test_the_graph_and_words_are_kept_where_the_code_that_makes_a_record_cannot_be_read(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -283,7 +296,7 @@ def test_the_graph_and_words_are_kept_where_the_code_that_makes_a_record_cannot_
     first = Workspace.open(tmp_path)
     assert (folder_of(tmp_path) / "rag.r.graph.json").exists() and (folder_of(tmp_path) / "rag.r.words.json").exists()
     assert not (folder_of(tmp_path) / "rag.r.files.json").exists()
-    monkeypatch.setattr(workspace_module, "build", lambda *_args, **_kwargs: pytest.fail("a graph built again"))
+    monkeypatch.setattr(repository, "build", lambda *_args, **_kwargs: pytest.fail("a graph built again"))
     assert _answers(Workspace.open(tmp_path)) == _answers(first)
 
 

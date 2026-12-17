@@ -42,7 +42,7 @@ import math
 import re
 import tokenize
 from collections import Counter, defaultdict, deque
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 
 from codegraph import Graph, Import
@@ -127,11 +127,12 @@ def files_named(one: Import | Link) -> set[str]:
     return {one.target, file_of(one.symbol) if one.symbol else "", *one.candidates} - {""}
 
 
-def edges(graph: Graph, repo: str = "") -> Iterator[tuple[str, set[str]]]:
+def edges(graph: Graph) -> Iterator[tuple[str, set[str]]]:
     """Each import that reaches a file (`reaching`), as its file and the files it reaches, the packages it runs on the
-    way among them, by id (`in_repo`: the workspace's where `repo` is given, else the graph's own paths)."""
+    way among them, by the graph's own paths: one repository's (`near`, `repository.ranked`'s why); a workspace reads
+    the same imports, by its ids, in its one list (`Workspace.forward`)."""
     for one in reaching(graph):
-        yield in_repo(repo, one.path), {in_repo(repo, file) for file in (*files_named(one), *one.packages)}
+        yield one.path, {*files_named(one), *one.packages}
 
 
 def neighbours(found: Iterable[tuple[str, Iterable[str]]]) -> dict[str, set[str]]:
@@ -146,10 +147,11 @@ def neighbours(found: Iterable[tuple[str, Iterable[str]]]) -> dict[str, set[str]
     return dict(near)
 
 
-def near(graph: Graph, repo: str = "") -> dict[str, set[str]]:
-    """A repository's files' neighbours by import, both ways (`neighbours` of `edges`): one rule for one repository's
-    search (`repository.ranked`) and a workspace's, which adds the links between repositories (`Workspace.near`)."""
-    return neighbours(edges(graph, repo))
+def near(graph: Graph) -> dict[str, set[str]]:
+    """A repository's files' neighbours by import, both ways (`neighbours` of `edges`), for one repository's search
+    (`repository.ranked`): a workspace's are its imports' one list read by the same `neighbours`, the links between
+    repositories among them (`Workspace.near`)."""
+    return neighbours(edges(graph))
 
 
 def named(definitions: Iterable[str]) -> dict[str, tuple[str, ...]]:
@@ -242,6 +244,25 @@ class Index:
                 norm = self._k1 * (1 - self._b + self._b * self._lengths[key] / self._average)
                 found[key] += weight * tf * (self._k1 + 1) / (tf + norm)
         return found
+
+
+def answer(
+    text: str,
+    files: Index,
+    definitions: Index,
+    near: Mapping[str, set[str]],
+    limit: int,
+    *,
+    demoted: Collection[str],
+    named: Callable[[], Mapping[str, Sequence[str]]],
+) -> list[Hit]:
+    """The files a question finds (`search`), from its text: its words (`question`), and first the files that define a
+    name it spells as code (`names`, `defining`), the definitions by name (`named`) read only where it spells one, as
+    `defining` of none is none. One setup for a workspace's search (`query.find`) and one repository's
+    (`repository.ranked`), whose `named` makes them anew at each question."""
+    spelled = names(text)
+    first = defining(spelled, named()) if spelled else []
+    return search(question(text), files, definitions, near, limit, demoted=demoted, named=first)
 
 
 def ranked(scores: Mapping[str, float]) -> list[str]:

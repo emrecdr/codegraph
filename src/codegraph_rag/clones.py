@@ -56,7 +56,7 @@ from codegraph.model import LOCALS
 from codegraph.words import words_of
 
 from . import cache, query, records, search
-from .model import Finding, file_of, name_of, outer_of, repo_of
+from .model import Finding, at_least_one, file_of, name_of, outer_of, repo_of
 from .once import Once
 
 if TYPE_CHECKING:
@@ -258,7 +258,7 @@ def similar(workspace: Workspace, definition: str, *, limit: int = 10, tests: bo
     weighed by how rare each is, where it uses `IMPORTS` or more; none in its own file, and none in a test unless
     `tests`. Leads to read, never links. `ValueError` for a limit below 1, which found none and said none is like it
     (the audit of 0.4.0)."""
-    query.at_least_one(limit=limit)
+    at_least_one(limit=limit)
     held = workspace.clones
     key = _definition(workspace, definition)
     allowed = {one for one in held.prints if file_of(one) != file_of(key) and (tests or not held.test(one))}
