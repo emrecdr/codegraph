@@ -117,6 +117,7 @@ _IMPORTERS = frozenset({"import_module", "__import__"})
 #: `contextlib.closing`, named once: its call gives a `closing` object, whose `__enter__` returns the argument (`with
 #: closing(x) as y`), never the argument itself (`link._Uses._from_passing`).
 CLOSING = "contextlib.closing"
+_CLOSED = CLOSING.rpartition(".")[2]
 #: The standard library's functions that return an object they are given (CPython 3.14), by the dotted name the file
 #: imports each by, with the methods a class here on the object's way may define to give back another (`copy` calls
 #: `__copy__`, or reduces the object and makes it again): `typing.cast(T, x)` returns `x`, declared a `T`;
@@ -135,6 +136,11 @@ PASSING: dict[str, tuple[str, ...]] = {
 }
 #: Their last names, by which the walk reads a call as one of theirs, as written (`_Walk._passed`, `_argument`).
 _PASSING = frozenset(name.rpartition(".")[2] for name in PASSING)
+#: `importlib.import_module`, whose call of a literal gives the module the literal names (`_module_of`): read so only
+#: where its callee is bound by an import and `link` finds it importlib's by the file's imports (`_Uses._member`,
+#: `_passing`), so a method or a function here of the name is no importlib's (`_Walk._made`, `_imported`; review round 1
+#: of 0.5.2: `loader.import_module("m").run()`, a method of a class here, ran `m.run`).
+IMPORT_MODULE = "importlib.import_module"
 #: A method whose first parameter is its class, so calling that makes the class's object.
 _MAKERS = frozenset({"__new__", "__init_subclass__", "__class_getitem__"})
 #: The pytest fixtures whose methods patch what a dotted string names: pytest's own `monkeypatch`, and pytest-mock's
@@ -461,6 +467,18 @@ class _Walk:
         that run there (`Graph._imported_as`)."""
         return callee[-1] in _PASSING and self._top_bound(scope, callee, line)
 
+    def _imported(self, scope: _Scope, call: ast.Call, line: int, owner: str) -> RawType | None:
+        """What a function's `return` of `import_module` of a literal gives (`_valued`), the module the literal names
+        (`_module_of`, `dynamic`), where the callee may be importlib's (`IMPORT_MODULE`), as `_may_pass` reads theirs:
+        its first name one the module's top binds, `via` the callee, which `link` reads by the file's imports
+        (`_Uses._passing`); None for any other, a method or a function here of the name among them (review round 1 of
+        0.5.2), and one a function's own import binds, a limit named. A name bound to it is read by its binding
+        (`_module_bound`, `_loaded`), the callee by its last name alone, a limit named."""
+        callee = _chain(call.func)
+        if callee is None or (parts := _module_of(call)) is None or not self._top_bound(scope, callee, line):
+            return None
+        return RawType(owner, line, "dynamic", parts, len(parts), True, via=callee)
+
     def _top_bound(self, scope: _Scope, chain: tuple[str, ...], line: int) -> bool:
         """Whether a dotted name's first name, read from `scope` at `line`, is one the module's top binds, never a
         function's, a class body's or a builtin's: a callee `link` reads by the file's imports (`_may_pass`), a
@@ -557,15 +575,15 @@ class _Walk:
     def _valued(self, scope: _Scope, value: ast.expr, line: int, owner: str) -> RawType:
         """The class of what a `return` (or a fixture's `yield`) gives, as `owner`'s, by the rules a binding is read
         by: a literal's or a display's type of Python's own; a call's result, the module `import_module` of a literal
-        names (`_module_of`), what a standard library function returns as given (`_passed`), a constructor's object or
+        names (`_imported`), what a standard library function returns as given (`_passed`), a constructor's object or
         a function's return (`_class_named`, `link` reads which, a helper's undeclared return among them); a local's
         class (`_ways_class`), or the module it is bound once to (`_module_bound`); a name of the module's top, its
         value (`VALUE_OF`: a singleton's object, read in `link` as the variable's); `unknown` for any other."""
         if (made := _literal(value)) is not None:
             return RawType(owner, line, "python", (made,), 0, True)
         if isinstance(value, ast.Call) and (callee := _chain(value.func)) is not None:
-            if (parts := _module_of(value)) is not None:
-                return RawType(owner, line, "dynamic", parts, len(parts), True)
+            if (module := self._imported(scope, value, line, owner)) is not None:
+                return module
             return self._call_value(scope, value, callee, line, owner)
         if not isinstance(value, ast.Name):
             return RawType(owner, line, *_UNKNOWN_TYPE)
@@ -1309,14 +1327,18 @@ class _Walk:
         """The way a loop's or a `with`'s target is bound, read from the bindings that reach its iterable or context
         manager, a name (codegraph 0.5.0, item 1): an element of the one container class they declare (`list[T]`,
         `dict[K, V]`'s keys, values or items), or what the one class they give declares `__enter__` returns
-        (`_ENTERING`, read in `link`); any other, a way of no class. A loop over a loop's target is read as deep as
-        `_ITEMS`."""
+        (`_ENTERING`, read in `link`), and where it is bound once to `closing(x)`, `x`, as `with closing(x) as y` reads
+        it (`_entered`, `_passed_use`; review round 1 of 0.5.2: `y = closing(Repo()); with y as z` read `z` as the
+        `closing` object's, `z.go()` outside, where CPython 3.14 runs `Repo.go`); any other, a way of no class. A loop
+        over a loop's target is read as deep as `_ITEMS`."""
         _kind, source, part, scope = how
         where, binder = self._where(scope, source.id, source.lineno)
         if depth >= _ITEMS or where != "local":
             return _OTHER
-        ways = _unpassed(self._resolved(self._reaching(binder, source.id, source), depth + 1))
+        ways = _unpassed(self._resolved(self._reaching(binder, source.id, source), depth + 1), _closing)
         if part in _ENTERING:
+            if len(ways) == 1 and ways[0][0] == "passed":
+                return ("passed", (*ways[0][1], part), *ways[0][2:])
             typed = _typed(ways)
             if typed is None or len(typed[1]) != 1:
                 return _OTHER
@@ -1437,16 +1459,19 @@ class _Walk:
         call: ast.Call,
     ) -> RawUse | None:
         """`Cls(...).m`: a member of the object a class makes, exactly that class's; `import_module("a.b").m`, a member
-        of the module the literal names (`_module_of`), as a name bound once to it is (the owner's approval of
-        2026-12-17: CPython 3.14 runs adk-review's `importlib.import_module("adk_review.judge.config").build_model()`,
-        which read as an outside class's object's member)."""
-        if (parts := _module_of(call)) is not None:
-            return RawUse(user, line, name, kind, "dynamic", (*parts, *members)[:PARTS], at=len(parts))
+        of the module the literal names (`_module_of`, as `classes`' one), as a name bound once to it is, where the
+        callee is bound by an import, the module's or the function's own, and `link` finds it importlib's by the file's
+        imports (`_Uses._member`; the owner's approval of 2026-12-17: CPython 3.14 runs adk-review's
+        `importlib.import_module("adk_review.judge.config").build_model()`, which read as an outside class's object's
+        member; review round 1 of 0.5.2: a method or a function here of the name is no importlib's)."""
         if (passed := self._passed(scope, call, line)) is not None:
             return RawUse(user, line, name, kind, "passed", members=members[:PARTS], classes=(passed,))
-        return self._object(
+        held = self._object(
             (user, line, name, kind), callee[:PARTS], ((scope, line),), False, members[:PARTS], kind == "call"
         )
+        if held is None or held.root not in ("module", "import") or (parts := _module_of(call)) is None:
+            return held
+        return replace(held, classes=(RawType("", line, "dynamic", parts, len(parts), True),))
 
     def _patch(
         self,
@@ -1650,12 +1675,19 @@ def _assigned_how(node: ast.Assign | ast.AnnAssign | ast.AugAssign, scope: _Scop
 
 def _unpassed(ways: list[_How], keep: Callable[[_How], bool] | None = None) -> list[_How]:
     """`ways`, each binding to a call that may return its argument read as a constructor's object (`made`), as it was
-    before such a call was read, but one `keep` keeps: with none, every one, for a `with` over a name bound so
-    (`_Walk._element`: `link` reads the standard library's as of no class known, `_UNTYPED`, `contextlib.closing`'s as
-    its `closing` object); with `_Walk._as_made`'s, each whose callee may be no such function, for a local's class."""
+    before such a call was read, but one `keep` keeps: with `_closing`, every one but `closing(x)`'s, for a `with` or a
+    loop over a name bound so (`_Walk._element`: `link` reads the standard library's others as of no class known,
+    `_UNTYPED`); with `_Walk._as_made`'s, each whose callee may be no such function, for a local's class."""
     if not _passes(ways):  # as most are
         return ways
     return [("made", *how[1:4]) if how[0] == "passed" and not (keep and keep(how)) else how for how in ways]
+
+
+def _closing(how: _How) -> bool:
+    """Whether a binding to a call that may return its argument is `contextlib.closing`'s by its last name as written,
+    whose `__enter__` returns it, kept so for a `with` over the name (`_Walk._element`); `link` reads which callee it
+    is by the file's imports (`_Uses._from_passing`)."""
+    return how[1][-1] == _CLOSED
 
 
 def _passes(ways: list[_How]) -> bool:

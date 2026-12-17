@@ -777,6 +777,33 @@ def test_a_call_that_may_return_its_argument_read_no_further_is_of_no_class_neve
     ]
 
 
+def test_a_with_over_a_name_bound_to_closing_binds_the_argument() -> None:
+    """Review round 1 of 0.5.2, checked under CPython 3.14: `y = closing(Cfg()); with y as z` binds `z` to the `Cfg`,
+    as `with closing(Cfg()) as z` does (`closing.__enter__` returns its thing), where `z.run()` read the `closing`
+    object's member, outside. A function here named `closing` (whose object's `__enter__` is read, as any object's)
+    and an `async with` (a `closing` has no `__aenter__`: TypeError) stay as they were."""
+    g = graph(
+        {
+            "m.py": (
+                "import contextlib\nfrom contextlib import closing\n"
+                "class Cfg:\n    def run(self):\n        pass\n    def close(self):\n        pass\n"
+                "def f():\n    y = closing(Cfg())\n    with y as z:\n        z.run()\n"
+                "    q = contextlib.closing(Cfg())\n    with q as r:\n        r.run()\n"
+                "def g():\n    def closing(x):\n        return x\n"
+                "    y = closing(Cfg())\n    with y as z:\n        z.run()\n"
+                "async def h():\n    y = closing(Cfg())\n    async with y as z:\n        z.run()\n"
+            )
+        }
+    )
+    found = [(one.user, one.name, one.status, one.symbol) for one in g.uses if one.name.endswith(".run")]
+    assert found == [
+        ("f", "z.run", "local", "m.py::Cfg.run"),
+        ("f", "r.run", "local", "m.py::Cfg.run"),
+        ("g", "z.run", "unresolved", ""),
+        ("h", "z.run", "external", ""),
+    ]
+
+
 NOTIFY = (
     "from lib import Outside, Remote\n"
     "class Base:\n    def send(self):\n        pass\n"

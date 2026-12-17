@@ -456,7 +456,9 @@ empty): a patch's target, checked by patching it under CPython.
   (`link._UNTYPED`, the owner's approval of 2026-12-17: 29 of adk-review's calls read `external`); `__import__`, the top
   package, as before. What `typing.cast(T, x)`, `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)`
   return is of the argument's class (`cast`'s declared `T`, a declaration), and `with contextlib.closing(x) as y` binds
-  `x` (`closing(x)` itself is a `closing` object), each by CPython 3.14: read by the callee's last name as written,
+  `x` (`closing(x)` itself is a `closing` object), as does `with y as z` over a name bound once to `closing(x)`
+  (`uses._Walk._element`, review round 1 of 0.5.2: read as the `closing` object's, outside), each by CPython 3.14: read
+  by the callee's last name as written,
   bound at the module's top (`uses._Walk._passed`, `RawType.via`, the root `passed`), and by its dotted name as the
   file imports it, no file here answering it (`uses.PASSING`, `_Uses._passing`), else as the callee's call's result;
   where a class here on the object's way, or below it where a subclass's object may be it, defines `__copy__`
@@ -631,7 +633,10 @@ empty): a patch's target, checked by patching it under CPython.
   neighbour whose definitions score best, `search.best_by_file`, by import either way). A record's JSON value
   (`record_to_json`) is keyed by its path, a hash of its text, `VERSION` and `cache.records_key()` (read once a process:
   the one read it makes, of this package's own modules), read back by `records.read`, None where any differs or the
-  code's source cannot be read; the caller keeps the JSON. The package's `__init__` imports its names at their first use
+  code's source cannot be read; the caller keeps the JSON. The value is in JSON's own shape, lists and dictionaries of
+  its own, so it reads back kept in memory or pickled too, and an edit to it changes nothing else (review round 1 of
+  0.5.2: `astuple`'s tuples read back as no record, and its `code` was the process's key itself). The package's
+  `__init__` imports its names at their first use
   (PEP 562), so `import codegraph_rag.repository`, and each interpreter of the records' pool, loads none of the
   workspace's queries; its three lists (the imports a type checker reads, `__all__`, `_FROM`) are held alike by the same
   test.

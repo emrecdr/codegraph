@@ -50,9 +50,11 @@ applyTo: "src/codegraph/**/*.py"
   left, never names compared after, as a renamed re-export or `self.compress.compress` breaks any comparison. An object
   whose type is a call or a name past a class, `Model.model_validate()`, is of no class here. A name bound once, by
   assignment, to `import_module` of a literal is the module it names (`uses.Root`'s `dynamic`, amb #1176), as is a call
-  of such a call's result; never one bound twice, beside a star, by `__import__` (the top package) or to a relative
-  name, any other `importlib.import_module` result of no class known, never outside (`link._UNTYPED`). What
-  `typing.cast`, `copy.copy`, `copy.deepcopy`, `dataclasses.replace` and `with contextlib.closing(x) as y` give is the
+  of such a call's result where the file's imports make the callee importlib's (`link._Uses._member`, `_passing`: a
+  method or a function here of the name is not, review round 1 of 0.5.2); never one bound twice, beside a star, by
+  `__import__` (the top package) or to a relative name, any other `importlib.import_module` result of no class known,
+  never outside (`link._UNTYPED`). What `typing.cast`, `copy.copy`, `copy.deepcopy`, `dataclasses.replace` and `with
+  contextlib.closing(x) as y` (or `with y as z`, `y = closing(x)`) give is the
   argument's class (`uses.PASSING`, `RawType.via`), by the callee's dotted name as the file imports it, none where a
   class here may give another or the argument is not read, never outside. A module-level function's undeclared return,
   and a fixture's, is the one class every `return` (a fixture's statement `yield`) gives by these rules

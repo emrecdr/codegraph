@@ -409,6 +409,44 @@ def test_import_module_s_result_read_as_no_module_is_of_no_class_never_outside()
     assert [one.user_id for one in g.callers("app/plugins.py::handler")] == ["run.py::chained"]
 
 
+def test_a_method_or_a_function_here_named_import_module_is_no_importlib_s() -> None:
+    """Review round 1 of 0.5.2, each checked under CPython 3.14: a call whose last name is `import_module` is
+    importlib's only where an import binds its first name, the module's or the function's own, and the file's imports
+    make it `importlib.import_module` (an alias among them); a method of the name (`ld.import_module`,
+    `loader.import_module`) or a function here of the name is no importlib's, and its result is read as any call's (a
+    typed parameter's method's return not read, a named limit). Each read as importlib's ran `app.plugins.handler`,
+    where CPython runs `Plugin.handler` or raises AttributeError on None."""
+    files = {
+        "app/__init__.py": "",
+        "app/plugins.py": "def handler():\n    pass\n",
+        "run.py": (
+            "import importlib as il\n"
+            "class Plugin:\n    def handler(self):\n        pass\n"
+            "class Loader:\n    def import_module(self, name) -> Plugin:\n        return Plugin()\n"
+            "loader = Loader()\n"
+            "def method(ld: Loader):\n    ld.import_module('app.plugins').handler()\n"
+            "def top():\n    loader.import_module('app.plugins').handler()\n"
+            "def made():\n    return loader.import_module('app.plugins')\n"
+            "def aliased():\n    il.import_module('app.plugins').handler()\n"
+            "def own():\n    import importlib\n    importlib.import_module('app.plugins').handler()\n"
+            "def returned():\n    return il.import_module('app.plugins')\n"
+            "def use():\n    made().handler()\n    returned().handler()\n"
+        ),
+        "other.py": "def import_module(name):\n    return None\ndef f():\n    import_module('app.plugins').handler()\n",
+    }
+    g = graph(files)
+    found = [(one.path, one.user, one.status, one.symbol) for one in g.uses if one.name.endswith(").handler")]
+    assert found == [
+        ("other.py", "f", "unresolved", ""),
+        ("run.py", "aliased", "local", "app/plugins.py::handler"),
+        ("run.py", "method", "unresolved", ""),
+        ("run.py", "own", "local", "app/plugins.py::handler"),
+        ("run.py", "top", "local", "run.py::Plugin.handler"),
+        ("run.py", "use", "local", "run.py::Plugin.handler"),
+        ("run.py", "use", "local", "app/plugins.py::handler"),
+    ]
+
+
 def test_a_decorator_a_signature_a_base_a_variable_s_value_and_the_module_s_own_code_each_use_their_names() -> None:
     """Who uses what: a decorator and an annotation are the decorated definition's, a base its class's (as `Inherit`
     resolves it), a value the variable's it is assigned to, and code at the module's top the module's own, by its

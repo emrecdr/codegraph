@@ -137,6 +137,7 @@ from .uses import (
     EITHER_OF,
     FIXTURE_VALUE,
     GETFIXTUREVALUE,
+    IMPORT_MODULE,
     NO_IDENTIFIER,
     PASSING,
     PATCHING,
@@ -1259,7 +1260,9 @@ _FINAL = {"re.compile": "re.Pattern", "re.match": "re.Match", "re.search": "re.M
 #: `dynamic`). So are those that return an object they are given (uses.py's `PASSING`), but `contextlib.closing`'s
 #: object, where the argument's class is not read: bound by an alias of the function, by a function's own import, or a
 #: name bound to two such calls.
-_UNTYPED = frozenset({"importlib.import_module", *PASSING}) - {CLOSING}
+_UNTYPED = frozenset({IMPORT_MODULE, *PASSING}) - {CLOSING}
+#: The functions a call that may return what it is given is read as, by the file's imports (`_Uses._passing`).
+_GIVING = (*PASSING, IMPORT_MODULE)
 #: The standard library's functions whose call's result is read apart from a class's object (`_member`, `_called`).
 _APART = frozenset({*_FINAL, *_UNTYPED})
 
@@ -1500,9 +1503,15 @@ class _Uses:
 
     def _member(self, path: str, raw: RawUse, place: _Place | _Reach, *, read: bool) -> list[_Reach]:
         """`raw.members` of the object `place` names a class of: an object of a final type of Python's own where a call
-        of `raw.chain` is `re`'s that returns one (`_FINAL`), of no class known where it is the standard library's that
-        says none (`_UNTYPED`: a member read is no use, a call unresolved), else of the class (`_object`)."""
+        of `raw.chain` is `re`'s that returns one (`_FINAL`), the module a literal names where it is
+        `importlib.import_module`'s (uses.py's `classes` one, `dynamic`: review round 1 of 0.5.2, read only so, never
+        by the callee's last name), of no class known where it is the standard library's that says none (`_UNTYPED`: a
+        member read is no use, a call unresolved), else of the class (`_object`)."""
         if called := self._called(path, raw.chain, _APART, place):
+            if called == IMPORT_MODULE and raw.classes:  # as a name bound to it is read (`_loaded`)
+                one = raw.classes[0]
+                chain = (*one.chain, *raw.members)[:PARTS_READ]
+                return self._reach(path, replace(raw, root="dynamic", chain=chain, members=(), at=one.at, classes=()))
             if called in _UNTYPED:
                 return [] if read else [_NOWHERE]
             return self._python((_FINAL[called],), raw.members, declared=False, read=read)
@@ -1530,15 +1539,17 @@ class _Uses:
 
     def _passing(self, path: str, via: tuple[str, ...]) -> str:
         """The standard library's function a call of `via` is, among those that return an object they are given
-        (uses.py's `PASSING`), as `_called` reads one, of the last name written: uses.py read its arguments by it
-        (`_Walk._argument`); "" for any other, a function here of the name among them."""
-        return self._called(path, via, [name for name in PASSING if name.rpartition(".")[2] == via[-1]])
+        (uses.py's `PASSING`) and `importlib.import_module` (`IMPORT_MODULE`, a function's `return` of it, uses.py's
+        `_imported`), as `_called` reads one, of the last name written: uses.py read its arguments by it
+        (`_Walk._argument`); "" for any other, a function or a method here of the name among them (review round 1 of
+        0.5.2: `loader.import_module("m")` was read as importlib's)."""
+        return self._called(path, via, [name for name in _GIVING if name.rpartition(".")[2] == via[-1]])
 
     def _given_back(self, path: str, one: RawType, called: str) -> _Typed:
         """The class of the object `called` returns, given one of the class `one` names: that class, of no class known
         where a class here on its way, or below it where a subclass's object may be it, defines a method by which
         `copy` gives back another (uses.py's `PASSING`: `Own.__copy__` returning a `Cfg`, CPython 3.14)."""
-        if (typed := self._class_of(path, one)) is None or not PASSING[called]:
+        if (typed := self._class_of(path, one)) is None or not PASSING.get(called):
             return typed
         cls = _classness(typed[0])[0]
         if self.kinds.get(cls) != "class":

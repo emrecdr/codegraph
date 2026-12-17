@@ -435,10 +435,11 @@ by patching it under CPython.
   neighbour whose definitions score best, `search.best_by_file`, by import either way). A record's JSON value
   (`record_to_json`) is keyed by its path, a hash of its text, `VERSION` and `cache.records_key()` (read once a process:
   the one read it makes, of this package's own modules), read back by `records.read`, None where any differs or the
-  code's source cannot be read; the caller keeps the JSON. The package's `__init__` imports its names at their first use
-  (PEP 562), so `import codegraph_rag.repository`, and each interpreter of the records' pool, loads none of the
-  workspace's queries; its three lists (the imports a type checker reads, `__all__`, `_FROM`) are held alike by the same
-  test.
+  code's source cannot be read; the caller keeps the JSON, in JSON's own shape, which reads back kept in memory or
+  pickled too, and whose edit changes nothing else (review round 1 of 0.5.2). The package's `__init__` imports its names
+  at their first use (PEP 562), so `import codegraph_rag.repository`, and each interpreter of the records' pool, loads
+  none of the workspace's queries; its three lists (the imports a type checker reads, `__all__`, `_FROM`) are held alike
+  by the same test.
 - Copies are leads with scores, never links (`clones.py`: `duplicates`, `duplicate_groups`, `similar`). Its cache,
   `rag.<repo>.clones.json`, holds per function, method and class two 8-byte hashes of its tree (`exact`; `renamed`,
   names numbered and literals reduced to their type), its statements of logic, the names its body loads that its file
