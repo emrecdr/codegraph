@@ -2002,8 +2002,8 @@ class _Uses:
             if strict and (self.on == "class" or not self._late(cls)):  # a patch its object may answer runs
                 return [self._stop(cls, False, past=True)]
             reached = self._outside(cls)
-            held = _EVERY_TYPE if self.on == "class" else _EVERY_OBJECT
-            return [] if read and reached == _NOWHERE and members[0] in held else [reached]
+            every = _EVERY_TYPE if self.on == "class" else _EVERY_OBJECT
+            return [] if read and reached == _NOWHERE and members[0] in every else [reached]
         variable = len(found) == 1 and len(members) > 1 and self.kinds.get(found[0]) == "variable"
         if variable and (held := self._attribute(cls, members[0], dispatch)) is not None:
             self.passed.append((found[0], len(members) - 1))
