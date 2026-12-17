@@ -382,8 +382,10 @@ empty): a patch's target, checked by patching it under CPython.
   (`_served`: each reaching its file
   by imports, a module imported by name or by a star among them, review round 2 of 0.5.0, and each below a conftest.py
   among them); review round 1 of 0.5.0; a fixture a stored `fixture(...)` call marks is one, `uses._fixture_call`); a
-  module's object one bare constructor makes once at its top, bound once, under no condition, with no `global` or star
-  import that may bind it again (Graphify's guards); a loop's element of a declared container (`list[T]`, `dict[K, V]`'s
+  module's object one bare constructor makes once at its top, bound once, by a bare name (a tuple's or a list's part is
+  its own element's, never the whole value's: review round 1 of 0.5.2, `(x,) = [Repo()]` read `x` as the list), under
+  no condition, with no `global` or star import that may bind it again (Graphify's guards); a loop's element of a
+  declared container (`list[T]`, `dict[K, V]`'s
   keys, values, items) and a `with`'s target by its context manager's declared `__enter__`. A tuple or list target
   given a tuple or list display of as many parts, no star on either side, binds each part as an assignment of its own
   would (`a, b = A(), B()` as `a = A()` and `b = B()`, CPython 3.14; `uses._paired`, nested ones alike, the walk and

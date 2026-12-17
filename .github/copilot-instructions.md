@@ -274,7 +274,8 @@ by patching it under CPython.
   or makes, read from the bindings that may reach the use, each giving the same (`uses._Flow`, codegraph 0.5.0, item 1,
   amb #1223-#1226): declared (`Annotated[T, ...]` as `T`, `uses._annotated`), constructed, each part of a tuple or list
   target given a display of as many parts with no star, as an assignment of its own (`a, b = A(), B()`, `uses._paired`,
-  the walk and `_Flow` alike; the owner's approval of 2026-12-17), `self`, `cls`, `super()`, an attribute every
+  the walk and `_Flow` alike; the owner's approval of 2026-12-17), never the whole value's at a module's top (review
+  round 1 of 0.5.2: `(x,) = [Repo()]` read `x` as the list), `self`, `cls`, `super()`, an attribute every
   declaration and `self.x =` of its classes agree on, a function's declared return and a method's on `self`, `cls` or
   its class by name (not on another object: a limit), a module-level function's undeclared return where every `return`
   gives one class by these rules (`uses._Walk._undeclared`; no decorator but `staticmethod`, `classmethod`,

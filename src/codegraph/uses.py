@@ -840,7 +840,10 @@ class _Walk:
                 self.given += (scope, "", one.id, alone, node.lineno)
         if scope.kind == "module":
             self.defined.update(names)
-            if id(node) in self.tops and (_singly(node) or isinstance(node, ast.AnnAssign)):
+            # the whole value a name's alone: a tuple's or a list's part is its own element's (`_at_top`), never the
+            # whole's (review round 1 of 0.5.2: `(x,) = [Repo()]` read `x` as the list, `x.go()` as Python's own)
+            whole = all(type(one) is ast.Name for one in targets)
+            if id(node) in self.tops and whole and (_singly(node) or isinstance(node, ast.AnnAssign)):
                 self.given += (scope, _SINGLETON, ",".join(names), node, node.lineno)
             if id(node) in self.tops:
                 self._at_top(node, targets, names, scope)

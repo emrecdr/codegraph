@@ -103,6 +103,26 @@ def test_a_tuple_given_literals_binds_each_name_to_python_s_own_type() -> None:
 
 
 @pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("(x,) = [Repo()]\n", ("local", REPO)),
+        ("[x] = (Repo(),)\n", ("local", REPO)),
+        ("(x,) = make()\n", ("unresolved", "")),
+        ("[x] = make()\n", ("unresolved", "")),
+    ],
+    ids=["a list display", "a tuple display", "a call's list", "a call's list, a list target"],
+)
+def test_a_tuple_target_at_the_module_s_top_is_never_the_whole_value(
+    code: str, expected: tuple[str, str | tuple[str, ...]]
+) -> None:
+    """Review round 1 of 0.5.2 (CPython 3.14 runs `Repo.save` each time): a tuple's or a list's part at the module's top
+    is its own element's, never the whole value's. `(x,) = [Repo()]` read `x` as the list, and `(x,) = make()` (a list
+    of `Repo`s) too, so `x.save()` was dropped as Python's own; 0.5.1 kept the second unresolved."""
+    g = graph({"m.py": MODELS + "def make():\n    return [Repo()]\n" + code + "def use():\n    x.save()\n"})
+    assert reached(g, "x.save") == expected
+
+
+@pytest.mark.parametrize(
     ("declared", "expected"),
     [
         ('Annotated[Repo, "x"]', ("local", REPO)),
