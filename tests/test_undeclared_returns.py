@@ -194,6 +194,33 @@ def test_an_undeclared_return_of_a_class_or_its_type_alias_is_the_class_itself()
     assert (on["kind().create"], on["kind_alias().create"], on["made().save"]) == ("class", "class", "object")
 
 
+def test_a_returned_alias_of_a_name_outside_is_not_read_as_a_class_outside() -> None:
+    """Review round 1 of 0.5.3: `L = loads; def through(): return L` read `through()` as the class outside `loads` is
+    taken for (`through().get()` external), where `return loads` stays unread, as a name outside may be a function. A
+    returned variable whose value is a class outside itself is not read either; an alias of a class here, and a
+    module's object of a class outside (`return DECODER`, `DECODER = JSONDecoder()`), are read as before."""
+    g = graph(
+        {
+            "m.py": "from json import JSONDecoder, loads\n"
+            "class Repo:\n    @classmethod\n    def create(cls):\n        pass\n"
+            "L = loads\nDec = JSONDecoder\nAlias = Repo\nDECODER = JSONDecoder()\n"
+            "def through():\n    return L\n"
+            "def through_alias():\n    return Dec\n"
+            "def here():\n    return Alias\n"
+            "def made():\n    return DECODER\n"
+            "def use():\n    through().get()\n    through_alias().decode()\n    here().create()\n"
+            "    made().decode()\n"
+        }
+    )
+    found = [(one.name, one.status, one.symbol) for one in g.uses if one.user == "use" and "()." in one.name]
+    assert found == [
+        ("through().get", "unresolved", ""),
+        ("through_alias().decode", "unresolved", ""),
+        ("here().create", "local", "m.py::Repo.create"),
+        ("made().decode", "external", ""),
+    ]
+
+
 def test_a_call_of_a_name_bound_to_a_class_a_function_returns_is_a_call_of_the_class() -> None:
     """Review round 1 of 0.5.3: `K = kind()`, `kind` returning `Repo`, binds the class itself, so `K.create()` ran
     `Repo.create` while `K()` reached the variable `K` alone, and `callers` of `Repo` and of its `__init__`, `impact`

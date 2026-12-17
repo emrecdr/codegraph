@@ -2202,14 +2202,18 @@ class _Uses:
         its one class or the class itself a type alias is; a class here itself (`return Repo`, `return Alias`, the
         owner's approval of 2026-12-17, CPython 3.14: `kind().create()` runs `Repo.create`, looked up on the class).
         None where the name reaches anything else: one outside the repository may be a function (`return loads`, a
-        limit, named)."""
+        limit, named), and so may a variable whose value is a name outside itself (`L = loads; return L`, review round
+        1 of 0.5.3: read as a class outside, `f().get()` was external), which is no class here."""
         reached = self._one_reach(path, one, one.chain[:-1])
         if reached is None or reached[0] != "local":
             return None
         symbol = reached[2]
         if (kind := self.kinds.get(symbol)) == "class":
             return f"{_ITSELF}{symbol}", False
-        return self._valued(symbol) if kind == "variable" else None
+        if kind != "variable" or (typed := self._valued(symbol)) is None:
+            return None
+        cls, on = _classness(typed[0])
+        return None if on == "class" and cls not in self.kinds else typed
 
     def _annotation(self, path: str, line: int, root: Root, chain: tuple[str, ...], at: int) -> list[_Reach]:
         """What a name reaches, read as an annotation of its line is, apart from the use being read: what that use
