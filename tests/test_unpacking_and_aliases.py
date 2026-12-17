@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import time
+
 import pytest
 from conftest import graph
 
@@ -256,7 +258,8 @@ def test_a_type_alias_of_a_union_declares_each_class(union: str) -> None:
         "type Alias[T] = list[T]",
         "Alias = Repo()",
         "def Make():\n    return Repo()\n\n\nAlias = Make",
-        "First = Repo\nAlias = First",
+        "First = Repo\nFirst = Other\nAlias = First",
+        "Alias = Loop\nLoop = Alias",
         "Made = Repo()\nAlias = Made.save",
     ],
     ids=[
@@ -271,15 +274,16 @@ def test_a_type_alias_of_a_union_declares_each_class(union: str) -> None:
         "a type statement with a type parameter",
         "an object",
         "a function",
-        "another alias, one deep, a limit",
+        "an alias of a name bound twice",
+        "a cycle",
         "a variable's value's member",
     ],
 )
 def test_a_name_bound_otherwise_than_as_a_type_alias_is_read_as_before(other: str) -> None:
     """An alias is read only where its name is bound once at the module's top, under no condition, with no star import
     or `global` that may bind it again, to one class's dotted name past `Annotated`, or a union `_union` reads: any
-    other is read as before, its object of no class known. An alias of an alias is not read (one deep): no chain of
-    aliases is followed by recursion. The alias in n.py beside it is read."""
+    other is read as before, its object of no class known; at each step of a chain too, and a chain that comes back to
+    itself names none (CPython 3.14 raises NameError at its first line). The alias in n.py beside it is read."""
     files = {
         "m.py": f"{MODELS}{other}\n\n\ndef use(r: Alias):\n    r.save()\n",
         "n.py": "class Mine:\n    def save(self):\n        return 4\n\n\nGood = Mine\n\n\n"
@@ -308,11 +312,46 @@ def test_a_value_a_type_alias_declares_or_makes_is_of_its_class() -> None:
     assert reached(g, "repo.save", "tests/test_m.py") == ("local", REPO)
 
 
-def test_chains_of_aliases_build_in_time_and_read_one_deep() -> None:
-    """An alias of an alias, or of an alias's member, is not read, so a chain of thousands builds without recursion
-    (no recursion over input); the first alias of the chain is read."""
-    for written in ("A{0} = A{1}", "A{0} = A{1}.x"):
+CHAINS = (
+    'Alias = Repo\nB = Alias\nC = B\nDepB = Annotated[Alias, "y"]\nTyped: TypeAlias = C\ntype Kind = C\n'
+    "Uni = Alias | Other\nPair = Repo | Other\nSame = Pair\n"
+)
+
+
+def test_a_chain_of_type_aliases_is_read_to_its_class() -> None:
+    """An alias of an alias, as deep as the code goes, is read as the alias it names is, each step bound as a one-step
+    alias is (the owner's approval of 2026-12-17), here or through an import, a union's or `Annotated`'s part too; each
+    checked under CPython 3.14: `C()`, `DepB()` and `Typed()` make a `Repo`, `C.save is Repo.save`, a function
+    returning `C` returns `Repo`, and `typing` reads `c: C` as `Repo`; `Kind()` (a `type` statement) and `Same()` (a
+    union) raise TypeError, each still declaring its class or classes."""
+    code = (
+        f"{MODELS}{CHAINS}\n\ndef use(r: Repo, c: C, d: DepB, t: Typed, k: Kind, u: Uni, s: Same):\n"
+        "    c.save()\n    d.save()\n    t.save()\n    k.save()\n    u.save()\n    s.save()\n"
+        "    C().save()\n    DepB().save()\n    Typed().save()\n    Kind().save()\n    Same().save()\n    C.save(r)\n"
+        "    kind().save(r)\n\n\ndef kind():\n    return C\n"
+    )
+    files = {
+        "m.py": code,
+        "n.py": "from m import C\nimport m\n\nD = C\nE = m.B\n\n\ndef use(r: D, e: E):\n    r.save()\n    e.save()\n",
+    }
+    g = graph(files)
+    declared = [reached(g, name) for name in ("c.save", "d.save", "t.save", "k.save", "u.save", "s.save")]
+    assert declared == [("local", REPO)] * 4 + [("ambiguous", (OTHER, REPO))] * 2
+    made = [reached(g, name) for name in ("C().save", "DepB().save", "Typed().save", "Kind().save", "Same().save")]
+    assert made == [("local", REPO)] * 3 + [("unresolved", "")] * 2
+    assert (reached(g, "C.save"), reached(g, "kind().save")) == (("local", REPO), ("local", REPO))
+    assert [one.on for one in g.uses if one.name in ("C.save", "kind().save") and one.kind == "call"] == ["class"] * 2
+    assert (reached(g, "r.save", "n.py"), reached(g, "e.save", "n.py")) == (("local", REPO), ("local", REPO))
+
+
+def test_chains_of_aliases_build_in_time_and_an_alias_s_member_is_not_read() -> None:
+    """A chain of thousands of aliases is read to its class with an explicit stack, never by recursion (no recursion
+    over input); an alias of an alias's member is not read, a limit, named: a variable's value's member is not read
+    where an alias is (`_Uses.naming`)."""
+    for written, last in (("A{0} = A{1}", ("local", REPO)), ("A{0} = A{1}.x", ("unresolved", ""))):
         lines = [MODELS, "A0 = Repo\n", *(written.format(at, at - 1) + "\n" for at in range(1, 3000))]
-        lines += ["\n\ndef use(r: A0, s: A2999):\n    r.save()\n    s.save()\n"]
+        lines += ["\n\ndef use(r: A0, s: A2999):\n    r.save()\n    s.save()\n    A2999().save()\n"]
+        started = time.perf_counter()
         g = graph({"m.py": "".join(lines)})
-        assert (reached(g, "r.save"), reached(g, "s.save")) == (("local", REPO), ("unresolved", ""))
+        assert time.perf_counter() - started < 5.0
+        assert (reached(g, "r.save"), reached(g, "s.save"), reached(g, "A2999().save")) == (("local", REPO), last, last)

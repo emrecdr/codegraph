@@ -1329,7 +1329,7 @@ class _Uses:
                 self.typed.setdefault(f"{path}::{one.owner}", []).append((path, one))
         self.values: dict[str, _Typed] = {}
         #: The classes each type alias names, by the alias's id (`_aliased`), and whether one is being read now
-        #: (`naming`), when no variable's value is read on the way, so no chain of aliases is followed.
+        #: (`naming`), when no variable's value is read on the way: a chain is read by `_alias_read`'s own stack.
         self.aliases: dict[str, tuple[tuple[str, bool], ...]] = {}
         self.naming = False
         #: While `_settle` reads values: the definitions whose reading waits on another's, read first, and the values
@@ -2021,7 +2021,8 @@ class _Uses:
     def _valued(self, variable: str) -> tuple[str, bool] | None:
         """What a variable's value is, read past it (`_members`): an object of one class (`_value`), or the class
         itself a type alias is (`Alias.make()`, CPython 3.14: `Alias.make is Repo.make`); none while a type alias's own
-        value is read (`naming`), so that no chain of aliases is followed by recursion."""
+        value is read (`naming`), so that no alias is read by recursion: an alias of an alias's member is not read (a
+        limit, named)."""
         if self.naming:
             return None
         if (typed := self._value(variable)) is not None:
@@ -2031,16 +2032,71 @@ class _Uses:
 
     def _aliased(self, symbol: str) -> tuple[tuple[str, bool], ...]:
         """The classes a type alias names (uses.py's `ALIASED`, the owner's approval of 2026-12-17), each with whether
-        the alias is a declared type's alone, never the class itself (a `type` statement, a union, `Optional`): read
-        where the alias was written by its name alone (`_class_read`'s `named`), a class here or one outside the
-        repository. None where any names no class: an alias of a function, of a variable's value or of another alias
-        reads as before, one deep, so no chain of aliases is followed by recursion (a limit, named)."""
-        return self._once(self.aliases, symbol, self._alias_read, symbol, held=False)
+        the alias is a declared type's alone, never the class itself (a `type` statement, a union, `Optional`, at any
+        step of a chain): a class here or one outside the repository, read by its name alone, or each class another type
+        alias it names gives, as deep as the chain goes (`_alias_read`, the owner's approval of 2026-12-17). None where
+        any names neither: an alias of a function, or of a variable's value's member, reads as before (`naming`, a
+        limit, named). Each read once, and kept as read: an alias's reading rests on no value `_settle` waits for, as
+        `naming` stops `_valued` and its `RawType`s name a module's names alone."""
+        if (held := self.aliases.get(symbol)) is None:
+            held = self._alias_read(symbol)
+        return held
 
     def _alias_read(self, symbol: str) -> tuple[tuple[str, bool], ...]:
-        """`_aliased`'s reading of a type alias's classes, none where any names no class."""
-        found = [self._class_read(path, one, named=True) for path, one in self.typed.get(f"{symbol}{ALIASED}", ())]
-        return () if None in found else tuple(one for one in found if one is not None)
+        """`_aliased`'s reading: each type alias an alias names read first, with an explicit stack, never by recursion
+        (no recursion over input: a chain of thousands builds), so each step holds the one-step alias's guards, bound
+        once at its module's top, under no condition, no star or `global` binding it again (uses.py's `_aliased`). One
+        that comes back to an alias being read names none, as Python raises NameError at the chain's first line."""
+        stack, steps = [symbol], {}
+        while stack:
+            top = stack[-1]
+            if top not in steps:
+                steps[top] = self._alias_steps(top)
+            held = steps[top]
+            waiting = next((one for one, _exact, alias in held or () if alias and one not in self.aliases), None)
+            if waiting is not None and waiting not in steps:  # read first; one in `steps` is on the stack: a cycle
+                stack.append(waiting)
+                continue
+            self.aliases[top] = () if held is None or waiting is not None else self._alias_classes(held)
+            stack.pop()
+        return self.aliases[symbol]
+
+    def _alias_steps(self, alias: str) -> list[tuple[str, bool, bool]] | None:
+        """What each part of a type alias's value names (uses.py's `ALIASED`: the one class, or a union's each), with
+        whether it was written as the class itself (`RawType.exact`) and whether it is another type alias, read in its
+        place (`_alias_classes`): read by its name alone, no variable's value read on the way (`naming`), a class here
+        or outside (`_reached_class`'s `named`); None where any names neither."""
+        found: list[tuple[str, bool, bool]] = []
+        naming, self.naming = self.naming, True
+        try:
+            for path, one in self.typed.get(f"{alias}{ALIASED}", ()):
+                if one.root == "unknown":
+                    return None
+                if len(reached := self._annotation(path, one.line, one.root, one.chain, one.at)) != 1:
+                    return None
+                if reached[0][0] == "local" and f"{reached[0][2]}{ALIASED}" in self.typed:
+                    found.append((reached[0][2], one.exact, True))
+                elif (held := self._reached_class(path, one, reached[0], named=True)) is not None:
+                    found.append((held[0], one.exact, False))
+                else:
+                    return None
+        finally:
+            self.naming = naming
+        return found
+
+    def _alias_classes(self, steps: list[tuple[str, bool, bool]]) -> tuple[tuple[str, bool], ...]:
+        """A type alias's classes from its parts (`_alias_steps`), each another alias's read already: a class a declared
+        type's alone where any step on its way was (`Kind = C` of `type C = Repo`), each once (`A | A` is `A`), none
+        where an alias a part names names none."""
+        found: list[tuple[str, bool]] = []
+        for one, exact, alias in steps:
+            if not alias:
+                found.append((one, not exact))
+            elif held := self.aliases[one]:
+                found += [(cls, only or not exact) for cls, only in held]
+            else:
+                return ()
+        return tuple(dict.fromkeys(found))
 
     def _alias_class(self, symbol: str, *, made: bool) -> tuple[str, bool] | None:
         """The class of an object a type alias declares (`self.repo: Alias`) or makes (`Alias()`), and whether a
@@ -2051,24 +2107,21 @@ class _Uses:
             return None
         return aliased[0][0], not made
 
-    def _once(self, cache: dict[Any, Any], key: object, read: Callable[..., Any], *args: Any, held: bool = True) -> Any:
+    def _once(self, cache: dict[Any, Any], key: object, read: Callable[..., Any], *args: Any) -> Any:
         """`cache[key]`, read once (`read(*args)`) and kept where no value the reading rests on waits to be read
-        (`_settle`), else read again once those are. `held`: None stands for it while it is read, so a reading that
-        rests on itself is none, and a reading not kept gives None; a type alias's classes (`_aliased`) hold nothing
-        while read, and a reading of them not kept is given as it is. One rule for the readings `_settle` may run
-        again: an attribute's class, a `RawType`'s, an alias's."""
+        (`_settle`), else read again once those are. None stands for it while it is read, so a reading that rests on
+        itself is none, and a reading not kept gives None. One rule for the readings `_settle` may run again: an
+        attribute's class, a `RawType`'s."""
         if key in cache:
             return cache[key]
         asked = len(self.needs)
-        if held:
-            cache[key] = None
+        cache[key] = None
         found = read(*args)
         if self.waiting is None or len(self.needs) == asked:
             cache[key] = found
-        elif held:
-            del cache[key]
-            return None
-        return found
+            return found
+        del cache[key]
+        return None
 
     def _attribute(self, cls: str, name: str, dispatch: bool) -> tuple[str, bool] | None:
         """The one class an attribute `name` of an object of `cls` is of: every declaration and assignment of it in the
@@ -2155,12 +2208,10 @@ class _Uses:
             return self._given_back(path, replace(one, via=()), called)
         return self._class_of(path, RawType(one.owner, one.line, "module", one.via, 0, True))
 
-    def _class_read(self, path: str, one: RawType, *, named: bool = False) -> tuple[str, bool] | None:
+    def _class_read(self, path: str, one: RawType) -> tuple[str, bool] | None:
         """`_class_of`'s reading, the class itself (`type[C]`, uses.py's `CLASS_OF`) or either (`EITHER_OF`) marked
         before it (`_ITSELF`, `_EITHER`), as a declaration says, whatever the class reads as. A variable a type alias
-        binds is read as its class (`_alias_class`). `named`, a type alias's own value (`_aliased`): a class here or
-        outside by its name alone, no variable's value read on the way (`naming`), never a function's return or
-        another alias's class."""
+        binds is read as its class (`_alias_class`)."""
         if one.chain and one.chain[-1] in (CLASS_OF, EITHER_OF):
             mark = _ITSELF if one.chain[-1] == CLASS_OF else _EITHER
             held = self._class_of(path, replace(one, chain=one.chain[:-1]))
@@ -2169,16 +2220,14 @@ class _Uses:
             return None
         if root == "python":
             return f"{_PYTHON_CLASS}{'|'.join(one.chain)}", not one.exact
-        naming, self.naming = self.naming, named
         reached = self._annotation(path, one.line, root, one.chain, one.at)
-        self.naming = naming
-        return self._reached_class(path, one, reached[0], named=named) if len(reached) == 1 else None
+        return self._reached_class(path, one, reached[0], named=False) if len(reached) == 1 else None
 
     def _reached_class(self, path: str, one: RawType, reached: _Reach, *, named: bool) -> _Typed:
         """`_class_read`'s reading of the one place a `RawType`'s name reaches: one outside (`_outside_class`), a
         function's return (`_value`, declared or not), a type alias's class (`_alias_class`), a class here; and a
-        module, where `import_module` of a literal names one here (`dynamic`, `_MODULE`). `named`, a type alias's own
-        value: never a function's return, another alias's class or a module."""
+        module, where `import_module` of a literal names one here (`dynamic`, `_MODULE`). `named`, a part of a type
+        alias's own value (`_alias_steps`): a class here or outside alone, never a function's return or a module."""
         status, target, symbol, _candidates, _dispatch = reached
         if status == "external":
             return self._outside_class(path, one)
