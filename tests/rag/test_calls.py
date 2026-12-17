@@ -251,6 +251,26 @@ def test_a_call_of_a_subclass_runs_its_base_s_init_in_another_repository(tmp_pat
     )
 
 
+def test_a_call_through_a_type_alias_of_another_repository_s_class_is_a_call_of_it(tmp_path: Path) -> None:
+    """codegraph reads `Made()` of `Made = Order` as a call of the class beside a read of the alias (the owner's
+    approval of 2026-12-17): the consumer's own graph finds the class outside, `external`, and the workspace reaches
+    it in the dependency, so the class's `__init__` lists the call, the read of the alias standing as the consumer's
+    own."""
+    repo(
+        tmp_path, "shared", {**SHARED, "src/shared/models.py": "class Order:\n    def __init__(self):\n        pass\n"}
+    )
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    files["service/make.py"] = "from shared import Order\n\nMade = Order\n\n\ndef make():\n    return Made()\n"
+    repo(tmp_path, "service", files)
+    workspace = Workspace.open(tmp_path)
+    make = "service/service/make.py::make"
+    found = callers(workspace, f"{ORDER}.__init__")
+    assert found.callers == (Affected(make, 1, (UseStep(make, 7, f"{ORDER}.__init__", "Made", "call", ORDER),)),)
+    made = [(one.kind, one.status, one.symbol) for one in workspace.uses if one.name == "Made"]
+    assert made == [("call", "local", ORDER)]
+
+
 def test_a_change_to_a_definition_reaches_what_may_run_or_use_it_beside_the_files(tmp_path: Path) -> None:
     """The owner's question of 2026-12-08, "if I change this function, which parts are affected": the definitions that
     may run or use it, in its repository and in each that depends on it, with the chain to each and the tests that

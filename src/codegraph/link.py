@@ -1435,6 +1435,8 @@ class _Uses:
             guarded = any(one[1] in _MARKED for one in reached)  # asked once a key, as `reached` is
             held = self.done[key] = (reached, tuple(self.passed), self.on, guarded)
         reached, passed, on, guarded = held
+        if raw.kind in _CALLS and not raw.members and len(reached) == 1 and (made := self._made(reached[0])):
+            reached, passed = (made,), (*passed, (reached[0][2], 0))  # `Alias()`: the alias read, the class called
         if guarded:  # Python's own: no use; guarded, a call kept
             calls = raw.kind in _CALLS  # (`_python`), or where a test file's class is, weighed by `_settled`
             reached = tuple(
@@ -1458,6 +1460,21 @@ class _Uses:
         rows = self._let_be(path, raw, rows) if raw.lenient else rows
         self.told, self.marked = on, guarded
         return rows
+
+    def _made(self, reached: _Reach) -> _Reach | None:
+        """What a call of a type alias that is the class itself runs (`Alias()`, the owner's approval of 2026-12-17,
+        the shape put to adk-review; CPython 3.14: it makes the class's object, its arguments passed on whole): the
+        class here, as a call of the class reaches it, so `callers`, a class call's `__init__`, `impact` and `diff`'s
+        misfits read it as `Repo()`; outside the repository where the class is, as its direct call is (`Alias.m()` is
+        read so). `of` reads the alias's variable beside it, as the definition passed (`self.writer` beside
+        `self.writer.run()`). None for any other reach, an alias Python does not call among them (a `type`
+        statement, a union, `Optional`: TypeError), whose call reaches its variable, as before."""
+        status, _target, symbol, _candidates, _dispatch = reached
+        if status != "local" or self.kinds.get(symbol) != "variable":
+            return None
+        if (held := self._alias_class(symbol, made=True)) is None:
+            return None
+        return ("local", "", held[0], (), False) if held[0] in self.kinds else _OUTSIDE
 
     def _let_be(self, path: str, raw: RawUse, rows: list[tuple]) -> list[tuple]:
         """A patch told to make a missing target or let it be (`RawUse.lenient`: `create=True`, `raising=False`): no use

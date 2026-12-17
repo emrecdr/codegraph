@@ -8,7 +8,7 @@ import time
 import pytest
 from conftest import graph
 
-from codegraph import Graph
+from codegraph import Changed, Graph, diff, impact
 
 MODELS = (
     "from typing import Annotated, Optional, TypeAlias, Union\n\n\n"
@@ -198,9 +198,9 @@ def test_a_type_alias_declares_its_class(form: str) -> None:
 @pytest.mark.parametrize("form", ALIASES)
 def test_a_call_of_a_type_alias_makes_its_class_s_object_where_python_calls_it(form: str) -> None:
     """`Alias()` makes the class's object, and `Alias.save` is the class's own (CPython 3.14), where the alias is the
-    class's name or typing's `Annotated` alias of it; a `type` statement's alias and a union raise TypeError when called
-    and AttributeError for a member, so their calls read no class, as before, though each declares the class. The call
-    of the alias itself still reaches the alias's variable, never the class (a limit, named)."""
+    class's name or typing's `Annotated` alias of it, so its call is a call of the class (the owner's approval of
+    2026-12-17); a `type` statement's alias and a union raise TypeError when called and AttributeError for a member,
+    so their calls read no class, as before, though each declares the class: the call reaches the alias's variable."""
     code = (
         f"{MODELS}{ALIASES[form]}\n\n\ndef use(r: Repo, declared: Alias):\n    declared.save()\n    Alias().save()\n"
         "    made = Alias()\n    made.save()\n    Alias.save(r)\n"
@@ -211,9 +211,124 @@ def test_a_call_of_a_type_alias_makes_its_class_s_object_where_python_calls_it(f
     assert reached(g, "declared.save") == ("local", REPO)
     assert [reached(g, name) for name in ("Alias().save", "made.save", "Alias.save")] == [expected] * 3
     assert {(one.status, one.symbol) for one in g.uses if (one.name, one.kind) == ("Alias", "call")} == {
-        ("local", "m.py::Alias")
+        ("local", "m.py::Repo" if called else "m.py::Alias")
     }
+    assert [(one.name, one.line) for one in g.callers("m.py::Repo")] == (
+        [("Alias", 22), ("Alias", 23)] if called else []
+    )
     assert [one.on for one in g.uses if one.name == "Alias.save" and one.kind == "call"] == ["class" if called else ""]
+
+
+ALIAS_CALLS = {
+    "m.py": "from json import JSONDecoder\nfrom typing import Annotated\n\n\n"
+    "class Repo:\n    def __init__(self, a=1):\n        self.a = a\n\n\n"
+    'Alias = Repo\nDep = Annotated[Repo, "x"]\nB = Alias\ntype Kind = Repo\nUni = Repo | None\n'
+    "Decoder = JSONDecoder\n\n\n"
+    "def use():\n    Repo()\n    Alias(a=2)\n    Dep()\n    B()\n    Kind()\n    Uni()\n    Decoder()\n"
+    "    JSONDecoder()\n",
+    "n.py": "from m import Alias\nimport m\n\n\ndef far():\n    Alias()\n    m.B()\n",
+}
+
+
+def test_a_call_through_a_type_alias_is_a_call_of_the_class() -> None:
+    """`Alias()` gives the records `Alias.save()` gives (the owner's approval of 2026-12-17, the shape put to
+    adk-review): a `read` of the alias's variable, the definition passed by the name written up to it, and the call
+    reaching the class as `Repo()`'s does, with `Repo()`'s `on` and the call's arguments; so `callers` of the class
+    and of its `__init__` list it, and its caller's `callees` the class; through a chain, `Annotated` and an import
+    too. An alias of a class outside is read as a direct call of the class is, `external`, beside the read, as
+    `Alias.m()` is. A `type` statement's or a union's call is one call reaching the variable, as before. Checked under
+    CPython 3.14: `Alias(a=2).a == 2`, `Dep()`, `B()` and `Decoder()` make the class's object, and `Kind()` and
+    `Uni()` raise TypeError."""
+    g = graph(ALIAS_CALLS)
+    found = {
+        (one.path, one.name, one.kind): (one.status, one.symbol, one.on, one.arguments)
+        for one in g.uses
+        if one.user in ("use", "far") and one.kind in ("call", "read")
+    }
+    repo = ("local", "m.py::Repo", "", ())
+    assert found == {
+        ("m.py", "Repo", "call"): repo,
+        ("m.py", "Alias", "call"): ("local", "m.py::Repo", "", ("a",)),
+        ("m.py", "Alias", "read"): ("local", "m.py::Alias", "", ()),
+        ("m.py", "Dep", "call"): repo,
+        ("m.py", "Dep", "read"): ("local", "m.py::Dep", "", ()),
+        ("m.py", "B", "call"): repo,
+        ("m.py", "B", "read"): ("local", "m.py::B", "", ()),
+        ("m.py", "Kind", "call"): ("local", "m.py::Kind", "", ()),
+        ("m.py", "Uni", "call"): ("local", "m.py::Uni", "", ()),
+        ("m.py", "Decoder", "call"): ("external", "", "", ()),
+        ("m.py", "Decoder", "read"): ("local", "m.py::Decoder", "", ()),
+        ("m.py", "JSONDecoder", "call"): ("external", "", "", ()),
+        ("n.py", "Alias", "call"): repo,
+        ("n.py", "Alias", "read"): ("local", "m.py::Alias", "", ()),
+        ("n.py", "m.B", "call"): repo,
+        ("n.py", "m.B", "read"): ("local", "m.py::B", "", ()),
+    }
+    callers = [(one.user, one.name) for one in g.callers("m.py::Repo")]
+    assert callers == [
+        ("use", "Repo"),
+        ("use", "Alias"),
+        ("use", "Dep"),
+        ("use", "B"),
+        ("far", "Alias"),
+        ("far", "m.B"),
+    ]
+    assert [(one.user, one.name) for one in g.callers("m.py::Repo.__init__")] == callers
+    assert [one.name for one in g.callees("m.py::use") if one.symbol == "m.py::Repo"] == ["Repo", "Alias", "Dep", "B"]
+    assert "m.py::use" in g.used_by("m.py::Alias")
+
+
+def test_a_decorator_through_a_type_alias_is_read_as_a_call_of_it() -> None:
+    """A decorator is a call (`model._CALLS`): `@Alias` calls the class with the function, as `@Repo` does (CPython
+    3.14), so it is among the class's callers, the alias's variable read beside it; `@cache` of `cache =
+    functools.cache` is read as `@functools.cache` is, outside, beside the read. The definitions each decorates are
+    signed as before: none but the one `functools.cache` decorates by its own name (sign.py reads the name)."""
+    g = graph(
+        {
+            "m.py": "import functools\n\n\nclass Repo:\n    def __init__(self, f):\n        self.f = f\n\n\n"
+            "Alias = Repo\ncache = functools.cache\n\n\n@Alias\ndef wrapped():\n    pass\n\n\n"
+            "@cache\ndef cached(a):\n    pass\n\n\n@functools.cache\ndef straight(a):\n    pass\n"
+        }
+    )
+    decorated = ("cached", "straight", "wrapped")
+    found = [(one.user, one.kind, one.status, one.symbol) for one in g.uses if one.user in decorated]
+    assert found == [
+        ("cached", "decorator", "external", ""),
+        ("cached", "read", "local", "m.py::cache"),
+        ("straight", "decorator", "external", ""),
+        ("wrapped", "decorator", "local", "m.py::Repo"),
+        ("wrapped", "read", "local", "m.py::Alias"),
+    ]
+    assert [one.user for one in g.callers("m.py::Repo")] == ["wrapped"]
+    assert [(one.qualname, one.signed) for one in g.symbols if one.kind == "function"] == [
+        ("cached", False),
+        ("straight", True),
+        ("wrapped", False),
+    ]
+
+
+def test_a_change_reads_a_call_through_a_type_alias_as_a_call_of_the_class() -> None:
+    """`diff` checks `Alias(a=1)` against the class's made signature as it checks `Repo(a=1)` (CPython 3.14: TypeError,
+    unexpected keyword argument 'a', once `__init__` takes `b`); finds nothing broken where the alias names the class
+    renamed and its call is unchanged (CPython 3.14 runs it), and the call broken where the alias is removed (its read,
+    paired with the head's call, lost the variable: ImportError); and `impact` of a changed `__init__` reaches the
+    alias's caller."""
+    files = {
+        "m.py": "class Repo:\n    def __init__(self, a=1):\n        self.a = a\n\n\nAlias = Repo\n",
+        "u.py": "from m import Alias\n\n\ndef run():\n    return Alias(a=1)\n",
+    }
+    taking_b = files["m.py"].replace("a=1):\n        self.a = a", "b=1):\n        self.b = b")
+    delta = diff(graph(files), graph({**files, "m.py": taking_b}))
+    misfits = [(one.use.user, one.use.name, one.symbol, one.why, one.name) for one in delta.misfits]
+    assert misfits == [("run", "Alias", "m.py::Repo.__init__", "unknown keyword", "a")]
+    renamed = files["m.py"].replace("Repo", "Store")
+    delta = diff(graph(files), graph({**files, "m.py": renamed}))
+    assert (delta.broken_uses, delta.broken_imports, delta.ambiguous, delta.possibly_broken) == ((), (), (), ())
+    delta = diff(graph(files), graph({**files, "m.py": files["m.py"].replace("Alias = Repo\n", "")}))
+    assert [(one.head.name, one.head.kind, one.lost) for one in delta.broken_uses] == [("Alias", "call", "m.py::Alias")]
+    base, head = graph(files), graph({**files, "m.py": files["m.py"].replace("self.a = a", "self.a = a + 1")})
+    found = impact(base, head, {"m.py": Changed(base=((3, 3),), head=((3, 3),))})
+    assert [one.definition for one in found.users] == ["u.py::run"]
 
 
 @pytest.mark.parametrize(
