@@ -5,6 +5,7 @@ description = "A small, deterministic graph of a Python repository's code, from 
 readme = "README.md"
 # Apache-2.0, the owner's choice of 2026-12-09. The distribution is `codegraph-ast`: PyPI's `codegraph` is another
 # author's project, so the import names `codegraph` and `codegraph_rag` stay and only the name pip installs changed.
+authors = [{ name = "Emre Camdere" }]
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.14,<3.15"
@@ -32,7 +33,7 @@ dev = ["pytest>=8.0", "ruff==0.17.7", "pyrefly==1.5.3"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-filterwarnings = ["error"]  # a warning is a fault: parsing must silence its own
+filterwarnings = ["error"] # a warning is a fault: parsing must silence its own
 
 [tool.uv]
 # A release is taken three days after it is published, never sooner.
@@ -45,7 +46,26 @@ extend-exclude = ["docs/project-records"]
 target-version = "py314"
 
 [tool.ruff.lint]
-select = ["E", "F", "W", "I", "B", "UP", "N", "ARG", "RUF", "BLE001", "SIM", "RET", "C4", "PIE", "PT", "C90", "PERF", "FURB"]
+select = [
+    "E",
+    "F",
+    "W",
+    "I",
+    "B",
+    "UP",
+    "N",
+    "ARG",
+    "RUF",
+    "BLE001",
+    "SIM",
+    "RET",
+    "C4",
+    "PIE",
+    "PT",
+    "C90",
+    "PERF",
+    "FURB",
+]
 ignore = ["SIM112", "PT018"]
 
 [tool.ruff.lint.mccabe]
