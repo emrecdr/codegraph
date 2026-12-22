@@ -23,13 +23,13 @@ build-backend = "hatchling.build"
 
 [project.optional-dependencies]
 # The MCP server of codegraph_rag, at the version the three repositories share (adk-spec pins the same).
-mcp = ["mcp==2.3.0"]
+mcp = ["mcp==2.4.0"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/codegraph", "src/codegraph_rag"]
 
 [dependency-groups]
-dev = ["pytest>=8.0", "ruff==0.17.7", "pyrefly==1.5.3"]
+dev = ["pytest>=8.0", "ruff==0.17.8", "pyrefly==1.5.3"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
