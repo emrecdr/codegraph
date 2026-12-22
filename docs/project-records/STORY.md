@@ -1,0 +1,51 @@
+# Project story
+
+<!--
+How the project got here. Add one entry when a milestone closes, the direction changes or a phase is abandoned.
+Not for each pull request. At most ten lines for each entry. Newest entry last. Link to records, do not repeat them.
+
+Format:
+  YYYY-MM-DD: milestone name (commit)       <- write this line as a level-two heading
+  - Where we stood:
+  - What we set out to do:
+  - What happened:
+  - What changed our mind:                  <- link the decisions, incidents and lessons
+  - Where we stand now:
+-->
+
+## 2026-11-27: v1 and v0.2 (d19c257)
+- Where we stood: adk-review resolved imports with its own resolver, `core/blast.py` (`8c26f0e`).
+- What we set out to do: one deterministic graph library that adk-spec and adk-review both build on (`d19c257`).
+- What happened: v1 shipped with a PageRank ranking. Its one review round moved ranking to the callers and took adk-review's resolution rules, with a golden file both tools run (`8c26f0e`). v0.2 kept the graph in `.codegraph/` (`2304838`).
+- What changed our mind: decision `2026-12-22-ranking-left-to-callers`.
+- Where we stand now: a plain lookup library; each caller ranks.
+
+## 2026-12-08: codegraph_rag 0.3.0 and imports by run path (e20f651)
+- Where we stood: one repository's graph at a time.
+- What we set out to do: answer questions about several repositories at once, by the owner's decisions of 2026-12-08 (`e20f651`).
+- What happened: `codegraph_rag` 0.3.0 (`e20f651`). Embeddings were measured and none passed the owner's gate (`e26662e`). An import resolves only from the folders a run puts on the path (`527a24c`). 0.4.0 with schema 3 (`2bc4fec`).
+- What changed our mind: decisions `2026-12-22-search-without-embeddings` and `2026-12-22-imports-resolve-from-run-path`.
+- Where we stand now: cross-repository answers from codegraph's own resolution.
+
+## 2026-12-10: licence, name and the first tag (v0.4.1)
+- What happened: Apache-2.0 and the distribution renamed `codegraph-ast` (`bcfdf8e`). From 0.4.1, each release is an annotated tag on `main` (`CLAUDE.md`, section "What this is").
+- What changed our mind: decision `2026-12-22-distribution-named-codegraph-ast`.
+
+## 2026-12-16: 0.5.0, adk-review's code map (v0.5.0)
+- What we set out to do: make codegraph adk-review's code map (`CLAUDE.md` cites amb #1214/#1215).
+- What happened: schema 4 with signatures, call arguments and misfits, a review-ready impact view, and receiver types from declared evidence (`CLAUDE.md`, section "Architecture").
+- Where we stand now: adk-review pins codegraph by commit and tag.
+
+## 2026-12-17: 0.5.1 to 0.5.3 (v0.5.3)
+- What happened: declared unions read as candidates (0.5.1, amb #1294). One-repository search for adk-spec, `codegraph_rag.repository` (0.5.2, amb #1316). Type aliases and `__main__.py` words (0.5.3, amb #1370).
+- Where we stand now: both tools pin v0.5.3.
+
+## 2026-12-18: CI on develop alone (c677f32)
+- What happened: the `ci` workflow runs on pushes to `develop` and pull requests into it, never on `main`.
+- What changed our mind: decision `2026-12-22-ci-on-develop-only`.
+
+## 2026-12-22: project records added
+- Where we stood: the project works, and its history is in Git and in `CLAUDE.md`.
+- What we set out to do: keep decisions, rejected options and lessons where every coding agent finds them.
+- What happened: the records system was added. See decision `2026-12-22-project-records`.
+- Where we stand now: the path up to today is in the entries above, from Git history and `CLAUDE.md`.

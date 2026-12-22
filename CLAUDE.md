@@ -2,6 +2,8 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+@AGENTS.md
+
 ## What this is
 
 `codegraph` is a library (no CLI) that builds a deterministic graph of a Python repository from the files' text, using
@@ -788,5 +790,6 @@ with `.github/skills/simplify` and `.github/skills/code-review`, which state the
 - GitHub Copilot is supported beside Claude Code: `.github/copilot-instructions.md` states this file's rules (change the
   two together), `.github/instructions/` holds path-specific rules (the two packages' source, tests, the golden file,
   workflows), `.github/agents/` a developer and a reviewer, `.github/skills/` the procedures (validate-change, with its
-  `corpus_diff.py`; rag-benchmark; add-golden-case; cpython-ground-truth; simplify; code-review; release), and
+  `corpus_diff.py`; rag-benchmark; add-golden-case; cpython-ground-truth; simplify; code-review; release; and
+  record-decision, record-problem and audit-records for `docs/project-records/`), and
   `.github/workflows/copilot-setup-steps.yml` the cloud agent's environment.

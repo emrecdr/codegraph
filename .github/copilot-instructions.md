@@ -536,3 +536,10 @@ version in codegraph, adk-spec and adk-review, moved in all three together. The 
 Python 3.14 syntax such as `except A, B:` (PEP 758): it is valid. No static number that describes the current state (a
 count of tests, cases, files or lines, a run time) goes in a comment, a docstring or a doc where the text works without
 it; name the thing, or the constant or command that gives it; a measured result that explains a rule stays.
+
+## Project records
+
+`AGENTS.md` says when to read and write the records in `docs/project-records/`. When you review a pull request, report these two problems:
+
+- A change that breaks a hard rule, or goes against an accepted decision, in `docs/project-records/`.
+- A choice between real alternatives that has no decision record and no `Decision:` line.

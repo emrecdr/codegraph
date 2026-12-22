@@ -78,6 +78,7 @@ def test_a_symbol_has_an_id_by_its_file_and_name() -> None:
     assert _by_name(graph({"pkg/io.py": SOURCE}))["Reader.read"].id == "pkg/io.py::Reader.read"
 
 
+# Guards RULE-003 in docs/project-records/HARD_RULES.md.
 def test_the_graph_holds_no_source_text_beyond_names_paths_and_lines() -> None:
     """The rule both tools agreed: no docstring, signature, default or literal value."""
     text = graph({"pkg/io.py": SOURCE}).to_json()

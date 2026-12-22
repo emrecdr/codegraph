@@ -7,10 +7,13 @@ from __future__ import annotations
 
 import ast
 import sys
+import tomllib
 from pathlib import Path
 
 SRC = Path(__file__).parents[2] / "src"
 EXTRA = {"mcp", "pydantic"}
+#: The standard library's modules that reach the network, none of which codegraph imports.
+NETWORK = {"socket", "ssl", "http", "urllib", "ftplib", "smtplib", "imaplib", "poplib", "xmlrpc"}
 
 
 def imported(path: Path) -> set[str]:
@@ -26,6 +29,18 @@ def imported(path: Path) -> set[str]:
 def test_codegraph_never_imports_codegraph_rag() -> None:
     for path in (SRC / "codegraph").glob("*.py"):
         assert "codegraph_rag" not in imported(path), path.name
+
+
+# Guards RULE-004 in docs/project-records/HARD_RULES.md.
+def test_codegraph_imports_the_standard_library_alone_none_of_its_network_modules_and_declares_no_dependency() -> None:
+    """v1's rule (d19c257): no dependency and no network. Every import of codegraph's is the standard library's or its
+    own, none of the modules that reach the network, and the project declares no runtime dependency: the MCP server's
+    are the optional extra's."""
+    allowed = (set(sys.stdlib_module_names) - NETWORK) | {"codegraph"}
+    for path in (SRC / "codegraph").glob("*.py"):
+        assert imported(path) <= allowed, (path.name, imported(path) - allowed)
+    project = tomllib.loads((SRC.parent / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert project["dependencies"] == []
 
 
 def test_codegraph_rag_imports_the_standard_library_and_codegraph_and_its_server_the_extra() -> None:

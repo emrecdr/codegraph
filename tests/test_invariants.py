@@ -169,6 +169,7 @@ def test_a_tree_made_at_random_holds_what_every_graph_holds(first: int) -> None:
         _holds(tree(seed), seed)
 
 
+# Guards RULE-001 in docs/project-records/HARD_RULES.md.
 def test_the_same_trees_give_the_same_bytes_under_every_hash_seed() -> None:
     """A set's order changes with each process's hash seed, so a graph that let one through would differ from run to
     run while every test in one process passed (the Graphify audit)."""

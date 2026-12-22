@@ -16,6 +16,7 @@ from codegraph.extract import extract
 CASES = json.loads((Path(__file__).parent / "golden" / "resolution.json").read_text(encoding="utf-8"))["cases"]
 
 
+# Guards RULE-002 in docs/project-records/HARD_RULES.md.
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
 def test_a_golden_case_resolves_as_both_tools_agree(case: dict) -> None:
     g = build(case["files"], commit="golden", config=case.get("config"))

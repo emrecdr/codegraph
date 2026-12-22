@@ -74,6 +74,7 @@ def test_a_src_layout_resolves_by_the_paths_suffix_where_its_project_is_packaged
     assert (held.target, held.symbol, held.status) == ("src/pkg/mod.py", "src/pkg/mod.py::f", "local")
 
 
+# Guards RULE-002 in docs/project-records/HARD_RULES.md.
 def test_a_name_two_files_could_be_is_ambiguous_never_guessed() -> None:
     """CPython: `python -m y.main` from x imports x/utils.py, `-m x.y.main` from the top utils.py."""
     g = graph({"utils.py": "", "x/utils.py": "", "x/y/main.py": "import utils\n"})
