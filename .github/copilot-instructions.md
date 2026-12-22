@@ -516,7 +516,8 @@ far it has got, what stopping would lose and what it recommends; every approved 
 together: a task approved while `develop` is open joins it and a release in flight waits for it, and the release waits
 for each approved task still in progress or unable to join yet unless the owner explicitly approves releasing the rest
 apart, the agent asking and saying why; a task not approved yet stays on its branch. A fix that cannot wait branches
-from `main`, with the owner's word, under the same steps. (7) Once `main` holds the work, each merged feature branch is
+from `main`, with the owner's word, under the same steps: its CI runs through a pull request into `main`, `main`
+fast-forwards to the commit that pull request passed, and `develop` then takes it in. (7) Once `main` holds the work, each merged feature branch is
 deleted here and on origin, with its worktree and the temporary files the work made, then the clean state is checked:
 `main` and `develop` match `origin` and nothing the work made is left; any other branch, worktree or stash is reported,
 never deleted; `develop` stays. The simplest design that does what was asked comes first; a harder one is named as an
@@ -533,7 +534,9 @@ Docstrings and comments say *why*, and cite the review or the measurement behind
 `codegraph:` or `ci:`; the body gives the rationale and where it came from. A change to a path
 `docs/project-records/tools/gate-paths.txt` lists carries a `Decision:` line, with `Rejected:` where an
 option was turned down, or `Docs-Impact: none, <reason>` where no choice was made: in the commit message on a push, in
-a pull request's description; `project-records.yml` checks it on each push to `develop` and each pull request. Actions in workflows are pinned by commit
+a pull request's description; `project-records.yml` checks it on each push to `develop` and each pull request, beside
+the records themselves (`AGENTS.md`); a decision record changed while still `proposed` fails it. Actions in workflows
+are pinned by commit
 SHA with the tag in a comment, under `permissions: contents: read` and `persist-credentials: false`; uv at a release
 the pinned setup-uv holds a checksum for. Python, uv, the cooldown and every shared tool or package stay at one
 version in codegraph, adk-spec and adk-review, moved in all three together. The code uses

@@ -31,6 +31,6 @@ Write the ID line as a level-two heading.
 - Enforced by: `tests/test_symbols.py`
 
 ## RULE-004: No runtime dependency and no network
-- Rule: The package `codegraph` MUST use only the standard library, and `dependencies` MUST stay empty.
+- Rule: The package `codegraph` MUST use only the standard library and none of its modules that reach the network, and `dependencies` MUST stay empty.
 - Why: Not recorded. The rule was set in v1 (`d19c257`), by the owner's decisions of 27 November 2026.
 - Enforced by: `tests/rag/test_boundaries.py`

@@ -6,6 +6,7 @@ workspace holds are read, none is known in advance)."""
 from __future__ import annotations
 
 import ast
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -71,6 +72,20 @@ def test_codegraph_imports_the_standard_library_alone_none_of_its_network_module
         assert not dotted(path) & NETWORK_PARTS, (path.name, dotted(path) & NETWORK_PARTS)
     project = tomllib.loads((SRC.parent / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["dependencies"] == []
+
+
+# Guards RULE-004 in docs/project-records/HARD_RULES.md.
+def test_importing_codegraph_loads_no_network_module() -> None:
+    """A standard module that is none of the network's may load one (CPython 3.14: `logging.config` loads `socket`,
+    `xml.sax.saxutils` loads `urllib.request` and `ssl`, `mailbox` loads `socket`), which no list of names keeps up
+    with (round 2 of the code review of the work since 0.5.3): a fresh interpreter that imports each of codegraph's
+    modules holds none of them."""
+    modules = sorted(path.stem for path in (SRC / "codegraph").glob("*.py") if path.stem != "__init__")
+    names = ["codegraph", *(f"codegraph.{stem}" for stem in modules)]
+    code = f"import importlib, sys\nfor name in {names!r}:\n    importlib.import_module(name)\nprint(*sys.modules)"
+    run = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, check=True)
+    loaded = {name.split(".")[0] for name in run.stdout.split()}
+    assert not loaded & NETWORK, sorted(loaded & NETWORK)
 
 
 def test_codegraph_rag_imports_the_standard_library_and_codegraph_and_its_server_the_extra() -> None:

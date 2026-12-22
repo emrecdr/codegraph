@@ -1,6 +1,6 @@
 ---
 title: "The ci workflow runs on pushes to develop and pull requests into it, never on main"
-status: accepted
+status: superseded
 date: 2026-12-22
 applies_to:
   - ".github/workflows/ci.yml"
@@ -11,7 +11,7 @@ rejected:
   - "A pull request from develop into main - more steps for each release, and CI still runs twice (the same discussion)"
 revisit_when: "main receives a commit that develop's CI did not pass, or a fix branched from main needs CI without a pull request"
 supersedes: []
-superseded_by:
+superseded_by: 2026-12-22-ci-on-develop-and-pull-requests
 ---
 
 ## Context

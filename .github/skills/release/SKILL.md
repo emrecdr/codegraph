@@ -1,6 +1,6 @@
 ---
 name: release
-description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit on a branch in the project's style, review it as CLAUDE.md asks, push develop and wait for the ci workflow on Windows, Ubuntu and macOS, then fast-forward main, clean up, and tell adk-spec and adk-review. Use when a validated change is ready to leave the working tree.
+description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit on a branch in the project's style, review it as CLAUDE.md asks, push develop and wait for every workflow run on the pushed commit (ci on Windows, Ubuntu and macOS among them), then fast-forward main, clean up, and tell adk-spec and adk-review. Use when a validated change is ready to leave the working tree.
 ---
 
 # Release
@@ -20,7 +20,8 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
 2. **Gate.** Run `.github/skills/validate-change` in full.
 3. **Commit** on a feature branch cut from `develop`, never straight on `main` (a fix that cannot wait branches from
    `main`, with the owner's word, its CI run through a pull request into `main`, as `ci.yml` runs on pushes to
-   `develop` and on pull requests into `develop` or `main` alone, and `develop` then takes it in). The subject starts `codegraph:` (or `ci:` for
+   `develop` and on pull requests into `develop` or `main` alone; `main` fast-forwards to the commit that pull request
+   passed, and `develop` then takes it in). The subject starts `codegraph:` (or `ci:` for
    workflows); the body says what changed, why, where the finding came from (a review, a message such as `amb #764`),
    and what was measured: the tests that fail before, the records real code changes.
 4. **Review.** Before the merge, the owner's rule in CLAUDE.md ("Before a branch merges into main"): one simplify
@@ -39,7 +40,8 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    pushed commit, `gh run list --branch develop --commit <sha>`: `ci` on Windows, Ubuntu and macOS, `project-records`
    (its gate: `.github/instructions/workflows.instructions.md`), and `copilot-setup-steps` where its own file changed,
    which may be the commit's first run (waiting on the first run alone once moved `main` before the tests had
-   finished). Watch each (`gh run watch <id> --exit-status`) until every one passes, rerunning a macOS job cancelled
+   finished). A run appears some seconds after the push: list again until each workflow named here is there, then
+   watch each (`gh run watch <id> --exit-status`) until every one passes, rerunning a macOS job cancelled
    for runner capacity (`gh run rerun <id> --failed`); then `git fetch origin`, check
    that `origin/main` is an ancestor of `develop`, `git push origin develop:main`, and fast-forward the local `main`.
    Then tag it, an annotated tag on that commit, pushed once `main` holds it: `git tag -a vX.Y.Z -m "codegraph X.Y.Z"

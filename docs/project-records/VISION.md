@@ -21,7 +21,7 @@ Source: the design of 27 November 2026 in the adk-spec repository, `docs/superpo
 
 ## What we will not build
 
-- A ranking of results: ranking belongs to the caller, by the owner's decision. See decision `2026-12-22-ranking-left-to-callers`.
+- A ranking of results inside `codegraph`: ranking belongs to the caller, by the owner's decision. `codegraph_rag` ranks its own search as such a caller, under its benchmark's gate. See decision `2026-12-22-ranking-left-to-callers`.
 - Embeddings in `codegraph_rag`'s search, unless a variant passes the owner's gate. See decision `2026-12-22-search-without-embeddings`.
 - Other languages than Python: v1 is Python only, by the owner's decision of 27 November 2026 (`d19c257`). Not reopened in writing since.
 
