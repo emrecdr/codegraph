@@ -39,7 +39,10 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    on the pushed commit by its name, `gh run list --workflow ci --branch develop --commit <sha>`, never the commit's
    first run, which may be `copilot-setup-steps` (it runs when its own file changes, and once moved `main` before the
    tests had finished). Watch it (`gh run watch <id> --exit-status`) until Windows, Ubuntu and macOS all pass,
-   rerunning a macOS job cancelled for runner capacity (`gh run rerun <id> --failed`); then `git fetch origin`, check
+   rerunning a macOS job cancelled for runner capacity (`gh run rerun <id> --failed`), and the run of
+   `project-records` on the same commit passes (`gh run list --workflow project-records --branch develop --commit
+   <sha>`: a push that changes a path `docs/project-records/tools/gate-paths.txt` lists with no `Decision:` or
+   `Docs-Impact:` line in its commit messages fails it); then `git fetch origin`, check
    that `origin/main` is an ancestor of `develop`, `git push origin develop:main`, and fast-forward the local `main`.
    Then tag it, an annotated tag on that commit, pushed once `main` holds it: `git tag -a vX.Y.Z -m "codegraph X.Y.Z"
    <sha>`, `git push origin vX.Y.Z` (every release from 0.4.1 on: adk-review pins a commit and its tag, README's "The

@@ -44,8 +44,8 @@ Format:
 - What happened: the `ci` workflow runs on pushes to `develop` and pull requests into it, never on `main`.
 - What changed our mind: decision `2026-12-22-ci-on-develop-only`.
 
-## 2026-12-22: project records added
+## 2026-12-22: project records added (6f83d98)
 - Where we stood: the project works, and its history is in Git and in `CLAUDE.md`.
 - What we set out to do: keep decisions, rejected options and lessons where every coding agent finds them.
-- What happened: the records system was added. See decision `2026-12-22-project-records`.
+- What happened: the records system was added. See decision `2026-12-22-project-records`. Each push to `develop` checks the decisions (`8f5b8bd`). The owner chose what success looks like (`VISION.md`, `635d02b`).
 - Where we stand now: the path up to today is in the entries above, from Git history and `CLAUDE.md`.

@@ -21,6 +21,13 @@ applyTo: ".github/workflows/**"
   there would test it again (the owner's choice of 2026-12-18). A fix branched from `main` gets its CI through a pull
   request into `develop`.
 - A release waits for the run of the workflow named `ci` on the pushed commit, never the commit's first run: a change
-  to `copilot-setup-steps.yml` runs that workflow too (`.github/skills/release`).
+  to `copilot-setup-steps.yml` runs that workflow too (`.github/skills/release`), and for that commit's
+  `project-records` run.
+- `project-records.yml` checks `docs/project-records/` on each push to `develop` and each pull request: the checker's
+  self-test, the records (`records.py check`), and the gate (`records.py gate`). A change to a path
+  `docs/project-records/tools/gate-paths.txt` lists, a workflow among them, passes the gate only with a new decision
+  record, or a `Decision:` or `Docs-Impact:` line in the commit messages pushed (in a pull request, its description);
+  a decision changed while still `proposed` fails it; dependabot's proposals skip it. Once a month it runs
+  `records.py check --strict` on the default branch, which fails where a record waits too long as a draft.
 - `copilot-setup-steps.yml` prepares Copilot's cloud agent: it must keep a single job named `copilot-setup-steps`,
   and only `steps`, `permissions`, `runs-on`, `services`, `snapshot` and `timeout-minutes` (59 at most) are honoured.
