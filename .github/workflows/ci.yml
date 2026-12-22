@@ -3,13 +3,15 @@
 # network, so no secret is needed.
 name: ci
 
-# Each push to develop and each pull request into it (Dependabot's, Copilot's): main fast-forwards only to a commit
-# develop passed, so a run there would test it again (the owner's choice of 2026-12-18).
+# Each push to develop and each pull request into develop (Dependabot's) or main, the default branch, where a pull
+# request opened with the default base goes (Copilot's): main fast-forwards only to a commit develop passed, so a run
+# of a push there would test it again (the owner's choices of 2026-12-18 and, for pull requests into main, of
+# 2026-12-22).
 on:
   push:
     branches: [develop]
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
 
 permissions:
   contents: read

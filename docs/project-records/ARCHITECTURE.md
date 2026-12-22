@@ -12,6 +12,7 @@ Does a design document exist already? Link to it, and delete each section below 
 flowchart LR
     tools["adk-spec and adk-review"] -->|"file texts"| lib["codegraph"]
     lib -->|"graph"| tools
+    spec["adk-spec"] -->|"one repository's search: codegraph_rag.repository, search.question"| rag
     person(["Developer or coding agent"]) -->|"Python, command line or MCP"| rag["codegraph_rag"]
     rag --> lib
     repos[("Git repositories")] --> rag

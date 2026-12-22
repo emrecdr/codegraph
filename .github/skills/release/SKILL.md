@@ -19,8 +19,8 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    extra, which the type check of `codegraph_rag/mcp_server.py` needs, and `tests/rag/test_mcp.py` to run.
 2. **Gate.** Run `.github/skills/validate-change` in full.
 3. **Commit** on a feature branch cut from `develop`, never straight on `main` (a fix that cannot wait branches from
-   `main`, with the owner's word, its CI run through a pull request into `develop`, as `ci.yml` runs on `develop` and
-   pull requests into it alone, and `develop` then takes it in). The subject starts `codegraph:` (or `ci:` for
+   `main`, with the owner's word, its CI run through a pull request into `main`, as `ci.yml` runs on pushes to
+   `develop` and on pull requests into `develop` or `main` alone, and `develop` then takes it in). The subject starts `codegraph:` (or `ci:` for
    workflows); the body says what changed, why, where the finding came from (a review, a message such as `amb #764`),
    and what was measured: the tests that fail before, the records real code changes.
 4. **Review.** Before the merge, the owner's rule in CLAUDE.md ("Before a branch merges into main"): one simplify

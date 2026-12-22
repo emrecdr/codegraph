@@ -27,7 +27,11 @@ NETWORK = {
     "socketserver",
     "webbrowser",
     "wsgiref",
+    "_socket",
+    "_ssl",
 }
+#: Modules that reach the network inside standard packages that do not, by their dotted names.
+NETWORK_PARTS = {"logging.handlers", "multiprocessing.connection"}
 
 
 def imported(path: Path) -> set[str]:
@@ -37,6 +41,17 @@ def imported(path: Path) -> set[str]:
             found |= {alias.name.split(".")[0] for alias in node.names}
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
             found.add(node.module.split(".")[0])
+    return found
+
+
+def dotted(path: Path) -> set[str]:
+    """Each module an import names, by its dotted name, and each one a `from` import's name may be."""
+    found = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            found |= {alias.name for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            found |= {node.module} | {f"{node.module}.{alias.name}" for alias in node.names}
     return found
 
 
@@ -53,6 +68,7 @@ def test_codegraph_imports_the_standard_library_alone_none_of_its_network_module
     allowed = (set(sys.stdlib_module_names) - NETWORK) | {"codegraph"}
     for path in (SRC / "codegraph").glob("*.py"):
         assert imported(path) <= allowed, (path.name, imported(path) - allowed)
+        assert not dotted(path) & NETWORK_PARTS, (path.name, dotted(path) & NETWORK_PARTS)
     project = tomllib.loads((SRC.parent / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert project["dependencies"] == []
 

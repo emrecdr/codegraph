@@ -33,3 +33,7 @@ A pull request from develop into main (considered only): more steps, still two r
 ## Consequences
 
 Each release runs the suite once, before `main` moves. A fix branched from `main` gets its CI through a pull request into `develop` (`.github/instructions/workflows.instructions.md`). A direct push to `main` would run no CI: the release skill moves `main` only to a commit `develop` passed.
+
+## Updates
+
+- 2026-12-22: the owner added pull requests into `main` to `ci.yml`, after the code review of the work since 0.5.3. `main` is the default branch, so a pull request opened with the default base, Copilot's among them, ran no tests. A fix branched from `main` now gets its CI through a pull request into `main`, on `main`'s code. A push to `main` still runs no CI, and a release pushes `main` directly, so no commit runs twice.

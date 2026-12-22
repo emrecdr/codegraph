@@ -41,7 +41,7 @@ Work in this order, and do not skip a step:
    task the owner asked for is still in progress, unless the owner clearly approves or asks to deploy what `develop`
    holds now; one already running stops for a change request only if it has just started, else ask the owner first.
 9. **Commit** on a branch with a `codegraph:` subject and a body that gives the rationale and the measurements. Never
-   merge or push without the owner's word; `main` moves only once the `ci` workflow on `develop` is green on all
-   three systems (`.github/skills/release`).
+   merge or push without the owner's word; `main` moves only once every workflow run on the pushed
+   `develop` commit passed, `ci` on all three systems (`.github/skills/release`).
 
 Report what you checked and how, what changed in real code's graphs, and anything you left out and why.

@@ -26,7 +26,7 @@ Write the ID line as a level-two heading.
 - Enforced by: `tests/test_imports.py`, `tests/test_golden.py` (the golden file adk-review runs too)
 
 ## RULE-003: No source text in the graph
-- Rule: A graph MUST hold only identifiers, paths and line numbers.
+- Rule: A graph MUST hold no source text beyond identifiers, paths and line numbers.
 - Why: Not recorded. The rule was set in v1 (`d19c257`), by the owner's decisions of 27 November 2026.
 - Enforced by: `tests/test_symbols.py`
 
