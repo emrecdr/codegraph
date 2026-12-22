@@ -8,11 +8,16 @@
 
 Who has the need: adk-spec and adk-review. The first commit (`d19c257`) says the library was agreed between their two sessions, built by adk-spec's session and reviewed by adk-review's. What they did before: adk-review resolved imports with its own resolver, `core/blast.py`, whose rules codegraph took over in its first review round (`8c26f0e`).
 
-Not recorded yet: the problem in the owner's own words, and what adk-spec used before.
+What adk-spec did before: a model chose the files to read from a tree of paths, and guessed the ranges of lines. A graph that is built without a model aims that reading. It does not replace it.
+
+In the owner's own words: "our simplified version of graphify", for adk-spec and adk-review together.
+
+Source: the design of 27 November 2026 in the adk-spec repository, `docs/superpowers/specs/2026-11-27-code-graph-design.md`.
 
 ## What success looks like
 
-Not recorded yet.
+- No answer is wrong and looks sure. It names every candidate, or it counts what it could not resolve. The golden cases in `tests/golden/resolution.json`, which codegraph and adk-review both run, check this.
+- adk-spec and adk-review use the same graph. adk-review removes its own resolver when a measured check allows it.
 
 ## What we will not build
 
