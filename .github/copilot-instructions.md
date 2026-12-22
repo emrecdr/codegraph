@@ -503,8 +503,8 @@ one at `high`: a second round only if the first found a major (a real defect at 
 if the second found two or more, a fourth and then a fifth only if the round before found a major the previous round's
 own fixes caused, code review alone over those fixes at `high`, never a sixth; (6) lint, the type check and the full
 suite, then commit, push `develop` and wait for CI on all platforms (CI runs on each push to `develop` and each pull
-request into it, never on `main`, the owner's choice of 2026-12-18); merge only when CI is green and the
-`project-records` run on the same commit passed, then delete the branch
+request into it, never on `main`, the owner's choice of 2026-12-18); merge only when every workflow
+run on that commit passed, then delete the branch
 and its worktree. Steps 1–5 are skipped for a version-number bump, a very small change or a docs-only change, which the
 agent decides and says why; steps 6 and 7 always apply. `main` is production and `develop` gathers the work: each
 approved task on its own feature branch from `develop`, joining it with no gate or CI run of its own, both run once on
@@ -531,7 +531,7 @@ venv, adk-spec, adk-review) are compared before and after, and every changed rec
 
 Docstrings and comments say *why*, and cite the review or the measurement behind a rule. Commit subjects start
 `codegraph:` or `ci:`; the body gives the rationale and where it came from. A change to a path
-`docs/project-records/tools/gate-paths.txt` lists (the workflows) carries a `Decision:` line, with `Rejected:` where an
+`docs/project-records/tools/gate-paths.txt` lists carries a `Decision:` line, with `Rejected:` where an
 option was turned down, or `Docs-Impact: none, <reason>` where no choice was made: in the commit message on a push, in
 a pull request's description; `project-records.yml` checks it on each push to `develop` and each pull request. Actions in workflows are pinned by commit
 SHA with the tag in a comment, under `permissions: contents: read` and `persist-credentials: false`; uv at a release

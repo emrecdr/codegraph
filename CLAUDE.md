@@ -763,8 +763,8 @@ a fixture against pytest's `--fixtures-per-test` (`.github/skills/cpython-ground
 is measured with the corpus diff (`.github/skills/validate-change`). The gate is the CI gate under Commands. A feature
 joins `develop` rebased onto it and merged with `git merge --ff-only`; the gate runs on `develop`, and CI runs on each
 push to `develop` and each pull request into it, never on `main`, which fast-forwards only to a commit `develop` passed
-(the owner's choice of 2026-12-18), so `develop` is pushed and green on Windows, Ubuntu and macOS, its
-`project-records` run passed too, before `main` fast-forwards to it; a fix branched from `main` gets its CI through a pull request into `develop`. A dependency pin
+(the owner's choice of 2026-12-18), so `develop` is pushed and every workflow run on it passed, `ci` on
+Windows, Ubuntu and macOS, before `main` fast-forwards to it; a fix branched from `main` gets its CI through a pull request into `develop`. A dependency pin
 moved with its lock is a version-number change unless it forces code to change. GitHub Copilot follows the same steps
 with `.github/skills/simplify` and `.github/skills/code-review`, which state them for this repository.
 
@@ -783,7 +783,7 @@ with `.github/skills/simplify` and `.github/skills/code-review`, which state the
   stays (the owner's rule of 2026-12-16).
 - Commit subjects start with `codegraph:` or `ci:`. The body gives the rationale and where it came from (a review
   round, a messageboard thread such as `amb #715`).
-- A change to a path `docs/project-records/tools/gate-paths.txt` lists (the workflows) carries a `Decision:` line, with
+- A change to a path `docs/project-records/tools/gate-paths.txt` lists carries a `Decision:` line, with
   `Rejected:` where an option was turned down, or `Docs-Impact: none, <reason>` where no choice was made: in the commit
   message on a push, in the description of a pull request. `project-records.yml` checks it on each push to `develop`
   and each pull request, beside the records themselves (`AGENTS.md`); a decision record changed while still `proposed`

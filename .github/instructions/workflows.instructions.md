@@ -20,9 +20,8 @@ applyTo: ".github/workflows/**"
   proposals), never on `main` or a feature branch: `main` fast-forwards only to a commit `develop` passed, so a run
   there would test it again (the owner's choice of 2026-12-18). A fix branched from `main` gets its CI through a pull
   request into `develop`.
-- A release waits for the run of the workflow named `ci` on the pushed commit, never the commit's first run: a change
-  to `copilot-setup-steps.yml` runs that workflow too (`.github/skills/release`), and for that commit's
-  `project-records` run.
+- A release waits for every workflow run on the pushed commit, `ci`'s and `project-records`' among them, never the
+  commit's first run alone: a change to `copilot-setup-steps.yml` runs that workflow too (`.github/skills/release`).
 - `project-records.yml` checks `docs/project-records/` on each push to `develop` and each pull request: the checker's
   self-test, the records (`records.py check`), and the gate (`records.py gate`). A change to a path
   `docs/project-records/tools/gate-paths.txt` lists, a workflow among them, passes the gate only with a new decision

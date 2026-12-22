@@ -133,8 +133,8 @@ def test_a_module_of_many_imports_and_classes_builds_in_time() -> None:
     """The code review of 0.2.11-0.2.12: each base and each defined name a module was asked about rescanned its
     imports for its star imports, so 40,000 imports and as many classes on one base took 10.7 s; read once a module.
     The limit sits between the fixed code's slowest runner and the defect: measured in 0.5.3's CI, up to 5.06 s on
-    GitHub's macOS runner (2.2-2.5 s here), so 8.0 s, which the defect fails everywhere (adk-review's yes, amb
-    #1387)."""
+    GitHub's macOS runner (2.2-2.5 s here), so the limit below, which the defect fails everywhere (adk-review's yes,
+    amb #1387)."""
     imports = "".join(f"import mod{i}\n" for i in range(40_000))
     classes = "".join(f"class C{i}(Base): pass\n" for i in range(40_000))
     start = time.perf_counter()

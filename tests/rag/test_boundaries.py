@@ -13,7 +13,21 @@ from pathlib import Path
 SRC = Path(__file__).parents[2] / "src"
 EXTRA = {"mcp", "pydantic"}
 #: The standard library's modules that reach the network, none of which codegraph imports.
-NETWORK = {"socket", "ssl", "http", "urllib", "ftplib", "smtplib", "imaplib", "poplib", "xmlrpc"}
+NETWORK = {
+    "socket",
+    "ssl",
+    "http",
+    "urllib",
+    "ftplib",
+    "smtplib",
+    "imaplib",
+    "poplib",
+    "xmlrpc",
+    "asyncio",
+    "socketserver",
+    "webbrowser",
+    "wsgiref",
+}
 
 
 def imported(path: Path) -> set[str]:
