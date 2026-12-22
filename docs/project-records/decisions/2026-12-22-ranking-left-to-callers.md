@@ -1,6 +1,6 @@
 ---
 title: "codegraph ranks nothing: ranking belongs to each caller"
-status: proposed
+status: accepted
 date: 2026-12-22
 applies_to:
   - "src/codegraph/**"

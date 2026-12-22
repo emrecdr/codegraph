@@ -1,6 +1,6 @@
 ---
 title: "The ci workflow runs on pushes to develop and pull requests into it, never on main"
-status: proposed
+status: accepted
 date: 2026-12-22
 applies_to:
   - ".github/workflows/ci.yml"

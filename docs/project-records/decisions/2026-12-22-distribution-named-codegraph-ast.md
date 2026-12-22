@@ -1,6 +1,6 @@
 ---
 title: "The distribution is named codegraph-ast; the import names stay codegraph and codegraph_rag"
-status: proposed
+status: accepted
 date: 2026-12-22
 applies_to:
   - "pyproject.toml"

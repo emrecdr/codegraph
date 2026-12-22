@@ -1,6 +1,6 @@
 ---
 title: "An absolute import resolves only from the folders a run of its file puts on the path"
-status: proposed
+status: accepted
 date: 2026-12-22
 applies_to:
   - "src/codegraph/link.py"

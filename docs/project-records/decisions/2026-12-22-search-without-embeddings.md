@@ -1,6 +1,6 @@
 ---
 title: "codegraph_rag searches by BM25 over names, comments and docstrings with one step along imports, with no embeddings"
-status: proposed
+status: accepted
 date: 2026-12-22
 applies_to:
   - "src/codegraph_rag/search.py"
