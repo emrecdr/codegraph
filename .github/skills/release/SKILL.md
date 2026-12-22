@@ -43,7 +43,9 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    finished). A run appears some seconds after the push: list again until each workflow named here is there, then
    watch each (`gh run watch <id> --exit-status`) until every one passes, rerunning a macOS job cancelled
    for runner capacity (`gh run rerun <id> --failed`); then `git fetch origin`, check
-   that `origin/main` is an ancestor of `develop`, `git push origin develop:main`, and fast-forward the local `main`.
+   that `origin/main` is an ancestor of `<sha>`, `git push origin <sha>:main` by the commit whose runs passed, never
+   `develop:main` (another session may commit on the local `develop` meanwhile: on 2026-12-22 one such commit reached
+   `main` before its CI), and fast-forward the local `main` to it.
    Then tag it, an annotated tag on that commit, pushed once `main` holds it: `git tag -a vX.Y.Z -m "codegraph X.Y.Z"
    <sha>`, `git push origin vX.Y.Z` (every release from 0.4.1 on: adk-review pins a commit and its tag, README's "The
    API adk-review and adk-spec rely on").
