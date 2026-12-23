@@ -513,12 +513,14 @@ class _Walk:
 
     def _argument_class(self, scope: _Scope, value: ast.expr, line: int) -> _Given:
         """An argument's class, as a local's binding gives it: a literal's or a display's type of Python's own, a
-        call's result (a constructor's object, a function's return), a local's (`_ways_class`), the method's own
+        call's result (a constructor's object, a function's return), a local's (`_typed_local`), the method's own
         object (`self`, a subclass's maybe); `unknown` for any other, one a call that may return its own argument
         gives among them (one call read, never one inside another). Whether a binding is such a call is asked
         (`_passes_on`) before any binding is read: read first, the argument's class was read through every call before
         it by recursion, only to be dropped, and about 170 lines of `cfg = replace(cfg, a=i)` in one function raised
-        RecursionError, so `build` lost the whole graph (the read-only audit of 2026-12-23)."""
+        RecursionError, so `build` lost the whole graph (the read-only audit of 2026-12-23). Past that guard no binding
+        is such a call (`_passed` reads none), so the local's class is the one every binding gives (the simplify pass of
+        0.5.4)."""
         if (made := _literal(value)) is not None:
             return ("python", (made,), 0, True)
         if isinstance(value, ast.Call) and (callee := _chain(value.func)) is not None:
@@ -533,8 +535,7 @@ class _Walk:
         ways = self._resolved(self._reaching(binder, value.id, value))
         if any(how[0] == "passed" and self._passes_on(how) for how in ways):
             return _UNKNOWN_TYPE
-        held = self._ways_class(ways, line, "")
-        return held.root, held.chain, held.at, held.exact
+        return self._typed_local(self._as_made(ways))
 
     def _returned(self, body: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, qualname: str) -> list[RawType]:
         """The class a function's declared return names (`-> T`, `-> T | None`), read in the scope its signature is
@@ -683,8 +684,7 @@ class _Walk:
     def _ways_class(self, ways: list[_How], line: int, owner: str) -> RawType:
         """`_local_class`'s reading of the bindings that reach a local, as `owner`'s: what the one call that may return
         its argument they stand for returns (`_passed_one`), else the class every one gives (`_typed_local`). Apart, so
-        that a `return` of a local (`_valued`) and an argument (`_argument_class`) read the ways they already have
-        once."""
+        that a `return` of a local (`_valued`) reads the ways it already has once."""
         if (held := self._passed_one(ways, owner)) is not None and not held[1]:
             return held[0]
         return RawType(owner, line, *self._typed_local(self._as_made(ways)))
