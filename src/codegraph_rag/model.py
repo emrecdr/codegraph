@@ -24,7 +24,8 @@ LinkKind = Literal["imports", "inherits", "covers"]
 #: `unparsed`, files an answer could not read, a repository's files whose names it cannot print among them (never read,
 #: one finding a repository, which every answer about it is at least of); `ambiguous`, a step that may go to one of
 #: several files; `cache`, a repository's cache past what a reader takes (`cache.past_cap`), or the cache folder's
-#: files that could not be written (`cache.unwritten`), so built again at every open; `off_path`, a repository's
+#: files that could not be written (`cache.unwritten`), so built again at every open, or when asked for one no open
+#: builds (`cache.ASKED`); `off_path`, a repository's
 #: imports read as outside that a file of its own would answer, were its folder on the path (codegraph's
 #: `Graph.off_path`), one finding a repository: a lead, never a link.
 FindingKind = Literal[

@@ -68,6 +68,39 @@ def test_a_cache_folder_that_cannot_be_written_is_a_finding_as_it_is_built_again
     assert [one for one in Workspace.open(root).findings if one.kind == "cache"] == []
 
 
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="a folder's mode refuses no write on Windows, nor root's"
+)
+def test_a_cache_written_once_the_disk_is_freed_is_no_finding_and_one_no_open_builds_is_built_when_asked(
+    tmp_path: Path,
+) -> None:
+    """Review round 1 of 0.5.5: a cache that could not be written stayed a finding after a later save of it was
+    written, and the caches no open builds, a history at an impact and copies' fingerprints at a question of copies,
+    were said to be built again at every open, where they are built when asked again."""
+    root = editable(tmp_path)
+    opened = Workspace.open(root)
+    folder = cache.folder_of(root)
+    folder.chmod(0o555)
+    try:
+        cache.save(root, "service.history.json", "head", {"commits": []})
+    finally:
+        folder.chmod(0o755)
+    cache.save(root, "service.history.json", "head", {"commits": []})
+    assert [one for one in Workspace.open(root).findings if one.kind == "cache"] == []
+    folder.chmod(0o555)
+    try:
+        assert opened.history("service") and opened.clones.prints
+    finally:
+        folder.chmod(0o755)
+    found = [one for one in Workspace.open(root).findings if one.kind == "cache"]
+    assert [(one.where, one.detail) for one in found] == [
+        (
+            ".codegraph",
+            "rag.service.clones.json and 2 more could not be written (Permission denied): built again when asked",
+        )
+    ]
+
+
 def test_a_repository_whose_toml_nests_too_deep_to_read_is_read_by_its_layout(tmp_path: Path) -> None:
     """The read-only audit of 2026-12-23: `tomllib` raised RecursionError on a deep nest of arrays, which no reader
     of a repository's pyproject.toml or uv.lock caught, so the workspace did not open: every tool failed, the reason

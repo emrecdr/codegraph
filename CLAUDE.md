@@ -584,7 +584,9 @@ empty): a patch's target, checked by patching it under CPython.
   `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules; a cache an open reads that is past what a reader
   takes (`LOAD_MAX_BYTES`) is built again at every open, so a `cache` finding says so (`cache.past_cap`), as one
   that could not be written does, at `.codegraph` (`cache.unwritten`: silent, every open built everything, the
-  read-only audit of 2026-12-23, P2). A second
+  read-only audit of 2026-12-23, P2), built again at every open, or, for a cache no open builds (`cache.ASKED`: a
+  history, copies' fingerprints), when asked again, and no more said once a later save of it is written (review
+  round 1 of 0.5.5). A second
   working tree of a repository is skipped, and a child folder that may not be searched for `.git` (EACCES, which
   `Path.exists` reads as no `.git`), or a repository git lists no Python file in (`discover.NO_PYTHON`; the read-only
   audit of 2026-12-23: it vanished unsaid) or none but those named so an answer cannot print them

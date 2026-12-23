@@ -7,7 +7,8 @@ that makes them; and each repository's history, keyed by HEAD's commit. Read and
 steps (whole or not at all, never through a link, a folder that ignores itself, a graph of another commit refused from
 its first bytes), so the two packages keep one set of rules. A cache is a cache: one that cannot be read or written is
 built again (the owner's choice of 2026-12-08: JSON caches loaded in memory), and one past what a reader takes, or one
-that could not be written, built again at every open, is a finding (`past_cap`, `unwritten`)."""
+that could not be written, built again at every open or, for one no open builds (`ASKED`), when asked again, is a
+finding (`past_cap`, `unwritten`)."""
 
 from __future__ import annotations
 
@@ -184,6 +185,10 @@ def _target(workspace: Path, name: str) -> Path:
     return target
 
 
+#: The ends of the caches' names no open builds, each made where a question first asks for it: a repository's history,
+#: at an impact (`Workspace.history`), and its fingerprints of copies, at a question of copies (`clones.prints`). One
+#: that could not be written is built again when asked again, any other at every open (`unwritten`).
+ASKED = (".history.json", ".clones.json")
 #: Why each cache file could not be written, by the workspace's cache folder and the file's name, since an open last
 #: asked (`unwritten`).
 _UNWRITTEN: dict[Path, dict[str, str]] = {}
@@ -191,13 +196,19 @@ _UNWRITTEN_LOCK = threading.Lock()
 
 
 def _saved(workspace: Path, name: str, text: str) -> None:
-    """`text` kept as the cache `name`; where it cannot be, nothing is, the next open builds it again, and why is kept
-    for that open to say (`unwritten`)."""
+    """`text` kept as the cache `name`; where it cannot be, nothing is, it is built again, and why is kept for the next
+    open to say (`unwritten`). Written, why it could not be before is dropped, as the cache is there now (review round
+    1 of 0.5.5: a history saved once the disk was freed was still said, at the next open, to be built again at every
+    open)."""
+    file = f"{PREFIX}{name}"
     try:
         _write(_target(workspace, name), text.encode("utf-8"))
     except (OSError, StoreError, UnicodeError) as exc:
         with _UNWRITTEN_LOCK:
-            _UNWRITTEN.setdefault(folder_of(workspace), {})[f"{PREFIX}{name}"] = _why(exc)
+            _UNWRITTEN.setdefault(folder_of(workspace), {})[file] = _why(exc)
+        return
+    with _UNWRITTEN_LOCK:
+        _UNWRITTEN.get(folder_of(workspace), {}).pop(file, None)
 
 
 def _why(exc: Exception) -> str:

@@ -398,7 +398,8 @@ by patching it under CPython.
   the same guards, `discover.read_at`, probed in `tests/rag/test_bump.py`); it writes only
   `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules,
   and a cache an open reads past what a reader takes (`LOAD_MAX_BYTES`), built again at every open, is a `cache` finding
-  (`cache.past_cap`), as is one that could not be written, at `.codegraph` (`cache.unwritten`). All its I/O is in
+  (`cache.past_cap`), as is one that could not be written, at `.codegraph` (`cache.unwritten`; one no open builds,
+  `cache.ASKED`, said built again when asked, and none once a later save of it is written). All its I/O is in
   `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a
   second working tree of a repository is skipped, and a child folder that may not be searched for `.git`, or a
   repository git lists no Python file in (`discover.NO_PYTHON`) or none but those named so an answer cannot print them

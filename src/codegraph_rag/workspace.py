@@ -526,14 +526,19 @@ def _capped(root: Path, names: Iterable[str], use_cache: bool) -> list[Finding]:
 
 
 def _unwritten(root: Path, use_cache: bool) -> list[Finding]:
-    """A finding where a cache could not be written (`cache.unwritten`), at the cache folder: it is built again at
-    every open, a cost no answer would say otherwise. One finding, the first file named and why, as a folder that
-    cannot be written refuses each file alike."""
+    """A finding where a cache could not be written (`cache.unwritten`), at the cache folder: one an open builds is
+    built again at every open, one a question asks for (`cache.ASKED`: a history, copies' fingerprints) when asked
+    again (review round 1 of 0.5.5: each was said to be built at every open), a cost no answer would say otherwise.
+    One finding for each, the first file named and why, as a folder that cannot be written refuses each file alike."""
     if not use_cache or not (failed := cache.unwritten(root)):
         return []
-    first = min(failed)
-    said = f"{first}{f' and {len(failed) - 1} more' if len(failed) > 1 else ''} could not be written ({failed[first]})"
-    return [Finding("cache", cache.folder_of(root).name, 0, f"{said}: built again at every open")]
+    found = []
+    for asked, when in ((False, "at every open"), (True, "when asked")):
+        if names := sorted(name for name in failed if name.endswith(cache.ASKED) == asked):
+            more = f" and {len(names) - 1} more" if len(names) > 1 else ""
+            said = f"{names[0]}{more} could not be written ({failed[names[0]]}): built again {when}"
+            found.append(Finding("cache", cache.folder_of(root).name, 0, said))
+    return found
 
 
 def _paths(value: object) -> bool:

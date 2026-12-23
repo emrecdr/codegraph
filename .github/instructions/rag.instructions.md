@@ -39,7 +39,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost). A cache an open reads that
   is past what a reader takes (`codegraph.store.LOAD_MAX_BYTES`) is refused and built again at every open: a `cache`
   finding says so (`cache.past_cap`), as it does at `.codegraph` for one that could not be written
-  (`cache.unwritten`). A name an answer cannot print as it is (`model.CONTROL`: a control character, a
+  (`cache.unwritten`; a history's or copies' fingerprints', `cache.ASKED`, built again when asked, and none once a
+  later save of it is written). A name an answer cannot print as it is (`model.CONTROL`: a control character, a
   line or paragraph separator, a bidi control, or a name that is not UTF-8), a file's or a child folder's, is never
   read, and is said escaped, and a manifest entry's is never taken (`discover._entry_name`): a folder in a `skipped`
   finding, a folder an entry carves out of another escaped in its own, a repository's files in one `unparsed` finding
