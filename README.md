@@ -1156,7 +1156,8 @@ what it may be. It answers the groups asked for alone with `groups` (`--group`),
 Search ranks by BM25 over names, comments and docstrings with one step along the import graph, a test counting for half
 unless asked for (`--tests`), and the files defining a name the question spells exactly first, where at most three do;
 measured on 170 commits of three repositories, a changed file was in the top 10 for 98% of the commit messages, and a
-name asked for was its defining file's first for 100% of bare names (`.github/skills/rag-benchmark`).
+name asked for was its defining file's first for 100% of bare names (`.github/skills/rag-benchmark`). `find` names
+each file's best definitions at their first lines (`workspace.py - Workspace.open:88; _Open.workspace:277`).
 
 `context` names, under each snippet, the tests that reach its file (four, the rest counted), and gives each line once:
 a definition whose lines overlap a snippet given from its file, a class after its method, is skipped.

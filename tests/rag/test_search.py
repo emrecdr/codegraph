@@ -170,3 +170,16 @@ def test_a_hit_that_matches_no_word_of_the_question_says_no_words(tmp_path: Path
     repo(tmp_path, "r", {"lib/act.py": "def do_it():\n    pass\n"})
     found = find(Workspace.open(tmp_path), "do_it")
     assert render.hits(found) == "1. r/lib/act.py - do_it"
+
+
+def test_a_hit_s_definitions_say_their_first_lines(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23, P2: a hit named its definitions with no line (`workspace.py -
+    Workspace.open; _Open.workspace`), so each took a read of its file to find. Each says its first line, its first
+    decorator's where it has one, as codegraph's `Symbol.first` holds it, where the workspace is given."""
+    from codegraph_rag import render
+
+    code = "import os\n\n\ndef do_it():\n    pass\n\n\nclass Box:\n    @staticmethod\n    def do_it():\n        pass\n"
+    repo(tmp_path, "r", {"lib/act.py": code})
+    workspace = Workspace.open(tmp_path)
+    found = find(workspace, "do_it")
+    assert render.hits(found, workspace) == "1. r/lib/act.py - Box.do_it:9; do_it:4"

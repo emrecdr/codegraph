@@ -239,7 +239,11 @@ def build_server(root: Path) -> MCPServer:
         found = _asked(query.callers, workspace, id, transitive=transitive, tests=tests, max_depth=max_depth)
         return render.fitted(lambda page: render.callers(found, page, workspace), limit, offset, detailed)
 
-    @server.tool(description=f"The files and definitions a question names, best first. {MATCHES}", annotations=READS)
+    @server.tool(
+        description="The files and definitions a question names, best first, each definition at its first line. "
+        f"{MATCHES}",
+        annotations=READS,
+    )
     def find_code(
         question: Annotated[str, Field(description="The question, with the names the code may use")],
         limit: Annotated[int, Field(description="How many files", ge=1, le=FIND_MOST)] = 10,

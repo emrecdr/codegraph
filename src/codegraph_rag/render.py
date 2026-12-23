@@ -39,6 +39,7 @@ from .query import (
     _first,
     _group,
     _nearest,
+    _symbol,
 )
 from .search import Hit
 from .workspace import Workspace
@@ -424,16 +425,25 @@ def _nothing(workspace: Workspace | None) -> str:
 
 
 def hits(found: Sequence[Hit], workspace: Workspace | None = None) -> str:
-    """The files and definitions a search found, best first; where none, why (`_nothing`)."""
+    """The files and definitions a search found, best first, each definition at its first line where `workspace` is
+    given (`_at_first`); where none, why (`_nothing`)."""
     if not found:
         return _nothing(workspace)
     lines = []
     for hit in found:
-        named = "; ".join(map(name_of, hit.definitions))
+        named = "; ".join(_at_first(one, workspace) for one in hit.definitions)
         # A file first for the name it defines may match no word: it read "(words: )" (review round 1 of 0.3.3)
         words = f" (words: {', '.join(hit.matched)})" if hit.matched else ""
         lines.append(f"{hit.rank}. {hit.file}{f' - {named}' if named else ''}{words}")
     return "\n".join(lines)
+
+
+def _at_first(identifier: str, workspace: Workspace | None) -> str:
+    """A hit's definition by its name and, where the workspace holds it, its first line (its first decorator's, as
+    codegraph's `Symbol.first`): `Workspace.open:88`. With no line, each took a read of its file to find (the
+    read-only audit of 2026-12-23, P2)."""
+    held = _symbol(workspace, identifier) if workspace is not None else None
+    return f"{name_of(identifier)}:{held.first}" if held is not None else name_of(identifier)
 
 
 def context(entries: Sequence[Entry], left: int, workspace: Workspace | None = None) -> str:
