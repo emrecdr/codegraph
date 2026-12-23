@@ -324,3 +324,36 @@ def test_the_groups_connections_takes_are_an_enum_of_query_s_names(tmp_path: Pat
     with pytest.raises(SystemExit) as refused:
         cli._parser().parse_args(["connections", "shared", "--group", "nope"])
     assert refused.value.code == cli.USAGE
+
+
+#: The most characters of a server's instructions Claude Code keeps (the read-only audit of 2026-12-23).
+INSTRUCTIONS_MOST = 4_096
+
+
+def test_the_server_says_when_to_use_it_in_the_words_agents_search_by(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23: the instructions and the tools' descriptions never said "reference", "usage",
+    "affected", "breaking" or "before", the words an agent looks for its tools by, nor when to use them or how they
+    differ from a language server; the impact tool held a measured share, which goes stale; and three texts counted the
+    tools ("thirteen"), which the owner's rule forbids."""
+    said = mcp_server.INSTRUCTIONS
+    assert len(said) < INSTRUCTIONS_MOST
+    for word in ("reference", "usage", "affected", "breaking", "before", "language server", "find_code"):
+        assert word in said.lower(), word
+    server = build_server(editable(tmp_path))
+
+    async def asked() -> dict[str, str]:
+        return {tool.name: tool.description or "" for tool in await server.list_tools()}
+
+    described = asyncio.run(asked())
+    for name, words in (
+        ("callers", ("references", "usages")),
+        ("callees", ("usages",)),
+        ("impact", ("affected",)),
+        ("connections", ("references", "usages")),
+    ):
+        lead = described[name].lower().partition(":")[0]
+        assert all(word in lead for word in words), (name, lead)
+    assert "0.09" not in described["impact"] and "replayed" not in described["impact"]
+    root = Path(__file__).parents[2]
+    for text in (mcp_server.__doc__ or "", (root / "README.md").read_text(encoding="utf-8")):
+        assert "thirteen" not in text.lower()

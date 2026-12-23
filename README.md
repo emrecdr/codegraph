@@ -1324,4 +1324,7 @@ the workspace is fixed when the server starts, and no tool names another folder)
 the same as `python -m codegraph_rag.mcp_server --root <workspace>`, over stdio,
 set up as under [MCP setup for Claude Code](#mcp-setup-for-claude-code). Each call reads the workspace again, from the
 cache where nothing changed, so an answer is never older than the call; calls that come at once, as Claude Code sends
-read-only tools in parallel, share one open. Every tool answers in text alone.
+read-only tools in parallel, share one open. Every tool answers in text alone. The server's instructions tell the agent
+when to use it: before changing or removing a definition (`callers`, `impact`), before a commit (`impact_of_diff`, with
+the tests to run), and for any question across repositories, `find_code` first for the ids; each tool's description
+starts with the words an agent looks for (references, usages, affected code).

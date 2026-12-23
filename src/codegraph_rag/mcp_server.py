@@ -10,10 +10,11 @@ The workspace is the one the server was started for, and no tool names another: 
 otherwise point the server at any folder of the person's (adk-spec's MCP server, after its outside audit). Each call
 reads the workspace again, from the cache where nothing changed (1.5 s for 20 repositories, measured), so an answer is
 never older than the call; calls that come together share one open (`workspace.Opener`), as each tool runs on a
-worker thread and Claude Code sends read-only tools in parallel. Each tool is a few words for the agent to choose by
-(Anthropic's "Writing effective tools for agents"); every answer is text alone (`_TextServer`), under 24,000
-characters, saying what it left out, each list of it cut on its own and paged with `limit` and `offset` (the audit of
-0.4.0: "ask a narrower question" could not be followed)."""
+worker thread and Claude Code sends read-only tools in parallel. Its tools are each a few words for the agent to
+choose by (Anthropic's "Writing effective tools for agents"), the first of them the words an agent looks for its tools
+by (`INSTRUCTIONS`); every answer is text alone (`_TextServer`), under `render.LIMIT` characters, saying what it left
+out, each list of it cut on its own and paged with `limit` and `offset` (the audit of 0.4.0: "ask a narrower question"
+could not be followed)."""
 
 from __future__ import annotations
 
@@ -66,33 +67,49 @@ Lines = Annotated[int | None, Field(description=LIMIT, ge=1, le=LINES_MOST)]
 Offset = Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)]
 Detailed = Annotated[bool, Field(description=DETAILED)]
 MaxDepth = Annotated[int | None, Field(description=MAX_DEPTH, ge=1, le=DEPTH_MOST)]
-Id = Annotated[str, Field(description="repo/path::Name, repo/path, a folder as repo/path, or a repository")]
+Id = Annotated[
+    str, Field(description="repo/path::Name, repo/path, a folder as repo/path, or a repository; find_code gives ids")
+]
 #: A group of `connections`, an enum in the schema made from the one tuple of names `query` keeps: as a string, the
 #: names were in the description alone, and an agent learned them from the error a wrong one gave (the principal audit
 #: of 2026-12-15, validated). A `Literal` made from the tuple is no type a checker reads (pyrefly: `invalid-literal`),
 #: so the schema is given, and a name not there is still `query`'s to refuse, naming them; the command's `--group`
 #: takes the same tuple as its choices.
 GroupName = Annotated[str, WithJsonSchema({"type": "string", "enum": list(query.GROUP_NAMES)})]
+#: What the server says to the agent, kept whole by Claude Code under 4,096 characters (a test holds the bound): when
+#: to use its tools, in the words an agent looks for them by ("reference", "usage", "affected", "breaking", "before"),
+#: none of which it said, and how they differ from a language server's (the read-only audit of 2026-12-23).
 INSTRUCTIONS = """\
-Code search and change impact across the Python repositories of one workspace, from a deterministic code graph:
-find_code and code_context find the code a question names (BM25 over names, comments and docstrings, one step along
-the import graph); impact says what a change to files reaches, inside its repository and in every repository that
-depends on it, with the chain of imports and the tests, and whether each consumer gets the change now or only on its
-next pin bump, and, apart, the documents that name the changed code and the files its history says usually change
-with it; dependents and import_path answer who depends on a repository and how one file reaches another;
-connections lists every connection of a file, definition, folder or repository, typed, both ways and across
+Code search, references and change impact across the Python repositories of one workspace, from a deterministic code
+graph. Read-only.
+
+When to use it:
+- Before changing, renaming or removing a Python function, class or method: callers lists its references and usages
+(who calls it, who reads it as a value), and impact the affected code, the tests to run and the documents that name it,
+so a breaking change is found before it lands.
+- Before a commit or a review: impact_of_diff reads git's diff (the uncommitted work, or a range of commits) and answers
+as impact, by the definitions the changed lines touch, with the tests to run.
+- For any question across repositories: who depends on a repository and by which pin (dependents), how one file
+reaches another (import_path), every connection of a file, definition, folder or repository (connections).
+- Start with find_code to get ids, repo/path and repo/path::Name, then ask the other tools by id.
+
+Unlike a language server's references, the answers cross the workspace's repositories and their pins (whether a
+consumer gets a change now or only on its next pin bump), and each counts what it could not resolve.
+
+The tools: find_code and code_context find the code a question names (BM25 over names, comments and docstrings, one
+step along the import graph); impact says what a change to files reaches, inside its repository and in every repository
+that depends on it, with the chain of imports and the tests, and, apart, the documents that name the changed code and
+the files its history says usually change with it; connections lists every connection typed, both ways and across
 repositories (imports with the definition each takes, importers, tests, bases, subclasses, overrides, calls, callers,
-uses); callers says who calls a definition, directly or on through its callers, each with its chain, and apart who
-reads it as a value; callees says what it calls, directly or on down; impact given changed definitions says, beside
-the files, the definitions that may run or use them and the methods overriding them; impact_of_diff reads the change
-from git's diff (the uncommitted work, or a range of commits) and answers as impact, by the definitions its changed
-lines touch; pin_bump says what the next bump of a consumer's git pin breaks in its code (breaking changes, each with
-its file and line); workspace lists the repositories, their dependencies and what could not be followed; duplicates,
-duplicate_groups and similar_code give copies of code and code like a definition, as leads with scores, never as links.
+uses); callers says who calls a definition, directly or on through its callers, each with its chain, and apart who reads
+it as a value; callees says what it calls, directly or on down; impact given changed definitions says, beside the files,
+the definitions that may run or use them and the methods overriding them; pin_bump says what the next bump of a
+consumer's git pin breaks in its code (breaking changes, each with its file and line); workspace lists the repositories,
+their dependencies and what could not be followed; duplicates, duplicate_groups and similar_code give copies of code and
+code like a definition, as leads with scores, never as links.
 Every answer says what it is at least of: a call that resolves to no definition is counted there, and named like the
 definition asked of, listed as a possible caller, never as a caller. Each list of an answer shows its first lines and
-counts the rest: ask again with offset (and limit) for more, or narrow the question (max_depth, groups, within). Ids are
-repo/path and repo/path::Name."""
+counts the rest: ask again with offset (and limit) for more, or narrow the question (max_depth, groups, within)."""
 
 
 #: How the two search tools match, for the agent choosing its words (Anthropic's guidance on writing tools for agents:
@@ -123,7 +140,7 @@ class _TextServer(MCPServer):
 
 
 def build_server(root: Path) -> MCPServer:
-    """The server for the workspace at `root`, with its tools."""
+    """The server for the workspace at `root`, with its read-only tools."""
     server = _TextServer(name="codegraph", instructions=INSTRUCTIONS)
     opener = Opener(root)
 
@@ -150,16 +167,14 @@ def build_server(root: Path) -> MCPServer:
         return render.bounded(render.dependents(repo, found, undeclared))
 
     @server.tool(
-        description="What a change to files reaches, here and in every dependent repository, with the tests to run "
-        "first, and the "
-        "documents that name the changed code; and, apart, the files its history says usually change with it."
-        " Given changed definitions, also the definitions that may run or use them, with each chain and their"
-        " tests, the calls no graph resolves named like them, as possible callers, and the methods overriding a"
-        " changed one, which a dispatching call may run instead: what runs the change, "
-        "never the tests to run, which are the answer by file's (it holds 0.09-0.16 more of them, replayed on"
-        " history). The answer is at least of the files not parsed, the imports that may go another way, the "
-        "imports read as outside that a file here would answer (a lead to configure), and the calls no graph "
-        "resolves elsewhere, counted.",
+        description="Affected code and tests of a change, before it lands: what a change to files reaches, here and "
+        "in every dependent repository, with the tests to run first, and the documents that name the changed code; "
+        "and, apart, the files its history says usually change with it. Given changed definitions, also the "
+        "definitions that may run or use them, with each chain and their tests, the calls no graph resolves named like "
+        "them, as possible callers, and the methods overriding a changed one, which a dispatching call may run "
+        "instead: what runs the change, never the tests to run, which are the answer by file's. The answer is at least "
+        "of the files not parsed, the imports that may go another way, the imports read as outside that a file here "
+        "would answer (a lead to configure), and the calls no graph resolves elsewhere, counted.",
         annotations=READS,
     )
     def impact(
@@ -186,10 +201,11 @@ def build_server(root: Path) -> MCPServer:
         return render.bounded(render.path(source, target, _asked(query.path, opened(), source, target)))
 
     @server.tool(
-        description="Every connection of a file, a definition, a folder or a repository, typed, both ways and across "
-        "repositories: what it imports and what imports it, with the definition each import takes; the tests that "
-        "reach it; bases, subclasses and overrides; what it calls and uses and who calls and uses it; pins. At least: "
-        "the calls no graph resolves are counted, in its code and named like it elsewhere, never edges.",
+        description="References, usages and dependencies of a file, a definition, a folder or a repository, both "
+        "ways: every connection, typed and across repositories: what it imports and what imports it, with the "
+        "definition each import takes; the tests that reach it; bases, subclasses and overrides; what it calls and "
+        "uses and who calls and uses it; pins. At least: the calls no graph resolves are counted, in its code and "
+        "named like it elsewhere, never edges.",
         annotations=READS,
     )
     def connections(
@@ -204,11 +220,11 @@ def build_server(root: Path) -> MCPServer:
         return render.fitted(lambda page: render.connections(found, page), limit, offset)
 
     @server.tool(
-        description="Who calls a definition (or a file's, a folder's, a repository's definitions), across "
-        "repositories, nearest first, each caller with the call that makes it one: directly, or on through the "
-        "callers' callers; apart, the code that reads it, not called (passed on, kept, compared or patched). "
-        "At least: the calls no graph resolves that are named like it are listed apart as possible callers, never as "
-        "callers, those in files that do not reach it by imports counted.",
+        description="References and usages of a definition: who calls it (or a file's, a folder's, a repository's "
+        "definitions), across repositories, nearest first, each caller with the call that makes it one: directly, or "
+        "on through the callers' callers; apart, the code that reads it, not called (passed on, kept, compared or "
+        "patched). At least: the calls no graph resolves that are named like it are listed apart as possible callers, "
+        "never as callers, those in files that do not reach it by imports counted.",
         annotations=READS,
     )
     def callers(
@@ -260,10 +276,11 @@ def _callees_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     step."""
 
     @server.tool(
-        description="What a definition's code calls (or a file's, a folder's, a repository's), across repositories, "
-        "nearest first, each callee with the call that reaches it: directly, or on down through what they call. A "
-        "call of a class runs its __init__; a dispatching call is said so, and each override it may run is a callee. "
-        "At least: the calls no graph resolves in the code read are counted, never callees.",
+        description="Outgoing calls, the usages a definition makes: what its code calls (or a file's, a folder's, a "
+        "repository's), across repositories, nearest first, each callee with the call that reaches it: directly, or "
+        "on down through what they call. A call of a class runs its __init__; a dispatching call is said so, and each "
+        "override it may run is a callee. At least: the calls no graph resolves in the code read are counted, never "
+        "callees.",
         annotations=READS,
     )
     def callees(
