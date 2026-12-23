@@ -248,7 +248,7 @@ def _parser() -> argparse.ArgumentParser:
     _paging(impact, detailed=True)
     impact.add_argument("--diff", nargs="?", const="HEAD", metavar="REV", help=DIFF)
     bumped = _command(commands, "bump", f"breaking changes on the next pin bump: {BUMP}")
-    bumped.add_argument("consumer", help="the consumer repository's name")
+    bumped.add_argument("consumer", help="the consumer repository's name, as repos lists it")
     bumped.add_argument("dependency", nargs="?", help=BUMP_DEPENDENCY)
     _paging(bumped, detailed=False)
     path = _command(commands, "path", "the chain of imports from one file (or definition) to another")

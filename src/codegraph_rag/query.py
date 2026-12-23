@@ -1880,7 +1880,9 @@ def bump(workspace: Workspace, consumer: str, dependency: str | None = None) -> 
     (`_pin_reach`), never whether it breaks it: before a change to the API adk-spec and adk-review read, the owner told
     both on the messageboard by hand (the read-only audit of 2026-12-23). A pin by a folder takes the dependency as it
     is now, and one by an index or a URL installs code not read here: neither is checked, each said so. `ValueError`
-    for a repository the workspace lacks, or a dependency the consumer does not pin."""
+    for a repository the workspace lacks, or a dependency the consumer does not pin, each refusal naming those there
+    are; each name read without whitespace around it, as `_subject` reads an id (the read-only audit of 2026-12-23)."""
+    consumer, dependency = consumer.strip(), None if dependency is None else dependency.strip()
     now = _Now(workspace, consumer, _pins_of(workspace, consumer, dependency))
     checks: list[PinCheck] = []
     unknown = [one for one in workspace.findings if one.kind == "off_path" and one.where == consumer]

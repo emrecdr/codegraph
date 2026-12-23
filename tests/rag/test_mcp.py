@@ -339,6 +339,8 @@ def test_the_server_says_when_to_use_it_in_the_words_agents_search_by(tmp_path: 
     assert len(said) < INSTRUCTIONS_MOST
     for word in ("reference", "usage", "affected", "breaking", "before", "language server", "find_code"):
         assert word in said.lower(), word
+    when = said.partition("When to use it:")[2].partition("The tools:")[0]
+    assert "pin_bump" in when and "before bumping a pin" in when.lower()  # bump-check's tool, when to use it too
     server = build_server(editable(tmp_path))
 
     async def asked() -> dict[str, str]:

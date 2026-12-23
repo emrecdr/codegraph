@@ -166,6 +166,25 @@ def test_the_command_line_and_the_mcp_tool_answer_alike(tmp_path: Path, capsys: 
     assert text == out.rstrip("\n")
 
 
+def test_bump_reads_its_names_and_its_options_as_every_other_question_does(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The read-only audit of 2026-12-23, its fixes for the answers, the command line and the MCP server, carried to
+    `bump`, which joined beside them: a name copied with whitespace around it is read without it, as an id is; the
+    options every command takes go after it too, and its help says what it answers and what each name is."""
+    shared, rev = pinned_at(tmp_path)
+    commit(shared, {"src/shared/api.py": "def bill(amount):\n    return amount\n"})
+    workspace = Workspace.open(tmp_path)
+    assert bump(workspace, " service ", "shared\n") == bump(workspace, "service", "shared")
+    assert main(["bump", "service", "--json", "--no-cache", "-C", str(tmp_path)]) == DONE
+    assert json.loads(capsys.readouterr().out)["pins"][0]["commit"] == rev
+    with pytest.raises(SystemExit) as done:
+        main(["bump", "--help"])
+    out = capsys.readouterr().out
+    assert done.value.code == DONE and "breaking changes on the next pin bump" in out
+    assert "the consumer repository's name, as repos lists it" in out.replace("\n", " ").replace("  ", " ")
+
+
 @pytest.mark.skipif(os.name == "nt", reason="a program runs by its shebang on POSIX alone")
 def test_a_commit_s_files_are_read_with_no_filter_run_and_no_blob_fetched(tmp_path: Path) -> None:
     """`discover.read_at` reads a commit's files from git's objects with `blobs`' guards: `ls-tree` and `cat-file` run

@@ -89,6 +89,8 @@ When to use it:
 so a breaking change is found before it lands.
 - Before a commit or a review: impact_of_diff reads git's diff (the uncommitted work, or a range of commits) and answers
 as impact, by the definitions the changed lines touch, with the tests to run.
+- Before bumping a pin, or before changing an API other repositories read: pin_bump says what the next bump of a
+consumer's git pin breaks in its code, each break with its file and line.
 - For any question across repositories: who depends on a repository and by which pin (dependents), how one file
 reaches another (import_path), every connection of a file, definition, folder or repository (connections).
 - Start with find_code to get ids, repo/path and repo/path::Name, then ask the other tools by id.
