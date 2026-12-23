@@ -583,7 +583,11 @@ what holds up; (2) a review round with `.github/skills/code-review`, which holds
 a part shared with adk-spec and adk-review and changed in the three together); (3) every finding validated
 before it is fixed, by a probe or a test that fails first, and one that does not reproduce reported, never fixed; (4)
 every valid finding fixed by the smallest sound fix, or, where the fix is large and the case rare, a sentence in the
-guide naming the limit, and each declined finding named with its reason; (5) the first round at `xhigh` and any later
+guide naming the limit, and each declined finding named with its reason, the same defect looked for elsewhere in the
+branch's change and every case that reproduces fixed at once, a fix that changes what the code accepts or finds checked
+by running the code before it and after it over the same inputs, made-up ones among them, each difference explained,
+and, where two rounds in a row find a major in the same place, a simpler design, the code taken out or the limit named
+before another patch, made only where none of these fits, saying why; (5) the first round at `xhigh` and any later
 one at `high`: a second round only if the first found a major (a real defect at major severity or above), a third only
 if the second found two or more, a fourth and then a fifth only if the round before found a major the previous round's
 own fixes caused, code review alone over those fixes at `high`, never a sixth; (6) lint, the type check and the full
