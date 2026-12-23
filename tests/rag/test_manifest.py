@@ -73,6 +73,16 @@ def test_a_lock_of_the_wrong_shape_is_read_as_none() -> None:
     assert pins("service", config, "package = [1]\n", DISTS) == (Pin("service", "shared", "index", "", ""),)
 
 
+def test_a_pyproject_or_a_lock_nested_too_deep_to_read_is_read_as_none() -> None:
+    """The read-only audit of 2026-12-23: `tomllib` raised RecursionError on a deep nest of arrays, which no reader
+    caught, so one repository's uv.lock or pyproject.toml stopped every tool, the reason hidden. Each reads as one that
+    does not parse."""
+    nested = "x = " + "[" * 2000 + "]" * 2000 + "\n"
+    config = '[project]\nname = "service"\ndependencies = ["shared-lib"]\n'
+    assert pins("service", config, nested, DISTS) == (Pin("service", "shared", "index", "", ""),)
+    assert pins("service", nested, None, DISTS) == () and dist_name(nested) == ""
+
+
 def test_a_repository_the_lock_alone_pins_is_a_pin_through_the_lock() -> None:
     """The code review of 0.3.0, round 2: what a consumer installs of a repository it takes through another is in its
     own lock, which says when a change reaches it."""

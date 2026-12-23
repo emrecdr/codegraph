@@ -80,6 +80,10 @@ def test_a_question_asked_wrongly_is_a_tool_error_saying_why(tmp_path: Path) -> 
     (tmp_path / "codegraph-workspace.toml").write_bytes(b"\xff")
     with pytest.raises(Exception, match=r"codegraph-workspace\.toml could not be read: not UTF-8"):
         asyncio.run(asked("workspace", {}))
+    # the read-only audit of 2026-12-23: a deep nest of arrays raised RecursionError, the reason hidden
+    (tmp_path / "codegraph-workspace.toml").write_text("x = " + "[" * 2000 + "]" * 2000 + "\n")
+    with pytest.raises(Exception, match=r"codegraph-workspace\.toml does not parse: nested too deep"):
+        asyncio.run(asked("workspace", {}))
 
 
 def test_a_name_that_is_no_utf_8_is_said_escaped_and_the_answer_is_written_whole(

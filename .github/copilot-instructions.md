@@ -369,8 +369,10 @@ by patching it under CPython.
   (`cache.past_cap`). All its I/O is in `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a
   second working tree of a repository is skipped, and a child folder that may not be searched for `.git` is a `skipped`
   finding; a workspace or a manifest that cannot be read, or a manifest not UTF-8, is a `ValueError` naming it (exit 2,
-  a tool error saying why). Markdown files are read too, by the same rules, for `docs.py` alone, under a label of their
-  own: a document edited alone is linked again, and nothing else is built again. A name an answer cannot print as it is
+  a tool error saying why); a TOML text nested too deep or too large for `tomllib` does not parse either (a manifest so
+  is that `ValueError`, a repository's pyproject.toml or uv.lock reads as none; the read-only audit of 2026-12-23).
+  Markdown files are read too, by the same rules, for `docs.py` alone, under a label of their own: a document edited
+  alone is linked again, and nothing else is built again. A name an answer cannot print as it is
   (`model.CONTROL`: a control character, a line or paragraph separator, a bidi control, or a name that is not UTF-8), a
   file's or a child folder's, is never read, and is said escaped, and a manifest entry's is never taken
   (`discover._entry_name`): a folder in a `skipped` finding, a folder an entry carves out of another escaped in its own,

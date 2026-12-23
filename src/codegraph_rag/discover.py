@@ -317,7 +317,8 @@ def _plain_folder(child: Path) -> bool:
 
 def workspace_config(root: Path) -> dict[str, Any]:
     """The workspace's manifest, or none: a manifest that cannot be read or does not parse is an error the person must
-    see, a `ValueError` naming it."""
+    see, a `ValueError` naming it, one nested too deep or too large to read among them (the read-only audit of
+    2026-12-23: `tomllib`'s RecursionError on a deep nest of arrays stopped every tool, the reason hidden)."""
     path = root / MANIFEST
     if not path.is_file():
         return {}
@@ -331,6 +332,8 @@ def workspace_config(root: Path) -> dict[str, Any]:
         return table(tomllib.loads(text))
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path} does not parse: {exc}") from exc
+    except (RecursionError, MemoryError) as exc:  # their messages say nothing of the file
+        raise ValueError(f"{path} does not parse: nested too deep or too large to read") from exc
 
 
 def read(member: Member) -> Source:

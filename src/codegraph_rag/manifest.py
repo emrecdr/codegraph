@@ -117,10 +117,11 @@ def _declared(config: Mapping[str, Any]) -> Iterator[tuple[str, str, str]]:
 
 def _locked(uv_lock: str | None) -> dict[str, tuple[PinKind, str]]:
     """Each locked package's source, by normalized name: the commit a git source resolved to, the folder of a path
-    or editable one, the version of an index's."""
+    or editable one, the version of an index's. A lock that does not parse, or is nested too deep or too large to
+    read (as `packages.parsed` reads a pyproject.toml), locks nothing."""
     try:
         packages = tomllib.loads(uv_lock).get("package", []) if uv_lock else []
-    except tomllib.TOMLDecodeError:
+    except tomllib.TOMLDecodeError, RecursionError, MemoryError:
         return {}
     found: dict[str, tuple[PinKind, str]] = {}
     for package in packages if isinstance(packages, list) else []:

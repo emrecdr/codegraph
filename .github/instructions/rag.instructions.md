@@ -15,9 +15,12 @@ applyTo: "src/codegraph_rag/**/*.py"
   of `_DIFF` for a reason given beside it, every filter driver turned off (`_unfiltered`), and no transport, as every
   git call has (`_GIT`); a new git call that reads a blob or the working tree takes the same guards, each probed in
   `tests/rag/test_diff.py`. A workspace or a manifest that cannot be read is a `ValueError` naming it, never an
-  `OSError` (a traceback, and a tool error with no reason), and a child folder that may not be searched for `.git` is a
-  `skipped` finding (`discover._children`). Every other module is pure: text and graphs in, records out; `records.py`
-  alone starts a pool, of interpreters, whose workers print nothing (they share the MCP server's stdout), and imports it
+  `OSError` (a traceback, and a tool error with no reason), one nested too deep or too large for `tomllib` among them
+  (RecursionError, MemoryError: a repository's pyproject.toml or uv.lock so reads as none, as codegraph's `config` reads
+  one; the read-only audit of 2026-12-23: a deep nest of arrays stopped every tool), and a child folder that may not be
+  searched for `.git` is a `skipped` finding (`discover._children`). Every other module is pure: text and graphs in,
+  records out; `records.py` alone starts a pool, of interpreters, whose workers print nothing (they share the MCP
+  server's stdout), and imports it
   only to start one (a Python built without interpreters makes the records here). Every file of codegraph's
   configuration names (`codegraph.config.NAMES`) git lists, at any depth, is read and passed to `build` as `config`, in
   the code's label (`discover._configuration`). Markdown files are read for `docs.py` alone, under a label of their own

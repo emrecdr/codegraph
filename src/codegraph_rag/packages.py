@@ -32,12 +32,14 @@ class Exported:
 
 def parsed(pyproject: str | None) -> dict[str, Any]:
     """pyproject.toml's tables, or none where there is no file or it does not parse: a repository that cannot say
-    what it exports is read by its layout, as a tool installing it would fail and say so."""
+    what it exports is read by its layout, as a tool installing it would fail and say so. A text nested too deep or
+    too large to read does not parse either, as codegraph's own configuration reader takes it (`config._toml`): the
+    read-only audit of 2026-12-23 found `tomllib`'s RecursionError on a deep nest of arrays stopped the workspace."""
     if not pyproject:
         return {}
     try:
         return tomllib.loads(pyproject)
-    except tomllib.TOMLDecodeError:
+    except tomllib.TOMLDecodeError, RecursionError, MemoryError:
         return {}
 
 

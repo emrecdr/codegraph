@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from rag_helpers import editable
+from rag_helpers import editable, repo
 
 from codegraph_rag import Workspace, cache, repository
 
@@ -45,3 +45,13 @@ def test_a_cache_past_the_reader_s_cap_is_a_finding_as_it_is_built_again_at_ever
         assert [(one.where, one.line) for one in found] == [("service", 0), ("shared", 0)]
         assert all("past the 1,000 bytes a reader takes: built again at every open" in one.detail for one in found)
     assert len(built) == 2 + 2
+
+
+def test_a_repository_whose_toml_nests_too_deep_to_read_is_read_by_its_layout(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23: `tomllib` raised RecursionError on a deep nest of arrays, which no reader
+    of a repository's pyproject.toml or uv.lock caught, so the workspace did not open: every tool failed, the reason
+    hidden, and the command line printed a traceback. Each reads as a text that does not parse."""
+    nested = "x = " + "[" * 2000 + "]" * 2000 + "\n"
+    repo(tmp_path, "shop", {"pyproject.toml": nested, "uv.lock": nested, "shop/__init__.py": "", "shop/core.py": ""})
+    workspace = Workspace.open(tmp_path)
+    assert (workspace.repos["shop"].packages, workspace.repos["shop"].dist) == (("shop",), "")

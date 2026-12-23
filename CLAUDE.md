@@ -545,7 +545,10 @@ empty): a patch's target, checked by patching it under CPython.
   `Path.exists` reads as no `.git`) is a `skipped` finding, never silence; a workspace or a manifest that cannot be
   read, or a manifest not UTF-8, is a `ValueError` naming it, as one that does not parse: exit 2, and a tool error
   saying why (the principal audit of 2026-12-15, validated: a traceback, and "Error executing tool workspace" from every
-  tool, the reason withheld). `discover.py` and `cache.py` hold all its I/O (`cache.source_hash` reads the package's own
+  tool, the reason withheld). A TOML text nested too deep or too large for `tomllib` (RecursionError, MemoryError) does
+  not parse either: a manifest so is that `ValueError`, a repository's pyproject.toml or uv.lock reads as none, as
+  codegraph's `config` reads one (the read-only audit of 2026-12-23: a deep nest of arrays stopped every tool, the
+  reason hidden). `discover.py` and `cache.py` hold all its I/O (`cache.source_hash` reads the package's own
   modules); `records.py` starts its pool's interpreters. Markdown files are read too, by the same rules, for `docs.py`
   alone, under a label of their own (`Source.docs_label`): a document edited alone is linked again, and nothing else is
   built again. A name an answer cannot print as it is (`model.CONTROL`: a control character, a line or paragraph

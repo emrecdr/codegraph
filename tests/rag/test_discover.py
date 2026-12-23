@@ -53,6 +53,14 @@ def test_a_manifest_that_does_not_parse_is_said(tmp_path: Path) -> None:
         members(tmp_path)
 
 
+def test_a_manifest_nested_too_deep_to_read_is_said_by_its_path(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23: `tomllib` raised RecursionError on a deep nest of arrays, which took every
+    tool down with the reason hidden, and gave the command line a traceback."""
+    (tmp_path / MANIFEST).write_text("x = " + "[" * 2000 + "]" * 2000 + "\n")
+    with pytest.raises(ValueError, match=re.escape(f"{tmp_path / MANIFEST} does not parse: nested too deep")):
+        members(tmp_path)
+
+
 #: Where the process may not search a folder it lacks permission to: POSIX, as anyone but root (who may search any).
 UNSEARCHABLE = pytest.mark.skipif(
     os.name == "nt" or os.geteuid() == 0, reason="a folder's mode refuses no one on Windows, nor root"

@@ -6,6 +6,8 @@ from __future__ import annotations
 from codegraph_rag.packages import exported
 
 FILES = ["src/shop/__init__.py", "src/shop/core.py", "src/shop/tests/test_core.py", "tests/test_x.py", "tool.py"]
+#: A TOML text nested deeper than Python's reader goes, on which `tomllib` raises RecursionError.
+NESTED = "x = " + "[" * 2000 + "]" * 2000 + "\n"
 
 
 def test_hatch_s_packages_name_the_roots_and_a_package_s_own_tests_are_left_out() -> None:
@@ -50,6 +52,13 @@ def test_a_single_module_named_as_the_distribution() -> None:
 def test_the_manifest_names_the_roots_itself_and_a_broken_pyproject_falls_back_to_the_layout() -> None:
     assert exported("[broken", FILES, ["tool.py"]).packages == ("tool",)
     assert exported("[broken", FILES).packages == ("shop",)
+
+
+def test_a_pyproject_nested_too_deep_to_read_falls_back_to_the_layout() -> None:
+    """The read-only audit of 2026-12-23: `tomllib` raised RecursionError on a deep nest of arrays, which no reader
+    caught, so one repository's pyproject.toml stopped every tool, the reason hidden, and the command line printed a
+    traceback. It reads as one that does not parse, as codegraph's own configuration reader reads it."""
+    assert exported(NESTED, FILES).packages == ("shop",)
 
 
 def test_a_build_table_of_the_wrong_shape_is_read_as_the_layout() -> None:
