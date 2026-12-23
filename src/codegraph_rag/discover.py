@@ -53,6 +53,10 @@ UNSEARCHED = "the folder may not be searched (permission denied), so whether it 
 #: Why a repository is not read: no Python file to read (a site, a repository of documents), said as every folder left
 #: out is (the read-only audit of 2026-12-23: it vanished unsaid).
 NO_PYTHON = "git lists no Python file in it to read, left out"
+#: Why a repository is not read where git lists Python files in it, each named so an answer cannot print it as it is
+#: (`_unprinted`): review round 1 of 0.5.4, it was said to hold none (`NO_PYTHON`), beside the finding that left them
+#: out.
+UNPRINTED = "its Python files are all left out for their names, which an answer cannot print as they are"
 #: Why a workspace is refused where discovery finds no repository in it and its folder is a git repository itself:
 #: given one (`-C <repo>`, or the MCP server's `--root .` run in a repository), the answer was "0 repositories", exit 0,
 #: and the advice to pass `-C`, which the person had done; the server answered each search "Nothing found. Try the
@@ -148,10 +152,11 @@ class Member:
 @dataclass(frozen=True, slots=True)
 class Source:
     """A repository as read: its Python files' text by path, those listed but not read with why, its pyproject.toml
-    and uv.lock (`None` where there is none), the commit label they were read at, its Markdown files' text by
-    path (`docs`), which `docs.py` links to the code and nothing else reads, with a label of their own (`docs_label`,
-    a hash of them), the text of the files that say how its code runs, by path (`config`, `_configuration`), and what
-    the read left out unlisted (`findings`: the files whose names an answer cannot print, `_unprinted`)."""
+    and uv.lock (`None` where there is none), the commit label they were read at (`why` where it is not read), its
+    Markdown files' text by path (`docs`), which `docs.py` links to the code and nothing else reads, with a label of
+    their own (`docs_label`, a hash of them), the text of the files that say how its code runs, by path (`config`,
+    `_configuration`), and what the read left out unlisted (`findings`: the files whose names an answer cannot print,
+    `_unprinted`)."""
 
     member: Member
     commit: str
@@ -167,9 +172,9 @@ class Source:
 
 
 class ItselfARepositoryError(ValueError):
-    """A workspace whose folder is a git repository holding none (`ITSELF`): refused by `members`, so the Python API,
-    the command line and every MCP tool say it alike, and the MCP server refuses to start on it (the simplify pass of
-    0.5.4: the command line and the server each made the check, the API none)."""
+    """A workspace whose folder is a git repository holding none, and leaving none out (`ITSELF`): refused by
+    `members`, so the Python API, the command line and every MCP tool say it alike, and the MCP server refuses to
+    start on it (the simplify pass of 0.5.4: the command line and the server each made the check, the API none)."""
 
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
@@ -180,8 +185,10 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     (the review of 0.3.1, round 1: that folder was read without the entry's `withhold`); a second working tree of a
     repository already read is skipped; a folder whose name an answer cannot print as it is (`model.CONTROL`) too,
     said escaped, as it would begin every id an answer prints (an outside report on 0.4.1). Every folder left out is
-    said. A folder that holds `.git` itself (as `_holds_git` tells a repository) and no repository is refused,
-    `ItselfARepositoryError`."""
+    said. A folder that holds `.git` itself (as `_holds_git` tells a repository) and in which nothing was found, no
+    repository and none left out, is refused, `ItselfARepositoryError`; where one was left out, its finding says why
+    (review round 1 of 0.5.4: the refusal hid a child the manifest excludes, one that may not be searched, one of a name
+    an answer cannot print, a second working tree, and an entry not read, each behind "give its parent")."""
     if not root.is_dir():
         raise ValueError(f"{root} is no folder")
     config = workspace_config(root)
@@ -206,7 +213,7 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
             claimed[identity] = child.name
             found[child.name] = Member(child.name, child)
     carved, said = _carved(found, {name: identity for identity, name in claimed.items()})
-    if not carved and _holds_git(root):
+    if not carved and not skipped and not said and _holds_git(root):
         raise ItselfARepositoryError(ITSELF.format(root=root))
     return [carved[name] for name in sorted(carved)], sorted([*skipped, *said])
 
@@ -362,9 +369,9 @@ def read(member: Member) -> Source:
     withheld since). The Markdown files it reads have a label of their own, a hash of them, so a document edited since
     is linked again and nothing else is built again (the simplify pass over 0.4.0: in the one label, a README edited
     rebuilt the repository's graph, words, fingerprints and links). The files that say how its code runs are in the
-    code's label, so a graph is built again when one changes (review round 1 of 0.4.0, F3). `why` says why it could not
-    be read, where git refused it. A file whose name an answer cannot print as it is is never read (`_printable`,
-    `_unprinted`)."""
+    code's label, so a graph is built again when one changes (review round 1 of 0.4.0, F3). `why` says why it is not
+    read: git refused it, or each Python file it lists is named so an answer cannot print it (`UNPRINTED`). A file
+    whose name an answer cannot print as it is is never read (`_printable`, `_unprinted`)."""
     listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", errors="surrogateescape")
     if listed is None:
         return Source(member, "", why="git could not list its files")
@@ -381,6 +388,8 @@ def read(member: Member) -> Source:
             files[path] = text
         else:
             unread[path] = text.why
+    if not files and not unread and any(_listed_files(member, controlled, _python)):
+        return Source(member, "", why=UNPRINTED, findings=said)
     pyproject, uv_lock = _plain_text(member.root / "pyproject.toml"), _plain_text(member.root / "uv.lock")
     head = (git(member.root, "rev-parse", "--verify", "-q", "HEAD") or "none").strip()
     settings = "\0".join([*member.withhold, "\1", *member.packages, "\2", *member.inner])

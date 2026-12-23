@@ -147,8 +147,10 @@ def test_a_repository_git_lists_no_python_file_in_is_said_as_left_out(
     listed = f"{why}:\n- skipped: site: {discover.NO_PYTHON}"
     assert render.findings(alone) == listed
     assert cli.main(["-C", str(tmp_path), "repos"]) == cli.DONE
-    said = f"no repository was read below {tmp_path}; its findings say what was left out; pass -C <folder>"
-    assert said in capsys.readouterr().err  # one wording, the answers' (`render.none_read`; the simplify pass of 0.5.4)
+    said = f"codegraph_rag: no repository was read below {tmp_path}; its findings say what was left out\n"
+    # one wording, the answers' (`render.none_read`; the simplify pass of 0.5.4), and no advice to pass -C, as the
+    # folder holds the repository left out (review round 1 of 0.5.4)
+    assert capsys.readouterr().err == said
     repo(tmp_path, "kept", {"a.py": ""})
     workspace = Workspace.open(tmp_path, use_cache=False)
     assert (list(workspace.repos), workspace.findings) == (["kept"], (left,))
@@ -394,6 +396,35 @@ def test_a_workspace_that_is_itself_a_repository_is_refused_by_discovery_naming_
     assert [found.name for found in members(tmp_path)[0]] == ["one"]
     (tmp_path / "empty").mkdir()
     assert members(tmp_path / "empty") == ([], [])
+
+
+def test_a_workspace_that_is_a_repository_whose_repositories_are_left_out_says_them(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review round 1 of 0.5.4: discovery refused a workspace that is a repository wherever it read none, though it
+    found repositories in it and left each out (excluded by its manifest, a folder that may not be searched, a name an
+    answer cannot print, a second working tree), so their findings vanished behind "give its parent". It is refused
+    only where nothing was found; else what was left out is said, and the command line gives no advice to pass `-C`,
+    which named the folder already."""
+    whole = repo(tmp_path, "ws", {MANIFEST: '[workspace]\nexclude = ["child"]\n'})
+    repo(whole, "child", {"a.py": ""})
+    assert members(whole) == ([], [Finding("skipped", "child", 0, "excluded by the workspace manifest")])
+    assert cli.main(["-C", str(whole), "repos"]) == cli.DONE
+    err = capsys.readouterr().err
+    assert "its findings say what was left out" in err and "pass -C" not in err, err
+    (tmp_path / "empty").mkdir()
+    assert cli.main(["-C", str(tmp_path / "empty"), "repos"]) == cli.DONE
+    assert "pass -C" in capsys.readouterr().err  # no repository below it: another folder may be meant
+
+
+def test_a_repository_whose_python_files_are_all_left_out_for_their_names_says_so(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.4: a repository whose only Python files have names an answer cannot print was said to be
+    one git lists no Python file in, beside the finding that left them out for their names."""
+    repo(tmp_path, "only", {"a\u2028b.py": "x = 1\n", "README.md": "# r\n"})
+    workspace = Workspace.open(tmp_path, use_cache=False)
+    [left] = [one for one in workspace.findings if one.kind == "skipped"]
+    assert left.where == "only" and "git lists no Python file" not in left.detail, left
+    assert left.detail.startswith("its Python files are all left out for their names"), left
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="macOS and Windows hold no name that is not UTF-8")

@@ -378,11 +378,13 @@ by patching it under CPython.
   and a cache an open reads past what a reader takes (`LOAD_MAX_BYTES`), built again at every open, is a `cache` finding
   (`cache.past_cap`). All its I/O is in `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a
   second working tree of a repository is skipped, and a child folder that may not be searched for `.git`, or a
-  repository git lists no Python file in (`discover.NO_PYTHON`), is a `skipped` finding; a workspace or a manifest that
-  cannot be read, or a manifest not UTF-8, is a `ValueError` naming it (exit 2, a tool error saying why), as is a
-  workspace folder that holds `.git` and no repository, refused by discovery with its parent named
-  (`discover.ItselfARepositoryError`: the API too, and the MCP server does not start on it), and a workspace of no
-  repository says why in one wording (`render.none_read`); a TOML text nested too deep or too large for `tomllib` does
+  repository git lists no Python file in (`discover.NO_PYTHON`) or none but those named so an answer cannot print them
+  (`discover.UNPRINTED`), is a `skipped` finding; a workspace or a manifest that cannot be read, or a manifest not
+  UTF-8, is a `ValueError` naming it (exit 2, a tool error saying why), as is a workspace folder that holds `.git` and
+  no repository, none left out either, refused by discovery with its parent named (`discover.ItselfARepositoryError`:
+  the API too, and the MCP server does not start on it; where one was left out, its finding says why, review round 1
+  of 0.5.4), and a workspace of no repository says why in one wording (`render.none_read`), the command line advising
+  `-C` only where no finding says what was left out; a TOML text nested too deep or too large for `tomllib` does
   not parse either (a manifest so is that `ValueError`, a repository's pyproject.toml or uv.lock reads as none through
   codegraph's `config._toml`; the read-only audit of 2026-12-23). Markdown files are read too, by the same
   rules, for `docs.py` alone, under a label of their own: a document edited alone is linked again, and nothing else is

@@ -77,13 +77,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         workspace = Workspace.open(workspace_root(args.workspace), use_cache=not args.no_cache)
         if not workspace.repos:  # "0 repositories" alone left the cause unsaid (the audit of 0.4.0)
-            print(f"codegraph_rag: {render.none_read(workspace)}; pass -C <folder>", file=sys.stderr)
+            print(f"codegraph_rag: {render.none_read(workspace)}{_elsewhere(workspace)}", file=sys.stderr)
         value, text, code = answer(workspace, args)
     except ValueError as exc:  # a manifest that does not parse, a folder that is a repository, a repository not there
         print(f"codegraph_rag: {exc}", file=sys.stderr)
         return USAGE
     print(render.as_json(value) if args.json else render.bounded(text))
     return code
+
+
+def _elsewhere(workspace: Workspace) -> str:
+    """The advice to give another folder, where a workspace holds no repository: only where nothing was found below it.
+    Where its findings say what was left out, the folder holds repositories, and the advice was false (review round 1
+    of 0.5.4: a repository whose Python files are all named so an answer cannot print them)."""
+    return "" if workspace.findings else "; pass -C <folder>"
 
 
 def workspace_root(given: Path | None) -> Path:

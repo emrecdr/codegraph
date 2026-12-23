@@ -18,9 +18,11 @@ applyTo: "src/codegraph_rag/**/*.py"
   manifest that cannot be read is a `ValueError` naming it, never an
   `OSError` (a traceback, and a tool error with no reason), one nested too deep or too large for `tomllib` among them
   (RecursionError, MemoryError: a repository's pyproject.toml or uv.lock so reads as none, through codegraph's
-  `config._toml`), and so is a workspace folder that holds `.git` and no repository (`discover.ItselfARepositoryError`,
-  refused by `discover.members`, its parent named); a child folder that may not be searched for `.git` (`discover._children`), and a repository git lists no Python
-  file in (`discover.NO_PYTHON`), is a `skipped` finding (the read-only audit of 2026-12-23: a deep nest of arrays
+  `config._toml`), and so is a workspace folder that holds `.git` and no repository, none left out either
+  (`discover.ItselfARepositoryError`, refused by `discover.members`, its parent named; where one was left out, its
+  finding says why: review round 1 of 0.5.4); a child folder that may not be searched for `.git` (`discover._children`),
+  and a repository git lists no Python file in (`discover.NO_PYTHON`) or none but those named so an answer cannot print
+  them (`discover.UNPRINTED`), is a `skipped` finding (the read-only audit of 2026-12-23: a deep nest of arrays
   stopped every tool, and a repository of no Python file vanished unsaid). Every other module is pure: text and graphs
   in, records out; `records.py` alone starts a pool, of interpreters, whose workers print nothing (they share the MCP
   server's stdout), and imports it
