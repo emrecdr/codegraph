@@ -415,7 +415,12 @@ by patching it under CPython.
   notebook's IPython lines set aside as `build` sets them, 0.5.0): one record of facts and words per file, kept in
   `rag.<repo>.files.json` by path and text hash under `VERSION`, Python's version and the hash of `records.MAKERS`'
   source (a module the record's code imports goes there), checked field by field at each read; a repository is always
-  linked whole; its graph and words, and a consumer's links, under the labels, `VERSION` and a hash of the code that
+  linked whole; a consumer's build with its dependencies (`link.closure`, its paths prefixed, so no record serves it)
+  extracts each file once an open for every consumer, its facts held in memory alone (`Workspace.facts`, by path and
+  text, no cache file) for the next open (`previous`), so a server's links built again extract only the files whose
+  text changed, the first build in a process every file, a file gone or changed held no more (the read-only audit of
+  2026-12-23, P2, measured: a re-open after one edit in adk_review 1.40 s from 2.87 s, 27 MiB held for 326 files); its
+  graph and words, and a consumer's links, under the labels, `VERSION` and a hash of the code that
   makes each (`cache.MADE_BY`), so a cache older code of the same version made is built again. Many records are made on
   a pool of interpreters (`InterpreterPoolExecutor`, one per 1 MB up to the CPUs), else here: below two workers or 20
   files, and where the pool cannot start or breaks. A worker imports `records` alone, never the main module, and prints

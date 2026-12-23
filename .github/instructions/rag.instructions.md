@@ -54,7 +54,10 @@ applyTo: "src/codegraph_rag/**/*.py"
   (`cache.MADE_BY`, checked by test_query like `MAKERS`): a module that code imports goes there.
 - Each repository's own graph is built with its paths as they are, never under a `<repo>/` prefix: a golden case of
   codegraph's answers otherwise (link.py's docstring). Only `link.consumer_links` builds under prefixes, and keeps only
-  what crosses repositories.
+  what crosses repositories. Its files' facts are extracted once an open for every consumer and held in memory alone
+  (`Workspace.facts`, by prefixed path and text, `link.closure`'s `kept`), taken by the next open (`previous`): a
+  re-open extracts again only the files whose text changed, and holds none gone or changed (`workspace._current`); no
+  cache file (the read-only audit of 2026-12-23, P2).
 - Never guess: two repositories that answer an import stay `ambiguous`; an undeclared import is a `Finding`, never a
   `Link`; an import read as outside that a file of the repository would answer (`Graph.off_path`) is a lead, one
   `off_path` finding a repository (`workspace._off_path`) that each answer following imports or uses is at least of

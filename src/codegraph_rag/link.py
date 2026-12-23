@@ -80,11 +80,13 @@ def consumer_links(
     graphs: Mapping[str, Graph],
     texts: Mapping[str, Mapping[str, str]],
     unread: Mapping[str, Mapping[str, str]],
+    kept: dict[tuple[str, str], FileFacts] | None = None,
 ) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]]:
     """What crosses from one consumer to the repositories it depends on (`others`): its own build with their library
     files, so a change elsewhere in the workspace leaves it standing (the review of 0.3.0: an edit anywhere rebuilt
-    every consumer's, 3.2 s of a 5.1 s open)."""
-    both = closure(consumer, others, repos, texts, unread)
+    every consumer's, 3.2 s of a 5.1 s open). `kept` is `closure`'s: the workspace's facts of each file, held across
+    opens (`Workspace.facts`), so a re-open extracts again only a file whose text changed."""
+    both = closure(consumer, others, repos, texts, unread, kept)
     exported = {package for name in others for package in repos[name].packages}
     links, missed = _harvested(consumer, graphs[consumer], both, exported)
     return tuple(sorted(links)), _crossing_uses(consumer, graphs[consumer], both), tuple(sorted(missed))
@@ -103,7 +105,9 @@ def closure(
     and what a pin's next bump breaks from two of it, the dependency at the pin and as read now (`query.bump`), one
     rule for both. `kept` holds the facts of the files a caller builds again, by path and text, taken where both are the
     same and filled with the rest (`_facts`): a bump's two builds share most files' text (the simplify pass of 0.5.4:
-    each extracted every file again)."""
+    each extracted every file again), and so do a workspace's builds from one open to the next (`Workspace.facts`, the
+    read-only audit of 2026-12-23, P2: a re-open after one edit extracted every file of the edited consumer's build
+    again)."""
     sources = {f"{consumer}/{path}": text for path, text in texts[consumer].items()}
     withheld = {f"{consumer}/{path}": why for path, why in unread.get(consumer, {}).items()}
     for name in sorted(others):

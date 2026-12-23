@@ -714,6 +714,14 @@ empty): a patch's target, checked by patching it under CPython.
   text, under `VERSION`, Python's version and a hash of the source of `records.MAKERS`, the modules that make a record
   (a module the record's code imports goes there: test_records checks); each record is checked field by field at each
   read, and one that does not read so is made again. A repository is always linked whole, from every file's record.
+  A consumer's build with its dependencies (`link.closure`, every path under its repository's name, so no record's
+  facts serve it) extracts each file once an open, for every consumer's build that reads it, and the workspace holds
+  those facts in memory alone, never in a cache file (`Workspace.facts`, by path and text), for the next open
+  (`previous`): a server's links built again extract only the files whose text changed, the first build in a process
+  every file, and a file gone, withheld or of another text is held no more (`workspace._current`; the read-only audit
+  of 2026-12-23, P2: measured on codegraph, adk_spec and adk_review, a re-open after one edit in adk_review, best of
+  three on a loaded machine, 1.40 s from 2.87 s, its links 0.41 s from 1.74 s, one file extracted of 165, the links,
+  uses and findings the same; 27 MiB held for 326 files, by tracemalloc).
   Its graph and words, and a consumer's links, are kept under the repositories' labels, `VERSION` and a hash of the code
   that makes each (`cache.MADE_BY`, read once a process): a cache older code of the same version made is built again,
   once (develop's graph was served by the next commit, both 0.4.1; test_query checks the modules are all there). Many

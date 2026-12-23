@@ -15,7 +15,7 @@ from dataclasses import astuple, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from codegraph import Graph, Use
+from codegraph import FileFacts, Graph, Use
 
 from . import cache, discover, link, records, search
 from .calls import UseIndex
@@ -74,6 +74,14 @@ class Workspace:
     #: (`Source.unread`): a pin's next bump builds with them again (`query.bump`), which read them back from the graph
     #: (the simplify pass of 0.5.4).
     unread: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
+    #: Each file's facts that a consumer's build with its dependencies extracted (`link.closure`'s `kept`), by the
+    #: file's path under its repository's name and its text as read: held in memory alone, never in a cache, and taken
+    #: by the next open (`previous`), so a re-open after an edit extracts again only a file whose text changed (the
+    #: read-only audit of 2026-12-23, P2: 1.9 s of a 3.47 s re-open after one edit in adk_review; 27 MiB held for the
+    #: 326 files of codegraph's, adk_spec's and adk_review's builds, measured). A file gone, withheld or of another text
+    #: now is held no more (`_current`). No part of what the workspace says, so two workspaces that read the same
+    #: compare equal whatever each holds.
+    facts: dict[tuple[str, str], FileFacts] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def open(
@@ -82,7 +90,8 @@ class Workspace:
         """The workspace at `root`: every repository in it (and those its manifest names), read now; `previous`
         itself where every repository was read at the same labels as then, so a server asked again pays only for
         reading (the review of 0.3.0: a call reloaded every cache, about 1 s of 1.65 s); else `previous`'s graph and
-        words of each repository read as then (`_built`)."""
+        words of each repository read as then (`_built`), and its facts of each file the links' builds read
+        (`facts`)."""
         root = Path(root).resolve()  # a string too (the audit of 0.4.0: AttributeError)
         members, skipped = discover.members(root)
         read = discover.read_all(members)
@@ -108,7 +117,8 @@ class Workspace:
         held = tuple(p for name, one in required.items() for p in pinned(name, one, dists | former.get(name, {})))
         texts = {source.member.name: source.files for source in sources}
         unread = {source.member.name: source.unread for source in sources}
-        links, uses, found = _links(root, repos, graphs, texts, unread, held, use_cache)
+        facts = dict(previous.facts) if previous is not None else {}
+        links, uses, found = _links(root, repos, graphs, texts, unread, held, use_cache, facts)
         named = tuple(
             Finding("duplicate", dist, 0, f"{', '.join(names)} share it; none is matched")
             for dist, names in sorted(duplicates.items())
@@ -119,8 +129,23 @@ class Workspace:
         findings = tuple(sorted({*skipped, *named, *renamed, *found, *leads, *capped}))
         labels = {source.member.name: source.docs_label for source in sources}
         members = {source.member.name: source.member for source in sources}
+        kept = _current(facts, texts, unread)
         return cls(
-            root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses, labels, members, unread
+            root,
+            repos,
+            graphs,
+            texts,
+            held,
+            links,
+            findings,
+            words,
+            cited,
+            use_cache,
+            uses,
+            labels,
+            members,
+            unread,
+            kept,
         )
 
     @Once
@@ -583,10 +608,12 @@ def _links(
     unread: dict[str, dict[str, str]],
     held: tuple[Pin, ...],
     use_cache: bool,
+    facts: dict[tuple[str, str], FileFacts],
 ) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]]:
     """The links, the uses that cross and what could not be followed: each consumer's from the cache where it and every
-    repository it depends on were read at the commits they were found at, else built again; the undeclared imports
-    always (2 ms)."""
+    repository it depends on were read at the commits they were found at, else built again with `facts`
+    (`link.closure`'s `kept`), so a file is extracted once for every consumer's build that reads it, and its facts are
+    kept for the next open (`Workspace.facts`); the undeclared imports always (2 ms)."""
     reached = link.dependencies(held)
     links: set[Link] = set()
     uses: set[Use] = set()
@@ -597,7 +624,7 @@ def _links(
         if kept is not None:
             found, used, missed = kept
         else:
-            found, used, missed = link.consumer_links(consumer, reached[consumer], repos, graphs, texts, unread)
+            found, used, missed = link.consumer_links(consumer, reached[consumer], repos, graphs, texts, unread, facts)
             if use_cache:
                 value = {
                     "links": list(map(astuple, found)),
@@ -609,6 +636,23 @@ def _links(
         uses.update(used)
         findings.update(missed)
     return tuple(sorted(links)), tuple(sorted(uses)), tuple(sorted(findings))
+
+
+def _current(
+    facts: dict[tuple[str, str], FileFacts],
+    texts: Mapping[str, Mapping[str, str]],
+    unread: Mapping[str, Mapping[str, str]],
+) -> dict[tuple[str, str], FileFacts]:
+    """The facts a workspace holds for the next open: each file's whose text is the one read now, keyed by that text,
+    the workspace's own (`texts`), so a text replaced is never held twice; none of a file gone or withheld, so what is
+    held never grows past the files read."""
+    found: dict[tuple[str, str], FileFacts] = {}
+    for (path, text), one in facts.items():
+        name, _, inner = path.partition("/")
+        now = texts.get(name, {}).get(inner)
+        if now == text and inner not in unread.get(name, {}):
+            found[path, now] = one
+    return found
 
 
 #: How the caches of records are read back (`records.reader`): each field of its type, or the record is made again.

@@ -7,11 +7,13 @@ import importlib
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 import pytest
 from rag_helpers import SHARED, commit, editable, git, made_of, repo, service, write
 
+from codegraph import FileFacts
 from codegraph_rag import (
     Step,
     Workspace,
@@ -267,6 +269,40 @@ def test_an_edit_elsewhere_leaves_a_consumer_s_links_as_kept(tmp_path: Path, mon
     write(tmp_path / "shared", {"src/shared/models.py": "class Order:\n    pass\n"})
     Workspace.open(tmp_path)
     assert built == ["service"]
+
+
+def test_a_re_open_extracts_again_only_the_files_of_the_links_build_whose_text_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The read-only audit of 2026-12-23, P2: a consumer's links built again extracted every file of its build with its
+    dependencies (`link.closure`), the edited one and every other: 1.9 s of a 3.47 s re-open after one edit in
+    adk_review, measured. The workspace holds each file's facts in memory (`Workspace.facts`), and the next open takes
+    them (`previous`): it extracts again only a file whose text changed, holds no file gone or text replaced, and its
+    links are a fresh open's."""
+    editable(tmp_path)
+    first = Workspace.open(tmp_path, use_cache=False)
+    extracted: list[str] = []
+    built = sys.modules["codegraph.build"]  # the package's `build` is the function
+    real = built.extract
+
+    def counted(path: str, text: str) -> FileFacts:
+        extracted.append(path)
+        return real(path, text)
+
+    monkeypatch.setattr(built, "extract", counted)
+    monkeypatch.setattr(link, "extract", counted)
+    models = SHARED["src/shared/models.py"] + "\n\nclass Refund(Order):\n    pass\n"
+    write(tmp_path / "shared", {"src/shared/models.py": models})
+    again = Workspace.open(tmp_path, use_cache=False, previous=first)
+    assert extracted == ["shared/src/shared/models.py"]
+    fresh = Workspace.open(tmp_path, use_cache=False)
+    assert (again.links, again.uses, again.findings) == (fresh.links, fresh.uses, fresh.findings)
+    held = dict(again.facts.keys())  # each path once, with its text
+    assert held["shared/src/shared/models.py"] == models and len(held) == len(again.facts)
+    extracted.clear()
+    git(tmp_path / "service", "rm", "-q", "service/api.py")
+    later = Workspace.open(tmp_path, use_cache=False, previous=again)
+    assert extracted == [] and set(held) - {path for path, _ in later.facts} == {"service/service/api.py"}
 
 
 def test_a_changed_method_reaches_what_imports_its_class(tmp_path: Path) -> None:

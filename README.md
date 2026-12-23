@@ -1041,9 +1041,13 @@ through a link, at its own name or at a folder on its way that leads out of the 
 file (a named pipe): each is listed unread, with why. It keeps its caches in
 `<workspace>/.codegraph/rag.*.json`: each repository's graph and words, and each file's facts and words by a hash of its
 text, so a re-open parses only the files whose text changed, and a document edited alone, which has a label of its own,
-builds nothing else again; a repository's graph or words past what a reader takes (256 MB), or a cache that could not be
-written, is built again at every open, and a finding says so. The files to parse are parsed on a pool of Python 3.14's
-interpreters where they are 20 or more and hold more than a million characters, an interpreter a million up to the CPUs.
+builds nothing else again. The links between repositories come from one more build of each consumer with its
+dependencies' files, under the repositories' names: a process that keeps its workspace and opens it again with it
+(`previous`, as the MCP server does) holds those files' facts in memory, never on disk, so a consumer's links built
+again parse only the files whose text changed too, from the second build in the process on. A repository's graph or
+words past what a reader takes (256 MB), or a cache that could not be written, is built again at every open, and a
+finding says so. The files to parse are parsed on a pool of Python 3.14's interpreters where they are 20 or more and
+hold more than a million characters, an interpreter a million up to the CPUs.
 
 ### Python API
 
