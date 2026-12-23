@@ -367,6 +367,10 @@ def test_the_server_says_when_to_use_it_in_the_words_agents_search_by(tmp_path: 
         lead = described[name].lower().partition(":")[0]
         assert all(word in lead for word in words), (name, lead)
     assert "0.09" not in described["impact"] and "replayed" not in described["impact"]
+    # review round 2 of 0.5.4: it named the files not parsed alone, though the answer is at least of three (README)
+    bump = described["pin_bump"].partition("At least:")[2]
+    for said in ("not parsed", "never read for their names", "at the pin and now", "read as outside"):
+        assert said in bump, said
     root = Path(__file__).parents[2]
     for text in (mcp_server.__doc__ or "", (root / "README.md").read_text(encoding="utf-8")):
         assert "thirteen" not in text.lower()

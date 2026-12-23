@@ -327,7 +327,9 @@ def _bump_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
         "with the dependency at the pinned commit (from git) and as it is now, uncommitted work too: uses and imports "
         "of what the bump removes, calls whose arguments no longer fit, imports of a name no longer bound; apart, "
         "leads that may break. A pin by a folder, an index or a URL is not checked, and a pinned commit this clone "
-        "lacks is said, never guessed. At least: the files not parsed, at the pin and now.",
+        "lacks is said, never guessed. At least: the files not parsed and those never read for their names, at the "
+        "pin and now, and the imports of the consumer and of each dependency checked read as outside that a file of "
+        "its own would answer.",
         annotations=READS,
     )
     def pin_bump(
