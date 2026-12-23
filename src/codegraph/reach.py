@@ -556,11 +556,12 @@ def code_lines(text: str) -> frozenset[int]:
     them (a blank line in a docstring is the string's), never a comment or a blank line outside one, but a comment on
     the first two, which may be a script's `#!` or the file's encoding. Every line where it does not tokenize. For a
     caller that holds the text, to give `impact` only these: codegraph_rag's rule (`impact_of_diff`), moved here
-    (codegraph 0.5.0, item 2, amb #1214/#1215)."""
+    (codegraph 0.5.0, item 2, amb #1214/#1215). Text no UTF-8 holds, a lone surrogate, does not tokenize either, as
+    it does not parse (`extract`; the read-only audit of 2026-12-23, P2: UnicodeEncodeError went out of here)."""
     text = text.removeprefix("﻿")
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
-    except tokenize.TokenError, SyntaxError:
+    except tokenize.TokenError, SyntaxError, ValueError:
         return frozenset(range(1, text.count("\n") + 2))
     found: set[int] = set()
     for token in tokens:

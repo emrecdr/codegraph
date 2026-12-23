@@ -3,6 +3,7 @@ numbers (1-based); and the plain lookups a tool asks of it. Ranking is each tool
 
 from __future__ import annotations
 
+import annotationlib
 import json
 import re
 import sys
@@ -1080,8 +1081,13 @@ def _record(kind: Any, held: object) -> Any:
 
 @cache
 def _shape(kind: Any) -> tuple[set[str], tuple[tuple[str, str], ...], tuple[str, ...]]:
-    """A record's field names, each one's annotation, and those JSON gives as a list: read once a kind."""
-    typed = tuple((field.name, str(field.type)) for field in fields(kind))
+    """A record's field names, each one's annotation as written (`str`, `Kind`, `tuple[str, ...]`, as `_typed` names
+    them), and those JSON gives as a list: read once a kind. Read as strings by `annotationlib`, never by a field's
+    `type`, which is the written name only under this module's `from __future__ import annotations`: without it, which
+    PEP 649/749 make look redundant, a field's type is the class itself (the read-only audit of 2026-12-23, P2: every
+    stored graph raised KeyError)."""
+    written = annotationlib.get_annotations(kind, format=annotationlib.Format.STRING)
+    typed = tuple((field.name, written[field.name]) for field in fields(kind))
     return (
         {name for name, _ in typed},
         typed,

@@ -135,6 +135,12 @@ def test_why_a_file_did_not_parse_holds_none_of_its_text() -> None:
     assert _why(graph({"q.py": "x = \u201ca\u201d\n"}), "q.py") == f"syntax error at line 1{NEWER}"
 
 
+def test_a_file_holding_a_nul_character_is_said_to_hold_one_and_no_line_is_made_up() -> None:
+    """The read-only audit of 2026-12-23, P2: CPython refuses a NUL anywhere in a source as a syntax error that names
+    no line, and the why read "syntax error at line None". The library's own words say what it holds, and no line."""
+    assert _why(graph({"nul.py": "x = 1\n\0\n"}), "nul.py") == "not parsed: the text holds a NUL character"
+
+
 def test_a_warning_the_parser_gives_is_silenced() -> None:
     """An invalid escape gives SyntaxWarning; the test run raises every warning as an error."""
     g = graph({"esc.py": 'PATTERN = "\\d+"\n'})
@@ -154,3 +160,25 @@ with warnings.catch_warnings():
 """
     run = [sys.executable, "-X", "context_aware_warnings=1", "-c", code]
     assert subprocess.run(run, capture_output=True, text=True, check=True).stdout.strip() == "True"
+
+
+#: A string annotation whose text holds an invalid escape, `'\d'`, of which a parse of it warns; the file's own string
+#: holds `\\d`, so the caller's parse of the file warns of nothing.
+ESCAPED_ANNOTATION = "class A:\n    pass\nx: \"A if '\\\\d' else A\" = 1\n"
+
+
+@pytest.mark.parametrize("flags", [[], ["-W", "error"]], ids=["warnings shown", "warnings raised"])
+def test_a_string_annotation_in_a_tree_the_caller_parsed_is_parsed_with_its_warnings_silenced(flags: list[str]) -> None:
+    """The read-only audit of 2026-12-23, P2: `facts_of` on a tree the caller parsed itself, as adk-review calls it
+    before codegraph parses anything, parsed a string annotation with no filter put first: the parser's SyntaxWarning
+    reached stderr, and where warnings are errors the annotation's use, which `extract` keeps, was lost. Each run is a
+    fresh process, its filters Python's own."""
+    code = """
+import ast, sys
+from codegraph import facts_of
+text = sys.stdin.read()
+print([(one.user, one.name, one.kind) for one in facts_of("m.py", text, ast.parse(text)).uses])
+"""
+    run = [sys.executable, *flags, "-c", code]
+    done = subprocess.run(run, input=ESCAPED_ANNOTATION, capture_output=True, text=True, check=True)
+    assert (done.stdout.strip(), done.stderr) == ("[('x', 'A', 'annotation')]", "")

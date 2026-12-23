@@ -200,6 +200,12 @@ def test_the_lines_of_code_leave_out_comments_and_blank_lines_outside_a_string()
     assert code_lines(text) == frozenset({1, 2, 3, 4, 5, 8})
 
 
+def test_text_no_utf8_holds_is_every_line_of_code_as_text_that_does_not_tokenize_is() -> None:
+    """The read-only audit of 2026-12-23, P2: a lone surrogate, as text decoded with `surrogateescape` holds, raised
+    UnicodeEncodeError out of the tokenizer, where `extract` lists such a file unparsed: every line counts."""
+    assert code_lines('x = "\ud800"\ny = 1\n') == frozenset({1, 2, 3})
+
+
 def test_the_innermost_definitions_holding_lines_and_the_lines_none_holds() -> None:
     g = graph({"c.py": "class C:\n    y = 0\n\n    def m(self):\n        self.x = 1\n\n\nz = 2\n"})
     names, outside = innermost(g.symbols, [2, 3, 5, 7, 8])

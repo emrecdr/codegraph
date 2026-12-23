@@ -6,7 +6,9 @@ applyTo: "src/codegraph/**/*.py"
 
 - Standard library only: `dependencies = []` stays empty. `build` reads no file; only `store` does I/O, and `store`
   imports `tempfile` inside its writer, so a caller that never saves never pays for it. `store` takes a folder as a
-  `str` or any path-like, a `Path` at once (`path_of`; the audit of 0.4.0: a string raised TypeError).
+  `str` or any path-like, a `Path` at once (`path_of`; the audit of 0.4.0: a string raised TypeError); its every
+  failure is a `StoreError`, a NUL in the folder's path among them, and `save` holds the graph's text once, the
+  closing LF added to the bytes (the read-only audit of 2026-12-23).
 - No recursion over input. Statements are walked with explicit stacks (extract.py's `_Walker.walk`, `_blocks_of` and
   `_set_on`, syspath.py's `_statements`, uses.py's `pytest_facts`), an assignment's targets by uses.py's `_leaves`,
   which extract.py imports with `_blocks` and `_names`, and syspath.py those two, so that each walk is written once, and
@@ -119,10 +121,13 @@ applyTo: "src/codegraph/**/*.py"
   the lines it continues with a backslash blank) and the text parsed again, adk-review's `core/blast.py` rule exactly
   (codegraph 0.5.0, amb #1214/#1215); never a line the parser accepts, nor any line of another file; past
   `_ASIDE_CHARS` of parsing the notebook is unparsed (a guard adk-review lacks). A new reader of a file's code parses it
-  there too.
+  there too. Every parse, a file's or a string annotation's, puts the warnings filter keyed to `<codegraph>` first
+  (`uses._quiet`): `facts_of` reads a tree its caller parsed, with no parse of codegraph's before it (the read-only
+  audit of 2026-12-23).
 - No source text in the graph: identifiers, paths and 1-based lines only. A message (`File.why`) is in the library's
   own words, never the parser's, which may quote the file: a syntax error says its line and that the syntax may be
-  newer than the running Python's (`extract._NEWER`), with no parentheses, as codegraph_rag puts a why in its own. A
+  newer than the running Python's (`extract._NEWER`), with no parentheses, as codegraph_rag puts a why in its own,
+  and a NUL character, which the parser refuses naming no line, that the text holds one (`extract._NUL`). A
   base that is no name is written `callee()` or `extract.EXPRESSION`, never with its arguments, and a callee that is
   none so too (`make().run`); a string is read only where it is a dotted name, and only as a module
   `import_module` imports, a member `getattr` reads, or a patch's target.
@@ -143,7 +148,8 @@ applyTo: "src/codegraph/**/*.py"
   raise is `ambiguous` or a lead.
 - `impact` (reach.py, codegraph 0.5.0, item 2, amb #1214/#1215) holds no text: a changed line is mapped to the
   innermost definition holding it on its own side's graph, a line outside every one to its file, so a comment or a
-  blank line reads as code (more, never less); `code_lines` is the rule for a caller with the text. Users are read
+  blank line reads as code (more, never less); `code_lines` is the rule for a caller with the text, every line where
+  it does not tokenize (one no UTF-8 holds among them). Users are read
   through `uses_of` on each side's own graph, a removed definition's on the base, one both sides find once (the
   head's), a changed definition never. codegraph_rag reads the mapping and the walk from here (`code_lines`,
   `innermost`, `within`, `ref_of`, `walk`, `Ref`, `UseStep`): a change to one changes both, and codegraph_rag's answers

@@ -157,7 +157,8 @@ by the package's name (`model._named_parts`, codegraph_rag's search too: adk-spe
 store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools look (`save`, `load`,
 `path_of`, each taking the folder as a string or any path-like; agreed with adk-review, amb #721-#725): a folder that
 ignores itself, written whole or not at all, never through a link, read only from a regular file, up to a cap and only
-as this version wrote it, every failure a `StoreError`.
+as this version wrote it, every failure a `StoreError` (a NUL in the folder's path among them), its text held once in
+memory as it is written, the closing LF added to the bytes (the read-only audit of 2026-12-23).
 
 sign.py says how a definition is called (codegraph 0.5.0, SCHEMA 4, item 3, amb #1247/#1249/#1251/#1252; the owner's
 approvals of 2026-12-15): `Symbol.params` (as Python writes them, names only, `/` and a bare `*` kept), `signed`
@@ -281,7 +282,8 @@ from the same two graphs and the lines the change changes on each side (`Changed
 the file's head path): adk-review's code map (codegraph 0.5.0, item 2, amb #1214/#1215), pure, outside the stored graph.
 `changed`, each line's innermost definition on its own side (`innermost`), a line outside every definition its file's
 module code; the core holds no text, so a comment or a blank line reads as code, never less: a caller with the text
-gives the lines of code alone (`code_lines`). `users`, breadth first from each changed definition and each inside one
+gives the lines of code alone (`code_lines`; every line where the text does not tokenize, one no UTF-8 holds among
+them). `users`, breadth first from each changed definition and each inside one
 (`within`: a class's methods, an attribute a changed method sets) through `uses_of`, past the first step only through
 uses of `kinds` where given (the first through every kind: a changed constant's readers, amb #1234), to `depth`, a
 head-side definition's read on the head and a base-side one's on the base, one both find listed once, the head's, a
@@ -339,11 +341,12 @@ empty): a patch's target, checked by patching it under CPython.
   is in the library's own words, because the parser's message can quote a character of the file, or, for a file the
   caller withholds, the caller's words, never the file's text; a syntax error's says its line and that the syntax may
   be newer than the running Python's (`extract._NEWER`: Python 3.15's `lazy import` read as a bare syntax error), with
-  no parentheses, as codegraph_rag puts a why in its own. A base that is no name is written by its callee,
-  `namedtuple()`, or as `<expression>` (`extract.EXPRESSION`), never with its arguments, and is never resolved. A
-  use's name is its dotted name, and a callee that is none is written so too, `make().run`, `job.items[].run`; a
-  string is read (`import_module("a.b")`, `getattr(x, "m")`, a patch's target: `mock.patch("a.b.c")`,
-  `monkeypatch.setattr("a.b.c", v)`, `patch.object(x, "m")`) only where it is a dotted name.
+  no parentheses, as codegraph_rag puts a why in its own, and a text holding a NUL character, which CPython refuses
+  naming no line, says so (`extract._NUL`, the read-only audit of 2026-12-23: "line None"). A base that is no name is
+  written by its callee, `namedtuple()`, or as `<expression>` (`extract.EXPRESSION`), never with its arguments, and is
+  never resolved. A use's name is its dotted name, and a callee that is none is written so too, `make().run`,
+  `job.items[].run`; a string is read (`import_module("a.b")`, `getattr(x, "m")`, a patch's target:
+  `mock.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", v)`, `patch.object(x, "m")`) only where it is a dotted name.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
   the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
 - **Never guess**: an import that two files answer is `ambiguous`, each in `candidates` (`importers` and `tests_for`
@@ -517,7 +520,10 @@ empty): a patch's target, checked by patching it under CPython.
   `matching` is a plain count of shared words.
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename
   `<codegraph>`, not by `catch_warnings`, which changes state for the whole process. The filter is put first at every
-  parse: one installed once is missing from a caller's own filters under `-X context_aware_warnings`.
+  parse, a file's and a string annotation's alike (`uses._quiet`, `uses._PARSED_AS`): one installed once is missing
+  from a caller's own filters under `-X context_aware_warnings`, and `facts_of` reads a tree its caller parsed, with no
+  parse of codegraph's before it (the read-only audit of 2026-12-23: adk-review's call printed the warnings, and lost
+  an annotation's use where warnings are errors).
 - **No recursion over input**: extract.py walks statements, and uses.py statements and expressions, each with an
   explicit stack, and `_Flow` a function's blocks with a stack of steps, a loop's body once (the bindings it holds,
   never a turn followed again, as 100 levels of loops parse); `link._Uses._on` reads a member chain past an attribute a
@@ -755,7 +761,10 @@ empty): a patch's target, checked by patching it under CPython.
   (test_serial.py checks the two agree), and `uv.lock` records it: change both, then run `uv lock`, or CI's
   `uv sync --locked` fails.
 - `from_json` reads a record only with exactly its fields, each of its annotated type, and turns a JSON list back
-  into a tuple by the annotation (`_record`, `_typed`): a new field's type must be one `_typed` knows. A field that
+  into a tuple by the annotation (`_record`, `_typed`): a new field's type must be one `_typed` knows. `_shape` reads
+  the annotations as written through `annotationlib`'s `Format.STRING`, never `field.type`, so model.py reads a graph
+  alike with or without its `from __future__ import annotations` (the read-only audit of 2026-12-23: without it every
+  stored graph raised KeyError; test_serial.py runs model.py without it). A field that
   names a file goes in `_NAMING`, so a graph naming anything but its own files at paths git lists is refused. It
   also refuses another `generator`, as a file on disk may come from another hand or another version, and records
   that do not hold together as `link` makes them (`_as_written`): each list in order, no file or definition twice,

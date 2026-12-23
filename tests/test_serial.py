@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import json
+import sys
 import tomllib
+import types
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from conftest import graph
 
-from codegraph import SCHEMA, VERSION, Graph, Symbol, build
+from codegraph import SCHEMA, VERSION, Graph, Symbol, build, model
 
 FILES = {"b.py": "from a import f\n", "a.py": "def f(): pass\nclass C: pass\n", "c.ts": "x"}
 
@@ -224,6 +226,30 @@ def test_json_a_use_s_fields_are_typed_as_this_library_writes_them() -> None:
     held["uses"][0]["kind"] = "jump"
     with pytest.raises(ValueError, match="as this library writes"):
         Graph.from_json(json.dumps(held))
+
+
+#: The line that makes model.py's annotations strings as written; PEP 649/749 make it look redundant on 3.14.
+FUTURE = "from __future__ import annotations\n"
+
+
+def test_json_reads_back_alike_whether_or_not_model_s_annotations_are_kept_as_written(monkeypatch) -> None:
+    """The read-only audit of 2026-12-23, P2: `_shape` read each field's annotation as `str(field.type)`, the name as
+    written (`str`, `Kind`, `tuple[str, ...]`) only while model.py keeps the future import; without it a field's type
+    is the class itself, and every stored graph raised KeyError. model.py run without the import reads each record's
+    fields as written, and a graph back whole, as it does with it."""
+    source = Path(model.__file__).read_text(encoding="utf-8")
+    assert FUTURE in source
+    plain = types.ModuleType("codegraph._model_without_future")
+    plain.__package__ = "codegraph"
+    monkeypatch.setitem(sys.modules, plain.__name__, plain)
+    # dont_inherit: compile would take this file's own future import
+    exec(compile(source.replace(FUTURE, "", 1), model.__file__, "exec", dont_inherit=True), plain.__dict__)
+    assert {name: plain._shape(kind) for name, kind in plain._RECORDS.items()} == {
+        name: model._shape(kind) for name, kind in model._RECORDS.items()
+    }
+    held = graph(USING | {"test_a.py": "import a\n", "a.py": "class B:\n    pass\nclass C(B):\n    pass\n"})
+    assert all(getattr(held, name) for name in model._RECORDS)
+    assert plain.Graph.from_json(held.to_json()).to_json() == held.to_json()
 
 
 def test_the_version_is_the_project_s_own() -> None:

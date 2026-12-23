@@ -25,7 +25,6 @@ from __future__ import annotations
 import ast
 import re
 import sys
-import warnings
 from dataclasses import dataclass, field, replace
 from typing import Literal
 
@@ -36,6 +35,7 @@ from .syspath import PathEdit, path_edits
 # `EXPRESSION` and `_blocks` are read from here too: CLAUDE.md names the first, codegraph_rag's clones.py imports
 # the second.
 from .uses import (
+    _PARSED_AS,
     EXPRESSION,
     RawFixture,
     RawRequest,
@@ -47,6 +47,7 @@ from .uses import (
     _dotted,
     _leaves,
     _names,
+    _quiet,
     declared_global,
     pytest_facts,
     walk,
@@ -54,16 +55,14 @@ from .uses import (
 
 PYTHON = (".py", ".pyi")
 Scope = Literal["module", "class", "function"]
-#: The name every file is parsed under, so that one warnings filter silences the parser's own warnings (an invalid
-#: escape) for these parses alone. `warnings.catch_warnings` would do it, but it changes process-wide state and is
-#: not safe where a caller parses on several threads, as adk-review does.
-_PARSED_AS = "<codegraph>"
-_QUIET = re.escape(_PARSED_AS)
 #: What a syntax error may be, said beside its line: syntax newer than the running Python's, which parses the file (the
 #: audit of 0.4.0: a file using Python 3.15's `lazy import` said only "syntax error at line 1", and its importers and
 #: callers were gone, counted only as "at least"). The library's own words, never the parser's message; no parentheses,
 #: as codegraph_rag puts a why in its own.
 _NEWER = f", or syntax newer than Python {sys.version_info.major}.{sys.version_info.minor}"
+#: Why a text holding a NUL character is unparsed: CPython 3.14 refuses one anywhere in a source before it reads a
+#: line, a syntax error naming none (the read-only audit of 2026-12-23, P2: the why read "syntax error at line None").
+_NUL = "not parsed: the text holds a NUL character"
 #: A line's end as Python's tokenizer reads it: CRLF, as git checks files out on Windows, a lone CR, or LF.
 _LINE_END = re.compile(r"\r\n|\r|\n")
 #: The first line Databricks writes in a notebook kept as a `.py` source file, and the line that opens a cell of one
@@ -298,19 +297,25 @@ def _parsed(text: str) -> tuple[ast.Module | None, str]:
 
 def _parse(text: str) -> tuple[ast.Module | None, str, int]:
     """One parse: the tree, or why there is none and the line the parser stopped at (0 where it names none). The
-    parser's warnings are silenced for these parses alone, the filter put first at each parse: one installed once is
-    not among a caller's own where warnings are kept per context, as `-X context_aware_warnings`, a free-threaded
-    3.14's default, keeps them (the code review of v0.2: a file with an invalid escape read as unparsed). It costs
-    0.4 µs a parse, measured, and takes the warnings module's lock."""
-    warnings.filterwarnings("ignore", category=SyntaxWarning, module=_QUIET)
+    parser's warnings are silenced for these parses alone (`uses._quiet`, which a string annotation's parse puts first
+    too)."""
+    _quiet()
     try:
         return ast.parse(text, filename=_PARSED_AS), "", 0
     except SyntaxError as exc:
-        return None, f"syntax error at line {exc.lineno}{_NEWER}", exc.lineno or 0
+        return None, _refused(text, exc.lineno), exc.lineno or 0
     except RecursionError, MemoryError:  # checked on 3.14.10: a 200,000-term expression
         return None, "too deeply nested to parse", 0
     except ValueError:
         return None, "not parsed: the parser refused the text", 0
+
+
+def _refused(text: str, line: int | None) -> str:
+    """Why the parser refused `text` as a syntax error, in the library's own words: at its line, where it names one;
+    else a NUL character (`_NUL`), which it refuses before reading any line."""
+    if line:
+        return f"syntax error at line {line}{_NEWER}"
+    return _NUL if "\0" in text else f"syntax error{_NEWER}"
 
 
 def _notebook(rows: list[str]) -> bool:

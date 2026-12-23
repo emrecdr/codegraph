@@ -47,6 +47,8 @@ from __future__ import annotations
 
 import ast
 import builtins
+import re
+import warnings
 from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
@@ -54,6 +56,13 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
 from .model import LOCALS, UseKind
+
+#: The name every parse here is made under, a file's text (`extract._parse`) and a string annotation's (`_expression`)
+#: alike, so that one warnings filter silences the parser's own warnings (an invalid escape) for these parses alone.
+#: `warnings.catch_warnings` would do it, but it changes process-wide state and is not safe where a caller parses on
+#: several threads, as adk-review does. Kept here, where both read it: extract imports this module.
+_PARSED_AS = "<codegraph>"
+_QUIET = re.escape(_PARSED_AS)
 
 #: Where a use's first name is bound, for `link`: `module`, the module's top, or nowhere a builtin's name is not;
 #: `builtin`, a builtin's name the module binds nowhere, which a star import may pass on; `import`, the function's own
@@ -2727,11 +2736,23 @@ def is_none(node: ast.expr, *, quoted: bool) -> bool:
     return isinstance(node, ast.Constant) and (node.value is None or (quoted and node.value == "None"))
 
 
+def _quiet() -> None:
+    """The parser's warnings silenced for codegraph's parses alone (`_PARSED_AS`), the filter put first at each parse:
+    one installed once is not among a caller's own where warnings are kept per context, as
+    `-X context_aware_warnings`, a free-threaded 3.14's default, keeps them (the code review of v0.2: a file with an
+    invalid escape read as unparsed), nor first where the caller's own filters came since. It costs 0.4 µs a parse,
+    measured, and takes the warnings module's lock."""
+    warnings.filterwarnings("ignore", category=SyntaxWarning, module=_QUIET)
+
+
 def _expression(text: str) -> ast.expr | None:
-    """A string annotation's expression, or None where it holds none; parsed under the name whose warnings the parse of
-    the file silences (`extract._parsed`)."""
+    """A string annotation's expression, or None where it holds none; parsed as the file is (`_quiet`), the filter put
+    first here too: `facts_of` reads a tree its caller parsed, so no parse of codegraph's need come first (the
+    read-only audit of 2026-12-23, P2: adk-review's call printed the parser's warnings, and lost the annotation's use
+    where warnings are errors)."""
+    _quiet()
     try:
-        return ast.parse(text.strip(), filename="<codegraph>", mode="eval").body
+        return ast.parse(text.strip(), filename=_PARSED_AS, mode="eval").body
     except SyntaxError, ValueError, RecursionError, MemoryError:
         return None
 

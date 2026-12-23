@@ -512,7 +512,7 @@ Its `Impact` holds sorted tuples:
   definition, so its lines are its module's code; a file of another language changes no code. The core holds no text
   and cannot tell a comment or a blank line from code: inside a definition such a line changes it, and outside every
   one it is the module's code, an answer of more, never less. A caller that holds the text gives the lines of code
-  alone, `codegraph.reach.code_lines(text)`, as codegraph_rag does.
+  alone, `codegraph.reach.code_lines(text)`, as codegraph_rag does; text that does not tokenize gives every line.
 - `users`: `User(side, definition, hops, via)`, each definition (a file's path for its module's code) that may run or
   use a changed one, as `uses_of` reads it, to `depth` uses away, once, by its shortest chain `via`, a tuple of
   `UseStep(user, line, used, name, kind, through, dispatch, ambiguous)` from the changed definition outward; the source
@@ -597,7 +597,8 @@ Windows too (`git ls-files`, or `PurePath.as_posix()`): a backslash is a letter 
 separator. Line endings (LF, CRLF as git checks files out on Windows, a lone CR) and a byte-order mark are read as
 Python reads them. A file of another language, one that does not parse, or one whose path git would not list is listed
 unparsed, with why (for one that does not parse, its line and that its syntax may be newer than the running Python's:
-`syntax error at line 2, or syntax newer than Python 3.14`); one whose path git would not list is never an import's
+`syntax error at line 2, or syntax newer than Python 3.14`; for one holding a NUL character, which Python refuses
+naming no line, `not parsed: the text holds a NUL character`); one whose path git would not list is never an import's
 target either. A file nested too deeply for the parser, or for the reading of what it holds after the parse, is listed
 unparsed too (`too deeply nested to parse`, `too deeply nested to read`): one file is lost, never the graph.
 

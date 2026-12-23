@@ -130,7 +130,9 @@ does, each rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`); 
 test module's own code in its
 scope, or by a test class, standing for every test in it. store.py keeps a graph at
 `<root>/.codegraph/graph.json` (`save`, `load`, `path_of`, each taking the folder as a string or any path-like): the
-library's only I/O. delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181) compares two graphs of one
+library's only I/O, every failure a `StoreError` (a NUL in the folder's path among them), the text held once as it is
+written (the read-only audit of 2026-12-23). delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181)
+compares two graphs of one
 repository, before and after a change, pure and outside the stored graph (`SCHEMA` holds): `removed` and `added` by id;
 uses and imports matched by what they are, lines ignored, a moved file at its head path where the caller's `moved` says
 so (git's rename detection, amb #1182), a base read the head lacks paired with the head's call written the same (a call
@@ -230,7 +232,8 @@ from the same two graphs and the lines the change changes on each side (`Changed
 the file's head path): adk-review's code map (codegraph 0.5.0, item 2, amb #1214/#1215), pure, outside the stored graph.
 `changed`, each line's innermost definition on its own side (`innermost`), a line outside every definition its file's
 module code; the core holds no text, so a comment or a blank line reads as code, never less: a caller with the text
-gives the lines of code alone (`code_lines`). `users`, breadth first from each changed definition and each inside one
+gives the lines of code alone (`code_lines`; every line where the text does not tokenize, one no UTF-8 holds among
+them). `users`, breadth first from each changed definition and each inside one
 (`within`: a class's methods, an attribute a changed method sets) through `uses_of`, past the first step only through
 uses of `kinds` where given (the first through every kind: a changed constant's readers, amb #1234), to `depth`, a
 head-side definition's read on the head and a base-side one's on the base, one both find listed once, the head's, a
@@ -265,9 +268,10 @@ by patching it under CPython.
   unparsed and is no import's target.
 - No source text in the graph beyond identifiers, paths and 1-based line numbers: `File.why` is the library's or the
   caller's words (a syntax error's its line and that the syntax may be newer than the running Python's,
-  `extract._NEWER`, with no parentheses), a base that is no name is written `callee()` or `<expression>`, a callee
-  that is none so too (`make().run`, `job.items[].run`), and a string read only where it is a dotted name
-  (`import_module("a.b")`, `getattr(x, "m")`, a patch's target: `mock.patch("a.b.c")`, `patch.object(x, "m")`).
+  `extract._NEWER`, with no parentheses; a NUL character's that the text holds one, `extract._NUL`), a base that is
+  no name is written `callee()` or `<expression>`, a callee that is none so too (`make().run`, `job.items[].run`), and
+  a string read only where it is a dotted name (`import_module("a.b")`, `getattr(x, "m")`, a patch's target:
+  `mock.patch("a.b.c")`, `patch.object(x, "m")`).
 - Deterministic: the same code gives byte-identical `to_json()`, whatever the files' order or the hash seed.
 - Never guess: ambiguous imports list `candidates`, which `importers` and `tests_for` count only with `candidates=True`,
   a "may" answer; a name bound two ways (a star after a definition among them), or passed on differently, or by a file
@@ -352,7 +356,9 @@ by patching it under CPython.
   imports that differ or beside a star that may bind it, and `monkeypatch` or `mocker` a fixture here answers, patch
   nothing.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
-- Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks (extract.py,
+- Thread-safe parsing: the warnings filter keyed to `<codegraph>` put first at every parse, a file's and a string
+  annotation's alike (`uses._quiet`), as `facts_of` reads a tree its caller parsed (the read-only audit of
+  2026-12-23). No recursion over input: statements and expressions are walked with explicit stacks (extract.py,
   uses.py; `_Flow` a function's blocks, a loop's body once), a declared type and a callee unwound with loops, and a
   `sys.path` edit's folder one step at a time (syspath.py); what a call that may return its argument gives reads one
   call, never one inside another, asked of the argument's bindings before any is read (`uses._Walk._argument_class`),
@@ -528,7 +534,9 @@ by patching it under CPython.
 different facts, and with each release of `codegraph_rag` (it is the distribution's version too, `codegraph-ast`'s);
 `pyproject.toml`'s `version` holds the same string (a test checks the two agree); run `uv lock` after changing it,
 or CI's `uv sync --locked` fails. `Graph.from_json` refuses a graph whose records do not hold
-together as `link` makes them (`_as_written`): a new rule a record follows goes there too.
+together as `link` makes them (`_as_written`): a new rule a record follows goes there too. It reads each field's
+annotation as written through `annotationlib` (`_shape`), so model.py reads a graph alike with or without its
+`from __future__ import annotations` (the read-only audit of 2026-12-23).
 
 ## Before a branch merges into main
 

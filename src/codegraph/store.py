@@ -65,9 +65,12 @@ def save(graph: Graph, root: str | os.PathLike[str]) -> Path:
     target = _target(root)
     try:
         # A lone surrogate, as a path or a label decoded with `surrogateescape` holds, is no UTF-8: refused before
-        # anything is made (the Graphify audit: UnicodeEncodeError escaped the StoreError promised).
-        _write(target, (graph.to_json() + "\n").encode("utf-8"))
-    except (OSError, UnicodeError) as exc:  # OSError also where Windows says another process holds it past every try
+        # anything is made (the Graphify audit: UnicodeEncodeError escaped the StoreError promised); a NUL in the
+        # folder's path is ValueError too (the read-only audit of 2026-12-23, P2). The closing LF added to the bytes,
+        # never to the text, which would be a second copy of it (the same audit measured the standard library's graph
+        # at 626 MB as text where one character past the Basic Multilingual Plane makes it four bytes a character).
+        _write(target, graph.to_json().encode("utf-8") + b"\n")
+    except (OSError, ValueError) as exc:  # OSError also where Windows says another process holds it past every try
         raise StoreError(f"{target} could not be written ({exc}); the graph there stands") from exc
     return target
 
@@ -116,7 +119,7 @@ def _read(target: Path, commit: str | None, max_bytes: int) -> bytes | None:
             data = held.read(max_bytes + 1)  # one open: the file a size check saw is the one read
     except FileNotFoundError:
         return None
-    except OSError as exc:
+    except (OSError, ValueError) as exc:  # ValueError: a NUL in the folder's path (the read-only audit of 2026-12-23)
         raise StoreError(f"{target} could not be read ({exc})") from exc
     if len(data) > max_bytes:
         raise StoreError(f"{target} holds more than the {max_bytes:,} bytes a reader takes")

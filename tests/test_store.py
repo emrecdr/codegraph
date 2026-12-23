@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
+import tracemalloc
 
 import pytest
 from conftest import graph
 
+from codegraph import Graph
 from codegraph.store import StoreError, load, path_of, save
 
 FILES = {"app/core.py": "class Engine:\n    pass\n", "app/cli.py": "from app.core import Engine\n"}
@@ -119,11 +122,34 @@ def test_text_written_into_an_empty_gitignore_before_it_is_filled_is_kept(tmp_pa
 
 
 def test_the_file_is_the_same_bytes_on_every_system(tmp_path) -> None:
-    """UTF-8 with LF, as Windows would otherwise write CRLF in text mode: what one tool writes another reads alike."""
-    held = graph({**FILES, "app/naïve.py": "x = 1\n"})
+    """UTF-8 with LF, as Windows would otherwise write CRLF in text mode: what one tool writes another reads alike. A
+    character past the Basic Multilingual Plane, four bytes a character in memory, written as the rest are."""
+    held = graph({**FILES, "app/naïve.py": "x = 1\n", "app/\U0001f600.py": "y = 2\n"})
     save(held, tmp_path)
     raw = path_of(tmp_path).read_bytes()
     assert raw == (held.to_json() + "\n").encode("utf-8") and b"\r\n" not in raw
+
+
+def test_a_save_holds_no_second_copy_of_the_graph_s_text(tmp_path, monkeypatch) -> None:
+    """The read-only audit of 2026-12-23, P2: `save` added the closing LF to the text before encoding it, a second
+    copy of the whole text in memory (the audit measured the standard library's graph at 626 MB as text where one
+    character past the Basic Multilingual Plane makes it four bytes a character). What `save` allocates past the text
+    `to_json` gives is the encoder's own buffer, as large as the text, with no copy of the text beside it: twice the
+    text before (measured with tracemalloc)."""
+    text = "\U0001f600" + "x" * 2_000_000
+    monkeypatch.setattr(Graph, "to_json", lambda _self: text)
+    traced = tracemalloc.is_tracing()
+    if not traced:
+        tracemalloc.start()
+    tracemalloc.reset_peak()
+    try:
+        save(graph(FILES), tmp_path)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        if not traced:
+            tracemalloc.stop()
+    assert path_of(tmp_path).read_bytes() == text.encode("utf-8") + b"\n"
+    assert peak < 1.5 * sys.getsizeof(text)
 
 
 def test_no_graph_there_is_none(tmp_path) -> None:
@@ -149,6 +175,16 @@ def test_a_graph_no_utf8_can_hold_is_a_store_error_and_nothing_is_made(tmp_path)
     with pytest.raises(StoreError, match="could not be written"):
         save(graph(FILES, commit="abc\udcff"), tmp_path)
     assert not (tmp_path / ".codegraph").exists()
+
+
+def test_a_project_folder_holding_a_nul_is_a_store_error_for_a_writer_and_a_reader(tmp_path) -> None:
+    """The read-only audit of 2026-12-23, P2: a NUL in the folder's path raised ValueError out of `save` and `load`,
+    where every failure is a `StoreError`."""
+    root = tmp_path / "a\0b"
+    with pytest.raises(StoreError, match="could not be written"):
+        save(graph(FILES), root)
+    with pytest.raises(StoreError, match="could not be read"):
+        load(root)
 
 
 def test_a_file_past_the_cap_is_not_read(tmp_path) -> None:
