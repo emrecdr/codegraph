@@ -667,7 +667,8 @@ empty): a patch's target, checked by patching it under CPython.
   0.5.0, item 2: the answers were byte-identical when they moved).
 - **Every answer says what it is at least of, first** (`render.py`), after its counts. Each list of an answer in text is
   cut on its own (`render.Page`: `limit` lines from `offset`, `LINES` unless asked, and fewer by `FITS` where the
-  whole answer would not fit, said at its end: `render.fitted`, the read-only audit of 2026-12-23), the rest counted
+  whole answer would not fit, said after its first line where a list was cut so: `render.fitted`, the read-only audit
+  of 2026-12-23, review round 2 of 0.5.4: said at its end, `bounded` cut it), the rest counted
   with how to ask for it, so no list pushes another out before `bounded`'s last cut at `LIMIT`; the at-least list, and a diff's files
   not followed, from 0 again where the offset passes its end, so every page says them and a long one still pages
   (`render._kept`; the principal audit of 2026-12-15, validated: a second page read "... 1 before these" where the

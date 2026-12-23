@@ -120,17 +120,21 @@ def bounded(text: str) -> str:
 
 def fitted(answer: Callable[[Page], str], limit: int | None = None, offset: int = 0, detailed: bool = False) -> str:
     """An answer paged as asked and cut by `bounded`; where no `limit` is asked, each list's first lines by `FITS`, the
-    first count under which the whole answer fits, said at its end, after the counts and what it is at least of, which
-    stay first. `bounded` cuts the end of an answer, where a later repository's lists were: lists shorter alike keep
-    every section (the read-only audit of 2026-12-23). A limit asked is kept as asked, cut by `bounded` alone."""
+    first count under which the whole answer fits, or the last. `bounded` cuts the end of an answer, where a later
+    repository's lists were: lists shorter alike keep every section (the read-only audit of 2026-12-23). The cut is
+    said right after the answer's first line, its counts, which `bounded` never cuts, and only where a list held more
+    lines than it shows, the text differing from the first size's (review round 2 of 0.5.4: said at the end, `bounded`
+    cut it where even the last size did not fit, and it was said whatever the lists held). A limit asked is kept as
+    asked, cut by `bounded` alone."""
     if limit is not None:
         return bounded(answer(Page(limit, offset, detailed)))
-    text = ""
-    for lines in FITS:
-        said = f"\n\nEach list cut to {lines} lines to fit; ask with limit for more." if lines != LINES else ""
-        text = answer(Page(lines, offset, detailed)) + said
+    first = text = answer(Page(FITS[0], offset, detailed))
+    for lines in FITS[1:]:
         if len(text) <= LIMIT:
             break
+        if (shorter := answer(Page(lines, offset, detailed))) != first:
+            counts, after, rest = shorter.partition("\n")
+            text = f"{counts}\nEach list cut to {lines} lines to fit; ask with limit for more.{after}{rest}"
     return bounded(text)
 
 

@@ -444,6 +444,10 @@ def test_the_mcp_tools_take_the_narrowing_and_callees_is_a_tool(tmp_path: Path) 
     assert found.startswith(f"What {PAGE}, a definition, calls (and what they call, tests left out): 3 callee(s)")
 
 
+#: The note an answer fitted at 20 lines a list holds after its first line (`render.fitted`).
+CUT_TO_20 = "Each list cut to 20 lines to fit; ask with limit for more."
+
+
 def long_answer(page: render.Page) -> str:
     """An answer whose lists each show `page.limit` lines of a thousand characters: past `LIMIT` at `LINES` each."""
     return "Counts first\n\nAt least: what this answer could not follow\n" + "\n".join(
@@ -455,15 +459,32 @@ def test_an_answer_too_long_at_the_default_page_is_paged_lower_to_fit_and_says_s
     """The read-only audit of 2026-12-23: the impact of a change to one of codegraph's definitions on codegraph,
     adk-spec and adk-review came to 29,154 characters at 30 lines a list (measured), and `bounded` cut adk-spec's tests
     and its answer by file whole. Asked for no limit, each list shows fewer lines (`FITS`) until the answer fits, said
-    at its end; its first lines stay as they were; a limit asked is kept as asked."""
+    after its first line (review round 2 of 0.5.4); what it is at least of stays first after it; a limit asked is kept
+    as asked."""
     fitted = render.fitted(long_answer)
-    assert len(fitted) <= render.LIMIT and fitted.startswith("Counts first\n\nAt least: what this answer could not")
-    assert fitted.endswith("\n\nEach list cut to 20 lines to fit; ask with limit for more.")
+    assert len(fitted) <= render.LIMIT
+    assert fitted.startswith(f"Counts first\n{CUT_TO_20}\n\nAt least: what this answer could not"), fitted[:200]
     assert fitted.count("x" * 999) == 20
     asked = render.fitted(long_answer, render.LINES)
     assert asked == render.bounded(long_answer(render.Page(render.LINES))) and "Each list cut" not in asked
     short = render.fitted(lambda page: f"{page.limit} {page.offset} {page.detailed}", None, 7, True)
     assert short == f"{render.LINES} 7 True"
+
+
+def test_the_note_that_lists_were_cut_follows_the_first_line_and_only_where_one_was_cut() -> None:
+    """Review round 2 of 0.5.4: the note came at the answer's end, which `bounded` cuts where even the last size of
+    `FITS` does not fit, so it was lost there; and it was added whenever a smaller size was tried, a list cut or not.
+    It follows the first line, the counts, which `bounded` never cuts, and only where a list held more lines."""
+
+    def wide(page: render.Page) -> str:  # past `LIMIT` at every size: lines of 5,000 characters
+        return "Counts first\n\nAt least: x\n" + "\n".join("y" * 4_999 for _ in range(page.limit))
+
+    cut = render.fitted(wide)
+    assert len(cut) <= render.LIMIT and "more characters left out" in cut
+    smallest = f"Each list cut to {render.FITS[-1]} lines to fit; ask with limit for more."
+    assert cut.startswith(f"Counts first\n{smallest}\n\nAt least: x\n"), cut[:200]
+    fixed = "Counts first\n" + "\n".join("z" * 999 for _ in range(render.LINES))  # no list: the same at every size
+    assert render.fitted(lambda _page: fixed) == render.bounded(fixed)
 
 
 def test_the_command_line_and_the_mcp_tools_page_lower_to_fit_unless_a_limit_is_asked(
@@ -474,7 +495,7 @@ def test_the_command_line_and_the_mcp_tools_page_lower_to_fit_unless_a_limit_is_
         monkeypatch.setattr(render, name, lambda _found, page: long_answer(page))
     for args in (["callers", TOTAL], ["bump", "service"]):
         assert main(["-C", str(tmp_path), *args]) == DONE
-        assert capsys.readouterr().out.endswith("Each list cut to 20 lines to fit; ask with limit for more.\n")
+        assert capsys.readouterr().out.startswith(f"Counts first\n{CUT_TO_20}\n")
         assert main(["-C", str(tmp_path), *args, "--limit", "30"]) == DONE
         assert "Each list cut" not in capsys.readouterr().out
     pytest.importorskip("mcp")
@@ -489,5 +510,5 @@ def test_the_command_line_and_the_mcp_tools_page_lower_to_fit_unless_a_limit_is_
 
     for name, arguments in (("callers", {"id": TOTAL}), ("pin_bump", {"consumer": "service"})):
         unset, thirty = asyncio.run(asked(name, arguments))
-        assert unset.endswith("Each list cut to 20 lines to fit; ask with limit for more."), name
+        assert unset.startswith(f"Counts first\n{CUT_TO_20}\n"), name
         assert "Each list cut" not in thirty and len(thirty) <= render.LIMIT, name
