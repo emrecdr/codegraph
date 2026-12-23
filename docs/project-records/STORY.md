@@ -49,3 +49,9 @@ Format:
 - What we set out to do: keep decisions, rejected options and lessons where every coding agent finds them.
 - What happened: the records system was added. See decision `2026-12-22-project-records`. Each push to `develop` checks the decisions (`8f5b8bd`). The owner chose what success looks like (`VISION.md`, `635d02b`). The code review of the work since 0.5.3 added CI on pull requests into `main`: decision `2026-12-22-ci-on-develop-and-pull-requests`.
 - Where we stand now: the path up to today is in the entries above, from Git history and `CLAUDE.md`.
+
+## 2026-12-23: the audit's hardening and the bump check (v0.5.4)
+- Where we stood: 0.5.3 released; a read-only audit looked at the core, codegraph_rag, the architecture, the answers and the market.
+- What we set out to do: build the audit's validated P1 items, by the owner's word of 2026-12-23. No P0 item survived validation.
+- What happened: no recursion over input in two more readers, and a file the walk cannot finish is listed unparsed. codegraph_rag's links cache is read back, and a nested TOML text, a repository with no Python file and a workspace that is itself a repository are said. Answers fit their lists under the cut and suggest close names. A new question, `bump`, says what the next pin bump breaks in a consumer, by codegraph's diff. No graph record changed.
+- Where we stand now: both tools pin v0.5.3; the audit's P2 items wait for the owner's word.
