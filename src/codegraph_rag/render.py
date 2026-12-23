@@ -249,8 +249,14 @@ def _by_file(repo: RepoImpact, page: Page) -> list[str]:
 
 def _reached(one: Reached, page: Page) -> str:
     """A file a change reaches: its chain of imports whole where detailed, else the import that reaches it, which
-    leads to a file listed above it."""
-    return f"{one.file}, {one.hops} import(s) away: {_chain(_shown(one.via, page))}"
+    leads to a file listed above it, at the file's line: `b.py:3, 2 imports away: takes Order from a.py`. The line
+    named the file twice, `b.py, 2 import(s) away: a.py <- b.py:3 (takes Order)`, and answers repeated 17-27% of their
+    characters (measured: the read-only audit of 2026-12-23, P2)."""
+    away = f"{counted(one.hops, 'import')} away"
+    if page.detailed or not one.via:
+        return f"{one.file}, {away}: {_chain(one.via)}"
+    last = one.via[-1]
+    return f"{last.source}:{last.line}, {away}: {_took_from(last)}"
 
 
 def _shown[T](via: Sequence[T], page: Page) -> Sequence[T]:
@@ -458,15 +464,19 @@ def context(entries: Sequence[Entry], left: int, workspace: Workspace | None = N
     answers at the MCP server's maximums, 42 of them losing that line). A definition longer than an answer alone (a
     table on one line: snippets are cut by lines) keeps its start, said (review round 1 of 0.3.3), and none of it where
     its heading fills the room (review round 2 of 0.3.3: the cut went below zero and kept all but the code's end).
-    Where none, why (`_nothing`)."""
+    A file's neighbours and tests are said at its first snippet, and a heading gives its lines by number (`_lines`):
+    said at each snippet of a file, with its path again in each heading's lines, answers repeated 17-27% of their
+    characters (measured: the read-only audit of 2026-12-23, P2). Where none, why (`_nothing`)."""
     if not entries:
         return _nothing(workspace)
     parts: list[str] = []
     size = 0
+    said: set[str] = set()  # the files whose neighbours and tests a snippet said
     for at, entry in enumerate(entries):
-        near = f"\nnear: {', '.join(entry.neighbours)}" if entry.neighbours else ""
-        near += f"\ntests: {_first(entry.tests, TESTS)}" if entry.tests else ""
-        head, code = f"## {entry.definition} ({entry.lines}){near}\n```python\n", entry.code
+        file, _, lines = entry.lines.rpartition(":")
+        near = f"\nnear: {', '.join(entry.neighbours)}" if entry.neighbours and file not in said else ""
+        near += f"\ntests: {_first(entry.tests, TESTS)}" if entry.tests and file not in said else ""
+        head, code = f"## {entry.definition} ({_lines(lines)}){near}\n```python\n", entry.code
         cost = len(head) + len(code) + 6  # its closing fence, and the blank line before the next
         if parts and size + cost > _ROOM:
             left += len(entries) - at
@@ -476,9 +486,16 @@ def context(entries: Sequence[Entry], left: int, workspace: Workspace | None = N
             code = f"{code[:keep]}\n# ... {len(code) - keep:,} more character(s) of this definition"
         part = f"{head}{code}\n```"
         parts.append(part)
+        said.add(file)
         size += len(part) + 2
     tail = f"\n\n{left} more definition(s) left out for the size budget." if left else ""
     return "\n\n".join(parts) + tail
+
+
+def _lines(span: str) -> str:
+    """A snippet's lines by number, its id naming its file already: `lines 3-9`, or `line 5` for one."""
+    first, _, last = span.partition("-")
+    return f"line {first}" if first == last else f"lines {span}"
 
 
 def duplicates(found: Duplicates, page: Page = PAGE) -> str:
@@ -583,9 +600,14 @@ def _took(takes: str) -> str:
 
 def _step(step: Step) -> str:
     """`a.py:3 takes Order from b.py`, or `a.py:3 imports b.py`, as the step binds a definition or a module."""
+    return f"{step.source}:{step.line} {_took_from(step)}"
+
+
+def _took_from(step: Step) -> str:
+    """What an import does, after where it is: `takes Order from b.py`, or `imports b.py`."""
     taken = name_of(step.takes)
     did = f"takes {taken} from" if taken else "imports"
-    return f"{step.source}:{step.line} {did} {step.target}{_maybe(step.ambiguous)}"
+    return f"{did} {step.target}{_maybe(step.ambiguous)}"
 
 
 def _across(edges: Sequence[Edge]) -> str:

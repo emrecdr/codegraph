@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from rag_helpers import SHARED, editable, repo, service, write
 
-from codegraph_rag import Connections, Edge, Group, Workspace, connections, context, impact, query, render
+from codegraph_rag import Connections, Edge, Entry, Group, Workspace, connections, context, impact, query, render
 from codegraph_rag.model import Finding, name_of
 
 
@@ -200,6 +200,23 @@ def test_context_names_the_tests_that_reach_each_snippet_s_file_four_at_most(tmp
     assert f"\ntests: {shown} (2 more)\n```python\n" in render.context(entries, 0)
 
 
+def test_context_says_a_file_s_neighbours_and_tests_once_and_each_snippet_s_lines_by_number() -> None:
+    """The read-only audit of 2026-12-23, P2: answers repeated themselves, 17-27% of their characters. `near:` and
+    `tests:` were said again for each snippet of one file, and each heading wrote its file twice, in the id and in its
+    lines (`::X (path:68-68)`). Each file's are said at its first snippet, and a heading's lines by number alone."""
+    near, tests = ("r/b.py",), ("r/tests/test_a.py",)
+    entries = [
+        Entry("r/a.py::f", "r/a.py:1-2", "def f():\n    pass", near, tests),
+        Entry("r/a.py::G", "r/a.py:5-5", "G = 1", near, tests),
+        Entry("r/b.py::h", "r/b.py:3-4", "def h():\n    pass", ("r/a.py",)),
+    ]
+    assert render.context(entries, 0) == (
+        "## r/a.py::f (lines 1-2)\nnear: r/b.py\ntests: r/tests/test_a.py\n```python\ndef f():\n    pass\n```\n\n"
+        "## r/a.py::G (line 5)\n```python\nG = 1\n```\n\n"
+        "## r/b.py::h (lines 3-4)\nnear: r/a.py\n```python\ndef h():\n    pass\n```"
+    )
+
+
 def test_context_s_tests_stay_in_the_snippet_s_repository(tmp_path: Path) -> None:
     entries, _ = context(opened(tmp_path), "customer order total", limit=1)
     assert entries[0].tests == ("shared/src/shared/tests/test_inside.py", "shared/tests/test_models.py")
@@ -211,9 +228,11 @@ def test_impact_s_chain_says_the_definition_each_import_takes(tmp_path: Path) ->
     found = impact(opened(tmp_path), {"shared": ["src/shared/models.py"]})
     text = render.impact(found, render.Page(detailed=True))
     chain = f"{MODELS} <- {ORDERS}:1 (takes Order) <- service/service/api.py:1 (takes Big)"
-    assert f"service/service/api.py, 2 import(s) away: {chain}" in text
-    last = f"{ORDERS} <- service/service/api.py:1 (takes Big)"
-    assert f"service/service/api.py, 2 import(s) away: {last}\n" in render.impact(found) + "\n"
+    assert f"service/service/api.py, 2 imports away: {chain}" in text
+    # the read-only audit of 2026-12-23, P2: the file was named twice, `api.py, ...: orders.py <- api.py:1 (takes Big)`
+    last = f"service/service/api.py:1, 2 imports away: takes Big from {ORDERS}"
+    assert f"\n    {last}\n" in render.impact(found) + "\n"
+    assert f"\n    {ORDERS}:1, 1 import away: takes Order from {MODELS}\n" in render.impact(found) + "\n"
 
 
 def test_an_import_taking_several_names_is_one_line_naming_each(tmp_path: Path) -> None:

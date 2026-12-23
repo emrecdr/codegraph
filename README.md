@@ -1119,8 +1119,8 @@ list never pushes out the next, and what the answer is at least of shows on ever
 `impact` lists the repository the change is made in first, then the soonest the change reaches, and every repository's
 tests to run (the answer by file's) before any long list, each repository's under its reach (`service (on the next pin
 bump)`: its tests run the code its pin holds until then). `impact`'s chain of imports names the definition each import
-takes, one import a line (the one that reaches the file, from a file listed above it), the chain whole with `detailed`
-(`--detailed`).
+takes, one import a line (the one that reaches the file, from a file listed above it: `service/api.py:1, 2 imports away:
+takes Big from service/orders.py`), the chain whole with `detailed` (`--detailed`).
 
 `impact` also lists, apart from the tests the graph finds, each other test that names a changed module by its dotted
 name in a string (`import_module("shared.models")`, `mock.patch("shared.models.Order")`), once, at its first such line,
@@ -1164,8 +1164,10 @@ measured on 170 commits of three repositories, a changed file was in the top 10 
 name asked for was its defining file's first for 100% of bare names (`.github/skills/rag-benchmark`). `find` names
 each file's best definitions at their first lines (`workspace.py - Workspace.open:88; _Open.workspace:277`).
 
-`context` names, under each snippet, the tests that reach its file (four, the rest counted), and gives each line once:
-a definition whose lines overlap a snippet given from its file, a class after its method, is skipped.
+`context` names, under the first snippet of each file, its neighbours and the tests that reach it (four, the rest
+counted), and gives each line once: a definition whose lines overlap a snippet given from its file, a class after its
+method, is skipped. Each snippet's heading is its id and its lines (`## shared/src/shared/models.py::Order (lines
+1-5)`).
 
 ### One repository's search: `codegraph_rag.repository`
 

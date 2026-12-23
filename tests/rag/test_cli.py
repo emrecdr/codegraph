@@ -33,7 +33,7 @@ def test_each_command_answers_in_words(workspace: Path, capsys: pytest.CaptureFi
     code, out = run(workspace, capsys, "dependents", "shared")
     assert "- service, by editable at ../shared" in out
     code, out = run(workspace, capsys, "impact", "shared", "src/shared/models.py")
-    assert "service: now" in out and "service/service/api.py, 2 import(s) away" in out
+    assert "service: now" in out and "service/service/api.py:1, 2 imports away" in out
     code, out = run(workspace, capsys, "path", "service/service/api.py", "shared/src/shared/models.py")
     assert "service/service/orders.py:1 takes Order from shared/src/shared/models.py" in out
     code, out = run(workspace, capsys, "find", "customer", "order")
