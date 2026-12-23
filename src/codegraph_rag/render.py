@@ -449,7 +449,7 @@ def hits(found: Sequence[Hit], workspace: Workspace | None = None) -> str:
 
 def _at_first(identifier: str, workspace: Workspace | None) -> str:
     """A hit's definition by its name and, where the workspace holds it, its first line (its first decorator's, as
-    codegraph's `Symbol.first`): `Workspace.open:88`. With no line, each took a read of its file to find (the
+    codegraph's `Symbol.first`): `Workspace.open:<line>`. With no line, each took a read of its file to find (the
     read-only audit of 2026-12-23, P2)."""
     held = _symbol(workspace, identifier) if workspace is not None else None
     return f"{name_of(identifier)}:{held.first}" if held is not None else name_of(identifier)

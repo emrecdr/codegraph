@@ -211,10 +211,10 @@ def test_a_test_file_s_override_in_another_repository_runs_only_where_a_way_lead
 def test_a_dispatching_call_says_how_many_overrides_may_run_instead_and_nothing_where_none_may(tmp_path: Path) -> None:
     """The read-only audit of 2026-12-23, P2: every dispatching call was said to dispatch, "an override may run
     instead", whether a class overrode the method or none did: the transitive callers of four definitions gave 1,476
-    steps, 517 so, none with an override. Said only where an override may run, with how many: a test file's only where
-    a way leads its object to the call (codegraph's `_Ways`), as the walk reads it. JSON's `dispatch` stays
-    codegraph's; each step's `instead` holds the count, made as the answer is built, never as it is rendered (the
-    simplify pass of 0.5.5)."""
+    steps, 517 so, none with an override (measured). Said only where an override may run, with how many: a test
+    file's only where a way leads its object to the call (codegraph's `_Ways`), as the walk reads it. JSON's
+    `dispatch` stays codegraph's; each step's `instead` holds the count, made as the answer is built, never as it is
+    rendered (the simplify pass of 0.5.5)."""
     alone = billing(tmp_path / "alone")
     assert groups_of(alone, TOTAL)["called by"] == [(TOTAL, SUMMARY, 5, "as order.total")]
     found = callers(alone, TOTAL)
