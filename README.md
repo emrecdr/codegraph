@@ -514,7 +514,9 @@ Its `Impact` holds sorted tuples:
 
 - `changed`: `Touched(side, id)`, the innermost definition holding each changed line, read on its side's own graph (a
   method, never its class, but where the line is the class's own; an attribute a method sets beside the method), or
-  the file's path for a line outside every definition, its module's own code. A file that does not parse knows no
+  the file's path for a line outside every definition, its module's own code. A variable bound again (in an `if` and
+  its `else`, or a loop) is one definition at its first binding, so a change to a later binding is its module's code,
+  a limit. A file that does not parse knows no
   definition, so its lines are its module's code; a file of another language changes no code. The core holds no text
   and cannot tell a comment or a blank line from code: inside a definition such a line changes it, and outside every
   one it is the module's code, an answer of more, never less. A caller that holds the text gives the lines of code

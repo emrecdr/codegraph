@@ -281,7 +281,9 @@ reach.py's `impact(base, head, changed, *, depth, budget, moved, tests, kinds) -
 from the same two graphs and the lines the change changes on each side (`Changed(base, head)`, `(first, last)` pairs by
 the file's head path): adk-review's code map (codegraph 0.5.0, item 2, amb #1214/#1215), pure, outside the stored graph.
 `changed`, each line's innermost definition on its own side (`innermost`), a line outside every definition its file's
-module code; the core holds no text, so a comment or a blank line reads as code, never less: a caller with the text
+module code (a variable bound again, in an `if` and its `else` or a loop, is one definition whose lines are its
+first binding's, so a change to a later binding reads as the module's code: a limit, named, adk-review's question of
+2026-12-23, amb #1554); the core holds no text, so a comment or a blank line reads as code, never less: a caller with the text
 gives the lines of code alone (`code_lines`; every line where the text does not tokenize, one no UTF-8 holds among
 them). `users`, breadth first from each changed definition and each inside one
 (`within`: a class's methods, an attribute a changed method sets) through `uses_of`, past the first step only through
