@@ -657,10 +657,12 @@ empty): a patch's target, checked by patching it under CPython.
   module object's method, `self.writer.run()`, among them) is never an edge nor a caller: it is counted in what an
   answer is at least of, and, where its name as written ends in the asked definition's, listed apart as a
   `PossibleCall`, in the files the answer by file or by definition lists, the rest counted. A use that reads the asked
-  definition as a value (a callback passed on, a `key=`, a patch's target, which no record marks: "read, not called
-  (passed on, kept, compared or patched)", review round 2 of 0.4.1) is listed apart from its callers (`Callers.values`),
-  never a caller; the read half of a call written past it (`f.cache_clear()`, its call resolved nowhere or outside, or
-  `Made()` of a type alias `Made = Order`, its call reaching another definition: review round 1 of 0.5.3) is none
+  definition as a value (a callback passed on, a `key=`, a patch's target, which no record marks: "read as a value,
+  not called (passed on, kept, compared or patched)", review round 2 of 0.4.1) is listed apart from its callers
+  (`Callers.values`), never a caller; where the tests are left out and only they call it, that is said
+  (`Callers.test_callers`: "0 caller(s)" read as code nothing runs, the read-only audit of 2026-12-23, P2); the read
+  half of a call written past it (`f.cache_clear()`, its call resolved nowhere or outside, or `Made()` of a type alias
+  `Made = Order`, its call reaching another definition: review round 1 of 0.5.3) is none
   (`query._called_past`, review round 1 of 0.4.1), but the read beside a call that reaches it, `f(f)`'s, in its
   graph or through the links, is a value (review round 2 of 0.4.1). A limit, named: where the alias is also passed as a
   value on the call's line (`register(Alias, Alias())`), that read and the call's are one record, so it is no value

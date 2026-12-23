@@ -15,7 +15,7 @@ from codegraph.extract import PYTHON
 
 from .calls import Affected, PossibleCall, UseStep, how
 from .clones import EXACT_FLOOR, Duplicates, Groups, Lead
-from .model import Finding, escaped, file_of, name_of, repo_of
+from .model import Finding, counted, escaped, file_of, name_of, repo_of
 from .query import (
     _SOONEST,
     CHANGED,
@@ -79,8 +79,9 @@ _REACHES = (CHANGED, *_SOONEST)
 TESTS_TO_RUN = "Tests to run (by file: each test that reaches a changed file, by its imports or by its name)"
 #: The label of the uses that read a definition asked of as a value: no call, so never callers. A patch's target is
 #: one (`mock.patch("a.b.f")`), and no record marks a patch, so the label names each way, never that it may run later
-#: (review round 2 of 0.4.1: a patch replaces it).
-VALUES = "read, not called (passed on, kept, compared or patched)"
+#: (review round 2 of 0.4.1: a patch replaces it). Counted "read as a value": "0 read, not called" read as a count of
+#: reads (the read-only audit of 2026-12-23, P2).
+VALUES = "read as a value, not called (passed on, kept, compared or patched)"
 #: The room an answer's text has: `LIMIT` less room for the line that says what was left out.
 _ROOM = LIMIT - 200
 #: The room a definition cut to fit an answer keeps for the line that says how much of it was cut, and its fence.
@@ -115,7 +116,7 @@ def bounded(text: str) -> str:
         return text
     cut = text.rfind("\n", 0, _ROOM)
     kept = text[: cut if cut > 0 else _ROOM]
-    left = f"{len(text) - len(kept):,} more characters left out"
+    left = f"{counted(len(text) - len(kept), 'more character', 'more characters')} left out"
     return f"{kept}\n... {left}: ask a narrower question, or page it (limit, offset)"
 
 
@@ -163,21 +164,24 @@ def _listed(label: str, lines: Sequence[str], page: Page) -> list[str]:
 
 
 def repos(workspace: Workspace) -> str:
-    lines = [f"{len(workspace.repos)} repositories in {workspace.root}:"]
+    lines = [f"{counted(len(workspace.repos), 'repository', 'repositories')} in {workspace.root}:"]
     for repo in workspace.repos.values():
         exports = ", ".join(repo.packages) or "nothing another repository can import"
         lines.append(f"- {repo.name} at {repo.commit[:12]}{f' ({repo.dist})' if repo.dist else ''}: exports {exports}")
     lines += ["", "Dependencies between them:"]
     lines += [f"- {pin.consumer} on {pin.dependency}, by {pin.kind} {pin.rev[:12]}".rstrip() for pin in workspace.pins]
     lines += [] if workspace.pins else ["- none declared"]
-    lines += ["", f"{len(workspace.links)} links cross repositories; {len(workspace.findings)} findings."]
+    crossing = "crosses" if len(workspace.links) == 1 else "cross"
+    links, found = counted(len(workspace.links), "link"), counted(len(workspace.findings), "finding")
+    lines += ["", f"{links} {crossing} repositories; {found}."]
     return "\n".join(lines)
 
 
 def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[Finding]) -> str:
     """Who depends on a repository; the imports of it with no dependency declared, what the answer is at least of,
     first, as in every answer."""
-    lines = [f"{len(found)} repositories depend on {repo}:"]
+    depend = "depends" if len(found) == 1 else "depend"
+    lines = [f"{counted(len(found), 'repository', 'repositories')} {depend} on {repo}:"]
     if undeclared:
         lines += ["", "At least: imported with no dependency declared (never linked)"]
         lines += [*(f"- {said(one)}" for one in undeclared), "", "Declared:"]
@@ -289,17 +293,19 @@ def _by_definition(repo: RepoImpact, page: Page, workspace: Workspace | None) ->
 
 
 def callers(found: Callers, page: Page = PAGE, workspace: Workspace | None = None) -> str:
-    """Who calls the subject: the counts and what the answer is at least of first; each caller after, nearest first, a
-    line each with the call that makes it one (its chain whole where detailed); the uses that read it, not called
-    (passed on, kept, compared or patched), and the possible callers last, each under its own label; each list cut on
-    its own (`Page`); a dispatching call says how many overrides may run instead, where `workspace` is given
-    (`_used`)."""
+    """Who calls the subject: the counts and what the answer is at least of first, then, where the tests were left out
+    and only they call it, that (`Callers.test_callers`); each caller after, nearest first, a line each with the call
+    that makes it one (its chain whole where detailed); the uses that read it as a value, not called (passed on, kept,
+    compared or patched), and the possible callers last, each under its own label; each list cut on its own (`Page`);
+    a dispatching call says how many overrides may run instead, where `workspace` is given (`_used`)."""
     scope = _scope(found.transitive, found.max_depth, "and who calls them", found.tests)
     lines = [
         f"Who calls {found.subject}, a {found.kind} ({scope}): {len(found.callers)} caller(s), "
-        f"{len(found.possible)} possible, {len(found.values)} read, not called"
+        f"{len(found.possible)} possible, {len(found.values)} read as a value"
     ]
     lines += _at_least(found.unknown, "follow", page)
+    if found.test_callers and not found.callers:  # "0 caller(s)" alone read as code nothing runs (`Callers`)
+        lines += ["", f"No caller outside the tests, {found.test_callers} in them; ask with tests for theirs."]
     called = [f"  {one.definition}, {one.hops} call(s) away: {_uses(one, page, workspace)}" for one in found.callers]
     lines += _listed("callers, nearest first", called, page)
     lines += _listed(VALUES, [f"  {one.user}: {_last(one, workspace)}" for one in found.values], page)
@@ -487,7 +493,10 @@ def duplicates(found: Duplicates, page: Page = PAGE) -> str:
         "each copy is a lead to read, never a link."
     ]
     lines += _at_least(found.unknown, "read", page)
-    shares = [f"{one.matched} of {one.of} definitions are in {one.place}" for one in found.shares]
+    shares = [
+        f"{one.matched} of {counted(one.of, 'definition')} {'is' if one.matched == 1 else 'are'} in {one.place}"
+        for one in found.shares
+    ]
     lines += ["", *_paged(shares, page, "")] if shares else []
     if not found.clones:
         return "\n".join([*lines, "", "No copy found."])

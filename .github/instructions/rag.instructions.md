@@ -84,9 +84,9 @@ applyTo: "src/codegraph_rag/**/*.py"
   `PossibleCall`; never an edge, never a caller nor a callee. Which call is named like a definition is codegraph's rule
   (`model._written_as`, `_called_name`, the core's `possible_callers`), never a copy here; which files are looked in
   stays this package's. A use that reads the asked definition as a value (a patch's target among them, which no record
-  marks, so said "read, not called (passed on, kept, compared or patched)", review round 2 of 0.4.1) is listed apart
-  from its callers (`Callers.values`), never a caller, nor the read half of a call written past it (`f.cache_clear()`,
-  its call resolved nowhere or outside, or `Made()` of a type alias, its call reaching another definition, review
+  marks, so said "read as a value, not called (passed on, kept, compared or patched)", review round 2 of 0.4.1) is
+  listed apart from its callers (`Callers.values`), never a caller, nor the read half of a call written past it
+  (`f.cache_clear()`, its call resolved nowhere or outside, or `Made()` of a type alias, its call reaching another definition, review
   round 1 of 0.5.3; `query._called_past`, review round 1 of 0.4.1), though the read beside a call
   that reaches it, `f(f)`'s, in its graph or through the links, is (review round 2 of 0.4.1); a limit, named: an alias
   also passed as a value on the line of a call through it (`register(Alias, Alias())`) is one record with the call's

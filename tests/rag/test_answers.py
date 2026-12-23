@@ -41,6 +41,7 @@ from codegraph_rag import (
     duplicate_groups,
     find,
     impact,
+    query,
     render,
     similar,
 )
@@ -293,6 +294,36 @@ def test_callees_of_a_repository_or_a_folder_read_its_tests_code_only_with_tests
     assert asked("svc/tests/test_app.py")[0] == ["lib/lib/core.py::only_tests_call_me"]
 
 
+def test_a_definition_only_the_tests_call_says_so_where_the_tests_are_left_out(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23, P2: `callers` of a function only a test calls said "0 caller(s)", read as
+    code nothing runs. Where the tests were left out and call it, the answer says so, and how to ask for theirs."""
+    repo(tmp_path, "lib", LIB)
+    repo(tmp_path, "svc", SVC)
+    workspace = Workspace.open(tmp_path)
+    found = callers(workspace, "lib/lib/core.py::only_tests_call_me")
+    assert (found.callers, found.test_callers) == ((), 1)
+    text = render.callers(found, workspace=workspace)
+    assert text.startswith("Who calls lib/lib/core.py::only_tests_call_me, a definition (directly, tests left out): ")
+    assert text.endswith("\n\nNo caller outside the tests, 1 in them; ask with tests for theirs.")
+    tested = callers(workspace, "lib/lib/core.py::only_tests_call_me", tests=True)
+    assert [one.definition for one in tested.callers] == ["svc/tests/test_app.py::test_x"]
+    assert tested.test_callers == 0 and "No caller outside" not in render.callers(tested, workspace=workspace)
+    called = callers(workspace, "lib/lib/core.py::app_calls_me")
+    assert called.test_callers == 0 and "No caller outside" not in render.callers(called, workspace=workspace)
+
+
+def test_counts_agree_with_their_number(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23, P2: "1 repositories", "1 findings"."""
+    repo(tmp_path, "lib", LIB)
+    repo(tmp_path, "svc", SVC)
+    repo(tmp_path, "other", {"o.py": "import lib.core\n"})  # with no dependency declared: a finding
+    workspace = Workspace.open(tmp_path)
+    text = render.repos(workspace)
+    assert text.startswith("3 repositories in ")
+    assert text.endswith("\n\n3 links cross repositories; 1 finding.")
+    assert render.dependents("lib", *query.dependents(workspace, "lib")).startswith("1 repository depends on lib:")
+
+
 def test_a_definition_read_as_a_value_is_said_apart_from_its_callers(tmp_path: Path) -> None:
     """The audit, A5: `records._chunk`, passed to `pool.map`, read "0 caller(s), 0 possible": 3.9% of the functions of
     twelve repositories are so."""
@@ -304,7 +335,7 @@ def test_a_definition_read_as_a_value_is_said_apart_from_its_callers(tmp_path: P
     text = render.callers(found)
     assert text.startswith(
         "Who calls r/pool.py::chunk, a definition (directly, tests left out): 0 caller(s), 0 possible, "
-        "1 read, not called"
+        "1 read as a value"
     )
     assert "\n  r/pool.py::pooled: line 6 -> r/pool.py::chunk (reads chunk)" in text
 
@@ -325,8 +356,8 @@ def test_a_patch_s_target_is_said_read_and_patched_never_that_it_may_run_later(t
     found = callers(Workspace.open(tmp_path), "r/pkg/mod.py::f", tests=True)
     assert [one.user for one in found.values] == ["r/tests/conftest.py::fx"]
     text = render.callers(found)
-    assert "0 caller(s), 0 possible, 1 read, not called" in text
-    assert "\nread, not called (passed on, kept, compared or patched):\n  r/tests/conftest.py::fx: " in text
+    assert "0 caller(s), 0 possible, 1 read as a value" in text
+    assert "\nread as a value, not called (passed on, kept, compared or patched):\n  r/tests/conftest.py::fx: " in text
     assert "may run later" not in text
 
 

@@ -469,9 +469,10 @@ by patching it under CPython.
   codegraph's `model._Ways` meets, read through the links: `calls._ways`, 0.5.0). A call no graph resolves
   (`self.writer.run()` among them) is never an edge nor a caller: counted in what an answer is at least of, and, named
   like the asked definition by codegraph's rule (`model._written_as`), listed apart as a `PossibleCall`; a use that
-  reads it as a value (a patch's target among them, which no record marks: "read, not called (passed on, kept, compared
-  or patched)", review round 2 of 0.4.1) is listed apart from its callers (`Callers.values`), never a caller; the read
-  half of a call written past it (`f.cache_clear()`, its call resolved nowhere or outside, or `Made()` of a type alias,
+  reads it as a value (a patch's target among them, which no record marks: "read as a value, not called (passed on, kept,
+  compared or patched)", review round 2 of 0.4.1) is listed apart from its callers (`Callers.values`), never a caller;
+  where the tests are left out and only they call it, that is said (`Callers.test_callers`, the read-only audit of
+  2026-12-23, P2); the read half of a call written past it (`f.cache_clear()`, its call resolved nowhere or outside, or `Made()` of a type alias,
   its call reaching another definition, review round 1 of 0.5.3) is none (`query._called_past`, review round 1 of
   0.4.1), but the read beside a call that reaches it, `f(f)`'s, in its graph or through the links, is a value (review
   round 2 of 0.4.1); a limit, named: an alias also passed as a value on the line of a call through it

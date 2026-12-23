@@ -222,9 +222,10 @@ def build_server(root: Path) -> MCPServer:
     @server.tool(
         description="References and usages of a definition: who calls it (or a file's, a folder's, a repository's "
         "definitions), across repositories, nearest first, each caller with the call that makes it one: directly, or "
-        "on through the callers' callers; apart, the code that reads it, not called (passed on, kept, compared or "
-        "patched). At least: the calls no graph resolves that are named like it are listed apart as possible callers, "
-        "never as callers, those in files that do not reach it by imports counted.",
+        "on through the callers' callers; apart, the code that reads it as a value, not called (passed on, kept, "
+        "compared or patched); where only the tests call it and they are left out, said so. At least: the calls no "
+        "graph resolves that are named like it are listed apart as possible callers, never as callers, those in files "
+        "that do not reach it by imports counted.",
         annotations=READS,
     )
     def callers(

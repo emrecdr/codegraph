@@ -305,9 +305,9 @@ def callers(
     unknown += _ambiguous_uses(found.values())
     unknown += elsewhere(far, "files that do not reach it by imports", "an object passed in may call it there too")
     values = _values(workspace, starts, leave, subject)
-    return Callers(
-        subject.id, subject.kind, deep, tests, _nearest(found.values()), listed, tuple(unknown), values, max_depth
-    )
+    tested = _test_callers(index, starts, leave, subject)
+    nearest = _nearest(found.values())
+    return Callers(subject.id, subject.kind, deep, tests, nearest, listed, tuple(unknown), values, max_depth, tested)
 
 
 @dataclass(frozen=True, slots=True)
@@ -328,6 +328,22 @@ class Callers:
     unknown: tuple[Finding, ...]
     values: tuple[UseStep, ...] = ()
     max_depth: int | None = None
+    #: Where the tests were left out, how many of their definitions call the subject directly: "0 caller(s)" alone read
+    #: as code nothing runs, where only a test called it (the read-only audit of 2026-12-23, P2).
+    test_callers: int = 0
+
+
+def _test_callers(index: UseIndex, starts: Iterable[str], leave: frozenset[str], subject: Subject) -> int:
+    """How many users in the files `leave` holds (the tests a runner collects, where they are left out) call one of
+    `starts` directly, from outside the subject, as `walk`'s first step would read them with the tests in."""
+    return len(
+        {
+            ref.user
+            for end in starts
+            for ref in index.into.get(end, ())
+            if ref.kind in CALLS and ref.file in leave and not subject.holds(ref.user)
+        }
+    )
 
 
 def callees(

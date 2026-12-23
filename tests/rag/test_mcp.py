@@ -300,7 +300,7 @@ def test_questions_on_an_open_workspace_are_answered_at_once(tmp_path: Path, mon
     monkeypatch.setattr(query, "dependents", met)
     found = asked_at_once(server, [("dependents", {"repo": "shared"})] * 2)
     assert found[0] == found[1]
-    assert found[0].startswith("1 repositories depend on shared")
+    assert found[0].startswith("1 repository depends on shared")
 
 
 def test_every_tool_answers_in_text_alone(tmp_path: Path) -> None:
