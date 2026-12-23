@@ -150,7 +150,9 @@ applyTo: "src/codegraph/**/*.py"
   raise is `ambiguous` or a lead.
 - `impact` (reach.py, codegraph 0.5.0, item 2, amb #1214/#1215) holds no text: a changed line is mapped to the
   innermost definition holding it on its own side's graph, a line outside every one to its file, so a comment or a
-  blank line reads as code (more, never less); `code_lines` is the rule for a caller with the text, every line where
+  blank line reads as code (more, never less); a variable bound again (in an `if` and its `else`, or a loop) is one
+  definition at its first binding's lines, so a change to a later binding reads as the module's code (a limit, named,
+  amb #1554); `code_lines` is the rule for a caller with the text, every line where
   it does not tokenize (one no UTF-8 holds among them). Users are read
   through `uses_of` on each side's own graph, a removed definition's on the base, one both sides find once (the
   head's), a changed definition never. codegraph_rag reads the mapping and the walk from here (`code_lines`,
@@ -167,8 +169,11 @@ applyTo: "src/codegraph/**/*.py"
 - Docstrings and comments say why, and cite the review, the message (`amb #NNN`) or the measurement behind a rule.
 - A change to what extraction or linking yields bumps `VERSION` in model.py and `version` in pyproject.toml, then
   `uv lock`. A change to the JSON's shape bumps `SCHEMA`. README's "The API adk-review and adk-spec rely on" names
-  each function, record and field the two read (adk-spec's `extract.PYTHON`, `model.stem_of`, `model.module_parts` and
-  `words.words_of` among them): a change of any of their shapes is told to both on the messageboard before it lands
-  (codegraph 0.5.0, amb #1214/#1215). `codegraph.__all__` never names a function after
+  each function, record and field the two read (adk-spec's `extract.PYTHON`, `model.stem_of`, `model.LOCALS`,
+  `config.NAMES` and `store` among them, adk-review's `config.NAMES`, `VERSION` and `looks_like_test`): a change of any
+  of their shapes but those it marks offered, with no caller, is told to both on the messageboard before it lands
+  (codegraph 0.5.0, amb #1214/#1215; adk-review's answer of 2026-12-23, amb #1533). `from_json` reads each field's
+  annotation as written (`_shape`, through `annotationlib`'s `Format.STRING`), so model.py reads a graph alike with or
+  without its `from __future__ import annotations` (the read-only audit of 2026-12-23). `codegraph.__all__` never names a function after
   one of the package's modules (`extract`): bound in `__init__.py`, it hides the module, which codegraph_rag's
   `records.MAKERS` hashes; `build` is the one such name, kept as it was.

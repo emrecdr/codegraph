@@ -109,7 +109,7 @@ Read each of these with its tests, and probe what the tests do not hold:
   it did not answer. A lazy index of `Workspace`, `Clones` or `UseIndex` is a `Once` (`once.Once`, `_lock_of`), never a
   `cached_property`, which since Python 3.12 lets each thread make its own; `history` reads each repository under a
   lock of its own. `tests/rag/test_concurrency.py` holds each with threads; a new lazy index or shared state is
-  probed the same way, with a slow fake and six threads.
+  probed the same way, with a slow fake and its `THREADS` threads.
 - **git.** Every call goes through `discover._run`, so through `_GIT` (no optional lock, `core.fsmonitor` off,
   `protocol.allow=never`: a partial clone's fetch ran its own `core.sshCommand`); never `git status`; a diff by
   plumbing alone (`diff-index`, `diff-tree`), with every option of `_DIFF` and every filter driver turned off
@@ -136,8 +136,9 @@ Read each of these with its tests, and probe what the tests do not hold:
   `uv.lock` is regenerated.
 - README.md, CLAUDE.md and `.github/copilot-instructions.md` say the change, the last two alike, and
   `.github/instructions/` where it guards the files changed.
-- adk-spec imports `extract.PYTHON`, `model.stem_of`, `model.module_parts` and `words.words_of`: they stay as they
-  are.
+- The names adk-spec and adk-review read (README's "The API adk-review and adk-spec rely on": adk-spec's
+  `extract.PYTHON`, `model.stem_of`, `model.LOCALS`, `config.NAMES`, `store` and `codegraph_rag.repository`'s search
+  among them) keep their shapes, or the change is told to both on the messageboard before it lands.
 - Windows: paths are git's, with `/`; CRLF and a byte-order mark are read as Python reads them.
 
 ### Limits

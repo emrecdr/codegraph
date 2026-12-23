@@ -96,7 +96,9 @@ applyTo: "src/codegraph_rag/**/*.py"
   holding a call through a variable that reaches a class);
   `callees` reads the uses
   down (`calls.down`), a dispatching call marked, a folder's or a repository's collected tests read only with `tests`, a
-  file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). `impact`'s answer by file stays
+  file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). A dispatching step of a chain
+  says how many overrides may run instead (`CountedStep.instead`, counted once by `UseIndex.counted` through
+  codegraph's `reach.dispatched`, as `query._overridden` reads a test file's: one rule). `impact`'s answer by file stays
   exactly as it was; the answer by definition comes beside it.
 - `impact_of_diff` maps each changed line of code (tokenized: a comment or a blank line outside a string is none) to
   the innermost definitions holding it, by codegraph's rule (`codegraph.reach.code_lines` and `innermost`, which
