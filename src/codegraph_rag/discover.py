@@ -577,11 +577,8 @@ def pyprojects(root: Path, commits: Iterable[str]) -> dict[str, str]:
     from a repository's own manifest. A commit git has not, or with no such file, is left out: git cannot say what was
     declared there."""
     wanted = sorted({one for one in commits if _COMMIT.fullmatch(one)})
-    names = [f"{commit}^{{commit}}:./pyproject.toml" for commit in wanted]
-    texts = _batch(root, names)
-    if texts is None:
-        texts = [git(root, "cat-file", "blob", name) for name in names]
-    return {commit: text for commit, text in zip(wanted, texts, strict=True) if text is not None}
+    found = _contents(root, [f"{one}^{{commit}}:./pyproject.toml" for one in wanted])
+    return {one: raw.decode("utf-8", "replace") for one, raw in zip(wanted, found, strict=True) if raw is not None}
 
 
 def pyprojects_of(asked: list[tuple[Path, set[str]]]) -> list[dict[str, str]]:
@@ -596,20 +593,12 @@ def pyprojects_of(asked: list[tuple[Path, set[str]]]) -> list[dict[str, str]]:
 
 def blobs(root: Path, names: Iterable[str]) -> dict[str, str]:
     """Each blob's text, by its id, as `blob` reads it, one id that names none left out; read by one `cat-file --batch`
-    (`_batch`), where `blob` started git for each (3.6 ms a blob: `impact_of_diff` of codegraph's 3b19aae..HEAD took
-    0.71-0.75 s, then 0.42 s, the simplify pass over 0.4.1). Where the batch fails, each is read alone, so a missing
-    blob is its own file's alone."""
+    (`_contents`), where `blob` started git for each (3.6 ms a blob: `impact_of_diff` of codegraph's 3b19aae..HEAD
+    took 0.71-0.75 s, then 0.42 s, the simplify pass over 0.4.1). Where the batch fails, each is read alone, so a
+    missing blob is its own file's alone."""
     wanted = sorted({name for name in names if _COMMIT.fullmatch(name)})
-    texts = _batch(root, wanted)
-    if texts is None:
-        texts = [blob(root, name) for name in wanted]
-    return {name: text for name, text in zip(wanted, texts, strict=True) if text is not None}
-
-
-def _batch(root: Path, names: list[str]) -> list[str | None] | None:
-    """Each named object's text, in the order asked, as `git` decodes it (`_objects`)."""
-    found = _objects(root, names)
-    return None if found is None else [None if one is None else one.decode("utf-8", "replace") for one in found]
+    found = _contents(root, wanted)
+    return {name: raw.decode("utf-8", "replace") for name, raw in zip(wanted, found, strict=True) if raw is not None}
 
 
 def _objects(root: Path, names: list[str]) -> list[bytes | None] | None:
@@ -650,14 +639,10 @@ def read_at(member: Member, revision: str) -> Source | None:
     each is read alone, and the one git has not here is said unread (`MISSING_BLOB`), as are a link (never followed)
     and a file not UTF-8, as `_text` says them. None where `revision` names no commit git has here (a pin never fetched
     in this clone) or reads as an option; the source's `commit` is the whole id it names."""
-    found = (
-        git(member.root, "rev-parse", "--verify", "-q", f"{revision}^{{commit}}")
-        if _REVISION.fullmatch(revision)
-        else None
-    )
-    if not found:
+    try:
+        commit = _commit(member.root, revision)
+    except ValueError:
         return None
-    commit = found.strip()
     listed = git(member.root, "ls-tree", "-r", "-z", "--end-of-options", commit, errors="surrogateescape")
     if listed is None:
         return None
@@ -678,7 +663,7 @@ def read_at(member: Member, revision: str) -> Source | None:
             files[path] = text
         else:
             unread[path] = text.why
-    pyproject = files.pop("pyproject.toml", None) if "pyproject.toml" in wanted else None
+    pyproject = files.pop("pyproject.toml", None)
     unread.pop("pyproject.toml", None)
     return Source(member, commit, files, unread, pyproject, findings=said)
 
@@ -692,8 +677,9 @@ MISSING_BLOB = "git has not its text here (a partial clone's blob, never fetched
 
 
 def _contents(root: Path, names: list[str]) -> list[bytes | None]:
-    """Each blob's bytes, by one `cat-file --batch` (`_objects`); where it ends whole, as at a blob a partial clone
-    lacks, each read alone, so that one is its own alone, as `blobs` reads them."""
+    """Each named object's bytes, by one `cat-file --batch` (`_objects`); where it ends whole, as at a blob a partial
+    clone lacks, each read alone, so that one is its own alone: the one fallback of `blobs`, `pyprojects` and
+    `read_at` (the simplify pass of 0.5.4: each kept its own)."""
     found = _objects(root, names)
     if found is not None:
         return found
@@ -702,7 +688,7 @@ def _contents(root: Path, names: list[str]) -> list[bytes | None]:
 
 
 def _decoded(raw: bytes) -> str | _Unread:
-    """A file's text as `_text` decodes it, or why not."""
+    """A file's text, from the working tree (`_text`) or from git's objects (`read_at`), or why not: one decoding."""
     try:
         return raw.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -910,11 +896,9 @@ def _text(path: Path) -> str | _Unread | None:
     if path.is_symlink():
         return _Unread(LINK)
     try:
-        return path.read_bytes().decode("utf-8-sig")
+        return _decoded(path.read_bytes())
     except FileNotFoundError, IsADirectoryError, NotADirectoryError:
         return None
-    except UnicodeDecodeError:
-        return _Unread("not UTF-8")
     except OSError:
         return _Unread("could not be read")
 

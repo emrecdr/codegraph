@@ -15,7 +15,6 @@ reaches it only once the commit holds it (`query`, by `discover.contains`); a ve
 from __future__ import annotations
 
 import re
-import tomllib
 from collections.abc import Collection, Iterable, Iterator, Mapping
 from typing import Any, NamedTuple
 from urllib.parse import unquote
@@ -118,11 +117,8 @@ def _declared(config: Mapping[str, Any]) -> Iterator[tuple[str, str, str]]:
 def _locked(uv_lock: str | None) -> dict[str, tuple[PinKind, str]]:
     """Each locked package's source, by normalized name: the commit a git source resolved to, the folder of a path
     or editable one, the version of an index's. A lock that does not parse, or is nested too deep or too large to
-    read (as `packages.parsed` reads a pyproject.toml), locks nothing."""
-    try:
-        packages = tomllib.loads(uv_lock).get("package", []) if uv_lock else []
-    except tomllib.TOMLDecodeError, RecursionError, MemoryError:
-        return {}
+    read (as `packages.parsed` reads a pyproject.toml, one guard), locks nothing."""
+    packages = parsed(uv_lock).get("package", [])
     found: dict[str, tuple[PinKind, str]] = {}
     for package in packages if isinstance(packages, list) else []:
         if not isinstance(package, dict):  # a lock of the wrong shape (the code review of 0.3.0, round 2)

@@ -6,13 +6,13 @@ answer the consumer's own imports (the review of the plan: `app/utils.py` in two
 
 from __future__ import annotations
 
-import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import Any
 
 from codegraph import looks_like_test
+from codegraph.config import _toml
 from codegraph.extract import PYTHON
 from codegraph.model import stem_of
 
@@ -33,14 +33,10 @@ class Exported:
 def parsed(pyproject: str | None) -> dict[str, Any]:
     """pyproject.toml's tables, or none where there is no file or it does not parse: a repository that cannot say
     what it exports is read by its layout, as a tool installing it would fail and say so. A text nested too deep or
-    too large to read does not parse either, as codegraph's own configuration reader takes it (`config._toml`): the
-    read-only audit of 2026-12-23 found `tomllib`'s RecursionError on a deep nest of arrays stopped the workspace."""
-    if not pyproject:
-        return {}
-    try:
-        return tomllib.loads(pyproject)
-    except tomllib.TOMLDecodeError, RecursionError, MemoryError:
-        return {}
+    too large to read does not parse either: it is read by codegraph's own configuration reader (`config._toml`, one
+    guard; the simplify pass of 0.5.4), as the read-only audit of 2026-12-23 found `tomllib`'s RecursionError on a
+    deep nest of arrays stopped the workspace."""
+    return _toml(pyproject) if pyproject else {}
 
 
 def exported(pyproject: str | None, paths: Iterable[str], given: Sequence[str] = ()) -> Exported:
