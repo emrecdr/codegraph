@@ -124,8 +124,8 @@ applyTo: "src/codegraph/**/*.py"
   (codegraph 0.5.0, amb #1214/#1215); never a line the parser accepts, nor any line of another file; past
   `_ASIDE_CHARS` of parsing the notebook is unparsed (a guard adk-review lacks). A new reader of a file's code parses it
   there too. Every parse, a file's or a string annotation's, puts the warnings filter keyed to `<codegraph>` first
-  (`uses._quiet`): `facts_of` reads a tree its caller parsed, with no parse of codegraph's before it (the read-only
-  audit of 2026-12-23).
+  (`uses.quiet_parse`, one helper for both): `facts_of` reads a tree its caller parsed, with no parse of codegraph's
+  before it (the read-only audit of 2026-12-23).
 - No source text in the graph: identifiers, paths and 1-based lines only. A message (`File.why`) is in the library's
   own words, never the parser's, which may quote the file: a syntax error says its line and that the syntax may be
   newer than the running Python's (`extract._NEWER`), with no parentheses, as codegraph_rag puts a why in its own,

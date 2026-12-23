@@ -53,14 +53,13 @@ from bisect import bisect_left
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass, field, replace
-from typing import Any, Literal
+from typing import Any, Literal, overload
 
 from .model import LOCALS, UseKind
 
-#: The name every parse here is made under, a file's text (`extract._parse`) and a string annotation's (`_expression`)
-#: alike, so that one warnings filter silences the parser's own warnings (an invalid escape) for these parses alone.
-#: `warnings.catch_warnings` would do it, but it changes process-wide state and is not safe where a caller parses on
-#: several threads, as adk-review does. Kept here, where both read it: extract imports this module.
+#: The name every parse here is made under (`quiet_parse`), so that one warnings filter silences the parser's own
+#: warnings (an invalid escape) for these parses alone. `warnings.catch_warnings` would do it, but it changes
+#: process-wide state and is not safe where a caller parses on several threads, as adk-review does.
 _PARSED_AS = "<codegraph>"
 _QUIET = re.escape(_PARSED_AS)
 
@@ -188,8 +187,7 @@ class RawUse:
     lenient: bool = False
     #: Where root is `candidates`: each class an object the bindings that reach it may be of, as `RawType`s with no
     #: owner, `members` read on each in `link` (`_Uses._among`; adk-review's ask, amb #1234, codegraph 0.5.0). Where
-    #: root is `parameter`, a test's or a fixture's parameter declared `ModuleType`: that declaration, read where it is
-    #: no `types.ModuleType` (`_Walk._module_parameter`, `link._Uses._requested`).
+    #: root is `parameter`, a test's or a fixture's parameter declared `ModuleType`: that declaration (`MODULE_TYPE`).
     classes: tuple[RawType, ...] = ()
     #: A call's arguments, as `model.Use` writes them (`_arguments`), and the use's last line, 0 for its first: a call's
     #: to the end of its arguments (codegraph 0.5.0, items 3 and 13, amb #1247).
@@ -554,7 +552,7 @@ class _Walk:
         annotation says; and for a fixture, what pytest passes (`FIXTURE_VALUE`): what it returns, or yields, read
         from `Iterator[T]`, `Generator[T, ...]` and their async kin. `-> Self` (typing's) is a method's own class, a
         subclass's object maybe. None named, no evidence; a function with no annotation, at the module's top, gives what
-        every `return` gives (`_undeclared`), and one declared `-> ModuleType` that too, apart (`_module_returned`)."""
+        every `return` gives (`_undeclared`), and one declared `-> ModuleType` that too, apart (`MODULE_TYPE`)."""
         if node.returns is None:
             return self._undeclared(body, node, qualname)
         scope, line = body.parent or body, node.lineno
@@ -574,14 +572,11 @@ class _Walk:
     def _module_returned(
         self, body: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, qualname: str, chain: tuple[str, ...] | None
     ) -> list[RawType]:
-        """What a function at the module's top declared `-> ModuleType` returns, by its name as written, read as an
-        undeclared return is (`_undeclared`, every guard of it), each record's owner marked `MODULE_RETURN`: the
-        declaration says only "a module", so `link` reads these in its place where the file's imports make it the
-        standard library's `types.ModuleType` and the returns agree on one module (`_Uses._module_returned`; the
-        read-only audit of 2026-12-23, P2: adk-review's fixtures declared so read their calls `external`, the same
-        fixture with no annotation reached the module). None for any other declaration, `type[ModuleType]` among them,
-        and for a method, whose override may return another module."""
-        if not chain or chain[-1] != "ModuleType" or "." in qualname:
+        """What a function at the module's top declared `-> ModuleType` returns, read as an undeclared return is
+        (`_undeclared`, every guard of it), each record's owner marked `MODULE_RETURN` (`MODULE_TYPE`). None for any
+        other declaration, `type[ModuleType]` among them, and for a method, whose override may return another
+        module."""
+        if not chain or chain[-1] != MODULE_TYPE[-1] or "." in qualname:
             return []
         return [replace(one, owner=f"{one.owner}{MODULE_RETURN}") for one in self._undeclared(body, node, qualname)]
 
@@ -1289,13 +1284,11 @@ class _Walk:
         return (tuple(sorted(declared)), tuple(sorted(named))) if named else None
 
     def _module_parameter(self, head: _Head, binder: _Scope, ways: list[_How]) -> RawType | None:
-        """The declaration of a test's or a fixture's parameter declared `ModuleType`, by its name as written, where it
-        is the one binding that reaches the load (`_requests`), its own signature's, never a local declared in the
-        body: `link` reads the request's fixture value in its place where it is the standard library's
-        `types.ModuleType`, of no class known, else the declaration as before (`_Uses._requested`; the read-only
-        audit of 2026-12-23, P2: adk-review declares each request of its module fixtures so). None for any other."""
+        """The declaration of a test's or a fixture's parameter declared `ModuleType` (`MODULE_TYPE`), where it is the
+        one binding that reaches the load (`_requests`), its own signature's, never a local declared in the body. None
+        for any other."""
         how = ways[0] if len(ways) == 1 else None
-        if how is None or how[0] != "typed" or how[1][-1:] != ("ModuleType",) or how[2] is not binder.parent:
+        if how is None or how[0] != "typed" or how[1][-1:] != MODULE_TYPE[-1:] or how[2] is not binder.parent:
             return None
         return self._candidate(how) if _requests(binder, head[0], ways, self.stored) else None
 
@@ -1830,9 +1823,16 @@ def _typed(ways: list[_How]) -> tuple[tuple[str, ...], tuple[tuple[_Scope, int],
 #: What follows a fixture's qualified name in a `RawType`'s owner for the value pytest passes a test that requests it:
 #: what it returns, or what it yields (`_Walk._returned`).
 FIXTURE_VALUE = ".<fixture>"
+#: The standard library's class whose declaration says only "a module", by its dotted name's parts, read here by its
+#: last name as written and in `link` by the file's imports (`link._DECLARED_UNTYPED`): a value declared so is of no
+#: class known there, and a function at the module's top declared `-> ModuleType` gives what its returns give, read as
+#: an undeclared return is (`_Walk._module_returned`, `link._Uses._module_returned`), as does a test's or a fixture's
+#: own parameter declared so, which takes the fixture's value pytest passes (`_Walk._module_parameter`,
+#: `link._Uses._requested`). The read-only audit of 2026-12-23, P2: adk-review's module fixtures, each declared so and
+#: each request of them too, read every call `external`, where the same fixture with no annotation reached the module.
+MODULE_TYPE = ("types", "ModuleType")
 #: What follows a function's or a fixture value's owner in a `RawType`'s owner for what its returns give where it is
-#: declared `-> ModuleType` (`_Walk._module_returned`): `link` reads them in the declaration's place where that is
-#: `types.ModuleType`. No qualified name holds it.
+#: declared `-> ModuleType` (`MODULE_TYPE`). No qualified name holds it.
 MODULE_RETURN = ".<module>"
 #: The generators' types whose first argument is what a generator yields: what pytest passes from a yield fixture.
 _YIELDING = frozenset({"Iterator", "Iterable", "Generator", "AsyncIterator", "AsyncIterable", "AsyncGenerator"})
@@ -2774,23 +2774,31 @@ def is_none(node: ast.expr, *, quoted: bool) -> bool:
     return isinstance(node, ast.Constant) and (node.value is None or (quoted and node.value == "None"))
 
 
-def _quiet() -> None:
-    """The parser's warnings silenced for codegraph's parses alone (`_PARSED_AS`), the filter put first at each parse:
-    one installed once is not among a caller's own where warnings are kept per context, as
-    `-X context_aware_warnings`, a free-threaded 3.14's default, keeps them (the code review of v0.2: a file with an
-    invalid escape read as unparsed), nor first where the caller's own filters came since. It costs 0.4 µs a parse,
-    measured, and takes the warnings module's lock."""
+@overload
+def quiet_parse(text: str, mode: Literal["exec"] = "exec") -> ast.Module: ...
+@overload
+def quiet_parse(text: str, mode: Literal["eval"]) -> ast.Expression: ...
+def quiet_parse(text: str, mode: Literal["exec", "eval"] = "exec") -> ast.Module | ast.Expression:
+    """Every parse of codegraph's, a file's text (`extract._parse`) and a string annotation's (`_expression`) alike, so
+    that the filter and the name it is keyed to never drift apart (the simplify pass of 0.5.5: each wrote both): the
+    parser's warnings silenced for these parses alone (`_PARSED_AS`), the filter put first at each parse. One
+    installed once is not among a caller's own where warnings are kept per context, as `-X context_aware_warnings`, a
+    free-threaded 3.14's default, keeps them (the code review of v0.2: a file with an invalid escape read as
+    unparsed), nor first where the caller's own filters came since; and `facts_of` reads a tree its caller parsed, so
+    a string annotation's parse cannot rest on a parse of codegraph's before it (the read-only audit of 2026-12-23,
+    P2: adk-review's call printed the parser's warnings, and lost the annotation's use where warnings are errors). The
+    filter costs 0.4 µs a parse, measured, and takes the warnings module's lock. The parser's errors are the caller's
+    to read."""
     warnings.filterwarnings("ignore", category=SyntaxWarning, module=_QUIET)
+    if mode == "eval":  # each mode's own call, so a type checker reads each one's tree
+        return ast.parse(text, filename=_PARSED_AS, mode="eval")
+    return ast.parse(text, filename=_PARSED_AS)
 
 
 def _expression(text: str) -> ast.expr | None:
-    """A string annotation's expression, or None where it holds none; parsed as the file is (`_quiet`), the filter put
-    first here too: `facts_of` reads a tree its caller parsed, so no parse of codegraph's need come first (the
-    read-only audit of 2026-12-23, P2: adk-review's call printed the parser's warnings, and lost the annotation's use
-    where warnings are errors)."""
-    _quiet()
+    """A string annotation's expression, or None where it holds none; parsed as the file is (`quiet_parse`)."""
     try:
-        return ast.parse(text.strip(), filename=_PARSED_AS, mode="eval").body
+        return quiet_parse(text.strip(), "eval").body
     except SyntaxError, ValueError, RecursionError, MemoryError:
         return None
 

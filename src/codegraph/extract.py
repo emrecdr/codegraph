@@ -35,7 +35,6 @@ from .syspath import PathEdit, path_edits
 # `EXPRESSION` and `_blocks` are read from here too: CLAUDE.md names the first, codegraph_rag's clones.py imports
 # the second.
 from .uses import (
-    _PARSED_AS,
     EXPRESSION,
     RawFixture,
     RawRequest,
@@ -47,9 +46,9 @@ from .uses import (
     _dotted,
     _leaves,
     _names,
-    _quiet,
     declared_global,
     pytest_facts,
+    quiet_parse,
     walk,
 )
 
@@ -297,11 +296,9 @@ def _parsed(text: str) -> tuple[ast.Module | None, str]:
 
 def _parse(text: str) -> tuple[ast.Module | None, str, int]:
     """One parse: the tree, or why there is none and the line the parser stopped at (0 where it names none). The
-    parser's warnings are silenced for these parses alone (`uses._quiet`, which a string annotation's parse puts first
-    too)."""
-    _quiet()
+    parser's warnings are silenced for codegraph's parses alone (`uses.quiet_parse`, a string annotation's too)."""
     try:
-        return ast.parse(text, filename=_PARSED_AS), "", 0
+        return quiet_parse(text), "", 0
     except SyntaxError as exc:
         return None, _refused(text, exc.lineno), exc.lineno or 0
     except RecursionError, MemoryError:  # checked on 3.14.10: a 200,000-term expression

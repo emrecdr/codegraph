@@ -499,7 +499,8 @@ empty): a patch's target, checked by patching it under CPython.
   an attribute's) is of no class known, never an object of a class outside, as the module may be a file here
   (`link._UNTYPED`, the owner's approval of 2026-12-17: 29 of adk-review's calls read `external`); `__import__`, the top
   package, as before. So is a value declared the standard library's `types.ModuleType`, by its dotted name as the file
-  imports it (`link._DECLARED_UNTYPED`, the read-only audit of 2026-12-23, P2: a parameter, a variable, an attribute,
+  imports it, no file here answering it (`link._DECLARED_UNTYPED`, from `uses.MODULE_TYPE`, asked by `_Uses._called`
+  for a use and a declared return alike; the read-only audit of 2026-12-23, P2: a parameter, a variable, an attribute,
   `cast(ModuleType, x)`, a declared return), a member's call unresolved and a read no use, never `external`; a
   constructor's object, `ModuleType("m")`, a module of no file, outside as before, and a class here named `ModuleType`
   that class. A function or a fixture at the module's top declared `-> ModuleType` (by its last name as written) is
@@ -530,7 +531,7 @@ empty): a patch's target, checked by patching it under CPython.
   `matching` is a plain count of shared words.
 - **Thread-safe parsing**: parser warnings are silenced by a `warnings.filterwarnings` keyed to the filename
   `<codegraph>`, not by `catch_warnings`, which changes state for the whole process. The filter is put first at every
-  parse, a file's and a string annotation's alike (`uses._quiet`, `uses._PARSED_AS`): one installed once is missing
+  parse, a file's and a string annotation's alike, by one helper (`uses.quiet_parse`): one installed once is missing
   from a caller's own filters under `-X context_aware_warnings`, and `facts_of` reads a tree its caller parsed, with no
   parse of codegraph's before it (the read-only audit of 2026-12-23: adk-review's call printed the warnings, and lost
   an annotation's use where warnings are errors).

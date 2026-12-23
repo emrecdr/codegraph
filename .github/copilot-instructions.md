@@ -348,8 +348,9 @@ by patching it under CPython.
   the module's top binds the callee (`uses._Walk._imported`): a method or a function here of the name is no importlib's
   (review round 1 of 0.5.2; a name bound to it reads the callee by its last name alone, a limit); any other
   `importlib.import_module` result is of no class known, never outside (`link._UNTYPED`, the owner's approval of
-  2026-12-17), and so is a value declared the standard library's `types.ModuleType` (`link._DECLARED_UNTYPED`, the
-  read-only audit of 2026-12-23, P2; a constructor's `ModuleType("m")` outside, a class here so named that class),
+  2026-12-17), and so is a value declared the standard library's `types.ModuleType` (`link._DECLARED_UNTYPED`, from
+  `uses.MODULE_TYPE`, the read-only audit of 2026-12-23, P2; a constructor's `ModuleType("m")` outside, a class here
+  so named that class),
   but a module-level function or fixture declared `-> ModuleType` is read as an undeclared one where every return
   names one module (`uses.MODULE_RETURN`), and a test's or a fixture's parameter declared so takes the requested
   fixture's value (`uses._Walk._module_parameter`); what `typing.cast`, `copy.copy`, `copy.deepcopy` and `dataclasses.replace` return is the argument's class
@@ -363,8 +364,8 @@ by patching it under CPython.
   nothing.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing: the warnings filter keyed to `<codegraph>` put first at every parse, a file's and a string
-  annotation's alike (`uses._quiet`), as `facts_of` reads a tree its caller parsed (the read-only audit of
-  2026-12-23). No recursion over input: statements and expressions are walked with explicit stacks (extract.py,
+  annotation's alike, by one helper (`uses.quiet_parse`), as `facts_of` reads a tree its caller parsed (the read-only
+  audit of 2026-12-23). No recursion over input: statements and expressions are walked with explicit stacks (extract.py,
   uses.py; `_Flow` a function's blocks, a loop's body once), a declared type and a callee unwound with loops, and a
   `sys.path` edit's folder one step at a time (syspath.py); what a call that may return its argument gives reads one
   call, never one inside another, asked of the argument's bindings before any is read (`uses._Walk._argument_class`),
