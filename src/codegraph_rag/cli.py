@@ -181,9 +181,9 @@ def _call_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object
         found = query.callers(
             workspace, args.id, transitive=args.transitive, tests=args.tests, max_depth=args.max_depth
         )
-        return found, _paged(args, lambda page: render.callers(found, page, workspace)), DONE
+        return found, _paged(args, lambda page: render.callers(found, page)), DONE
     reached = query.callees(workspace, args.id, transitive=args.transitive, tests=args.tests, max_depth=args.max_depth)
-    return reached, _paged(args, lambda page: render.callees(reached, page, workspace)), DONE
+    return reached, _paged(args, lambda page: render.callees(reached, page)), DONE
 
 
 def _impact_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
@@ -193,11 +193,11 @@ def _impact_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[obje
         if not args.paths:
             raise ValueError("give the changed files, by path in the repository, or --diff to read them from git")
         found = query.impact(workspace, {args.repo: args.paths}, symbols=args.symbol, commit=args.commit)
-        return found, _paged(args, lambda page: render.impact(found, page, workspace)), DONE
+        return found, _paged(args, lambda page: render.impact(found, page)), DONE
     if args.paths or args.symbol or args.commit:
         raise ValueError("give the changed files or --diff, not both: --diff reads files, definitions and commit")
     read = query.impact_of_diff(workspace, args.repo, args.diff)
-    return read, _paged(args, lambda page: render.diff(read, page, workspace)), DONE
+    return read, _paged(args, lambda page: render.diff(read, page)), DONE
 
 
 def _clone_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:

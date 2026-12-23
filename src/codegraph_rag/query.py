@@ -48,6 +48,7 @@ from .calls import (
     CALLS,
     VERBS,
     Affected,
+    CountedStep,
     PossibleCall,
     Ref,
     UseIndex,
@@ -326,7 +327,7 @@ class Callers:
     callers: tuple[Affected, ...]
     possible: tuple[PossibleCall, ...]
     unknown: tuple[Finding, ...]
-    values: tuple[UseStep, ...] = ()
+    values: tuple[CountedStep, ...] = ()
     max_depth: int | None = None
     #: Where the tests were left out, how many of their definitions call the subject directly: "0 caller(s)" alone read
     #: as code nothing runs, where only a test called it (the read-only audit of 2026-12-23, P2).
@@ -401,20 +402,23 @@ def _nearest(found: Iterable[Affected]) -> tuple[Affected, ...]:
     return tuple(sorted(found, key=lambda one: (one.hops, one.definition, one.via)))
 
 
-def _values(workspace: Workspace, ends: Iterable[str], leave: Collection[str], subject: Subject) -> tuple[UseStep, ...]:
+def _values(
+    workspace: Workspace, ends: Iterable[str], leave: Collection[str], subject: Subject
+) -> tuple[CountedStep, ...]:
     """Each use that reads one of `ends` as a value, from outside the subject and the files of `leave`: a function
     passed on (`pool.map(f, rows)`, a callback, a `key=`), kept in a registry or compared. It calls nothing there, so it
     is no caller, but it may run it later, where no graph follows; it is the graph's own evidence, resolved, unlike a
     possible caller. Measured on twelve repositories, 1,031 of 26,762 functions (3.9%) had no caller and such a read,
     and their `callers` read "0 caller(s), 0 possible" (the audit of 0.4.0: `records._chunk`, passed to `pool.map`).
     The read half of a call written past it is none (`_called_past`)."""
+    index = workspace.calls
     reads = {
         as_step(ref, end)
         for end in ends
-        for ref in workspace.calls.into.get(end, ())
+        for ref in index.into.get(end, ())
         if ref.kind == "read" and ref.file not in leave and not subject.holds(ref.user)
     }
-    return tuple(sorted(one for one in reads if not _called_past(workspace, one)))
+    return tuple(sorted(index.counted(one) for one in reads if not _called_past(workspace, one)))
 
 
 def _called_past(workspace: Workspace, read: UseStep) -> bool:
@@ -1583,7 +1587,7 @@ def _in(workspace: Workspace, subject: Subject, kinds: Callable[[str], bool]) ->
 def _said(workspace: Workspace, ref: Ref) -> str:
     """How an edge of calls or uses says its use (`calls.how`), and, where it dispatches, how many overrides may run
     instead (`UseIndex.instead`)."""
-    instead = workspace.calls.instead(ref.user, ref.line, ref.name, ref.end) if ref.dispatch else 0
+    instead = workspace.calls.instead(ref.user, ref.line, ref.name, ref.end, ref.through) if ref.dispatch else 0
     return how(ref.kind, ref.name, ref.end, ref.through, instead)
 
 

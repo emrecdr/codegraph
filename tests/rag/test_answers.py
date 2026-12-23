@@ -32,7 +32,6 @@ from codegraph_rag import (
     Reached,
     RepoImpact,
     Step,
-    UseStep,
     Workspace,
     callees,
     callers,
@@ -45,7 +44,7 @@ from codegraph_rag import (
     render,
     similar,
 )
-from codegraph_rag.calls import Affected, dispatches
+from codegraph_rag.calls import Affected, CountedStep, dispatches
 from codegraph_rag.cli import (
     BUDGET_LEAST,
     BUDGET_MOST,
@@ -78,7 +77,7 @@ def test_each_list_is_cut_on_its_own_and_says_how_to_ask_for_the_rest() -> None:
     """The audit, A1: a long list pushed the lists after it out of an answer cut at its end; each list is cut on its
     own, the rest counted with how to page it."""
     many = tuple(
-        Affected(f"r/m.py::f{n:03}", 1, (UseStep(f"r/m.py::f{n:03}", n + 1, "r/a.py::g", "g", "call"),))
+        Affected(f"r/m.py::f{n:03}", 1, (CountedStep(f"r/m.py::f{n:03}", n + 1, "r/a.py::g", "g", "call"),))
         for n in range(100)
     )
     maybe = tuple(PossibleCall(f"r/p.py::h{n:02}", n + 1, "x.g", "r/a.py::g") for n in range(50))
@@ -97,7 +96,7 @@ SAID = "m.py (syntax error at line 16)"
 def _second_pages() -> dict[str, str]:
     """Each paged answer at offset 40, each list in it long enough to reach there but the at-least's, of one finding."""
     many = tuple(
-        Affected(f"r/m.py::f{n:03}", 1, (UseStep(f"r/m.py::f{n:03}", n + 1, "r/a.py::g", "g", "call"),))
+        Affected(f"r/m.py::f{n:03}", 1, (CountedStep(f"r/m.py::f{n:03}", n + 1, "r/a.py::g", "g", "call"),))
         for n in range(100)
     )
     long = tuple(Reached(f"r/m{n:03}.py", 1, (Step(f"r/m{n:03}.py", 1, "r/a.py"),)) for n in range(100))
@@ -179,7 +178,7 @@ def test_callers_walk_on_as_far_as_asked(tmp_path: Path) -> None:
     found = callers(workspace, TOTAL, tests=True, max_depth=2)
     assert [(one.definition, one.hops) for one in found.callers] == [(SUMMARY, 1), (PAGE, 2)]
     assert found.transitive and found.max_depth == 2
-    assert "(and who calls them, up to 2 call(s) away, tests in)" in render.callers(found)
+    assert "(and who calls them, up to 2 calls away, tests in)" in render.callers(found)
     with pytest.raises(ValueError, match="max_depth of 1 or more"):
         callers(workspace, TOTAL, max_depth=0)
 
@@ -191,11 +190,11 @@ def test_transitive_callers_come_nearest_first_one_line_each_the_whole_chain_whe
     workspace = billing(tmp_path)
     found = callers(workspace, TOTAL, transitive=True, tests=True)
     assert [(one.definition, one.hops) for one in found.callers] == [(SUMMARY, 1), (PAGE, 2), (TEST_PAGE, 3)]
-    text = render.callers(found, workspace=workspace)
-    assert f"\n  {TEST_PAGE}, 3 call(s) away: line 5 -> {PAGE} (as page)\n" in text
-    whole = render.callers(found, render.Page(detailed=True), workspace)
+    text = render.callers(found)
+    assert f"\n  {TEST_PAGE}, 3 calls away: line 5 -> {PAGE} (as page)\n" in text
+    whole = render.callers(found, render.Page(detailed=True))
     chain = f"{TOTAL} <- {REPORT}:5 summary (as order.total) <- {REPORT}:9 page (as summary)"
-    assert f"\n  {TEST_PAGE}, 3 call(s) away: {chain} <- service/tests/test_report.py:5 test_page (as page)" in whole
+    assert f"\n  {TEST_PAGE}, 3 calls away: {chain} <- service/tests/test_report.py:5 test_page (as page)" in whole
 
 
 def test_connections_answer_the_groups_asked_for_alone(tmp_path: Path) -> None:
@@ -229,12 +228,12 @@ def test_what_a_definition_calls_directly_or_on_down_across_repositories(tmp_pat
     deep = callees(workspace, PAGE, transitive=True)
     assert [(one.definition, one.hops) for one in deep.callees] == [(SUMMARY, 1), (ORDER, 1), (TOTAL, 2)]
     assert deep.callees[2].via == (
-        UseStep(PAGE, 9, SUMMARY, "summary", "call"),
-        UseStep(SUMMARY, 5, TOTAL, "order.total", "call", dispatch=True),
+        CountedStep(PAGE, 9, SUMMARY, "summary", "call"),
+        CountedStep(SUMMARY, 5, TOTAL, "order.total", "call", dispatch=True),
     )
-    text = render.callees(deep, workspace=workspace)
+    text = render.callees(deep)
     assert text.startswith(f"What {PAGE}, a definition, calls (and what they call, tests left out): 3 callee(s)")
-    assert f"\n  {TOTAL}, 2 call(s) away: {REPORT}:5 summary (as order.total)\n" in f"{text}\n"
+    assert f"\n  {TOTAL}, 2 calls away: {REPORT}:5 summary (as order.total)\n" in f"{text}\n"
     assert callees(workspace, PAGE, max_depth=1).callees == direct.callees
     said = f"1 call(s) in its code resolve to no definition, e.g. {REPORT}:13 thing.total: it may call more"
     assert Finding("unresolved", LOOSE, 0, said) in callees(workspace, LOOSE).unknown
@@ -251,9 +250,9 @@ def test_a_dispatching_call_s_callees_are_what_it_reaches_and_each_override(tmp_
         (f"{ORDERS}::Big.total", TOTAL),
         (TOTAL, ""),
     ]
-    text = render.callees(found, workspace=workspace)
+    text = render.callees(found)
     assert "as order.total, reaching Order.total, which it overrides" in text
-    assert f"  {TOTAL}, 1 call(s) away: {REPORT}:5 summary (as order.total, {dispatches(1)})" in text
+    assert f"  {TOTAL}, 1 call away: {REPORT}:5 summary (as order.total, {dispatches(1)})" in text
 
 
 LIB = {
@@ -302,14 +301,14 @@ def test_a_definition_only_the_tests_call_says_so_where_the_tests_are_left_out(t
     workspace = Workspace.open(tmp_path)
     found = callers(workspace, "lib/lib/core.py::only_tests_call_me")
     assert (found.callers, found.test_callers) == ((), 1)
-    text = render.callers(found, workspace=workspace)
+    text = render.callers(found)
     assert text.startswith("Who calls lib/lib/core.py::only_tests_call_me, a definition (directly, tests left out): ")
     assert text.endswith("\n\nNo caller outside the tests, 1 in them; ask with tests for theirs.")
     tested = callers(workspace, "lib/lib/core.py::only_tests_call_me", tests=True)
     assert [one.definition for one in tested.callers] == ["svc/tests/test_app.py::test_x"]
-    assert tested.test_callers == 0 and "No caller outside" not in render.callers(tested, workspace=workspace)
+    assert tested.test_callers == 0 and "No caller outside" not in render.callers(tested)
     called = callers(workspace, "lib/lib/core.py::app_calls_me")
-    assert called.test_callers == 0 and "No caller outside" not in render.callers(called, workspace=workspace)
+    assert called.test_callers == 0 and "No caller outside" not in render.callers(called)
 
 
 def test_counts_agree_with_their_number(tmp_path: Path) -> None:
@@ -331,7 +330,7 @@ def test_a_definition_read_as_a_value_is_said_apart_from_its_callers(tmp_path: P
     repo(tmp_path, "r", {"pool.py": code})
     found = callers(Workspace.open(tmp_path), "r/pool.py::chunk")
     assert found.callers == ()
-    assert found.values == (UseStep("r/pool.py::pooled", 6, "r/pool.py::chunk", "chunk", "read"),)
+    assert found.values == (CountedStep("r/pool.py::pooled", 6, "r/pool.py::chunk", "chunk", "read"),)
     text = render.callers(found)
     assert text.startswith(
         "Who calls r/pool.py::chunk, a definition (directly, tests left out): 0 caller(s), 0 possible, "

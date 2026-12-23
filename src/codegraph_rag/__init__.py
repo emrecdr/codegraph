@@ -23,7 +23,7 @@ import importlib
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .calls import Affected, PossibleCall, UseStep
+    from .calls import Affected, CountedStep, PossibleCall, UseStep
     from .clones import Clone, CloneGroup, Duplicates, Groups, Lead, Share, duplicate_groups, duplicates, similar
     from .model import Finding, Link, Pin, Repo
     from .query import (
@@ -70,6 +70,7 @@ __all__ = [
     "CloneGroup",
     "CoChange",
     "Connections",
+    "CountedStep",
     "Dependent",
     "DiffImpact",
     "Duplicates",
@@ -111,7 +112,7 @@ __all__ = [
 #: The module each name of `__all__` is imported from at its first use, as the imports above say for a type checker
 #: (`tests/rag/test_repository.py` holds the three alike).
 _FROM = {
-    "calls": ("Affected", "PossibleCall", "UseStep"),
+    "calls": ("Affected", "CountedStep", "PossibleCall", "UseStep"),
     "clones": (
         "Clone",
         "CloneGroup",

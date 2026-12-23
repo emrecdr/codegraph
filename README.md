@@ -78,13 +78,13 @@ $ codegraph-rag callers codegraph/src/codegraph/link.py::link --transitive
 Who calls codegraph/src/codegraph/link.py::link, a definition (…): 14 caller(s), 0 possible, 0 read as a value
 
 callers, nearest first:
-  codegraph/src/codegraph/build.py::build, 1 call(s) away: line 55 -> codegraph/src/codegraph/link.py::link (as link)
+  codegraph/src/codegraph/build.py::build, 1 call away: line 55 -> codegraph/src/codegraph/link.py::link (as link)
   …
-  codegraph/src/codegraph_rag/link.py::consumer_links, 2 call(s) away: line 86 -> …/build.py::build (as build)
+  codegraph/src/codegraph_rag/link.py::consumer_links, 2 calls away: line 86 -> …/build.py::build (as build)
   …
-  codegraph/src/codegraph_rag/workspace.py::_built, 3 call(s) away: line 360 -> …/workspace.py::_linked (as _linked)
+  codegraph/src/codegraph_rag/workspace.py::_built, 3 calls away: line 360 -> …/workspace.py::_linked (as _linked)
   …
-  codegraph/src/codegraph_rag/__main__.py, 6 call(s) away: line 5 -> …/cli.py::main (as main)
+  codegraph/src/codegraph_rag/__main__.py, 6 calls away: line 5 -> …/cli.py::main (as main)
 ```
 
 What `build` calls; a call that resolves to no definition is counted in what the answer is at least of:
@@ -97,10 +97,10 @@ At least: what this answer could not follow
 - …/build.py::build: 1 call(s) in its code resolve to no definition, e.g. …/build.py:53 withheld.items: it may call more
 
 callees, nearest first:
-  codegraph/src/codegraph/build.py::_withheld, 1 call(s) away: codegraph/src/codegraph/build.py:53 build (as _withheld)
-  codegraph/src/codegraph/config.py::declared, 1 call(s) away: codegraph/src/codegraph/build.py:54 build (as declared)
-  codegraph/src/codegraph/extract.py::extract, 1 call(s) away: codegraph/src/codegraph/build.py:51 build (as extract)
-  codegraph/src/codegraph/link.py::link, 1 call(s) away: codegraph/src/codegraph/build.py:55 build (as link)
+  codegraph/src/codegraph/build.py::_withheld, 1 call away: codegraph/src/codegraph/build.py:53 build (as _withheld)
+  codegraph/src/codegraph/config.py::declared, 1 call away: codegraph/src/codegraph/build.py:54 build (as declared)
+  codegraph/src/codegraph/extract.py::extract, 1 call away: codegraph/src/codegraph/build.py:51 build (as extract)
+  codegraph/src/codegraph/link.py::link, 1 call away: codegraph/src/codegraph/build.py:55 build (as link)
 ```
 
 What a change affects, read from git's diff, here after one line of `ensure_utc` was edited and not committed: the
@@ -126,9 +126,9 @@ Tests to run (by file: each test that reaches a changed file, by its imports or 
 
 task-service:
   by definition, what may run or use a changed one (calls; the files to check are by file):
-    …/datetime_utils.py::iso_z, 1 use(s) away: line 16 -> …/datetime_utils.py::ensure_utc (as ensure_utc)
+    …/datetime_utils.py::iso_z, 1 use away: line 16 -> …/datetime_utils.py::ensure_utc (as ensure_utc)
     …
-    task-service/app/main.py::app, 5 use(s) away: line 114 -> task-service/app/main.py::create_app (as create_app)
+    task-service/app/main.py::app, 5 uses away: line 114 -> task-service/app/main.py::create_app (as create_app)
     …
   documents that name a changed definition or file (check them):
     task-service/README.md:84
@@ -1229,7 +1229,7 @@ repositories that answer stay ambiguous), and the overrides and the `__init__` a
 
 `callers` lists who calls a definition (or a file's, a folder's, a repository's), directly or on through their callers
 (`transitive`, or `max_depth` calls away at most), nearest first, the tests left out unless asked, each with the call
-that makes it a caller (`report.py::page, 2 call(s) away: line 9 -> report.py::summary (as summary)`, leading to a
+that makes it a caller (`report.py::page, 2 calls away: line 9 -> report.py::summary (as summary)`, leading to a
 caller listed above it; the whole chain with `detailed` and in JSON), and apart, the code that reads it as a value
 without calling it (`pool.map(chunk, rows)`: a callback passed on, a `key=`, a registry), which may run it later where
 no graph follows; never the read half of a call written past it (`chunk.cache_clear()`), which calls what it holds.
@@ -1239,9 +1239,10 @@ with tests for theirs.`), counted in `Callers.test_callers`.
 `callees` answers the other way: what a definition's code (or a file's, a folder's, a repository's) calls, directly or
 on down (`transitive`, `max_depth`), across repositories, a call of a class running its `__init__`, and a dispatching
 call with each override it may run, saying how many where any may (`dispatches: 2 overrides may run instead`; JSON's
-`dispatch` marks every dispatching call, as codegraph's `Use` does); the calls no graph resolves in the code it reads
-are counted in what it is at least of, never callees. A folder's or a repository's tests a runner collects are read only with `tests`; a file or
-a definition asked by name is read whatever it is.
+`dispatch` marks every dispatching call, as codegraph's `Use` does, and each step's `instead` holds the count, a
+`CountedStep`); the calls no graph resolves in the code it reads are counted in what it is at least of, never callees.
+A folder's or a repository's tests a runner collects are read only with `tests`; a file or a definition asked by name
+is read whatever it is.
 
 `impact` given definitions adds, beside the answer by file, which stays as it was, the answer by definition: the
 definitions that may run or use a changed one (a class's methods, and the attributes a changed method sets, change with

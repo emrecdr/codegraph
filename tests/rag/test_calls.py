@@ -13,8 +13,8 @@ from rag_helpers import SHARED, editable, repo, service, write
 from codegraph import Graph, Use
 from codegraph_rag import (
     Affected,
+    CountedStep,
     PossibleCall,
-    UseStep,
     Workspace,
     callees,
     callers,
@@ -213,12 +213,13 @@ def test_a_dispatching_call_says_how_many_overrides_may_run_instead_and_nothing_
     instead", whether a class overrode the method or none did: the transitive callers of four definitions gave 1,476
     steps, 517 so, none with an override. Said only where an override may run, with how many: a test file's only where
     a way leads its object to the call (codegraph's `_Ways`), as the walk reads it. JSON's `dispatch` stays
-    codegraph's."""
+    codegraph's; each step's `instead` holds the count, made as the answer is built, never as it is rendered (the
+    simplify pass of 0.5.5)."""
     alone = billing(tmp_path / "alone")
     assert groups_of(alone, TOTAL)["called by"] == [(TOTAL, SUMMARY, 5, "as order.total")]
     found = callers(alone, TOTAL)
     assert found.callers[0].via[0].dispatch
-    assert "dispatches" not in render.callers(found, workspace=alone)
+    assert "dispatches" not in render.callers(found)
     root = tmp_path / "fakes"
     models = SHARED["src/shared/models.py"] + "\n    def describe(self):\n        return self.total()\n"
     repo(root, "shared", {**SHARED, "src/shared/models.py": models})
@@ -239,9 +240,12 @@ def test_a_dispatching_call_says_how_many_overrides_may_run_instead_and_nothing_
         (TOTAL, SUMMARY, 5, "as order.total, dispatches: 1 override may run instead"),
         (TOTAL, describe, 8, "as self.total, dispatches: 2 overrides may run instead"),
     ]
-    text = render.callers(callers(workspace, TOTAL), workspace=workspace)
-    assert f"  {SUMMARY}, 1 call(s) away: line 5 -> {TOTAL} (as order.total, {dispatches(1)})" in text
-    assert f"  {describe}, 1 call(s) away: line 8 -> {TOTAL} (as self.total, {dispatches(2)})" in text
+    found = callers(workspace, TOTAL)
+    assert [one.via[0].instead for one in found.callers] == [1, 2]  # counted as the answer is built
+    text = render.callers(found)
+    assert f"  {SUMMARY}, 1 call away: line 5 -> {TOTAL} (as order.total, {dispatches(1)})" in text
+    assert f"  {describe}, 1 call away: line 8 -> {TOTAL} (as self.total, {dispatches(2)})" in text
+    assert '"instead": 2' in render.as_json(found)  # JSON holds the count
 
 
 def test_calls_that_resolve_to_nothing_are_counted_never_shown(tmp_path: Path) -> None:
@@ -283,21 +287,21 @@ def test_who_calls_a_definition_directly_or_on_through_its_callers_tests_in_or_o
     workspace = billing(tmp_path)
     direct = callers(workspace, TOTAL)
     assert direct.callers == (
-        Affected(SUMMARY, 1, (UseStep(SUMMARY, 5, TOTAL, "order.total", "call", dispatch=True),)),
+        Affected(SUMMARY, 1, (CountedStep(SUMMARY, 5, TOTAL, "order.total", "call", dispatch=True),)),
     )
     # A call no graph resolves, named like it, in a file that reaches it by imports: a lead, never a caller.
     assert direct.possible == (PossibleCall(LOOSE, 13, "thing.total", TOTAL),)
     every = callers(workspace, TOTAL, transitive=True)
     assert [(one.definition, one.hops) for one in every.callers] == [(SUMMARY, 1), (PAGE, 2)]  # nearest first
-    assert every.callers[1].via[1] == UseStep(PAGE, 9, SUMMARY, "summary", "call")
+    assert every.callers[1].via[1] == CountedStep(PAGE, 9, SUMMARY, "summary", "call")
     tested = callers(workspace, TOTAL, transitive=True, tests=True)
     test_page = "service/tests/test_report.py::test_page"
     assert [(one.definition, one.hops) for one in tested.callers] == [(SUMMARY, 1), (PAGE, 2), (test_page, 3)]
-    text = render.callers(tested, workspace=workspace)
+    text = render.callers(tested)
     assert text.startswith(f"Who calls {TOTAL}, a definition (and who calls them, tests in): 3 caller(s), 1 possible")
-    assert f"  {SUMMARY}, 1 call(s) away: line 5 -> {TOTAL} (as order.total)" in text  # dispatching to no override
-    whole = render.callers(tested, render.Page(detailed=True), workspace)
-    assert f"  {test_page}, 3 call(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total) <- " in whole
+    assert f"  {SUMMARY}, 1 call away: line 5 -> {TOTAL} (as order.total)" in text  # dispatching to no override
+    whole = render.callers(tested, render.Page(detailed=True))
+    assert f"  {test_page}, 3 calls away: {TOTAL} <- {REPORT}:5 summary (as order.total) <- " in whole
     assert f"  {REPORT}:13 loose: thing.total, may be {TOTAL}" in text
 
 
@@ -314,11 +318,9 @@ def test_a_call_of_a_subclass_runs_its_base_s_init_in_another_repository(tmp_pat
     found = callers(Workspace.open(tmp_path), f"{ORDER}.__init__")
     make = "service/service/make.py::make"
     assert found.callers == (
-        Affected(make, 1, (UseStep(make, 5, f"{ORDER}.__init__", "Big", "call", f"{ORDERS}::Big"),)),
+        Affected(make, 1, (CountedStep(make, 5, f"{ORDER}.__init__", "Big", "call", f"{ORDERS}::Big"),)),
     )
-    assert f"  {make}, 1 call(s) away: line 5 -> {ORDER}.__init__ (as Big, calling the class Big)" in render.callers(
-        found
-    )
+    assert f"  {make}, 1 call away: line 5 -> {ORDER}.__init__ (as Big, calling the class Big)" in render.callers(found)
 
 
 def test_a_call_through_a_type_alias_of_another_repository_s_class_is_a_call_of_it(tmp_path: Path) -> None:
@@ -336,7 +338,7 @@ def test_a_call_through_a_type_alias_of_another_repository_s_class_is_a_call_of_
     workspace = Workspace.open(tmp_path)
     make = "service/service/make.py::make"
     found = callers(workspace, f"{ORDER}.__init__")
-    assert found.callers == (Affected(make, 1, (UseStep(make, 7, f"{ORDER}.__init__", "Made", "call", ORDER),)),)
+    assert found.callers == (Affected(make, 1, (CountedStep(make, 7, f"{ORDER}.__init__", "Made", "call", ORDER),)),)
     made = [(one.kind, one.status, one.symbol) for one in workspace.uses if one.name == "Made"]
     assert made == [("call", "local", ORDER)]
 
@@ -361,10 +363,10 @@ def test_a_change_to_a_definition_reaches_what_may_run_or_use_it_beside_the_file
     text = render.impact(found)
     assert "service: now (service takes shared by editable at ../shared); 3 file(s), 4 test(s); by definition: " in text
     assert "2 definition(s), 2 test(s), 1 possible caller(s)" in text
-    assert f"    {PAGE}, 2 use(s) away: line 9 -> {SUMMARY} (as summary)" in text  # its last step
+    assert f"    {PAGE}, 2 uses away: line 9 -> {SUMMARY} (as summary)" in text  # its last step
     assert (
-        f"    {PAGE}, 2 use(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total) <- {REPORT}:9 page"
-        in render.impact(found, render.Page(detailed=True), workspace)
+        f"    {PAGE}, 2 uses away: {TOTAL} <- {REPORT}:5 summary (as order.total) <- {REPORT}:9 page"
+        in render.impact(found, render.Page(detailed=True))
     )
 
 

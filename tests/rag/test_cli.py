@@ -171,7 +171,7 @@ def test_the_three_questions_of_calls_are_one_command_each(tmp_path: Path, capsy
     total = "shared/src/shared/models.py::Order.total"
     code, out = run(root, capsys, "callers", total)
     assert code == DONE and out.startswith(f"Who calls {total}, a definition (directly, tests left out): 1 caller(s)")
-    assert "  service/service/report.py::page, 1 call(s) away" in out
+    assert "  service/service/report.py::page, 1 call away" in out
     code, out = run(root, capsys, "callers", total, "--transitive", "--tests")
     assert "(and who calls them, tests in)" in out
     code, out = run(root, capsys, "connections", "service/service/report.py::page")
