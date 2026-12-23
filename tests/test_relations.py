@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from conftest import graph
+
+from codegraph import Graph
 
 FILES = {
     "app/__init__.py": "from app.core import Engine\n",
@@ -454,3 +458,22 @@ def test_a_base_is_read_as_the_class_statement_reads_it(text: str, parents: tupl
     typed = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from x import Base\n"
     files = {"m.py": text, "x.py": "class Base:\n    pass\n", "y.py": "class Base:\n    pass\n", "z.py": typed, **chain}
     assert graph(files).parents("m.py::Sub") == parents
+
+
+def test_the_readme_s_library_example_answers_what_it_says() -> None:
+    """The read-only audit of 2026-12-23, P2: README's library example built an `Engine` that defined no `run`, so
+    `lookup`, `callers` and the rest of what it asked of `Engine.run` answered nothing. It defines `run` and calls it
+    now: each query shown that its code gives a fact for answers it, and an id the graph does not hold gives `()`."""
+    text = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    example = text.split("## The library: codegraph", 1)[1].split("```python\n", 1)[1].split("```", 1)[0]
+    held: dict[str, object] = {}
+    exec(example, held)  # every line of the example, as README gives it
+    built = held["graph"]
+    assert isinstance(built, Graph)
+    run = "pkg/core.py::Engine.run"
+    assert built.importers("pkg/core.py") == built.users("pkg/core.py") == ("pkg/app.py",)
+    assert built.lookup("pkg/core.py::Engine", "run") == (run,)
+    assert [(one.path, one.user, one.symbol) for one in built.callers(run)] == [("pkg/app.py", "start", run)]
+    assert {one.symbol for one in built.callees("pkg/app.py::start")} == {"pkg/core.py::Engine", run}
+    assert built.used_by("pkg/core.py::Engine", transitive=True) == ("pkg/app.py::start",)
+    assert built.callers("pkg/core.py::Nothing") == () and "a path or an id the graph does not hold gives ()" in example

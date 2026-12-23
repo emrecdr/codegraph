@@ -201,7 +201,12 @@ line numbers (1-based).
 ```python
 from codegraph import build
 
-graph = build({"pkg/__init__.py": "", "pkg/core.py": "class Engine: ...\n"}, commit="abc123")
+files = {
+    "pkg/__init__.py": "",
+    "pkg/core.py": "class Engine:\n    def run(self): ...\n",
+    "pkg/app.py": "from pkg.core import Engine\n\n\ndef start():\n    Engine().run()\n",
+}
+graph = build(files, commit="abc123")  # a query of a path or an id the graph does not hold gives ()
 graph.definition("Engine")  # every definition a name could be
 graph.importers("pkg/core.py")  # who imports a file (tests=True, transitive=True, candidates=True)
 graph.users("pkg/core.py")  # its importers, and who takes its definitions through a re-export (tests=True)
@@ -211,7 +216,7 @@ graph.lookup("pkg/core.py::Engine", "run")  # where a member is defined: its own
 graph.open_bases("pkg/core.py::Engine")  # bases no class here answers, by their import's full name where one binds them
 graph.matching("start the engine")  # definitions whose names or module (a package's by its name) share words, how many
 graph.callers("pkg/core.py::Engine.run")  # the call sites that may run it (tests=True), each a Use
-graph.callees("pkg/core.py::Engine.run")  # every call site in its code, resolved or not (a module's code by its path)
+graph.callees("pkg/app.py::start")  # every call site in its code, resolved or not (a module's code by its path)
 graph.possible_callers("pkg/core.py::Engine.run")  # calls resolved nowhere, named like it, near it: leads (tests=True)
 graph.overrides("pkg/core.py::Engine.run")  # the subclasses' definitions a dispatching call may run instead
 graph.protocol_callers("pkg/core.py::Engine.run")  # calls through a Protocol its class meets: leads (tests=True)
