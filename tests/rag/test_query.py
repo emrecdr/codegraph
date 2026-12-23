@@ -688,7 +688,7 @@ def test_tests_named_in_a_string_are_rendered_apart_after_the_tests_and_counted(
     assert "lib: changed (the change is made here); 0 file(s), 1 test(s), 1 more named in a string" in text
     assert "other: now (a folder); 0 file(s), 0 test(s), 2 more named in a string" in text
     assert text.endswith(
-        f"\n\n{render.TESTS_TO_RUN}:\n  lib:\n    lib/tests/test_push.py\n"
+        f"\n\n{render.TESTS_TO_RUN}:\n  lib (changed):\n    lib/tests/test_push.py\n"
         "\nlib:\n  named in a string, not imported (check them):\n    lib/t/a.py:5\n"
         "\nother:\n  named in a string, not imported (check them):\n    other/tests/b.py:2\n    other/tests/c.py:9"
     )
