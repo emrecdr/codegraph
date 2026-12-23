@@ -187,7 +187,9 @@ class RawUse:
     patcher: tuple[str, ...] = ()
     lenient: bool = False
     #: Where root is `candidates`: each class an object the bindings that reach it may be of, as `RawType`s with no
-    #: owner, `members` read on each in `link` (`_Uses._among`; adk-review's ask, amb #1234, codegraph 0.5.0).
+    #: owner, `members` read on each in `link` (`_Uses._among`; adk-review's ask, amb #1234, codegraph 0.5.0). Where
+    #: root is `parameter`, a test's or a fixture's parameter declared `ModuleType`: that declaration, read where it is
+    #: no `types.ModuleType` (`_Walk._module_parameter`, `link._Uses._requested`).
     classes: tuple[RawType, ...] = ()
     #: A call's arguments, as `model.Use` writes them (`_arguments`), and the use's last line, 0 for its first: a call's
     #: to the end of its arguments (codegraph 0.5.0, items 3 and 13, amb #1247).
@@ -552,7 +554,7 @@ class _Walk:
         annotation says; and for a fixture, what pytest passes (`FIXTURE_VALUE`): what it returns, or yields, read
         from `Iterator[T]`, `Generator[T, ...]` and their async kin. `-> Self` (typing's) is a method's own class, a
         subclass's object maybe. None named, no evidence; a function with no annotation, at the module's top, gives what
-        every `return` gives (`_undeclared`)."""
+        every `return` gives (`_undeclared`), and one declared `-> ModuleType` that too, apart (`_module_returned`)."""
         if node.returns is None:
             return self._undeclared(body, node, qualname)
         scope, line = body.parent or body, node.lineno
@@ -565,7 +567,23 @@ class _Walk:
             return []
         called = not body.yields and not isinstance(node, ast.AsyncFunctionDef)
         found = [RawType(qualname, line, *held)] if called else []
-        return [*found, RawType(f"{qualname}{FIXTURE_VALUE}", line, *held)] if _fixture(node, self.stored) else found
+        if _fixture(node, self.stored):
+            found.append(RawType(f"{qualname}{FIXTURE_VALUE}", line, *held))
+        return found + self._module_returned(body, node, qualname, chain)
+
+    def _module_returned(
+        self, body: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, qualname: str, chain: tuple[str, ...] | None
+    ) -> list[RawType]:
+        """What a function at the module's top declared `-> ModuleType` returns, by its name as written, read as an
+        undeclared return is (`_undeclared`, every guard of it), each record's owner marked `MODULE_RETURN`: the
+        declaration says only "a module", so `link` reads these in its place where the file's imports make it the
+        standard library's `types.ModuleType` and the returns agree on one module (`_Uses._module_returned`; the
+        read-only audit of 2026-12-23, P2: adk-review's fixtures declared so read their calls `external`, the same
+        fixture with no annotation reached the module). None for any other declaration, `type[ModuleType]` among them,
+        and for a method, whose override may return another module."""
+        if not chain or chain[-1] != "ModuleType" or "." in qualname:
+            return []
+        return [replace(one, owner=f"{one.owner}{MODULE_RETURN}") for one in self._undeclared(body, node, qualname)]
 
     def _undeclared(self, body: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, name: str) -> list[RawType]:
         """What a function at the module's top with no return annotation gives (the owner's approval of 2026-12-17):
@@ -1210,7 +1228,7 @@ class _Walk:
             return RawUse(*head, "python", own[0], members=chain[1:], dispatch=True) if call and own[0] else None
         if (
             len(chain) > 1
-            and (found := self._classed(head, chain, list(map(_as_builtin, ways)), call)) is not _UNCLASSED
+            and (found := self._classed(head, chain, binder, list(map(_as_builtin, ways)), call)) is not _UNCLASSED
         ):
             return found
         parameter = kinds == {"param"} or _union_parameter(raw)
@@ -1270,9 +1288,25 @@ class _Walk:
                 declared.add(own[0])
         return (tuple(sorted(declared)), tuple(sorted(named))) if named else None
 
-    def _classed(self, head: _Head, chain: tuple[str, ...], ways: list[_How], call: bool) -> RawUse | None:
+    def _module_parameter(self, head: _Head, binder: _Scope, ways: list[_How]) -> RawType | None:
+        """The declaration of a test's or a fixture's parameter declared `ModuleType`, by its name as written, where it
+        is the one binding that reaches the load (`_requests`), its own signature's, never a local declared in the
+        body: `link` reads the request's fixture value in its place where it is the standard library's
+        `types.ModuleType`, of no class known, else the declaration as before (`_Uses._requested`; the read-only
+        audit of 2026-12-23, P2: adk-review declares each request of its module fixtures so). None for any other."""
+        how = ways[0] if len(ways) == 1 else None
+        if how is None or how[0] != "typed" or how[1][-1:] != ("ModuleType",) or how[2] is not binder.parent:
+            return None
+        return self._candidate(how) if _requests(binder, head[0], ways, self.stored) else None
+
+    def _classed(
+        self, head: _Head, chain: tuple[str, ...], binder: _Scope, ways: list[_How], call: bool
+    ) -> RawUse | None:
         """A member of an object of the class every binding that reaches it gives (`_typed`), or, where each gives a
-        declared class but they give two or more, of each (`_classes`); `_UNCLASSED` where any gives none."""
+        declared class but they give two or more, of each (`_classes`); `_UNCLASSED` where any gives none. A test's or
+        a fixture's parameter declared `ModuleType` is a request, its declaration kept (`_module_parameter`)."""
+        if (declared := self._module_parameter(head, binder, ways)) is not None:
+            return RawUse(*head, "parameter", chain[:1], members=chain[1:], dispatch=True, classes=(declared,))
         if (typed := _typed(ways)) is not None:
             return self._object(head, *typed, chain[1:], call)
         if classes := self._classes(ways):
@@ -1796,6 +1830,10 @@ def _typed(ways: list[_How]) -> tuple[tuple[str, ...], tuple[tuple[_Scope, int],
 #: What follows a fixture's qualified name in a `RawType`'s owner for the value pytest passes a test that requests it:
 #: what it returns, or what it yields (`_Walk._returned`).
 FIXTURE_VALUE = ".<fixture>"
+#: What follows a function's or a fixture value's owner in a `RawType`'s owner for what its returns give where it is
+#: declared `-> ModuleType` (`_Walk._module_returned`): `link` reads them in the declaration's place where that is
+#: `types.ModuleType`. No qualified name holds it.
+MODULE_RETURN = ".<module>"
 #: The generators' types whose first argument is what a generator yields: what pytest passes from a yield fixture.
 _YIELDING = frozenset({"Iterator", "Iterable", "Generator", "AsyncIterator", "AsyncIterable", "AsyncGenerator"})
 #: The containers a loop over which gives its element (`_element_of`), and the mappings, whose keys it gives, or values.

@@ -93,7 +93,9 @@ applyTo: "src/codegraph/**/*.py"
   of such a call's result where the file's imports make the callee importlib's (`link._Uses._member`, `_passing`: a
   method or a function here of the name is not, review round 1 of 0.5.2); never one bound twice, beside a star, by
   `__import__` (the top package) or to a relative name, any other `importlib.import_module` result of no class known,
-  never outside (`link._UNTYPED`). What `typing.cast`, `copy.copy`, `copy.deepcopy`, `dataclasses.replace` and `with
+  never outside (`link._UNTYPED`), as is a value declared `types.ModuleType` (`link._DECLARED_UNTYPED`), but for a
+  module-level function or fixture declared so whose returns name one module (`uses.MODULE_RETURN`) and a test's or a
+  fixture's parameter declared so, which takes the fixture's value (`uses._Walk._module_parameter`). What `typing.cast`, `copy.copy`, `copy.deepcopy`, `dataclasses.replace` and `with
   contextlib.closing(x) as y` (or `with y as z`, `y = closing(x)`) give is the
   argument's class (`uses.PASSING`, `RawType.via`), by the callee's dotted name as the file imports it, none where a
   class here may give another or the argument is not read, never outside. A module-level function's undeclared return,

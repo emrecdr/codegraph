@@ -348,7 +348,11 @@ by patching it under CPython.
   the module's top binds the callee (`uses._Walk._imported`): a method or a function here of the name is no importlib's
   (review round 1 of 0.5.2; a name bound to it reads the callee by its last name alone, a limit); any other
   `importlib.import_module` result is of no class known, never outside (`link._UNTYPED`, the owner's approval of
-  2026-12-17); what `typing.cast`, `copy.copy`, `copy.deepcopy` and `dataclasses.replace` return is the argument's class
+  2026-12-17), and so is a value declared the standard library's `types.ModuleType` (`link._DECLARED_UNTYPED`, the
+  read-only audit of 2026-12-23, P2; a constructor's `ModuleType("m")` outside, a class here so named that class),
+  but a module-level function or fixture declared `-> ModuleType` is read as an undeclared one where every return
+  names one module (`uses.MODULE_RETURN`), and a test's or a fixture's parameter declared so takes the requested
+  fixture's value (`uses._Walk._module_parameter`); what `typing.cast`, `copy.copy`, `copy.deepcopy` and `dataclasses.replace` return is the argument's class
   (`cast`'s declared type), and `with contextlib.closing(x) as y` binds `x`, as does `with y as z` over a name bound
   once to `closing(x)` (review round 1 of 0.5.2), by the callee's dotted name as the file imports it (`uses.PASSING`,
   uses.py's `RawType.via`), none where a class here may give another (`__copy__`, `__reduce_ex__`, ...) or the argument

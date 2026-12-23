@@ -138,6 +138,7 @@ from .uses import (
     FIXTURE_VALUE,
     GETFIXTUREVALUE,
     IMPORT_MODULE,
+    MODULE_RETURN,
     NO_IDENTIFIER,
     PASSING,
     PATCHING,
@@ -1259,6 +1260,14 @@ _ITSELF, _EITHER = "\2", "\3"
 #: returns that returns `import_module` of a literal (uses.py's `dynamic` root of a `RawType`), its members read in the
 #: module (`_on`). No id of a definition starts so.
 _MODULE = "\4"
+#: The standard library's classes a value declared of is of no class known, by the class's dotted name as the file
+#: imports it: `types.ModuleType` says only "a module", which may be a file here, so read as an object of a class
+#: outside each member's call was `external` (the read-only audit of 2026-12-23, P2; as `importlib.import_module`'s
+#: result is, `_UNTYPED`, the owner's rule of 2026-12-17). A constructor's object, `ModuleType("m")`, is a module of
+#: no file, outside as before. A function's or a fixture's value declared so is what its returns give where they agree
+#: on one module here (uses.py's `MODULE_RETURN`, `_Uses._module_returned`), and a test's or a fixture's parameter
+#: declared so the fixture's value pytest passes (`_Uses._requested`).
+_DECLARED_UNTYPED = frozenset({"types.ModuleType"})
 #: What `Use.on` says of each, and of an object of the class: the value's members are looked up on it.
 _ON = {_ITSELF: "class", _EITHER: "", "": "object"}
 #: What a function of the standard library's `re` returns, a final type of Python's own (CPython 3.14: "type
@@ -1541,7 +1550,8 @@ class _Uses:
         of `raw.chain` is `re`'s that returns one (`_FINAL`), the module a literal names where it is
         `importlib.import_module`'s (uses.py's `classes` one, `dynamic`: review round 1 of 0.5.2, read only so, never
         by the callee's last name), of no class known where it is the standard library's that says none (`_UNTYPED`: a
-        member read is no use, a call unresolved), else of the class (`_object`)."""
+        member read is no use, a call unresolved), or where the object is declared `types.ModuleType`
+        (`_DECLARED_UNTYPED`), else of the class (`_object`)."""
         if called := self._called(path, raw.chain, _APART, place):
             if called == IMPORT_MODULE and raw.classes:  # as a name bound to it is read (`_loaded`)
                 one = raw.classes[0]
@@ -1550,6 +1560,8 @@ class _Uses:
             if called in _UNTYPED:
                 return [] if read else [_NOWHERE]
             return self._python((_FINAL[called],), raw.members, declared=False, read=read)
+        if raw.dispatch and self._called(path, raw.chain, _DECLARED_UNTYPED, place):  # `m: ModuleType`, declared
+            return [] if read else [_NOWHERE]
         return self._object(place, raw.members, raw.dispatch, strict=bool(raw.patcher), read=read, on=raw.on)
 
     def _from_passing(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
@@ -1682,8 +1694,16 @@ class _Uses:
         returns or yields (`FIXTURE_VALUE`); outside the repository where pytest answers it with its own
         (`PYTEST_FIXTURES`: `capsys.readouterr()` runs pytest's code). A request no fixture here answers of another
         name may be a plugin's, or one `pytest_plugins` names here, which are not read, and reaches nothing; so does a
-        parameter pytest fills with no fixture (ordinary code's), read as no use, called unresolved."""
+        parameter pytest fills with no fixture (ordinary code's), read as no use, called unresolved. A parameter
+        declared `ModuleType` (uses.py's `classes`) is read by its declaration where that names a class, a class here
+        among them, as any declared parameter is; where it is `types.ModuleType`, which says no class
+        (`_DECLARED_UNTYPED`), as an undeclared parameter is, by the fixture's value: the module the fixture's
+        `import_module` of a literal gives (the read-only audit of 2026-12-23, P2: adk-review declares each request of
+        its module fixtures so)."""
         nowhere = [] if read else [_NOWHERE]
+        strict = bool(raw.patcher)
+        if raw.classes and (declared := self._class_of(path, raw.classes[0])) is not None:
+            return self._on(declared, raw.members, strict=strict, read=read)
         name = raw.chain[0]
         if not self.fixtures.asks(path, raw.user, name) or self.fixtures.unseen(path, raw.user, name):
             return nowhere
@@ -1691,7 +1711,7 @@ class _Uses:
             return [_OUTSIDE] if name in PYTEST_FIXTURES else nowhere
         typed = self._value(f"{held}{FIXTURE_VALUE}") if held else None
         # a patch's target strict, as on any object (review round 3 of 0.5.1: a member the class lacks left no record)
-        return nowhere if typed is None else self._on(typed, raw.members, strict=bool(raw.patcher), read=read)
+        return nowhere if typed is None else self._on(typed, raw.members, strict=strict, read=read)
 
     # Python's own (codegraph 0.5.0, the owner's approval of 2026-12-15, amb #1257-#1262)
 
@@ -2046,6 +2066,8 @@ class _Uses:
                 self.waiting.add(top)
                 self.needs = []
                 held = self._agreed(self.typed.get(top, []))
+                if held is None and f"{top}{MODULE_RETURN}" in self.typed:  # `-> ModuleType`: what its returns give
+                    held = self._module_returned(top)
                 if needs := [one for one in dict.fromkeys(self.needs) if one not in self.values]:
                     stack += reversed(needs)
                     continue
@@ -2053,6 +2075,24 @@ class _Uses:
         finally:
             self.waiting, self.needs = None, []
         return self.values[symbol]
+
+    def _module_returned(self, symbol: str) -> _Typed:
+        """The module a function's or a fixture's value declared `types.ModuleType` is, at the module's top, where every
+        return names the same one, read as an undeclared return is (uses.py's `MODULE_RETURN`): the declaration says
+        only "a module", of no class known (`_DECLARED_UNTYPED`), and CPython 3.14 passes the module `import_module`
+        gives (the read-only audit of 2026-12-23, P2: adk-review's fixtures declared so read their calls `external`).
+        None where the declaration is another (a class here named `ModuleType`, read as before), or the returns name
+        no module, or two, or a value of no class read here: no guess."""
+        if not all(self._declares_module(path, one) for path, one in self.typed.get(symbol, [])):
+            return None
+        held = self._agreed(self.typed.get(f"{symbol}{MODULE_RETURN}", []))
+        return held if held is not None and held[0].startswith(_MODULE) else None
+
+    def _declares_module(self, path: str, one: RawType) -> bool:
+        """Whether a `RawType` declares the standard library's `types.ModuleType`, by its name as the file imports it,
+        read as of no class known (`_outside_class`)."""
+        named = self.graph._imported_as(path, ".".join(one.chain)) in _DECLARED_UNTYPED
+        return named and not one.exact and self._class_of(path, one) is None
 
     def _valued(self, variable: str) -> tuple[str, bool] | None:
         """What a variable's value is, read past it (`_members`): an object of one class (`_value`), or the class
@@ -2283,6 +2323,8 @@ class _Uses:
         if name in _FINAL:
             return (f"{_PYTHON_CLASS}{_FINAL[name]}", False) if self._of_stdlib(path, one.chain[0]) else None
         if name in _UNTYPED:  # `self.m = importlib.import_module(...)`: of no class known, never outside
+            return None
+        if name in _DECLARED_UNTYPED and not one.exact:  # `m: ModuleType`: a module, which may be a file here
             return None
         return f"{_OUTSIDE_CLASS}{name}", not one.exact
 

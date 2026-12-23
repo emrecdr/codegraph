@@ -288,3 +288,130 @@ def test_a_long_chain_of_helpers_is_read_without_recursion_and_a_cycle_gives_non
     g = graph({"m.py": MODELS + "def f0():\n    return Repo()\n" + chain + cycle + use})
     assert time.perf_counter() - started < 5.0
     assert reached(g, "use") == [(f"f{n - 1}().save", "m.py::Repo.save"), ("ping().save", "")]
+
+
+def test_a_function_or_fixture_declared_module_type_is_the_module_its_returns_name() -> None:
+    """The read-only audit of 2026-12-23, P2: `-> ModuleType` says only "a module", so a fixture or a function at the
+    module's top declared so (`from types import ModuleType`, `types.ModuleType`, `ModuleType | None`, a generator
+    fixture's `Iterator[ModuleType]`) is read as an undeclared one is: the module `import_module` of a literal names on
+    every return. Checked under CPython 3.14 and pytest 9.2: each call runs `pkg.m.run`. Read as an object of the
+    class outside, each call was `external`."""
+    g = graph(
+        {
+            "pkg/__init__.py": "",
+            "pkg/m.py": "def run():\n    return 1\n",
+            "pkg/load.py": "import importlib\nimport types\nfrom types import ModuleType\n"
+            "def load() -> ModuleType:\n    return importlib.import_module('pkg.m')\n"
+            "def dotted() -> types.ModuleType:\n    module = importlib.import_module('pkg.m')\n    return module\n"
+            "def maybe(flag) -> ModuleType | None:\n    if flag:\n        return None\n"
+            "    return importlib.import_module('pkg.m')\n"
+            "def through() -> ModuleType:\n    return load()\n"
+            "def use():\n    load().run()\n    dotted().run()\n    maybe(0).run()\n    through().run()\n",
+            "tests/conftest.py": "",
+            "tests/test_a.py": "import importlib\nfrom collections.abc import Iterator\nfrom types import ModuleType\n"
+            "import pytest\n"
+            "@pytest.fixture\ndef declared() -> ModuleType:\n    return importlib.import_module('pkg.m')\n"
+            "@pytest.fixture\ndef held() -> Iterator[ModuleType]:\n    yield importlib.import_module('pkg.m')\n"
+            "def test_it(declared, held):\n    declared.run()\n    held.run()\n",
+        }
+    )
+    found = [(one.name, one.status, one.symbol) for one in g.uses if one.kind == "call" and one.name.endswith(".run")]
+    run = "pkg/m.py::run"
+    assert found == [
+        ("load().run", "local", run),
+        ("dotted().run", "local", run),
+        ("maybe().run", "local", run),
+        ("through().run", "local", run),
+        ("declared.run", "local", run),
+        ("held.run", "local", run),
+    ]
+    assert sorted(one.user for one in g.callers(run, tests=True)) == ["test_it", "test_it", "use", "use", "use", "use"]
+
+
+def test_a_value_declared_module_type_is_of_no_class_known_never_outside() -> None:
+    """The read-only audit of 2026-12-23, P2, as `importlib.import_module`'s result is (the owner's rule of 2026-12-17):
+    a value declared the standard library's `types.ModuleType` is a module, which may be a file here, so it is of no
+    class known, a member's call unresolved and a member read no use, never `external`: a parameter, a variable, a
+    `typing.cast`, an attribute, a method's declared return (an override may return another module), and a function's
+    whose returns name two modules or a name that is no literal (no guess). Checked under CPython 3.14: each runs a
+    module's function. A constructor's object, `ModuleType("x")`, is a module of no file, outside as before; and where
+    `ModuleType` is a class here, a file's own or one an import of a file here binds, the declaration is that class."""
+    g = graph(
+        {
+            "pkg/__init__.py": "",
+            "pkg/m.py": "def run():\n    return 1\nNAME = 'm'\n",
+            "pkg/n.py": "def run():\n    return 2\n",
+            "pkg/kinds.py": "class ModuleType:\n    def run(self):\n        pass\n",
+            "pkg/load.py": "import importlib\nfrom types import ModuleType\nfrom typing import cast\n"
+            "def two(flag) -> ModuleType:\n    if flag:\n        return importlib.import_module('pkg.m')\n"
+            "    return importlib.import_module('pkg.n')\n"
+            "def named(name) -> ModuleType:\n    return importlib.import_module(name)\n"
+            "class Loader:\n    def __init__(self, mod: ModuleType):\n        self.mod = mod\n"
+            "    def load(self) -> ModuleType:\n        return importlib.import_module('pkg.m')\n"
+            "    def use(self):\n        self.load().run()\n        self.mod.run()\n"
+            "def use(given: ModuleType):\n    two(1).run()\n    named('pkg.m').run()\n    given.run()\n"
+            "    print(given.NAME)\n"
+            "    held: ModuleType = importlib.import_module('pkg.m')\n    held.run()\n"
+            "    cast(ModuleType, importlib.import_module('pkg.m')).run()\n    ModuleType('x').run()\n",
+            "pkg/here.py": "import importlib\nfrom pkg.kinds import ModuleType\n"
+            "def load() -> ModuleType:\n    return importlib.import_module('pkg.m')\n"
+            "def use(given: ModuleType):\n    load().run()\n    given.run()\n",
+        }
+    )
+    found = [
+        (one.path, one.name, one.status, one.symbol) for one in g.uses if one.kind == "call" and ".run" in one.name
+    ]
+    run = "pkg/kinds.py::ModuleType.run"
+    assert not [one for one in g.uses if one.name == "given.NAME"]
+    assert found == [
+        ("pkg/here.py", "load().run", "local", run),
+        ("pkg/here.py", "given.run", "local", run),
+        ("pkg/load.py", "self.load().run", "unresolved", ""),
+        ("pkg/load.py", "self.mod.run", "unresolved", ""),
+        ("pkg/load.py", "two().run", "unresolved", ""),
+        ("pkg/load.py", "named().run", "unresolved", ""),
+        ("pkg/load.py", "given.run", "unresolved", ""),
+        ("pkg/load.py", "held.run", "unresolved", ""),
+        ("pkg/load.py", "cast().run", "unresolved", ""),
+        ("pkg/load.py", "ModuleType().run", "external", ""),
+    ]
+
+
+def test_a_request_declared_module_type_takes_the_fixture_s_value_as_an_undeclared_one_does() -> None:
+    """The read-only audit of 2026-12-23, P2: adk-review declares each request of its module fixtures `azure:
+    ModuleType`. A `types.ModuleType` declaration says no class, so a test's or a fixture's parameter so declared is
+    read as an undeclared one: pytest passes the fixture's value, the module its `import_module` of a literal gives,
+    declared or not (pytest 9.2 with `--fixtures-per-test`, CPython 3.14: each call runs `pkg.m.run`). A parameter
+    pytest fills with no fixture (a `parametrize` argument, a helper's) is of no class known; a body's own declaration
+    is no request; and a request declared a class here named `ModuleType` is read by that class, as before."""
+    g = graph(
+        {
+            "pkg/__init__.py": "",
+            "pkg/m.py": "def run():\n    return 1\n",
+            "pkg/kinds.py": "class ModuleType:\n    def run(self):\n        pass\n",
+            "tests/conftest.py": "import importlib\nfrom types import ModuleType\nimport pytest\n"
+            "@pytest.fixture\ndef declared() -> ModuleType:\n    return importlib.import_module('pkg.m')\n"
+            "@pytest.fixture\ndef plain():\n    return importlib.import_module('pkg.m')\n",
+            "tests/test_a.py": "import importlib\nimport types\nfrom types import ModuleType\nimport pytest\n"
+            "from pkg import kinds\n"
+            "@pytest.fixture\ndef row(declared: ModuleType):\n    return declared.run()\n"
+            "def helper(declared: ModuleType):\n    declared.run()\n"
+            "class TestIt:\n    def test_m(self, declared: types.ModuleType, plain: ModuleType):\n"
+            "        declared.run()\n        plain.run()\n"
+            "@pytest.mark.parametrize('given', [importlib.import_module('pkg.m')])\n"
+            "def test_given(given: ModuleType):\n    given.run()\n"
+            "def test_body(declared):\n    other: ModuleType = declared\n    other.run()\n"
+            "def test_here(declared: kinds.ModuleType):\n    declared.run()\n",
+        }
+    )
+    found = [(one.user, one.name, one.status, one.symbol) for one in g.uses if one.name.endswith(".run")]
+    run = "pkg/m.py::run"
+    assert found == [
+        ("TestIt.test_m", "declared.run", "local", run),
+        ("TestIt.test_m", "plain.run", "local", run),
+        ("helper", "declared.run", "unresolved", ""),
+        ("row", "declared.run", "local", run),
+        ("test_body", "other.run", "unresolved", ""),
+        ("test_given", "given.run", "unresolved", ""),
+        ("test_here", "declared.run", "local", "pkg/kinds.py::ModuleType.run"),
+    ]

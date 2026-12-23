@@ -498,7 +498,15 @@ empty): a patch's target, checked by patching it under CPython.
   result of `importlib.import_module` (a name bound twice or beside a star, a name that is no literal, a relative one,
   an attribute's) is of no class known, never an object of a class outside, as the module may be a file here
   (`link._UNTYPED`, the owner's approval of 2026-12-17: 29 of adk-review's calls read `external`); `__import__`, the top
-  package, as before. What `typing.cast(T, x)`, `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)`
+  package, as before. So is a value declared the standard library's `types.ModuleType`, by its dotted name as the file
+  imports it (`link._DECLARED_UNTYPED`, the read-only audit of 2026-12-23, P2: a parameter, a variable, an attribute,
+  `cast(ModuleType, x)`, a declared return), a member's call unresolved and a read no use, never `external`; a
+  constructor's object, `ModuleType("m")`, a module of no file, outside as before, and a class here named `ModuleType`
+  that class. A function or a fixture at the module's top declared `-> ModuleType` (by its last name as written) is
+  read as an undeclared one is, where every return names one module (`uses.MODULE_RETURN`, `_Uses._module_returned`),
+  and a test's or a fixture's own parameter declared so takes the requested fixture's value as an undeclared one does
+  (`uses._Walk._module_parameter`, its declaration kept in `RawUse.classes` for a class here: adk-review declares each
+  request of its module fixtures `azure: ModuleType`). What `typing.cast(T, x)`, `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)`
   return is of the argument's class (`cast`'s declared `T`, a declaration), and `with contextlib.closing(x) as y` binds
   `x` (`closing(x)` itself is a `closing` object), as does `with y as z` over a name bound once to `closing(x)`
   (`uses._Walk._element`, review round 1 of 0.5.2: read as the `closing` object's, outside), each by CPython 3.14: read
