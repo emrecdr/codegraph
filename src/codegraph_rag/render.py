@@ -313,10 +313,13 @@ def _uses(one: Affected, page: Page) -> str:
 
 
 def _last(step: UseStep) -> str:
-    """A step on a line that names its user already: what it uses, and where in it, `b.py::f <- line 3 (as f)`. The
+    """A step on a line that names its user already: where in it, then what it uses, `line 3 -> b.py::f (as f)`. The
     user's path and name said again took half of each line (the 462 callers of `link` took 123,000 characters so,
-    against the audit's 56,553 for a line each: the audit of 0.4.0)."""
-    return f"{step.used} <- line {step.line} {_used(step)}"
+    against the audit's 56,553 for a line each: the audit of 0.4.0). The line comes first, from the user to what it
+    uses, as `connections` writes an edge going out: after what it uses, `link.py::link <- line 56`, it read as that
+    definition's line, where it was its caller's (the read-only audit of 2026-12-23); as long, and true of a read, a
+    base or a fixture's request as of a call."""
+    return f"line {step.line} -> {step.used} {_used(step)}"
 
 
 def _calls(one: Affected, page: Page) -> str:

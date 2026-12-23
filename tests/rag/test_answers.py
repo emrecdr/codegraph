@@ -185,11 +185,12 @@ def test_callers_walk_on_as_far_as_asked(tmp_path: Path) -> None:
 
 def test_transitive_callers_come_nearest_first_one_line_each_the_whole_chain_when_detailed(tmp_path: Path) -> None:
     """The audit, A3: sorted by id, a cut of `link`'s 462 callers kept 38, 7-10 calls away, and dropped both callers
-    one call away; each line repeated its whole chain (208,072 characters)."""
+    one call away; each line repeated its whole chain (208,072 characters). The read-only audit of 2026-12-23: the
+    line, `build.py::build, ...: link.py::link <- line 56`, read as the callee's; it is the caller's, said first."""
     found = callers(billing(tmp_path), TOTAL, transitive=True, tests=True)
     assert [(one.definition, one.hops) for one in found.callers] == [(SUMMARY, 1), (PAGE, 2), (TEST_PAGE, 3)]
     text = render.callers(found)
-    assert f"\n  {TEST_PAGE}, 3 call(s) away: {PAGE} <- line 5 (as page)\n" in text
+    assert f"\n  {TEST_PAGE}, 3 call(s) away: line 5 -> {PAGE} (as page)\n" in text
     whole = render.callers(found, render.Page(detailed=True))
     chain = f"{TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH}) <- {REPORT}:9 page (as summary)"
     assert f"\n  {TEST_PAGE}, 3 call(s) away: {chain} <- service/tests/test_report.py:5 test_page (as page)" in whole
@@ -301,7 +302,7 @@ def test_a_definition_read_as_a_value_is_said_apart_from_its_callers(tmp_path: P
         "Who calls r/pool.py::chunk, a definition (directly, tests left out): 0 caller(s), 0 possible, "
         "1 read, not called"
     )
-    assert "\n  r/pool.py::pooled: r/pool.py::chunk <- line 6 (reads chunk)" in text
+    assert "\n  r/pool.py::pooled: line 6 -> r/pool.py::chunk (reads chunk)" in text
 
 
 def test_a_patch_s_target_is_said_read_and_patched_never_that_it_may_run_later(tmp_path: Path) -> None:

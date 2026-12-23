@@ -236,7 +236,7 @@ def test_who_calls_a_definition_directly_or_on_through_its_callers_tests_in_or_o
     assert [(one.definition, one.hops) for one in tested.callers] == [(SUMMARY, 1), (PAGE, 2), (test_page, 3)]
     text = render.callers(tested)
     assert text.startswith(f"Who calls {TOTAL}, a definition (and who calls them, tests in): 3 caller(s), 1 possible")
-    assert f"  {SUMMARY}, 1 call(s) away: {TOTAL} <- line 5 (as order.total, {DISPATCH})" in text
+    assert f"  {SUMMARY}, 1 call(s) away: line 5 -> {TOTAL} (as order.total, {DISPATCH})" in text
     whole = render.callers(tested, render.Page(detailed=True))
     assert f"  {test_page}, 3 call(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH})" in whole
     assert f"  {REPORT}:13 loose: thing.total, may be {TOTAL}" in text
@@ -257,7 +257,7 @@ def test_a_call_of_a_subclass_runs_its_base_s_init_in_another_repository(tmp_pat
     assert found.callers == (
         Affected(make, 1, (UseStep(make, 5, f"{ORDER}.__init__", "Big", "call", f"{ORDERS}::Big"),)),
     )
-    assert f"  {make}, 1 call(s) away: {ORDER}.__init__ <- line 5 (as Big, calling the class Big)" in render.callers(
+    assert f"  {make}, 1 call(s) away: line 5 -> {ORDER}.__init__ (as Big, calling the class Big)" in render.callers(
         found
     )
 
@@ -302,7 +302,7 @@ def test_a_change_to_a_definition_reaches_what_may_run_or_use_it_beside_the_file
     text = render.impact(found)
     assert "service: now (service takes shared by editable at ../shared); 3 file(s), 4 test(s); by definition: " in text
     assert "2 definition(s), 2 test(s), 1 possible caller(s)" in text
-    assert f"    {PAGE}, 2 use(s) away: {SUMMARY} <- line 9 (as summary)" in text  # its last step
+    assert f"    {PAGE}, 2 use(s) away: line 9 -> {SUMMARY} (as summary)" in text  # its last step
     assert (
         f"    {PAGE}, 2 use(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH}) <- {REPORT}:9 page"
         in render.impact(found, render.Page(detailed=True))

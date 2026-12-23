@@ -78,13 +78,13 @@ $ codegraph-rag callers codegraph/src/codegraph/link.py::link --transitive
 Who calls codegraph/src/codegraph/link.py::link, a definition (…): 14 caller(s), 0 possible, 0 read, not called
 
 callers, nearest first:
-  codegraph/src/codegraph/build.py::build, 1 call(s) away: codegraph/src/codegraph/link.py::link <- line 55 (as link)
+  codegraph/src/codegraph/build.py::build, 1 call(s) away: line 55 -> codegraph/src/codegraph/link.py::link (as link)
   …
-  codegraph/src/codegraph_rag/link.py::consumer_links, 2 call(s) away: …/build.py::build <- line 86 (as build)
+  codegraph/src/codegraph_rag/link.py::consumer_links, 2 call(s) away: line 86 -> …/build.py::build (as build)
   …
-  codegraph/src/codegraph_rag/workspace.py::_built, 3 call(s) away: …/workspace.py::_linked <- line 360 (as _linked)
+  codegraph/src/codegraph_rag/workspace.py::_built, 3 call(s) away: line 360 -> …/workspace.py::_linked (as _linked)
   …
-  codegraph/src/codegraph_rag/__main__.py, 6 call(s) away: …/cli.py::main <- line 5 (as main)
+  codegraph/src/codegraph_rag/__main__.py, 6 call(s) away: line 5 -> …/cli.py::main (as main)
 ```
 
 What `build` calls; a call that resolves to no definition is counted in what the answer is at least of:
@@ -126,9 +126,9 @@ Tests to run (by file: each test that reaches a changed file, by its imports or 
 
 task-service:
   by definition, what may run or use a changed one (calls; the files to check are by file):
-    …/datetime_utils.py::iso_z, 1 use(s) away: …/datetime_utils.py::ensure_utc <- line 16 (as ensure_utc)
+    …/datetime_utils.py::iso_z, 1 use(s) away: line 16 -> …/datetime_utils.py::ensure_utc (as ensure_utc)
     …
-    task-service/app/main.py::app, 5 use(s) away: task-service/app/main.py::create_app <- line 114 (as create_app)
+    task-service/app/main.py::app, 5 use(s) away: line 114 -> task-service/app/main.py::create_app (as create_app)
     …
   documents that name a changed definition or file (check them):
     task-service/README.md:84
@@ -1194,7 +1194,7 @@ repositories that answer stay ambiguous), and the overrides and the `__init__` a
 
 `callers` lists who calls a definition (or a file's, a folder's, a repository's), directly or on through their callers
 (`transitive`, or `max_depth` calls away at most), nearest first, the tests left out unless asked, each with the call
-that makes it a caller (`report.py::page, 2 call(s) away: report.py::summary <- line 9 (as summary)`, leading to a
+that makes it a caller (`report.py::page, 2 call(s) away: line 9 -> report.py::summary (as summary)`, leading to a
 caller listed above it; the whole chain with `detailed` and in JSON), and apart, the code that reads it as a value
 without calling it (`pool.map(chunk, rows)`: a callback passed on, a `key=`, a registry), which may run it later where
 no graph follows; never the read half of a call written past it (`chunk.cache_clear()`), which calls what it holds.
