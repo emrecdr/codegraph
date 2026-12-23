@@ -160,8 +160,9 @@ called by:
 ```
 
 The other questions are `dependents`, `bump`, `path`, `find`, `context`, `duplicates`, `duplicate-groups`, `similar` and
-`findings`; `codegraph-rag --help` lists them, and `--json` answers any of them as records. `path` gives the shortest
-chain of imports, of those the one with the fewest steps that may go to another file.
+`findings`; `codegraph-rag --help` lists them, `codegraph-rag <command> --help` says what each answers, and `--json`
+answers any of them as records (`-C`, `--json` and `--no-cache` go before the command or after it). `path` gives the
+shortest chain of imports, of those the one with the fewest steps that may go to another file.
 
 ## Workspace, cache and exit codes
 

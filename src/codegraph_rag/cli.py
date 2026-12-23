@@ -226,18 +226,17 @@ def _parser() -> argparse.ArgumentParser:
         "calls a definition and what it calls, where a question's answer is in the code, and the copies of code and "
         "code like a definition.",
     )
-    parser.add_argument("-C", "--workspace", type=Path, help="the folder that holds the repositories")
-    parser.add_argument("--json", action="store_true", help="answer as JSON")
-    parser.add_argument("--no-cache", action="store_true", help="read and build everything again; write no cache")
+    _common(parser)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("repos", help="the repositories, what each exports, and the dependencies between them")
-    commands.add_parser("dependents", help="who depends on a repository, and how far behind its pins are").add_argument(
-        "repo"
+    _command(commands, "repos", "the repositories, what each exports, and the dependencies between them")
+    dependents = _command(commands, "dependents", "who depends on a repository, and how far behind its pins are")
+    dependents.add_argument("repo", help="a repository's name, as repos lists it")
+    impact = _command(
+        commands,
+        "impact",
+        "what a change to files in a repository reaches, here and elsewhere, and the documents naming it",
     )
-    impact = commands.add_parser(
-        "impact", help="what a change to files in a repository reaches, here and elsewhere, and the documents naming it"
-    )
-    impact.add_argument("repo")
+    impact.add_argument("repo", help="the changed repository's name, as repos lists it")
     impact.add_argument("paths", nargs="*", help="the changed files, by path in the repository (or --diff)")
     impact.add_argument(
         "--symbol",
@@ -248,16 +247,17 @@ def _parser() -> argparse.ArgumentParser:
     impact.add_argument("--commit", default="", help="the change's commit, to tell whether each pin holds it")
     _paging(impact, detailed=True)
     impact.add_argument("--diff", nargs="?", const="HEAD", metavar="REV", help=DIFF)
-    bumped = commands.add_parser("bump", help=f"breaking changes on the next pin bump: {BUMP}")
+    bumped = _command(commands, "bump", f"breaking changes on the next pin bump: {BUMP}")
     bumped.add_argument("consumer", help="the consumer repository's name")
     bumped.add_argument("dependency", nargs="?", help=BUMP_DEPENDENCY)
     _paging(bumped, detailed=False)
-    path = commands.add_parser("path", help="the chain of imports from one file (or definition) to another")
+    path = _command(commands, "path", "the chain of imports from one file (or definition) to another")
     path.add_argument("source", help="repo/path, or repo/path::Name")
     path.add_argument("target", help="repo/path, or repo/path::Name")
-    joined = commands.add_parser(
+    joined = _command(
+        commands,
         "connections",
-        help="every connection of a file, definition, folder or repository, typed, both ways: its calls among them",
+        "every connection of a file, definition, folder or repository, typed, both ways: its calls among them",
     )
     joined.add_argument("id", help="repo/path, repo/path::Name, a folder as repo/path, or a repository's name")
     names = query.GROUP_NAMES
@@ -266,11 +266,11 @@ def _parser() -> argparse.ArgumentParser:
     )
     _paging(joined, detailed=False)
     _call_commands(commands)
-    find = commands.add_parser("find", help="the files and definitions a question names, best first")
+    find = _command(commands, "find", "the files and definitions a question names, best first")
     find.add_argument("text", nargs="+")
     find.add_argument("--limit", type=_between(1, FIND_MOST), default=10, help="how many files")
     find.add_argument("--tests", action="store_true", help=TESTS)
-    context = commands.add_parser("context", help="the code a question names, as snippets for a model")
+    context = _command(commands, "context", "the code a question names, as snippets for a model")
     context.add_argument("text", nargs="+")
     context.add_argument(
         "--limit", type=_between(1, CONTEXT_MOST), default=8, help="how many files to take definitions from"
@@ -279,13 +279,36 @@ def _parser() -> argparse.ArgumentParser:
         "--budget", type=_between(BUDGET_LEAST, BUDGET_MOST), default=12_000, help="the most characters of code"
     )
     context.add_argument("--tests", action="store_true", help=TESTS)
-    commands.add_parser(
+    _command(
+        commands,
         "findings",
-        help="what could not be followed: undeclared imports, skipped copies, oversized caches, imports read as "
-        "outside that a file here would answer",
+        "what could not be followed: undeclared imports, skipped copies, oversized caches, imports read as outside "
+        "that a file here would answer",
     )
     _clone_commands(commands)
     return parser
+
+
+def _common(parser: argparse.ArgumentParser, *, given_only: bool = False) -> None:
+    """The options every command takes, before the command's name and after it: given after it, `-C`, `--json` and
+    `--no-cache` were refused, "unrecognized arguments" (the read-only audit of 2026-12-23). Each command takes them
+    `given_only`, `argparse.SUPPRESS` their default (`_command`), so one given before the command's name is kept, never
+    set back by the command's own default."""
+    unset = argparse.SUPPRESS if given_only else None
+    parser.add_argument("-C", "--workspace", type=Path, default=unset, help="the folder that holds the repositories")
+    for option, about in (
+        ("--json", "answer as JSON"),
+        ("--no-cache", "read and build everything again; write no cache"),
+    ):
+        parser.add_argument(option, action="store_true", default=unset or False, help=about)
+
+
+def _command(commands: argparse._SubParsersAction, name: str, about: str) -> argparse.ArgumentParser:
+    """A command: `about` in the program's list of commands and as the command's own help's description, which gave
+    its usage alone (the read-only audit of 2026-12-23); with the options every command takes (`_common`)."""
+    common = argparse.ArgumentParser(add_help=False)
+    _common(common, given_only=True)
+    return commands.add_parser(name, help=about, description=about, parents=[common])
 
 
 def _call_commands(commands: argparse._SubParsersAction) -> None:
@@ -299,7 +322,7 @@ def _call_commands(commands: argparse._SubParsersAction) -> None:
             CALLEES_IN_TESTS,
         ),
     ):
-        called = commands.add_parser(name, help=about)
+        called = _command(commands, name, about)
         called.add_argument("id", help="repo/path::Name, repo/path, a folder as repo/path, or a repository's name")
         called.add_argument("--transitive", action="store_true", help=transitive)
         called.add_argument("--max-depth", type=_between(1, DEPTH_MOST), help=MAX_DEPTH)
@@ -309,15 +332,15 @@ def _call_commands(commands: argparse._SubParsersAction) -> None:
 
 def _clone_commands(commands: argparse._SubParsersAction) -> None:
     """The questions of copies and of similar code (`clones.py`)."""
-    duplicates = commands.add_parser("duplicates", help="the copies of a definition's, a file's or a folder's code")
+    duplicates = _command(commands, "duplicates", "the copies of a definition's, a file's or a folder's code")
     duplicates.add_argument("target", help="repo/path::Name, repo/path, or a folder: repo/folder or repo")
     duplicates.add_argument("--tests", action="store_true", help=COPIES_IN_TESTS)
     _paging(duplicates, detailed=False)
-    similar = commands.add_parser("similar", help="the definitions like one, by their words and imports, as leads")
+    similar = _command(commands, "similar", "the definitions like one, by their words and imports, as leads")
     similar.add_argument("definition", help="repo/path::Name")
     similar.add_argument("--limit", type=_between(1, SIMILAR_MOST), default=10, help="how many leads")
     similar.add_argument("--tests", action="store_true", help=COPIES_IN_TESTS)
-    groups = commands.add_parser("duplicate-groups", help="every group of exact and of renamed copies")
+    groups = _command(commands, "duplicate-groups", "every group of exact and of renamed copies")
     groups.add_argument("--tests", action="store_true", help=COPIES_IN_TESTS)
     groups.add_argument("--within", default="", help=WITHIN)
     _paging(groups, detailed=False)

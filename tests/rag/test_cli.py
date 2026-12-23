@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import subprocess
@@ -11,6 +12,7 @@ from pathlib import Path
 import pytest
 from rag_helpers import editable, repo, write
 
+from codegraph_rag import cli
 from codegraph_rag.cli import DONE, NONE, USAGE, main, workspace_root
 from codegraph_rag.render import LIMIT, bounded
 
@@ -185,3 +187,36 @@ def test_the_three_questions_of_calls_are_one_command_each(tmp_path: Path, capsy
     assert [one["definition"] for one in json.loads(out)["callers"]] == ["service/service/report.py::page"]
     assert main(["-C", str(root), "callers", "total"]) == USAGE
     assert f"did you mean: {total}" in capsys.readouterr().err
+
+
+def test_the_common_options_are_taken_before_or_after_the_command(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The read-only audit of 2026-12-23: `codegraph-rag -C ws callers <id> --json` was refused, "unrecognized
+    arguments", as `--json`, `-C` and `--no-cache` were the program's alone."""
+    asked = ["path", "service/service/orders.py", "shared/src/shared/models.py"]
+    for args in (
+        [*asked, "--json", "-C", str(workspace), "--no-cache"],
+        ["-C", str(workspace), "--json", "--no-cache", *asked],
+    ):
+        assert main(args) == DONE, args
+        assert json.loads(capsys.readouterr().out)[0]["takes"] == "shared/src/shared/models.py::Order", args
+    assert not (workspace / ".codegraph").exists()  # `--no-cache` after the command writes nothing too
+    assert main(["--json", *asked, "-C", str(workspace)]) == DONE
+    assert json.loads(capsys.readouterr().out)[0]["line"] == 1
+    assert main([*asked, "-C", str(workspace)]) == DONE
+    assert capsys.readouterr().out.startswith("service/service/orders.py:1 takes Order")
+    assert main(["bump", "service", "shared", "--json", "-C", str(workspace)]) == DONE
+    assert json.loads(capsys.readouterr().out)["consumer"] == "service"
+
+
+def test_each_command_s_help_says_what_it_answers(capsys: pytest.CaptureFixture[str]) -> None:
+    """The read-only audit of 2026-12-23: a command's own help gave its usage alone, and `impact`'s `repo` no word."""
+    (commands,) = [one for one in cli._parser()._actions if isinstance(one, argparse._SubParsersAction)]
+    for name, command in commands.choices.items():
+        assert command.description, name
+        with pytest.raises(SystemExit) as done:
+            main([name, "--help"])
+        assert done.value.code == DONE and command.description in capsys.readouterr().out.replace("\n", " "), name
+    impact = commands.choices["impact"]
+    assert all(one.help for one in impact._actions if not one.option_strings)
