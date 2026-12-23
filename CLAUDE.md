@@ -573,8 +573,8 @@ empty): a patch's target, checked by patching it under CPython.
   file's or a child folder's, is never read, and is said
   escaped, and a manifest entry's is never taken (`discover._entry_name`; the principal audit of 2026-12-15, validated:
   one became a repository's name, raw in every id): a folder in a `skipped` finding, a folder an entry carves out of
-  another escaped in its own, a repository's files in one `unparsed` finding, which every answer about it is at least of
-  (`query._unparsed`); a pin's rev, folder or group, a distribution's name and a path git's diff names are printed
+  another escaped in its own, a repository's files in one `unparsed` finding (`discover._unprinted`; at a pin's commit,
+  `read_at`'s Python files alone, said at the commit), which every answer about it is at least of (`query._unparsed`); a pin's rev, folder or group, a distribution's name and a path git's diff names are printed
   escaped (`model.escaped`). Printed raw, a file named `a\nfake_finding.py` forged a line of an answer (an outside
   report on 0.4.1), and one not UTF-8 stopped the MCP server (probed).
 - **Each repository's own graph is built as it is, never under its name**: a golden case answers otherwise under a
@@ -594,9 +594,12 @@ empty): a patch's target, checked by patching it under CPython.
   files (`Break`), broken uses and imports, misfits and missing imports, and apart, as leads, `ambiguous` and
   `possibly_broken`. A pin whose library files, their texts and the exports at its commit are those read now has
   nothing to check, and builds nothing; a commit the dependency's clone lacks, and a pin by a folder, an index or a URL,
-  is `not checked`, said, never guessed. At least: the files the two builds could not parse, now and at the pin, and the
-  consumer's `off_path` finding. No cache file: measured on clones of codegraph, adk-spec and adk-review, a check of
-  two builds took 2.3 s and 3.8 s.
+  is `not checked`, said, never guessed, as is one of a workspace made by hand, which holds no folder of the
+  dependency (review round 1 of 0.5.4: KeyError). At least: the files the two builds could not parse, now and at the
+  pin, the files at the pin never read for their names (`read_at`'s Python files alone, said at the commit), and the
+  consumer's and each checked dependency's findings of `query.FOLLOWED`'s kinds, `off_path` and the files never read
+  for their names (review round 1 of 0.5.4: the consumer's `off_path` alone). No cache file: measured on clones of
+  codegraph, adk-spec and adk-review, a check of two builds took 2.3 s and 3.8 s.
 - **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a
   repository with no dependency declared is a finding, never a link; a repository's imports read as outside that a file
   of its own would answer, were its folder on the path (codegraph's `Graph.off_path`), but those a link follows, are one

@@ -5,6 +5,7 @@ with it as the workspace reads it now; a pin it cannot check said so, never gues
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import subprocess
@@ -18,6 +19,7 @@ import codegraph_rag.link
 from codegraph import FileFacts
 from codegraph_rag import Break, Workspace, bump, discover, render
 from codegraph_rag.cli import DONE, USAGE, main
+from codegraph_rag.model import Finding
 from codegraph_rag.query import CHECKED, SAME, UNCHECKED
 
 #: A packaged library, `shared-lib`, its code under src/shared.
@@ -141,6 +143,44 @@ def test_a_library_file_not_parsed_at_the_pin_is_what_the_answer_is_at_least_of(
     said = [render.said(one) for one in found.unknown]
     assert f"shared: at {pinned[:12]}, 1 library file(s) not parsed, e.g. src/shared/broken.py" in "\n".join(said)
     assert "At least: what this answer could not read" in render.bump(found)
+
+
+def test_a_file_never_read_for_its_name_is_what_the_answer_is_at_least_of(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.4: the at-least list took the consumer's `off_path` findings alone, so a file whose name an
+    answer cannot print (`discover._printable`), never read, went unsaid, though it may call what the bump breaks. The
+    consumer's and each checked dependency's findings of the kinds every other answer follows (`query.FOLLOWED`) are
+    said, as `_unparsed` says them for the others."""
+    shared, _ = pinned_at(tmp_path)
+    commit(shared, {"src/shared/api.py": "def bill(amount):\n    return amount\n", "src/shared/a\u2028b.py": "x = 1\n"})
+    commit(tmp_path / "service", {"service/a\u2028pay.py": PAY})
+    found = bump(Workspace.open(tmp_path), "service")
+    assert found.pins[0].checked == CHECKED
+    named = {one.where for one in found.unknown if one.kind == "unparsed" and "cannot print" in one.detail}
+    assert named == {"service", "shared"}
+
+
+def test_a_file_at_the_pin_never_read_for_its_name_is_counted_as_read_at_reads_and_said_at_its_commit(
+    tmp_path: Path,
+) -> None:
+    """Review round 1 of 0.5.4: `read_at` reads a commit's Python files alone, and its finding counted the Markdown and
+    configuration files `read` would read too, and named no commit, where `_not_parsed` names the pin's."""
+    files = {**LIB, "src/shared/a\u2028b.py": "x = 1\n", "docs/c\u2028d.md": "# d\n"}
+    shared, pinned = pinned_at(tmp_path, files=files)
+    commit(shared, {"src/shared/api.py": "def bill(amount):\n    return amount\n"})
+    found = bump(Workspace.open(tmp_path), "service")
+    said = "1 file(s) whose name an answer cannot print as it is, never read, e.g. src/shared/a\\u2028b.py"
+    detail = f"at {pinned[:12]}, {said}"
+    assert Finding("unparsed", "shared", 0, detail) in found.unknown
+
+
+def test_a_workspace_made_by_hand_says_its_pin_is_not_checked_never_a_key_error(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.4: a `Workspace` made by hand holds no `members` or `unread` (their defaults), and `bump`
+    raised KeyError for its git pin; it is said not checked, with why."""
+    shared, _ = pinned_at(tmp_path)
+    commit(shared, {"src/shared/api.py": "def bill(amount):\n    return amount\n"})
+    made = dataclasses.replace(Workspace.open(tmp_path), members={}, unread={})
+    [check] = bump(made, "service").pins
+    assert check.checked == UNCHECKED and check.why.startswith("shared's folder is not known"), check.why
 
 
 def test_a_pin_by_a_folder_or_an_index_is_not_checked_and_a_dependency_not_pinned_is_refused(tmp_path: Path) -> None:

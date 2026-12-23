@@ -630,7 +630,7 @@ def _bags(value: object) -> bool:
 def _same(previous: Workspace, sources: list[discover.Source], skipped: list[Finding]) -> bool:
     """Whether the held workspace is the one read now: every repository at the same labels, its code's and its
     documents', the same folders skipped (round 3: a working tree added since changed no label, and its finding was
-    missing), and the same files never read for their names (`discover._printable`), which no label holds."""
+    missing), and the same files never read for their names (`discover._unprinted`), which no label holds."""
     held = {one for one in previous.findings if one.kind in ("worktree", "skipped", "unparsed")}
     then = {name: (repo.commit, previous.docs_labels.get(name)) for name, repo in previous.repos.items()}
     return then == {one.member.name: (one.commit, one.docs_label) for one in sources} and held == set(skipped)

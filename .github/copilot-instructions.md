@@ -390,7 +390,8 @@ by patching it under CPython.
   (`model.CONTROL`: a control character, a line or paragraph separator, a bidi control, or a name that is not UTF-8), a
   file's or a child folder's, is never read, and is said escaped, and a manifest entry's is never taken
   (`discover._entry_name`): a folder in a `skipped` finding, a folder an entry carves out of another escaped in its own,
-  a repository's files in one `unparsed` finding, which every answer about it is at least of; a pin's rev, folder or
+  a repository's files in one `unparsed` finding (at a pin's commit, its Python files alone, said at the commit), which
+  every answer about it is at least of; a pin's rev, folder or
   group, a distribution's name and a path git's diff names are printed escaped (`model.escaped`). Printed raw, a file
   named `a\nfake_finding.py` forged a line of an answer (an outside report on 0.4.1), and one not UTF-8 stopped the MCP
   server (probed).
@@ -414,9 +415,10 @@ by patching it under CPython.
   codegraph's `diff` of the two gives the answer, never a rule of this package's: its records on the consumer's files
   (`Break`), broken uses and imports, misfits and missing imports, and apart, as leads, `ambiguous` and
   `possibly_broken`. A pin whose library at its commit is the one read now has nothing to check, and builds nothing; a
-  commit the clone lacks, and a pin by a folder, an index or a URL, is `not checked`, said, never guessed. At least:
-  the files the builds could not parse, now and at the pin, and the consumer's `off_path` finding. No cache file
-  (measured: 2.3 s and 3.8 s a check on adk-spec and adk-review).
+  commit the clone lacks, a pin by a folder, an index or a URL, and one of a workspace made by hand, is `not checked`,
+  said, never guessed. At least: the files the builds could not parse, now and at the pin, those at the pin never read
+  for their names, said at its commit, and the consumer's and each checked dependency's findings of `query.FOLLOWED`'s
+  kinds (review round 1 of 0.5.4). No cache file (measured: 2.3 s and 3.8 s a check on adk-spec and adk-review).
 - Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a
   repository's imports read as outside that a file of its own would answer (`Graph.off_path`), but those a link follows,
   are one `off_path` finding a repository, a lead every answer that follows imports is at least of (`query.FOLLOWED`),

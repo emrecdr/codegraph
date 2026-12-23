@@ -34,7 +34,7 @@ applyTo: "src/codegraph_rag/**/*.py"
   line or paragraph separator, a bidi control, or a name that is not UTF-8), a file's or a child folder's, is never
   read, and is said escaped, and a manifest entry's is never taken (`discover._entry_name`): a folder in a `skipped`
   finding, a folder an entry carves out of another escaped in its own, a repository's files in one `unparsed` finding
-  (`discover._printable`), which every answer about it is at least of (`query._unparsed`); what an answer prints from a
+  (`discover._unprinted`), which every answer about it is at least of (`query._unparsed`); what an answer prints from a
   repository's configuration (a pin's rev, folder and group, a distribution's name) and a path git's diff names are
   escaped (`model.escaped`). Printed raw, a newline forged a line of an answer (an outside report on 0.4.1), and a name
   not UTF-8 stopped the MCP server: its stdio writer cannot write a lone surrogate (probed).

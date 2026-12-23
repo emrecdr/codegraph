@@ -151,7 +151,7 @@ class Source:
     and uv.lock (`None` where there is none), the commit label they were read at, its Markdown files' text by
     path (`docs`), which `docs.py` links to the code and nothing else reads, with a label of their own (`docs_label`,
     a hash of them), the text of the files that say how its code runs, by path (`config`, `_configuration`), and what
-    the read left out unlisted (`findings`: the files whose names an answer cannot print, `_printable`)."""
+    the read left out unlisted (`findings`: the files whose names an answer cannot print, `_unprinted`)."""
 
     member: Member
     commit: str
@@ -363,14 +363,16 @@ def read(member: Member) -> Source:
     is linked again and nothing else is built again (the simplify pass over 0.4.0: in the one label, a README edited
     rebuilt the repository's graph, words, fingerprints and links). The files that say how its code runs are in the
     code's label, so a graph is built again when one changes (review round 1 of 0.4.0, F3). `why` says why it could not
-    be read, where git refused it. A file whose name an answer cannot print as it is is never read (`_printable`)."""
+    be read, where git refused it. A file whose name an answer cannot print as it is is never read (`_printable`,
+    `_unprinted`)."""
     listed = git(member.root, "ls-files", "-z", "--cached", "--others", "--exclude-standard", errors="surrogateescape")
     if listed is None:
         return Source(member, "", why="git could not list its files")
-    listed, said = _printable(member, listed)
+    listed, controlled = _printable(listed)
+    said = _unprinted(member, controlled, _read_here)
     files: dict[str, str] = {}
     unread: dict[str, str] = {}
-    for path, why in _listed_files(member, listed, lambda path: path.endswith(PYTHON)):
+    for path, why in _listed_files(member, listed, _python):
         if why:
             unread[path] = why
         elif (text := _text(member.root / path)) is None:
@@ -399,29 +401,43 @@ def read(member: Member) -> Source:
     )
 
 
-def _printable(member: Member, listed: str) -> tuple[str, tuple[Finding, ...]]:
-    """git's listing less every name an answer cannot print as it is (`model.CONTROL`), and one `unparsed` finding
-    saying how many files `read` would have read are left out so, the first named escaped, which every answer about the
-    repository is at least of (`query._unparsed`): such a file may import its code, or be a test pytest collects.
-    Never read, never listed unread: printed in an answer, such a name forged a line of it (an outside report on
-    0.4.1: `a\\nfake_finding.py`, not parsed, made an answer's line read `fake_finding.py (syntax error ...)`), sent a
-    terminal escape sequence, or, not UTF-8, stopped the MCP server (probed for 0.4.1; listed unread since the code
-    review of 0.3.0, round 2). No import of one is lost: no identifier holds one."""
+def _printable(listed: str) -> tuple[str, str]:
+    """git's listing, NUL-separated, split in two: the names an answer can print as they are, and those it cannot
+    (`model.CONTROL`), which are never read (`_unprinted`)."""
     names = listed.split("\0")
     if not any(map(CONTROL.search, names)):
-        return listed, ()
-    controlled = "\0".join(name for name in names if CONTROL.search(name))
-    left = [path for path, _why in _listed_files(member, controlled, _read_here)]
+        return listed, ""
     kept = "\0".join(name for name in names if not CONTROL.search(name))
+    return kept, "\0".join(name for name in names if CONTROL.search(name))
+
+
+def _unprinted(member: Member, controlled: str, wanted: Callable[[str], bool], commit: str = "") -> tuple[Finding, ...]:
+    """One `unparsed` finding saying how many files of the names an answer cannot print as they are (`controlled`, as
+    `_printable` gives them) the reader would have read (`wanted`: `read`'s Python, Markdown and configuration files,
+    `read_at`'s Python files) are left out so, the first named escaped, at the `commit` they were read at where it is
+    given (`read_at`), which every answer about the repository is at least of (`query._unparsed`): such a file may
+    import its code, or be a test pytest collects. Never read, never listed unread: printed in an answer, such a name
+    forged a line of it (an outside report on 0.4.1: `a\\nfake_finding.py`, not parsed, made an answer's line read
+    `fake_finding.py (syntax error ...)`), sent a terminal escape sequence, or, not UTF-8, stopped the MCP server
+    (probed for 0.4.1; listed unread since the code review of 0.3.0, round 2). No import of one is lost: no identifier
+    holds one. Review round 1 of 0.5.4: `read_at` counted the Markdown and configuration files `read` reads too, and
+    named no commit, where the files not parsed at a pin name it (`query._not_parsed`)."""
+    left = [path for path, _why in _listed_files(member, controlled, wanted)]
     if not left:
-        return kept, ()
-    detail = f"{len(left)} file(s) whose name an answer cannot print as it is, never read, e.g. {escaped(left[0])}"
-    return kept, (Finding("unparsed", member.name, 0, detail),)
+        return ()
+    at = f"at {commit[:12]}, " if commit else ""
+    detail = f"{at}{len(left)} file(s) whose name an answer cannot print as it is, never read, e.g. {escaped(left[0])}"
+    return (Finding("unparsed", member.name, 0, detail),)
+
+
+def _python(path: str) -> bool:
+    """Whether a path is a Python file's, which `read` and `read_at` read for the graph."""
+    return path.endswith(PYTHON)
 
 
 def _read_here(path: str) -> bool:
     """Whether `read` reads a file of this name: Python, Markdown, or a file that says how its code runs."""
-    return path.endswith(PYTHON) or is_markdown(path) or path.rpartition("/")[2] in NAMES
+    return _python(path) or is_markdown(path) or path.rpartition("/")[2] in NAMES
 
 
 def _documents(member: Member, listed: str) -> dict[str, str]:
@@ -647,13 +663,14 @@ def _batched(out: bytes) -> list[bytes | None]:
 def read_at(member: Member, revision: str) -> Source | None:
     """A repository's Python files and its pyproject.toml as they are at the commit `revision` names, from git's
     objects alone, read as `read` reads the working tree: what a git pin installs (`query.bump`). The names an answer
-    cannot print are left out and said (`_printable`), and the files the manifest withholds and the folders that are
-    repositories of their own are as there (`_listed_files`). `ls-tree` lists the commit's tree from the repository's
-    folder (a package of a monorepo reads its own) and one `cat-file --batch` reads the blobs, with `blobs`' guards: no
-    filter or textconv runs and no blob a partial clone lacks is fetched (`_GIT`); where the batch ends whole at one,
-    each is read alone, and the one git has not here is said unread (`MISSING_BLOB`), as are a link (never followed)
-    and a file not UTF-8, as `_text` says them. None where `revision` names no commit git has here (a pin never fetched
-    in this clone) or reads as an option; the source's `commit` is the whole id it names."""
+    cannot print are left out and said, its Python files alone counted, at the commit (`_unprinted`), and the files
+    the manifest withholds and the folders that are repositories of their own are as there (`_listed_files`). `ls-tree`
+    lists the commit's tree from the repository's folder (a package of a monorepo reads its own) and one `cat-file
+    --batch` reads the blobs, with `blobs`' guards: no filter or textconv runs and no blob a partial clone lacks is
+    fetched (`_GIT`); where the batch ends whole at one, each is read alone, and the one git has not here is said
+    unread (`MISSING_BLOB`), as are a link (never followed) and a file not UTF-8, as `_text` says them. None where
+    `revision` names no commit git has here (a pin never fetched in this clone) or reads as an option; the source's
+    `commit` is the whole id it names."""
     try:
         commit = _commit(member.root, revision)
     except ValueError:
@@ -662,12 +679,17 @@ def read_at(member: Member, revision: str) -> Source | None:
     if listed is None:
         return None
     entries = {path: head.split(" ") for head, _, path in (one.partition("\t") for one in listed.split("\0")) if path}
-    names, said = _printable(member, "\0".join(entries))
+
+    def python(path: str) -> bool:  # a Python file's blob, never a submodule's commit
+        return _python(path) and entries[path][1] == "blob"
+
+    names, controlled = _printable("\0".join(entries))
+    said = _unprinted(member, controlled, python, commit)
     files: dict[str, str] = {}
     unread: dict[str, str] = {}
     top = entries.get("pyproject.toml", ["", ""])
     wanted = ["pyproject.toml"] if top[1] == "blob" and top[0] != _LINK_MODE else []
-    for path, why in _listed_files(member, names, lambda path: path.endswith(PYTHON) and entries[path][1] == "blob"):
+    for path, why in _listed_files(member, names, python):
         if why or entries[path][0] == _LINK_MODE:
             unread[path] = why or LINK
         else:

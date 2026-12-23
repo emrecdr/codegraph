@@ -1258,8 +1258,10 @@ of a name the module no longer binds; and apart, the leads that may break (a can
 named like what the bump removes). A pin whose library files at its commit are those read now has nothing to check. A
 commit the dependency's clone does not hold is said, never guessed: fetch it, then ask again. A pin by a folder takes
 the dependency as it is now, and one by an index or a URL installs code not read here, so neither is checked, each said
-so. What the answer is at least of: the files not parsed, in the graph now and in the dependency's library at the pin,
-and the consumer's imports read as outside that a file of its own would answer.
+so, as is one of a workspace made by hand rather than by `Workspace.open`, which holds no folder to read the commit
+from. What the answer is at least of: the files not parsed, in the graph now and in the dependency's library at the
+pin; the files never read for their names, at the pin and now; and the imports of the consumer, and of each dependency
+checked, read as outside that a file of its own would answer.
 
 ```console
 $ codegraph-rag bump adk_spec

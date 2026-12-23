@@ -612,14 +612,21 @@ def _unparsed(
     workspace: Workspace, repos: Iterable[str], kinds: Collection[FindingKind] = ("unparsed",)
 ) -> list[Finding]:
     """The files not parsed in each of `repos`, one finding a repository, and those never read as an answer cannot
-    print their names, as `discover` said them (`discover._printable`): what an answer is "at least" of; with `kinds`,
+    print their names, as `discover` said them (`discover._unprinted`): what an answer is "at least" of; with `kinds`,
     the workspace's other findings of those kinds by repository too (`FOLLOWED`)."""
     found = []
     for repo in sorted(repos):
         if unparsed := workspace.graphs[repo].unparsed():
             found.append(_not_parsed_in(repo, f"{len(unparsed)} file(s)", unparsed[0].path, unparsed[0].why))
-        found += [one for one in workspace.findings if one.kind in kinds and one.where == repo]
+        found += _said_of(workspace, repo, kinds)
     return found
+
+
+def _said_of(workspace: Workspace, repo: str, kinds: Collection[FindingKind]) -> list[Finding]:
+    """The workspace's findings of `kinds` on `repo`: `_unparsed`'s, and `bump`'s for the consumer and each dependency
+    it checks (review round 1 of 0.5.4: it took the consumer's `off_path` alone, and a file never read for its name,
+    which may use the dependency, went unsaid)."""
+    return [one for one in workspace.findings if one.kind in kinds and one.where == repo]
 
 
 def _not_parsed_in(repo: str, count: str, path: str, why: str) -> Finding:
@@ -1881,8 +1888,9 @@ class PinCheck:
 @dataclass(frozen=True, slots=True)
 class Bump:
     """What the next bump of each of a consumer's pins breaks in its code, and what the answer is at least of: the
-    files the graphs compared could not parse, at the pin and now, and the consumer's imports read as outside that a
-    file of its own would answer (`workspace._off_path`), a lead."""
+    files the graphs compared could not parse, at the pin and now; the files never read for their names
+    (`discover._unprinted`), at the pin and now; and the imports of the consumer and of each dependency checked read as
+    outside that a file of its own would answer (`workspace._off_path`), a lead."""
 
     consumer: str
     pins: tuple[PinCheck, ...]
@@ -1903,7 +1911,7 @@ def bump(workspace: Workspace, consumer: str, dependency: str | None = None) -> 
     consumer, dependency = consumer.strip(), None if dependency is None else dependency.strip()
     now = _Now(workspace, consumer, _pins_of(workspace, consumer, dependency))
     checks: list[PinCheck] = []
-    unknown = [one for one in workspace.findings if one.kind == "off_path" and one.where == consumer]
+    unknown = _said_of(workspace, consumer, FOLLOWED)
     for pin in now.pins:
         check, said = _bumped(now, pin)
         checks.append(check)
@@ -1963,25 +1971,33 @@ class _Now:
 
 
 def _bumped(now: _Now, pin: Pin) -> tuple[PinCheck, list[Finding]]:
-    """One pin checked, and what its check is at least of: the dependency's library files not parsed at the pin, and
-    its files there whose names an answer cannot print (`discover._printable`)."""
+    """One pin checked, and what its check is at least of: the dependency's library files not parsed at the pin, its
+    files there whose names an answer cannot print (`discover._unprinted`), and its findings as read now that every
+    answer following imports is at least of (`FOLLOWED`). A workspace made by hand, not by `Workspace.open`, holds no
+    folder of the dependency (`members`): its pin is not checked, said so (review round 1 of 0.5.4: KeyError)."""
     if why := _unchecked(pin):
         return PinCheck(pin, UNCHECKED, why), []
     name, workspace = pin.dependency, now.workspace
-    member = workspace.members[name]
+    if (member := workspace.members.get(name)) is None:
+        return PinCheck(pin, UNCHECKED, f"{name}'s folder is not known: {UNOPENED}"), []
     read = discover.read_at(member, pin.rev)
     if read is None:
         return PinCheck(pin, UNCHECKED, f"{name}'s clone holds no commit {pin.rev}: fetch it there, then ask again"), []
     library = exported(read.pyproject, [*read.files, *read.unread], member.packages)
     said = f"{name}'s library at {read.commit[:12]}"
     then, held = _library(read.files, read.unread, library), workspace.repos[name]
-    if then == _library(workspace.texts[name], workspace.unread[name], held):
+    if then == _library(workspace.texts[name], workspace.unread.get(name, {}), held):
         return PinCheck(pin, SAME, f"{said} is the one read now", read.commit), []
     base = now.at(name, read, library)
     breaks, leads = _breaks(diff(base, now.graph()), now.consumer)
     why = f"{said} against {name} as read now, {_head_of(workspace, name, read.commit)}"
-    unknown = [*_not_parsed(base, name, read.commit), *read.findings]
+    unknown = [*_not_parsed(base, name, read.commit), *read.findings, *_said_of(workspace, name, FOLLOWED)]
     return PinCheck(pin, CHECKED, why, read.commit, breaks, leads), unknown
+
+
+#: Why a pin of a workspace made by hand is not checked: its commit is read from the dependency's clone, whose folder
+#: `Workspace.open` keeps (`Workspace.members`).
+UNOPENED = "the workspace was not opened by Workspace.open, which keeps each repository's folder to read a commit from"
 
 
 def _unchecked(pin: Pin) -> str:
