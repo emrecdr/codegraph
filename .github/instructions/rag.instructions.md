@@ -57,7 +57,8 @@ applyTo: "src/codegraph_rag/**/*.py"
 - Calls and uses (`calls.py`): inside a repository, take whatever codegraph's `uses_of` gives, each record saying how;
   never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged). Only what crosses
   repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own graph found the use
-  outside or nowhere, and a call it found outside that the build resolves nowhere, as that unresolved call), overrides
+  outside or nowhere, and a call it found outside that the build resolves nowhere, as that unresolved call; the links'
+  cache reads each back by the same rule, `link.may_keep`), overrides
   and a class call's `__init__` across repositories, an override in a test file only where codegraph's `model._Ways`
   meets, built here from the workspace's imports and uses (`calls._ways`, 0.5.0): its rule, never a copy. A call no
   graph resolves (the core reads an attribute's or a module object's method, `self.writer.run()`, as a read of it and

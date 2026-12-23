@@ -581,7 +581,9 @@ empty): a patch's target, checked by patching it under CPython.
 - **Calls and uses across repositories** (`calls.py`): a consumer's use that its own graph found outside the repository
   or resolved nowhere, and that its build with its dependencies resolves into another repository, is kept as codegraph's
   `Use` under workspace ids (`Workspace.uses`), in `rag.<consumer>.links.json` beside the links, read back field by
-  field (a record of another shape, or a cache without uses, is linked again); a use its own graph answers stands, and
+  field and each of a shape `_crossing_uses` keeps (`link.may_keep`, one rule: the read-only audit of 2026-12-23 found
+  its unresolved calls refused there, a consumer holding one linked again at every open; a record of another shape, or
+  a cache without uses, is linked again); a use its own graph answers stands, and
   two repositories that answer stay `ambiguous`. A call its own graph found outside that the build resolves nowhere (it
   went past what it reaches in another repository, `ORDER.total()` on its module object) replaces the consumer's as that
   unresolved call, a possible call of the method there. Inside a repository, who may run or use a definition is what its

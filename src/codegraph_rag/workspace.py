@@ -16,7 +16,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from codegraph import Graph, Use
-from codegraph.model import _MAY_NAME_FILE as MAY_NAME_FILE  # the statuses of a record that may reach a file here
 
 from . import cache, discover, link, records, search
 from .calls import UseIndex
@@ -597,15 +596,15 @@ _CITATIONS = records.reader(tuple[Citation, ...])
 def _kept(got: dict | None) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]] | None:
     """A consumer's cached links, uses and findings, or None where they do not read as this version writes them, each
     field of its type (a line written as a string broke sorting: round 3; a use's kind written as a list raised: the
-    simplify pass over 0.4.0), and each use one `link` keeps, reaching code here: a cache from before uses were kept
-    holds none, and is linked again."""
+    simplify pass over 0.4.0), and each use of a shape `link` keeps (`link.may_keep`): a cache from before uses were
+    kept holds none, and is linked again."""
     if got is None:
         return None
     try:
         found = _LINKS(got.get("links")), _USES(got.get("uses")), _FINDINGS(got.get("findings"))
     except records.UnreadError:
         return None
-    return found if all(one.status in MAY_NAME_FILE for one in found[1]) else None
+    return found if all(map(link.may_keep, found[1])) else None
 
 
 def _bags(value: object) -> bool:

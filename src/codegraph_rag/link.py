@@ -25,6 +25,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import PurePosixPath
 
 from codegraph import Graph, Import, Use, build
+from codegraph.model import _MAY_NAME_FILE as MAY_NAME_FILE  # the statuses of a record that may reach a file here
 from codegraph.model import stem_of
 
 from .model import Finding, Link, Pin, Repo, repo_of
@@ -168,10 +169,22 @@ def _crossing_uses(consumer: str, own: Graph, both: Graph) -> tuple[Use, ...]:
         if not own_status <= _OUTSIDE:
             continue  # the repository's own answer stands
         crosses = any(repo_of(other) != consumer for other in (one.target, one.symbol, *one.candidates) if other)
-        unresolved_there = one.status == "unresolved" and one.kind in _CALLED and own_status == {"external"}
-        if crosses or unresolved_there:
+        if crosses or (_called_nowhere(one) and own_status == {"external"}):
             found.append(one)
     return tuple(sorted(found))
+
+
+def may_keep(one: Use) -> bool:
+    """Whether a use is of a shape `_crossing_uses` keeps: one reaching code here, or a call or a decorator no graph
+    resolves. The links' cache is read back by this one rule (`workspace._kept`): the read-only audit of 2026-12-23
+    found the second shape refused there, so a consumer holding one was linked again at every open (about 1 s of
+    adk-spec's, measured), its answers the same."""
+    return one.status in MAY_NAME_FILE or _called_nowhere(one)
+
+
+def _called_nowhere(one: Use) -> bool:
+    """Whether a use is a call or a decorator that the graph resolves nowhere."""
+    return one.status == "unresolved" and one.kind in _CALLED
 
 
 #: What a consumer's own graph says of a use it cannot answer: outside the repository, or nowhere.

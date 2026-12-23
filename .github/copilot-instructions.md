@@ -407,7 +407,8 @@ by patching it under CPython.
   files answer over a clear one as short).
 - Calls and uses across repositories (`calls.py`): a consumer's use its own graph found outside or resolved nowhere,
   that its build with its dependencies resolves into another repository, is kept as codegraph's `Use` under workspace
-  ids, in `rag.<consumer>.links.json` beside the links, read back field by field; its own graph's answer stands, and two
+  ids, in `rag.<consumer>.links.json` beside the links, read back field by field and by `link.may_keep`, the shapes
+  `_crossing_uses` keeps, its unresolved calls among them; its own graph's answer stands, and two
   repositories that answer stay ambiguous; a call its own graph found outside that the build resolves nowhere (past what
   it reaches there) replaces the consumer's as that unresolved call. Inside a repository, who may run or use a
   definition is what `uses_of` gives, each record saying how, never a reading of this package's; only what crosses is
