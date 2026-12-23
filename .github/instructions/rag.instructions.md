@@ -145,7 +145,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   counts, and each list cut on its own (`render.Page`, `limit` and `offset`; unasked, fewer lines where the whole
   answer would not fit, `render.fitted`), the rest counted with how to ask for it,
   so no list pushes another out, the at-least list on every page (`render._kept`); a chain one step a line, nearest
-  first, whole where `detailed`; in `impact`, every repository's tests to run before any long list. A new option goes in
+  first, whole where `detailed`; in `impact`, every repository's tests to run before any long list, each under its
+  reach. A new option goes in
   the command line and the MCP tool alike, with the same bounds (`cli._between`; a `Field` with `ge`/`le`), refused with
   exit 2 on the command line; a choice among names is one tuple both read (`query.GROUP_NAMES`: `--group`'s choices, the
   MCP schema's enum). An MCP tool never takes a folder: the workspace is the one the server was started for.

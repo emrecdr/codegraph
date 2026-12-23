@@ -690,8 +690,9 @@ empty): a patch's target, checked by patching it under CPython.
   not followed, from 0 again where the offset passes its end, so every page says them and a long one still pages
   (`render._kept`; the principal audit of 2026-12-15, validated: a second page read "... 1 before these" where the
   findings were); a chain is one step a line, nearest first, the whole chain where `detailed`; `impact` gives the
-  changed repository first, then the soonest reached, and every repository's tests to run before any long list; JSON
-  holds every record whole (the audit of 0.4.0: cut at its end, `duplicate_groups` lost its not-parsed files and
+  changed repository first, then the soonest reached, and every repository's tests to run before any long list, each
+  repository's under its reach (a pinned consumer's run the code its pin holds: the read-only audit of 2026-12-23,
+  P2); JSON holds every record whole (the audit of 0.4.0: cut at its end, `duplicate_groups` lost its not-parsed files and
   `impact` a repository's tests to run). The command line refuses what the MCP schema refuses, exit 2 (`cli._between`,
   its bounds shared; a group of `connections` one of `query.GROUP_NAMES`, `--group`'s choices and the schema's enum),
   and the API a limit, a budget or a depth below 1 (`model.at_least_one`).

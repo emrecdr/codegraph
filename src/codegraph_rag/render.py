@@ -202,8 +202,9 @@ def impact(found: Impact, page: Page = PAGE, workspace: Workspace | None = None)
     then each repository's lists, each list cut on its own (`Page`): `bounded` cuts at the end, where a later
     repository and the "at least" were (an outside audit of 0.3.2: 300 files reached in one repository cut both), and
     where the answer by definition, before the answer by file, pushed out a repository's tests to run (the audit of
-    0.4.0: a change to codegraph's `words_of` showed none of codegraph's 25). The repository the change is made in
-    comes first, then the soonest the change reaches (`_REACHES`). The tests that name a changed module in a string come
+    0.4.0: a change to codegraph's `words_of` showed none of codegraph's 25), each repository's under its reach, as its
+    summary says it. The repository the change is made in comes first, then the soonest the change reaches
+    (`_REACHES`). The tests that name a changed module in a string come
     after a repository's answer by file, under their own label, as they are read from text, not from the graph, and the
     documents that name the changed code after them, under theirs: what to check, never what the change reaches; and
     after them, under a heading of their own, the files that usually change with the change, as they are read from
@@ -216,7 +217,9 @@ def impact(found: Impact, page: Page = PAGE, workspace: Workspace | None = None)
     if any(repo.tests for repo in repos):
         lines += ["", f"{TESTS_TO_RUN}:"]
         for repo in repos:
-            lines += _section(repo.repo, [f"    {test}" for test in repo.tests], page)
+            # each with its reach: a pinned consumer's tests run the code its pin holds until the pin is bumped, and
+            # stood beside the changed repository's unsaid (the read-only audit of 2026-12-23, P2)
+            lines += _section(f"{repo.repo} ({repo.reach})", [f"    {test}" for test in repo.tests], page)
     for repo in repos:
         if body := [*_by_definition(repo, page, workspace), *_by_file(repo, page)]:
             lines += ["", f"{repo.repo}:", *body]

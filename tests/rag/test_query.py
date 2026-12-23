@@ -76,6 +76,19 @@ def test_a_git_pin_takes_a_change_only_once_it_holds_its_commit(tmp_path: Path) 
     assert undeclared == ()
 
 
+def test_each_repository_s_tests_to_run_say_when_its_code_runs_the_change(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23, P2: "Tests to run" listed a pinned consumer's tests beside the changed
+    repository's, though they run the code its pin holds until the pin is bumped. Each repository's are labelled with
+    its reach, as its summary line says it."""
+    shared = repo(tmp_path, "shared", SHARED)
+    pinned = git(shared, "rev-parse", "HEAD")
+    repo(tmp_path, "service", service(f"shared-lib @ git+https://example.invalid/shared@{pinned}"))
+    text = render.impact(impact(Workspace.open(tmp_path), {"shared": ["src/shared/models.py"]}))
+    tests = text.split(f"{render.TESTS_TO_RUN}:\n", 1)[1]
+    assert tests.startswith("  shared (changed):\n    shared/")
+    assert "\n  service (on the next pin bump):\n    service/tests/test_models.py\n" in tests
+
+
 def test_a_first_step_counts_only_where_it_takes_a_changed_definition(tmp_path: Path) -> None:
     repo(
         tmp_path,

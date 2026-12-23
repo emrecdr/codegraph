@@ -169,7 +169,7 @@ def test_the_tests_to_run_of_a_real_change_come_before_its_lists(tmp_path: Path)
     found = impact(billing(tmp_path), {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order"])
     text = render.impact(found)
     assert text.index("Tests to run (by file") < text.index("\n  by definition, what may run")
-    assert "\n  service:\n    service/tests/test_models.py\n" in text
+    assert "\n  service (now):\n    service/tests/test_models.py\n" in text
 
 
 def test_callers_walk_on_as_far_as_asked(tmp_path: Path) -> None:

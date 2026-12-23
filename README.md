@@ -119,7 +119,7 @@ Changed definitions: task-service/app/core/datetime_utils.py::ensure_utc
 task-service: changed (…); 8 file(s), 20 test(s), 2 document(s) naming it; by definition: 12 definition(s), …
 
 Tests to run (by file: each test that reaches a changed file, by its imports or by its name):
-  task-service:
+  task-service (changed):
     task-service/tests/contract/test_workflow_repository_interface.py
     task-service/tests/e2e/test_schemathesis.py
     …
@@ -1112,7 +1112,8 @@ list never pushes out the next, and what the answer is at least of shows on ever
 ### `impact`
 
 `impact` lists the repository the change is made in first, then the soonest the change reaches, and every repository's
-tests to run (the answer by file's) before any long list. `impact`'s chain of imports names the definition each import
+tests to run (the answer by file's) before any long list, each repository's under its reach (`service (on the next pin
+bump)`: its tests run the code its pin holds until then). `impact`'s chain of imports names the definition each import
 takes, one import a line (the one that reaches the file, from a file listed above it), the chain whole with `detailed`
 (`--detailed`).
 
