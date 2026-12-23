@@ -16,7 +16,8 @@ applyTo: "src/codegraph/**/*.py"
   unwound one step at a time, at most `syspath._STEPS`; what a call that may return its argument gives reads one call,
   never one inside another, asked of the argument's bindings before any is read (`uses._Walk._argument_class`), and a
   module's fixtures through its star imports are read with a stack of generators (`link._Fixtures._bound`, the
-  read-only audit of 2026-12-23). A `RecursionError` or `MemoryError` from any reading after the parse lists the file
+  read-only audit of 2026-12-23), each module's read whole kept, one a way coming back to a module on it cut not
+  (review round 1 of 0.5.4: a lattice of star imports was read again on every way down). A `RecursionError` or `MemoryError` from any reading after the parse lists the file
   unparsed (`extract.facts_of`), a net, never a reason to recurse. Configuration comes as text (`build`'s `config`), read by
   config.py; a `setup.py` in a package's folder that calls no `setup` an import binds to setuptools' or distutils' is a
   module of it, no project's (`config._module_of`, `_calls_setup`), and a uv workspace's members and root each take

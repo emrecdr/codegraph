@@ -356,7 +356,9 @@ by patching it under CPython.
   `sys.path` edit's folder one step at a time (syspath.py); what a call that may return its argument gives reads one
   call, never one inside another, asked of the argument's bindings before any is read (`uses._Walk._argument_class`),
   and a module's fixtures are read through its star imports with a stack of generators (`link._Fixtures._bound`): each
-  read by recursion raised RecursionError and lost the whole graph (the read-only audit of 2026-12-23). A
+  read by recursion raised RecursionError and lost the whole graph (the read-only audit of 2026-12-23); each module's
+  fixtures read whole are kept, so a lattice of star imports reads each module once (review round 1 of 0.5.4; a limit,
+  named: a lattice a star-import cycle runs through is still read on every way). A
   `RecursionError` or `MemoryError` from the parse, or from any reading after it (`facts_of`), lists the file
   unparsed, so one file is lost, never the graph. The uses' walk makes few objects the garbage collector counts (its
   stack four lists, each load one tuple), as its collections scan the whole tree, and breaks its own reference cycles

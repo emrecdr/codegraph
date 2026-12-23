@@ -3,9 +3,10 @@ reaches the test. Each rule checked against pytest 9.2's own `--fixtures-per-tes
 
 from __future__ import annotations
 
+import pytest
 from conftest import graph
 
-from codegraph import Graph, build
+from codegraph import Graph, build, link
 from codegraph.extract import extract
 
 #: The layout checked against pytest: which fixture each test gets.
@@ -897,3 +898,34 @@ def test_a_fixture_a_long_chain_of_star_imports_passes_on_is_found_without_recur
     files |= {"tests/conftest.py": "from tests.m1999 import *\n", "tests/test_a.py": "def test_a(fx):\n    pass\n"}
     found = [(one.user, one.status, one.symbol) for one in graph(files).uses if one.kind == "fixture"]
     assert found == [("test_a", "local", "tests/m0.py::fx")]
+
+
+def test_a_lattice_of_star_imports_reads_each_module_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review round 1 of 0.5.4: `_Fixtures._bound` kept the fixtures of the module asked alone, so in a lattice of star
+    imports, each level's two modules star-importing both of the next, the modules below were read again on every way
+    down to them, twice as often a level: 36 files took 0.35 s, and a few levels more, minutes (measured). A module
+    read whole, its reading cut nowhere by a way that comes back to a module on it (`seen`), is kept, as its fixtures
+    are then the same whichever way leads to it; each module is read once here, and each fixture found as before."""
+    depth = 12
+    files = {
+        f"tests/d{depth}a.py": "import pytest\n@pytest.fixture\ndef fx():\n    return 1\n",
+        f"tests/d{depth}b.py": "import pytest\n@pytest.fixture\ndef fy():\n    return 1\n",
+    }
+    for level in range(depth):
+        below = f"from tests.d{level + 1}a import *\nfrom tests.d{level + 1}b import *\n"
+        files |= {f"tests/d{level}{side}.py": below for side in "ab"}
+    files |= {
+        "tests/conftest.py": "from tests.d0a import *\nfrom tests.d0b import *\n",
+        "tests/test_a.py": "def test_a(fx, fy):\n    pass\n",
+    }
+    read: list[str] = []
+    real = link._Fixtures._binding
+
+    def counted(self: link._Fixtures, path: str, seen: frozenset[str]):
+        read.append(path)
+        return real(self, path, seen)
+
+    monkeypatch.setattr(link._Fixtures, "_binding", counted)
+    found = sorted((one.name, one.status, one.symbol) for one in graph(files).uses if one.kind == "fixture")
+    assert found == [("fx", "local", f"tests/d{depth}a.py::fx"), ("fy", "local", f"tests/d{depth}b.py::fy")]
+    assert len(read) == len(set(read))

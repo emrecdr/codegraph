@@ -2861,37 +2861,53 @@ class _Fixtures:
         sees, and held `name="_x"` on a public `x` back). Each module a star imports is read before the module goes
         on, on an explicit stack of `_binding`s, never by recursion: read by recursion, a chain of 1,000 modules each
         star-importing the next raised RecursionError in `link`, and the whole graph was lost (the read-only audit of
-        2026-12-23). Kept by module where read first, as `_space` asks; one read under a star is not, as where the
-        chain comes back to a module on it is cut by the way it came (`seen`)."""
+        2026-12-23). Kept by module where read first, as `_space` asks, and where read under a star whole; a reading
+        cut, here or below, where the way comes back to a module on it (`seen`), holds that way's fixtures and is not
+        kept. A reading cut nowhere is the same whichever way leads to it, as a way through a module below would have
+        cut it. Review round 1 of 0.5.4: kept where asked alone, a lattice of star imports, each level's two modules
+        star-importing both of the next, read each module again on every way down to it, twice as often a level (36
+        files took 0.35 s, a few levels more minutes, measured). A limit, named: a lattice a star-import cycle runs
+        through cuts each reading of it, so it is still read on every way (a way back from its bottom to its top, 32
+        files took 0.27 s, measured)."""
         if (held := self.binds.get(path)) is not None:
             return held
-        stack = [self._binding(path, frozenset())]
-        passed: _Binds | None = None
+        stack = [(path, self._binding(path, frozenset()))]
+        passed: tuple[_Binds, bool] | None = None
         while True:
+            here, reading = stack[-1]
             try:
-                target, seen = stack[-1].send(passed)
+                target, seen = reading.send(passed)
             except StopIteration as done:
                 stack.pop()
-                passed = done.value
+                held, cut = passed = done.value
+                if not stack or not cut:
+                    self.binds[here] = held
                 if not stack:
-                    self.binds[path] = done.value
-                    return done.value
+                    return held
                 continue
-            if (passed := self.binds.get(target)) is None:
-                stack.append(self._binding(target, seen))
+            passed = None if (kept := self.binds.get(target)) is None else (kept, False)
+            if passed is None:
+                stack.append((target, self._binding(target, seen)))
 
-    def _binding(self, path: str, seen: frozenset[str]) -> Generator[tuple[str, frozenset[str]], Any, _Binds]:
+    def _binding(
+        self, path: str, seen: frozenset[str]
+    ) -> Generator[tuple[str, frozenset[str]], Any, tuple[_Binds, bool]]:
         """One module's `_bound`, `seen` the modules whose stars led to it: each star's module asked of `_bound` as
-        `(module, seen)`, and its fixtures, sent back, taken where it passes them on."""
+        `(module, seen)`, and its fixtures, sent back with whether their reading was cut, taken where it passes them
+        on; and whether this reading was cut: a star to a module on the way left unread, here or below."""
         held: _Binds = {}
+        cut = False
         for name, ident in self.own.get(path, {}).items():
             bound = ident.partition("::")[2]
             held[name] = ("" if self._bound_twice(path, bound) else ident, bound)
         for one in _imports_of(self.graph, path):
             if one.lazy or one.type_checking:
                 continue
-            if one.name == "*" and one.local and one.target not in seen and self.index.facts[one.target].file.parsed:
-                passed = yield one.target, seen | {path}
+            star = one.name == "*" and one.local and self.index.facts[one.target].file.parsed
+            cut = cut or (star and one.target in seen)
+            if star and one.target not in seen:
+                passed, below = yield one.target, seen | {path}
+                cut = cut or below
                 source = self.index.facts[one.target]
                 held.update(
                     {name: each for name, each in passed.items() if name not in held and _passes(source, each[1])}
@@ -2901,7 +2917,7 @@ class _Fixtures:
                 key = name if named else one.bound
                 twice = self._bound_twice(path, one.bound)
                 held[key] = ("", one.bound) if twice else held.get(key, (one.symbol, one.bound))
-        return held
+        return held, cut
 
     def _bound_twice(self, path: str, name: str) -> bool:
         """Whether the module at `path` binds `name` at its top two ways, so that `_Index._follow` finds it unknown."""

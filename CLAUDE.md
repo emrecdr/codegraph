@@ -526,7 +526,10 @@ empty): a patch's target, checked by patching it under CPython.
   argument's bindings before any is read (`uses._Walk._argument_class`), and a module's fixtures are read through its
   star imports with a stack of generators (`link._Fixtures._bound`, `_binding`): read by recursion, about 170 lines of
   `cfg = replace(cfg, a=i)` in one function, and a chain of 1,000 modules each star-importing the next, raised
-  RecursionError and lost the whole graph (the read-only audit of 2026-12-23). `RecursionError` or `MemoryError` from
+  RecursionError and lost the whole graph (the read-only audit of 2026-12-23); each module's fixtures read whole are
+  kept, one whose reading a way coming back to a module on it cut (`seen`) not, so a lattice of star imports reads each
+  module once (review round 1 of 0.5.4: read again on every way down to it, 36 files took 0.35 s, measured; a limit,
+  named: a lattice a star-import cycle runs through is still read on every way). `RecursionError` or `MemoryError` from
   `ast.parse` makes the file unparsed, and so does one from any reading after it (`facts_of`, "too deeply nested to
   read"), a net under a walk that recurses, so that one file is lost, never the graph. The limits (`PARTS_READ`, the
   timed tests in test_golden.py) come from adk-review's measurements, and the star imports' from the audit of v0.2:
