@@ -624,12 +624,14 @@ These shapes hold from one release to the next:
   `lost` (the definition's id or the file's path the base reached); since 0.5.0 (amb #1247-#1252, #1248) `misfits`, a
   tuple of `Misfit(use, symbol, why, name)`, `why` one of `too many`, `missing`, `unknown keyword`, `twice`,
   `positional-only` and `abstract`, and `missing_imports`, a tuple of `Import`, each with a default, so a `Delta` built
-  by keyword still builds. Limits, named: a candidate set, and a dispatching call's overrides, hold this project's
+  by keyword still builds; `ambiguous` is offered, with no caller, as `impact` is. Limits, named: a candidate set, and a dispatching call's overrides, hold this project's
   classes alone, so an override outside the project (a plugin's subclass) is not weighed; a method whose call's `on`
   is empty is read both ways, so one positional argument too many is missed there; a definition
   replaced from outside its module (`module.f = fake` in a test) is read as defined; a metaclass outside the standard
   library's, on a receiver, is not read.
-- `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False, kinds=None) -> Impact`, `changed`
+- Offered, with no caller, so a change to it needs no notice (neither tool reads it: adk-review's answer of 2026-12-23,
+  amb #1533, and adk-spec's code, checked the same day):
+  `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False, kinds=None) -> Impact`, `changed`
   mapping a path to `Changed(base, head)`, each a tuple of `(first, last)`; and `Impact`'s `changed` (`Touched(side,
   id)`), `users` (`User(side, definition, hops, via)`, `via` a tuple of `UseStep(user, line, used, name, kind, through,
   dispatch, ambiguous)`), `tests`, `unresolved`, `cut`, `unparsed`, `overrides` (`Override(side, changed,
@@ -641,8 +643,9 @@ These shapes hold from one release to the next:
   each a tuple of ids or paths; and `symbols`, the graph's tuple of `Symbol`. Limits, named: a setter's write is no
   use; a read through the class itself (`C.size`, `patch.object(C, "size")`), which gives the property and runs no
   getter, is listed too, as no record tells it (6 of the standard library's 1,353 property reads, all in its tests;
-  none in codegraph, adk-spec, adk-review or site-packages).
-- `Graph.off_path() -> tuple[OffPath, ...]`, each `OffPath(path, line, module, files)`: an import outside, by its path,
+  none in codegraph, adk-spec, adk-review or site-packages). `callees`, `protocol_callers` and `tests_for` are offered,
+  with no caller, as `impact` is.
+- Offered, with no caller, as `impact` is: `Graph.off_path() -> tuple[OffPath, ...]`, each `OffPath(path, line, module, files)`: an import outside, by its path,
   line and module as written, and `files`, sorted, the files here that would answer it, were their folder on the path.
 - SCHEMA 4 (0.5.0, amb #1247, #1249, #1251, #1252), each new field with a default, so a record a caller builds
   (`Use(path=, user=, line=, name=, kind=, status=, symbol=)`) still builds: `Symbol.params`, `signed` and `marks`;
@@ -696,7 +699,9 @@ These shapes hold from one release to the next:
 - Both tools': `codegraph.config.NAMES`, a frozenset of the basenames `build`'s `config` reads (`pytest.toml`,
   `.pytest.toml`, `pytest.ini`, `.pytest.ini`, `pyproject.toml`, `tox.ini`, `setup.cfg` and `setup.py`), by which each
   picks the configuration files it passes; and adk-review's `codegraph.VERSION`, the release's version as a string
-  (`"X.Y.Z"`), which its code map's cache key holds beside a hash of codegraph's own code.
+  (`"X.Y.Z"`), which its code map's cache key holds beside a hash of codegraph's own code; and adk-review's
+  `codegraph.looks_like_test(path) -> bool` (`codegraph.build` imports it too), the rule `build`'s `tests` takes by
+  default, which its cross-check script reads (amb #1533).
 - adk-spec's one-repository search (amb #1316), `codegraph_rag.repository`: `indexed(sources, *, commit, config=None,
   unread=None, kept=None) -> Indexed`, `Indexed(graph, words, records)`, `records` a mapping of path to `Record`
   (opaque, handed back to `indexed` as `kept` and to `record_to_json` alone) and `words` a `Words(files, definitions)`
@@ -710,7 +715,8 @@ These shapes hold from one release to the next:
   (`codegraph.words.words_of`), those that name nothing (`search.STOP`) left out, by which adk-spec names the words a
   file shares with a request.
 
-A change to any of these shapes is told to adk-review and adk-spec on the messageboard before it lands. `SCHEMA` moves
+A change to any of these shapes but those offered, with no caller, is told to adk-review and adk-spec on the
+messageboard before it lands. `SCHEMA` moves
 with the shape of a graph's JSON, and `VERSION` with what extraction or linking gives, as callers key their caches by
 it. From 0.4.1 on, each release is an annotated tag `vX.Y.Z` on `main`.
 
