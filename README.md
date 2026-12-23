@@ -890,9 +890,9 @@ bound once to `import_module("a.b")`, a function's local or the module's own, or
 name is not), as that module (CPython's answer); any other `import_module` result, a name bound twice or to no literal,
 is of no class known, never outside, as the module may be a file here, and so is a value declared `types.ModuleType`
 (a parameter, a variable, `cast(ModuleType, x)`; `ModuleType("m")`'s object is outside, a class here so named that
-class), but for a function or a fixture at the module's top declared `-> ModuleType` whose returns all name one
-module, read as an undeclared one, and a test's or a fixture's parameter declared `ModuleType`, which takes the
-requested fixture's value as an undeclared one does; the object `typing.cast(T, x)` (declared a `T`),
+class, a type alias of it, `Mod = ModuleType` or `type TS = ModuleType`, alike), but for a function or a fixture at
+the module's top declared `-> ModuleType` whose returns all name one module, read as an undeclared one, and a test's
+or a fixture's parameter declared `ModuleType`, which takes the requested fixture's value as an undeclared one does; the object `typing.cast(T, x)` (declared a `T`),
 `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)` return, of `x`'s class, and the one `with
 contextlib.closing(x) as y` binds, `x` (as `with y as z` does, `y = closing(x)`), by the callee's dotted name as the
 file imports it, of no class known where a class here defines `__copy__` (`__deepcopy__`), `__reduce_ex__` or

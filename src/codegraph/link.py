@@ -1700,11 +1700,15 @@ class _Uses:
         parameter pytest fills with no fixture (ordinary code's), read as no use, called unresolved. A parameter
         declared `ModuleType` (uses.py's `classes`) is read by its declaration where that names a class, a class here
         among them, as any declared parameter is; else as an undeclared parameter is, by the fixture's value
-        (`_DECLARED_UNTYPED`)."""
+        (`_DECLARED_UNTYPED`). uses.py keeps every request declared by a name so (`_Walk._declared_request`): one not
+        `ModuleType` nor a type alias of it (`_declares_module`) is read as `_object` reads a declared local's, by the
+        use that declaration makes (review round 1 of 0.5.5: `fx: Mod`, `Mod = ModuleType`, read the class outside)."""
         nowhere = [] if read else [_NOWHERE]
         strict = bool(raw.patcher)
-        if raw.classes and (declared := self._class_of(path, raw.classes[0])) is not None:
-            return self._on(declared, raw.members, strict=strict, read=read)
+        if raw.classes and not self._declares_module(path, one := raw.classes[0]):
+            if one.root == "unknown":  # none: uses.py keeps a declaration it reads bound (`_candidate`)
+                return nowhere
+            return self._reach(path, replace(raw, root=one.root, chain=one.chain, at=one.at, classes=()), read=read)
         name = raw.chain[0]
         if not self.fixtures.asks(path, raw.user, name) or self.fixtures.unseen(path, raw.user, name):
             return nowhere
@@ -1990,7 +1994,12 @@ class _Uses:
         """`members` of an object a type alias names (`_aliased`): declared, `x: Alias`, each class's, a subclass's
         object maybe, as a declared union's members are read where the alias names two classes or more (`_joined`);
         made, `Alias()`, its one class's exactly, where the alias is the class itself, else of no class known, as
-        Python calls no `type` statement, union or `Optional` (TypeError, CPython 3.14)."""
+        Python calls no `type` statement, union or `Optional` (TypeError, CPython 3.14). Declared, an alias that names
+        `types.ModuleType` is of no class known, as a declaration of it is (`_DECLARED_UNTYPED`; review round 1 of
+        0.5.5: `x: Mod` read the class outside, each call `external`); made, `Mod("m")`, a module of no file,
+        outside."""
+        if dispatch and any(_module_type(cls) for cls, _only in aliased):
+            return [] if read else [_NOWHERE]
         if dispatch and len(aliased) > 1:
             return self._joined(((f"{itself}{cls}", True) for cls, _only in aliased), members, strict=strict, read=read)
         if dispatch or not aliased[0][1]:
@@ -2089,8 +2098,17 @@ class _Uses:
 
     def _declares_module(self, path: str, one: RawType) -> bool:
         """Whether a `RawType` declares the standard library's `types.ModuleType` (`_DECLARED_UNTYPED`), asked as
-        `_member` asks a use's (`_called`): one reading, so the two never part."""
-        return not one.exact and bool(self._called(path, one.chain, _DECLARED_UNTYPED))
+        `_member` asks a use's (`_called`): one reading, so the two never part; or a type alias that names it alone,
+        as deep as its chain goes (`_aliased`: `Mod = ModuleType`, `type TS = ModuleType`, review round 1 of 0.5.5)."""
+        if one.exact:
+            return False
+        if self._called(path, one.chain, _DECLARED_UNTYPED):
+            return True
+        reached = self._one_reach(path, one, one.chain)
+        if reached is None or reached[0] != "local" or self.kinds.get(reached[2]) != "variable":
+            return False
+        aliased = self._aliased(reached[2])
+        return bool(aliased) and all(_module_type(cls) for cls, _only in aliased)
 
     def _valued(self, variable: str) -> tuple[str, bool] | None:
         """What a variable's value is, read past it (`_members`): an object of one class (`_value`), or the class
@@ -2132,7 +2150,9 @@ class _Uses:
         """What each part of a type alias's value names (uses.py's `ALIASED`: the one class, or a union's each), with
         whether it was written as the class itself (`RawType.exact`) and whether it is another type alias, read in its
         place (`_alias_classes`): read by its name alone, no variable's value read on the way (`naming`), a class here
-        or outside (`_outside_class`), never a function's return or a module; none where any names neither."""
+        or outside (`_outside_class`, read as the class itself, so `types.ModuleType` is kept where a `type` statement
+        or a union names it, for `_declares_module` and `_through_alias` to read, review round 1 of 0.5.5), never a
+        function's return or a module; none where any names neither."""
         found: list[tuple[str, bool, bool]] = []
         naming, self.naming = self.naming, True
         try:
@@ -2144,7 +2164,7 @@ class _Uses:
                     found.append((symbol, one.exact, True))
                 elif status == "local" and self.kinds.get(symbol) == "class":
                     found.append((symbol, one.exact, False))
-                elif status == "external" and (held := self._outside_class(path, one)) is not None:
+                elif status == "external" and (held := self._outside_class(path, replace(one, exact=True))) is not None:
                     found.append((held[0], one.exact, False))
                 else:
                     return []
@@ -2166,9 +2186,10 @@ class _Uses:
     def _alias_class(self, symbol: str, *, made: bool) -> tuple[str, bool] | None:
         """The class of an object a type alias declares (`self.repo: Alias`) or makes (`Alias()`), and whether a
         subclass's object may be it: the alias's one class; none for a union's, as for a declared union's value, nor
-        for an object made by an alias Python does not call."""
+        for an object made by an alias Python does not call, nor for one an alias of `types.ModuleType` declares, as a
+        declaration of it is (`_DECLARED_UNTYPED`, review round 1 of 0.5.5)."""
         aliased = self._aliased(symbol)
-        if len(aliased) != 1 or (made and aliased[0][1]):
+        if len(aliased) != 1 or (made and aliased[0][1]) or (not made and _module_type(aliased[0][0])):
             return None
         return aliased[0][0], not made
 
@@ -2451,6 +2472,12 @@ def _classness(cls: str) -> tuple[str, str]:
     (`_ITSELF`, `_EITHER`), and what `Use.on` says of a member looked up on that value."""
     mark = cls[:1] if cls[:1] in (_ITSELF, _EITHER) else ""
     return cls[len(mark) :], _ON[mark]
+
+
+def _module_type(cls: str) -> bool:
+    """Whether a class as `_Uses._outside_class` names one is one a declaration of says no class (`_DECLARED_UNTYPED`):
+    the standard library's `types.ModuleType`, as a type alias names it (`_Uses._aliased`)."""
+    return cls[:1] == _OUTSIDE_CLASS and cls[1:] in _DECLARED_UNTYPED
 
 
 def _past(one: _Reach) -> bool:

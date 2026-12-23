@@ -187,7 +187,8 @@ class RawUse:
     lenient: bool = False
     #: Where root is `candidates`: each class an object the bindings that reach it may be of, as `RawType`s with no
     #: owner, `members` read on each in `link` (`_Uses._among`; adk-review's ask, amb #1234, codegraph 0.5.0). Where
-    #: root is `parameter`, a test's or a fixture's parameter declared `ModuleType`: that declaration (`MODULE_TYPE`).
+    #: root is `parameter`, a test's or a fixture's parameter declared by a name: that declaration, read in `link`
+    #: (`_Walk._declared_request`, `MODULE_TYPE`).
     classes: tuple[RawType, ...] = ()
     #: A call's arguments, as `model.Use` writes them (`_arguments`), and the use's last line, 0 for its first: a call's
     #: to the end of its arguments (codegraph 0.5.0, items 3 and 13, amb #1247).
@@ -552,7 +553,8 @@ class _Walk:
         annotation says; and for a fixture, what pytest passes (`FIXTURE_VALUE`): what it returns, or yields, read
         from `Iterator[T]`, `Generator[T, ...]` and their async kin. `-> Self` (typing's) is a method's own class, a
         subclass's object maybe. None named, no evidence; a function with no annotation, at the module's top, gives what
-        every `return` gives (`_undeclared`), and one declared `-> ModuleType` that too, apart (`MODULE_TYPE`)."""
+        every `return` gives (`_undeclared`), and one declared by a name that too, apart, for `link` to read where the
+        name is `ModuleType` or a type alias of it (`MODULE_TYPE`)."""
         if node.returns is None:
             return self._undeclared(body, node, qualname)
         scope, line = body.parent or body, node.lineno
@@ -567,16 +569,23 @@ class _Walk:
         found = [RawType(qualname, line, *held)] if called else []
         if _fixture(node, self.stored):
             found.append(RawType(f"{qualname}{FIXTURE_VALUE}", line, *held))
-        return found + self._module_returned(body, node, qualname, chain)
+        return found + self._module_returned(body, node, qualname, chain, held)
 
     def _module_returned(
-        self, body: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, qualname: str, chain: tuple[str, ...] | None
+        self,
+        body: _Scope,
+        node: ast.FunctionDef | ast.AsyncFunctionDef,
+        qualname: str,
+        chain: tuple[str, ...] | None,
+        held: _Given,
     ) -> list[RawType]:
-        """What a function at the module's top declared `-> ModuleType` returns, read as an undeclared return is
-        (`_undeclared`, every guard of it), each record's owner marked `MODULE_RETURN` (`MODULE_TYPE`). None for any
-        other declaration, `type[ModuleType]` among them, and for a method, whose override may return another
+        """What a function at the module's top declared by a name returns, read as an undeclared return is
+        (`_undeclared`, every guard of it), each record's owner marked `MODULE_RETURN`, for `link` to read where the
+        declaration is `ModuleType` or a type alias of it (`MODULE_TYPE`): an alias is read there alone, one imported
+        from another file among them (review round 1 of 0.5.5: `-> Mod`, `Mod = ModuleType`, read the class outside).
+        None for a type of Python's own, for `type[...]`, and for a method, whose override may return another
         module."""
-        if not chain or chain[-1] != MODULE_TYPE[-1] or "." in qualname:
+        if not chain or "." in qualname or held[0] == "python" or _CLASSNESS.intersection(chain):
             return []
         return [replace(one, owner=f"{one.owner}{MODULE_RETURN}") for one in self._undeclared(body, node, qualname)]
 
@@ -1283,12 +1292,15 @@ class _Walk:
                 declared.add(own[0])
         return (tuple(sorted(declared)), tuple(sorted(named))) if named else None
 
-    def _module_parameter(self, head: _Head, binder: _Scope, ways: list[_How]) -> RawType | None:
-        """The declaration of a test's or a fixture's parameter declared `ModuleType` (`MODULE_TYPE`), where it is the
-        one binding that reaches the load (`_requests`), its own signature's, never a local declared in the body. None
-        for any other."""
+    def _declared_request(self, head: _Head, binder: _Scope, ways: list[_How]) -> RawType | None:
+        """The declaration of a test's or a fixture's parameter declared by a name, where it is the one binding that
+        reaches the load (`_requests`), its own signature's, never a local declared in the body: `link` reads the
+        parameter by it, as `_object` would have, unless it is `ModuleType` or a type alias of it (`MODULE_TYPE`),
+        where it takes the fixture's value (`_Uses._requested`). An alias is read in `link` alone, one imported from
+        another file among them, so every such declaration is kept (review round 1 of 0.5.5: `fx: Mod`, `Mod =
+        ModuleType`, read the class outside). None for any other, `type[...]` among them."""
         how = ways[0] if len(ways) == 1 else None
-        if how is None or how[0] != "typed" or how[1][-1:] != MODULE_TYPE[-1:] or how[2] is not binder.parent:
+        if how is None or how[0] != "typed" or how[2] is not binder.parent or _MARKS.intersection(how[1]):
             return None
         return self._candidate(how) if _requests(binder, head[0], ways, self.stored) else None
 
@@ -1297,9 +1309,12 @@ class _Walk:
     ) -> RawUse | None:
         """A member of an object of the class every binding that reaches it gives (`_typed`), or, where each gives a
         declared class but they give two or more, of each (`_classes`); `_UNCLASSED` where any gives none. A test's or
-        a fixture's parameter declared `ModuleType` is a request, its declaration kept (`_module_parameter`)."""
-        if (declared := self._module_parameter(head, binder, ways)) is not None:
-            return RawUse(*head, "parameter", chain[:1], members=chain[1:], dispatch=True, classes=(declared,))
+        a fixture's parameter declared by a name is a request, its declaration kept (`_declared_request`), its object
+        an object of the class where `link` reads it by that, as `_object` writes a plain declaration's (`on`)."""
+        if (declared := self._declared_request(head, binder, ways)) is not None:
+            return RawUse(
+                *head, "parameter", chain[:1], members=chain[1:], dispatch=True, classes=(declared,), on="object"
+            )
         if (typed := _typed(ways)) is not None:
             return self._object(head, *typed, chain[1:], call)
         if classes := self._classes(ways):
@@ -1824,15 +1839,18 @@ def _typed(ways: list[_How]) -> tuple[tuple[str, ...], tuple[tuple[_Scope, int],
 #: what it returns, or what it yields (`_Walk._returned`).
 FIXTURE_VALUE = ".<fixture>"
 #: The standard library's class whose declaration says only "a module", by its dotted name's parts, read here by its
-#: last name as written and in `link` by the file's imports (`link._DECLARED_UNTYPED`): a value declared so is of no
-#: class known there, and a function at the module's top declared `-> ModuleType` gives what its returns give, read as
-#: an undeclared return is (`_Walk._module_returned`, `link._Uses._module_returned`), as does a test's or a fixture's
-#: own parameter declared so, which takes the fixture's value pytest passes (`_Walk._module_parameter`,
-#: `link._Uses._requested`). The read-only audit of 2026-12-23, P2: adk-review's module fixtures, each declared so and
-#: each request of them too, read every call `external`, where the same fixture with no annotation reached the module.
+#: last name as written and in `link` by the file's imports (`link._DECLARED_UNTYPED`), a type alias of it too
+#: (`Mod = ModuleType`, `type TS = ModuleType`, review round 1 of 0.5.5): a value declared so is of no class known
+#: there, and a function at the module's top declared `-> ModuleType` gives what its returns give, read as an
+#: undeclared return is (`_Walk._module_returned`, `link._Uses._module_returned`), as does a test's or a fixture's own
+#: parameter declared so, which takes the fixture's value pytest passes (`_Walk._declared_request`,
+#: `link._Uses._requested`). Here an alias is not known, so each function declared by a name keeps what its returns
+#: give, and each request declared by a name its declaration, for `link` to read. The read-only audit of 2026-12-23,
+#: P2: adk-review's module fixtures, each declared so and each request of them too, read every call `external`, where
+#: the same fixture with no annotation reached the module.
 MODULE_TYPE = ("types", "ModuleType")
 #: What follows a function's or a fixture value's owner in a `RawType`'s owner for what its returns give where it is
-#: declared `-> ModuleType` (`MODULE_TYPE`). No qualified name holds it.
+#: declared by a name, read where that is `ModuleType` or an alias of it (`MODULE_TYPE`). No qualified name holds it.
 MODULE_RETURN = ".<module>"
 #: The generators' types whose first argument is what a generator yields: what pytest passes from a yield fixture.
 _YIELDING = frozenset({"Iterator", "Iterable", "Generator", "AsyncIterator", "AsyncIterable", "AsyncGenerator"})
@@ -1856,6 +1874,9 @@ CLASS_OF, EITHER_OF = "<class>", "<class?>"
 #: `link` reads the variable's own value's class, never the name as a class; no name can be it.
 VALUE_OF = "<value>"
 _CLASSNESS = frozenset({CLASS_OF, EITHER_OF})
+#: What a declared type's chain may hold past its dotted name: what its value is, or a `with`'s `__enter__` (a
+#: declared request's is read by its dotted name alone, `_Walk._declared_request`).
+_MARKS = _CLASSNESS | _ENTERING
 #: The decorators, by their last name as written, that leave a method's first parameter what it is: its object, or for
 #: `classmethod` its class (`_Scope.receives`). Any other may make it either (a class property, a hybrid method).
 _RECEIVING = frozenset(

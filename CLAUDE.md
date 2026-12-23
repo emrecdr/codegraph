@@ -503,11 +503,15 @@ empty): a patch's target, checked by patching it under CPython.
   for a use and a declared return alike; the read-only audit of 2026-12-23, P2: a parameter, a variable, an attribute,
   `cast(ModuleType, x)`, a declared return), a member's call unresolved and a read no use, never `external`; a
   constructor's object, `ModuleType("m")`, a module of no file, outside as before, and a class here named `ModuleType`
-  that class. A function or a fixture at the module's top declared `-> ModuleType` (by its last name as written) is
-  read as an undeclared one is, where every return names one module (`uses.MODULE_RETURN`, `_Uses._module_returned`),
-  and a test's or a fixture's own parameter declared so takes the requested fixture's value as an undeclared one does
-  (`uses._Walk._module_parameter`, its declaration kept in `RawUse.classes` for a class here: adk-review declares each
-  request of its module fixtures `azure: ModuleType`). What `typing.cast(T, x)`, `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)`
+  that class. A function or a fixture at the module's top declared `-> ModuleType` is read as an undeclared one is,
+  where every return names one module (`uses.MODULE_RETURN`, `_Uses._module_returned`), and a test's or a fixture's
+  own parameter declared so takes the requested fixture's value as an undeclared one does (`_Uses._requested`:
+  adk-review declares each request of its module fixtures `azure: ModuleType`). A type alias of it (`Mod =
+  ModuleType`, `TA: TypeAlias = ModuleType`, `type TS = ModuleType`, an alias of one, one imported) declares the same
+  (`link._module_type`, `_Uses._declares_module`; review round 1 of 0.5.5: each read the class outside, `external`),
+  and `Mod("m")` makes a module of no file, outside: uses.py knows no alias, so it keeps what each function at the
+  module's top declared by a name returns, and each request declared by a name its declaration in `RawUse.classes`
+  (`uses._Walk._declared_request`), which link reads as a declared local's where it is no `ModuleType`. What `typing.cast(T, x)`, `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)`
   return is of the argument's class (`cast`'s declared `T`, a declaration), and `with contextlib.closing(x) as y` binds
   `x` (`closing(x)` itself is a `closing` object), as does `with y as z` over a name bound once to `closing(x)`
   (`uses._Walk._element`, review round 1 of 0.5.2: read as the `closing` object's, outside), each by CPython 3.14: read

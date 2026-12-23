@@ -415,3 +415,99 @@ def test_a_request_declared_module_type_takes_the_fixture_s_value_as_an_undeclar
         ("test_given", "given.run", "unresolved", ""),
         ("test_here", "declared.run", "local", "pkg/kinds.py::ModuleType.run"),
     ]
+
+
+def test_a_type_alias_of_module_type_declares_as_module_type_does() -> None:
+    """Review round 1 of 0.5.5: a type alias of `types.ModuleType` (`Mod = ModuleType`, `TA: TypeAlias = ModuleType`,
+    `type TS = ModuleType`, an alias of one, one imported from another file) declares what `ModuleType` itself does:
+    a value of no class known, a member's call unresolved and a member read no use, never `external`; a function at the
+    module's top declared so gives the module its returns name; a test's or a fixture's parameter declared so takes the
+    fixture's value. Read as the class outside, each call was `external` where CPython 3.14 and pytest 9.2 run
+    `pkg.m.run`, a file here. `Mod("x")` makes a module of no file, outside as `ModuleType("x")` is; a `type`
+    statement is none Python calls."""
+    aliases = "Mod = ModuleType\nTA: TypeAlias = ModuleType\ntype TS = ModuleType\nAgain = Mod\n"
+    g = graph(
+        {
+            "pkg/__init__.py": "",
+            "pkg/m.py": "def run():\n    return 1\nNAME = 'm'\n",
+            "pkg/kinds.py": "from types import ModuleType\nfrom typing import TypeAlias\n" + aliases,
+            "pkg/load.py": "import importlib\nfrom types import ModuleType\nfrom typing import TypeAlias\n"
+            + aliases
+            + "def mod() -> Mod:\n    return importlib.import_module('pkg.m')\n"
+            "def ta() -> TA:\n    return importlib.import_module('pkg.m')\n"
+            "def ts() -> TS:\n    return importlib.import_module('pkg.m')\n"
+            "def again() -> Again | None:\n    return importlib.import_module('pkg.m')\n"
+            "def a(x: Mod, y: TA, z: TS, w: Again):\n    x.run()\n    y.run()\n    z.run()\n    w.run()\n"
+            "    print(x.NAME)\n"
+            "def use():\n    mod().run()\n    ta().run()\n    ts().run()\n    again().run()\n"
+            "    Mod('x').run()\n    TS('x').run()\n",
+            "pkg/here.py": "import importlib\nfrom pkg.kinds import Mod, TS\n"
+            "def load() -> Mod:\n    return importlib.import_module('pkg.m')\n"
+            "def use(given: Mod, typed: TS):\n    load().run()\n    given.run()\n    typed.run()\n",
+            "tests/conftest.py": "import importlib\nimport pytest\nfrom pkg.kinds import Mod, TS\n"
+            "@pytest.fixture\ndef fx() -> Mod:\n    return importlib.import_module('pkg.m')\n"
+            "@pytest.fixture\ndef st() -> TS:\n    return importlib.import_module('pkg.m')\n",
+            "tests/test_a.py": "from pkg.kinds import Mod, TS\n"
+            "def test_it(fx: Mod, st: TS):\n    fx.run()\n    st.run()\n",
+        }
+    )
+    found = [
+        (one.path, one.name, one.status, one.symbol) for one in g.uses if one.kind == "call" and ".run" in one.name
+    ]
+    run = "pkg/m.py::run"
+    assert not [one for one in g.uses if one.name == "x.NAME"]
+    assert found == [
+        ("pkg/here.py", "load().run", "local", run),
+        ("pkg/here.py", "given.run", "unresolved", ""),
+        ("pkg/here.py", "typed.run", "unresolved", ""),
+        ("pkg/load.py", "x.run", "unresolved", ""),
+        ("pkg/load.py", "y.run", "unresolved", ""),
+        ("pkg/load.py", "z.run", "unresolved", ""),
+        ("pkg/load.py", "w.run", "unresolved", ""),
+        ("pkg/load.py", "mod().run", "local", run),
+        ("pkg/load.py", "ta().run", "local", run),
+        ("pkg/load.py", "ts().run", "local", run),
+        ("pkg/load.py", "again().run", "local", run),
+        ("pkg/load.py", "Mod().run", "external", ""),
+        ("pkg/load.py", "TS().run", "unresolved", ""),
+        ("tests/test_a.py", "fx.run", "local", run),
+        ("tests/test_a.py", "st.run", "local", run),
+    ]
+
+
+def test_a_request_declared_by_a_class_reads_its_declaration_as_before() -> None:
+    """Review round 1 of 0.5.5: a test's or a fixture's parameter declared by a name is kept a request, so that `link`
+    reads a type alias of `ModuleType` by the fixture's value; any other declaration reads as before, by its class: a
+    class here (a subclass's override dispatched), an alias of one, a union alias (each class's), a class outside,
+    and a name bound nowhere (no class known); a patch of a member the class defines reads it, and one told to let a
+    missing target be runs, no use. A guard: the same before and after."""
+    g = graph(
+        {
+            "pkg/__init__.py": "",
+            "pkg/repo.py": "class Repo:\n    def save(self):\n        pass\nclass Sub(Repo):\n    def save(self):\n"
+            "        pass\nclass Other:\n    def save(self):\n        pass\nAlias = Repo\nBoth = Repo | Other\n",
+            "tests/conftest.py": "import pytest\nfrom pkg.repo import Repo\n"
+            "@pytest.fixture\ndef repo() -> Repo:\n    return Repo()\n",
+            "tests/test_a.py": "import json\nfrom pkg.repo import Repo, Alias, Both\n"
+            "def test_it(repo: Repo, alias: Alias, both: Both, outside: json.JSONDecoder, nowhere: Missing):\n"
+            "    repo.save()\n    alias.save()\n    both.save()\n    outside.decode()\n    nowhere.go()\n"
+            "def test_patch(repo: Repo, monkeypatch):\n    monkeypatch.setattr(repo, 'gone', 1, raising=False)\n"
+            "    monkeypatch.setattr(repo, 'save', 1)\n",
+        }
+    )
+    found = [
+        (one.user, one.name, one.kind, one.status, one.symbol, one.candidates, one.dispatch, one.on)
+        for one in g.uses
+        if one.path == "tests/test_a.py" and "." in one.name and one.kind in ("call", "read")
+    ]
+    save, other = "pkg/repo.py::Repo.save", "pkg/repo.py::Other.save"
+    assert found == [
+        ("test_it", "repo.save", "call", "local", save, (), True, "object"),
+        ("test_it", "alias.save", "call", "local", save, (), True, "object"),
+        ("test_it", "both.save", "call", "ambiguous", "", (other, save), True, "object"),
+        ("test_it", "outside.decode", "call", "external", "", (), False, ""),
+        ("test_it", "nowhere.go", "call", "unresolved", "", (), False, ""),
+        ("test_patch", "monkeypatch.setattr", "call", "external", "", (), False, ""),
+        ("test_patch", "monkeypatch.setattr", "call", "external", "", (), False, ""),
+        ("test_patch", "repo.save", "read", "local", save, (), True, ""),
+    ]
