@@ -10,8 +10,8 @@ The workspace is the one the server was started for, and no tool names another: 
 otherwise point the server at any folder of the person's (adk-spec's MCP server, after its outside audit). Each call
 reads the workspace again, from the cache where nothing changed (1.5 s for 20 repositories, measured), so an answer is
 never older than the call; calls that come together share one open (`workspace.Opener`), as each tool runs on a
-worker thread and Claude Code sends read-only tools in parallel. Thirteen tools, each a few words for the agent to
-choose by (Anthropic's "Writing effective tools for agents"); every answer is text alone (`_TextServer`), under 24,000
+worker thread and Claude Code sends read-only tools in parallel. Each tool is a few words for the agent to choose by
+(Anthropic's "Writing effective tools for agents"); every answer is text alone (`_TextServer`), under 24,000
 characters, saying what it left out, each list of it cut on its own and paged with `limit` and `offset` (the audit of
 0.4.0: "ask a narrower question" could not be followed)."""
 
@@ -31,6 +31,8 @@ from . import clones, query, render
 from .cli import (
     BUDGET_LEAST,
     BUDGET_MOST,
+    BUMP,
+    BUMP_DEPENDENCY,
     CALLEES_IN_TESTS,
     CALLEES_TRANSITIVE,
     CALLERS_IN_TESTS,
@@ -80,7 +82,8 @@ uses); callers says who calls a definition, directly or on through its callers, 
 reads it as a value; callees says what it calls, directly or on down; impact given changed definitions says, beside
 the files, the definitions that may run or use them and the methods overriding them; impact_of_diff reads the change
 from git's diff (the uncommitted work, or a range of commits) and answers as impact, by the definitions its changed
-lines touch; workspace lists the repositories, their dependencies and what could not be followed; duplicates,
+lines touch; pin_bump says what the next bump of a consumer's git pin breaks in its code (breaking changes, each with
+its file and line); workspace lists the repositories, their dependencies and what could not be followed; duplicates,
 duplicate_groups and similar_code give copies of code and code like a definition, as leads with scores, never as links.
 Every answer says what it is at least of: a call that resolves to no definition is counted there, and named like the
 definition asked of, listed as a possible caller, never as a caller. Each list of an answer shows its first lines and
@@ -116,7 +119,7 @@ class _TextServer(MCPServer):
 
 
 def build_server(root: Path) -> MCPServer:
-    """The server for the workspace at `root`, with its thirteen tools."""
+    """The server for the workspace at `root`, with its tools."""
     server = _TextServer(name="codegraph", instructions=INSTRUCTIONS)
     opener = Opener(root)
 
@@ -241,6 +244,7 @@ def build_server(root: Path) -> MCPServer:
 
     _callees_tool(server, opened)
     _diff_tool(server, opened)
+    _bump_tool(server, opened)
     _clone_tools(server, opened)
     return server
 
@@ -290,6 +294,29 @@ def _diff_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     ) -> str:
         found = _asked(query.impact_of_diff, opened(), repo, base)
         return render.bounded(render.diff(found, render.Page(limit, offset, detailed)))
+
+
+def _bump_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
+    """What the next bump of a consumer's git pins breaks in its code (`query.bump`): before a change to the API
+    adk-spec and adk-review read, the owner told both on the messageboard by hand (the read-only audit of
+    2026-12-23). Its description starts with the words an agent searches by."""
+
+    @server.tool(
+        description=f"Breaking changes on the next pin bump: {BUMP}. Read by codegraph's diff of the consumer's graph "
+        "with the dependency at the pinned commit (from git) and as it is now, uncommitted work too: uses and imports "
+        "of what the bump removes, calls whose arguments no longer fit, imports of a name no longer bound; apart, "
+        "leads that may break. A pin by a folder, an index or a URL is not checked, and a pinned commit this clone "
+        "lacks is said, never guessed. At least: the files not parsed, at the pin and now.",
+        annotations=READS,
+    )
+    def pin_bump(
+        consumer: Annotated[str, Field(description="The consumer repository's name, as `workspace` lists it")],
+        dependency: Annotated[str | None, Field(description=BUMP_DEPENDENCY)] = None,
+        limit: Lines = render.LINES,
+        offset: Offset = 0,
+    ) -> str:
+        found = _asked(query.bump, opened(), consumer, dependency)
+        return render.bounded(render.bump(found, render.Page(limit, offset)))
 
 
 def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:

@@ -57,6 +57,13 @@ DIFF = (
     "as added; another revision to compare the work with; or A..B for the commits after A up to B"
 )
 
+#: What `bump` and the MCP tool `pin_bump` answer, and what their dependency names, in one wording.
+BUMP = (
+    "what bumping a consumer's git pins to each workspace repository as it is now breaks in the consumer's code, each "
+    "with its file and line"
+)
+BUMP_DEPENDENCY = "the dependency whose pin to check; every pin the consumer holds where none is given"
+
 
 def main(argv: Sequence[str] | None = None) -> int:
     for stream in (sys.stdout, sys.stderr):  # cp1252 on Windows through a pipe raised UnicodeEncodeError (round 2)
@@ -104,13 +111,8 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
     match args.command:
         case "repos":
             return workspace.repos, render.repos(workspace), DONE
-        case "dependents":
-            found, undeclared = query.dependents(workspace, args.repo)
-            return (
-                {"dependents": found, "undeclared": undeclared},
-                render.dependents(args.repo, found, undeclared),
-                DONE,
-            )
+        case "dependents" | "bump":
+            return _pin_answer(workspace, args)
         case "impact":
             return _impact_answer(workspace, args)
         case "connections":
@@ -137,6 +139,16 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
 def _page(args: argparse.Namespace) -> render.Page:
     """The lines each list of the answer shows, as the command's options ask."""
     return render.Page(args.limit, args.offset, getattr(args, "detailed", False))
+
+
+def _pin_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
+    """The questions of pins, apart from `answer` (its branches passed the limit once `bump` joined): who depends on a
+    repository, and what the next bump of a consumer's pins breaks."""
+    if args.command == "bump":
+        found = query.bump(workspace, args.consumer, args.dependency)
+        return found, render.bump(found, _page(args)), DONE
+    held, undeclared = query.dependents(workspace, args.repo)
+    return {"dependents": held, "undeclared": undeclared}, render.dependents(args.repo, held, undeclared), DONE
 
 
 def _call_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
@@ -189,9 +201,9 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=program("codegraph-rag", "codegraph_rag"),
         description="Questions about several repositories' Python code: who depends on what, what a change reaches, "
-        "how one file reaches another, every connection of a file or a definition, who calls a definition and what it "
-        "calls, where "
-        "a question's answer is in the code, and the copies of code and code like a definition.",
+        "what the next pin bump breaks, how one file reaches another, every connection of a file or a definition, who "
+        "calls a definition and what it calls, where a question's answer is in the code, and the copies of code and "
+        "code like a definition.",
     )
     parser.add_argument("-C", "--workspace", type=Path, help="the folder that holds the repositories")
     parser.add_argument("--json", action="store_true", help="answer as JSON")
@@ -215,6 +227,10 @@ def _parser() -> argparse.ArgumentParser:
     impact.add_argument("--commit", default="", help="the change's commit, to tell whether each pin holds it")
     _paging(impact, detailed=True)
     impact.add_argument("--diff", nargs="?", const="HEAD", metavar="REV", help=DIFF)
+    bumped = commands.add_parser("bump", help=f"breaking changes on the next pin bump: {BUMP}")
+    bumped.add_argument("consumer", help="the consumer repository's name")
+    bumped.add_argument("dependency", nargs="?", help=BUMP_DEPENDENCY)
+    _paging(bumped, detailed=False)
     path = commands.add_parser("path", help="the chain of imports from one file (or definition) to another")
     path.add_argument("source", help="repo/path, or repo/path::Name")
     path.add_argument("target", help="repo/path, or repo/path::Name")

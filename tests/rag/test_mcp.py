@@ -1,5 +1,5 @@
-"""The MCP server, where its optional extra is installed: thirteen read-only tools over the workspace it was started
-for, each answering in text, and a repository not in the workspace a tool error, never a crash."""
+"""The MCP server, where its optional extra is installed: its read-only tools over the workspace it was started for,
+each answering in text, and a repository not in the workspace a tool error, never a crash."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from codegraph_rag import cli, discover, query
 from codegraph_rag.mcp_server import build_server
 
 
-def test_thirteen_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
+def test_the_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> None:
     server = build_server(editable(tmp_path))
 
     async def asked() -> tuple[list[str], str, str, str]:
@@ -43,6 +43,7 @@ def test_thirteen_read_only_tools_answer_over_the_workspace(tmp_path: Path) -> N
         "impact",
         "impact_of_diff",
         "import_path",
+        "pin_bump",
         "similar_code",
         "workspace",
     ]

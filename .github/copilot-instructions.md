@@ -18,7 +18,8 @@ told to both on the messageboard before it lands, and each release is an annotat
 `codegraph_rag` (`src/codegraph_rag`, the same distribution) answers questions about several repositories at once from
 codegraph's graphs: who depends on a repository and at which pin, what a change reaches across them and when (by file,
 and by definition given changed definitions; apart, the tests and documents naming the changed code and the files that
-usually change with it; the change given by its files or read from git's diff, `impact_of_diff`), how one file reaches
+usually change with it; the change given by its files or read from git's diff, `impact_of_diff`), what the next bump
+of a consumer's git pin breaks in its code (`bump`, by codegraph's `diff`), how one file reaches
 another, every connection of a file, a definition, a folder or a
 repository, typed and both ways, its calls and uses among them (`connections`, whose list of groups is where more kinds
 slot in), who calls a definition (`callers`) and what it calls (`callees`), where the code a question names is, each
@@ -369,7 +370,9 @@ by patching it under CPython.
   `log.showSignature` runs its own `gpg.program`, no revision read as an option, no link followed; a diff read by git's
   plumbing, `diff-index` and `diff-tree`, never `git diff`, which rewrote the index, with every filter driver turned
   off, no submodule asked, no missing blob fetched (`protocol.allow=never`) and no program a diff driver names, each
-  probed in `tests/rag/test_diff.py`); it writes only `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules,
+  probed in `tests/rag/test_diff.py`; a pinned commit's files, for `bump`, by `ls-tree` and one `cat-file --batch` with
+  the same guards, `discover.read_at`, probed in `tests/rag/test_bump.py`); it writes only
+  `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules,
   and a cache an open reads past what a reader takes (`LOAD_MAX_BYTES`), built again at every open, is a `cache` finding
   (`cache.past_cap`). All its I/O is in `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a
   second working tree of a repository is skipped, and a child folder that may not be searched for `.git`, or a
@@ -399,6 +402,15 @@ by patching it under CPython.
   prefix), every file of codegraph's configuration names (`config.NAMES`) git lists, at any depth, passed as `config`
   and held in its label, so an edit to one builds it again; what crosses repositories comes from one more build of a
   consumer with its dependencies' library files, their package roots `installed` on its path.
+- What a pin's next bump breaks (`query.bump`, the read-only audit of 2026-12-23): that one build (`link.closure`) made
+  twice, with the dependency's library at the pinned commit from git's objects (`discover.read_at`, its exports read
+  there, the manifest's rules as at the open, `Workspace.members`) and as read now, uncommitted work included;
+  codegraph's `diff` of the two gives the answer, never a rule of this package's: its records on the consumer's files
+  (`Break`), broken uses and imports, misfits and missing imports, and apart, as leads, `ambiguous` and
+  `possibly_broken`. A pin whose library at its commit is the one read now has nothing to check, and builds nothing; a
+  commit the clone lacks, and a pin by a folder, an index or a URL, is `not checked`, said, never guessed. At least:
+  the files the builds could not parse, now and at the pin, and the consumer's `off_path` finding. No cache file
+  (measured: 2.3 s and 3.8 s a check on adk-spec and adk-review).
 - Never guess: two repositories that answer stay ambiguous; an undeclared import is a finding, never a link; a
   repository's imports read as outside that a file of its own would answer (`Graph.off_path`), but those a link follows,
   are one `off_path` finding a repository, a lead every answer that follows imports is at least of (`query.FOLLOWED`),

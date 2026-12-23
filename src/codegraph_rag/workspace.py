@@ -67,6 +67,9 @@ class Workspace:
     use_cache: bool = field(default=False, repr=False)
     uses: tuple[Use, ...] = field(default=(), repr=False)
     docs_labels: dict[str, str] = field(default_factory=dict, repr=False)
+    #: Each repository as `discover` found it, by name: its folder and what the manifest withholds, exports and carves
+    #: out of it, so a read of it at a pinned commit (`discover.read_at`, `query.bump`) reads as the open did.
+    members: dict[str, discover.Member] = field(default_factory=dict, repr=False)
 
     @classmethod
     def open(
@@ -110,7 +113,8 @@ class Workspace:
         leads = _off_path(graphs, links)
         findings = tuple(sorted({*skipped, *named, *renamed, *found, *leads, *_capped(root, graphs, use_cache)}))
         labels = {source.member.name: source.docs_label for source in sources}
-        return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses, labels)
+        members = {source.member.name: source.member for source in sources}
+        return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses, labels, members)
 
     @Once
     def tests(self) -> frozenset[str]:

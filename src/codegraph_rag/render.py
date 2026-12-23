@@ -19,7 +19,10 @@ from .model import Finding, escaped, file_of, name_of, repo_of
 from .query import (
     _SOONEST,
     CHANGED,
+    CHECKED,
     WRITTEN,
+    Break,
+    Bump,
     Callees,
     Callers,
     CoChange,
@@ -29,6 +32,7 @@ from .query import (
     Edge,
     Entry,
     Impact,
+    PinCheck,
     Reached,
     RepoImpact,
     Step,
@@ -556,3 +560,42 @@ def diff(found: DiffImpact, page: Page = PAGE) -> str:
     if found.impact is None:
         return "\n".join([*lines, "", "Nothing to follow: no Python file the graph holds changes a line of code."])
     return "\n".join([*lines, "", impact(found.impact, page)])
+
+
+#: The label of the records a pin's next bump may break: leads, never breaks.
+BUMP_LEADS = "may break (leads: a candidate gone, or a call no graph resolves; check them)"
+
+
+def bump(found: Bump, page: Page = PAGE) -> str:
+    """What the next pin bump breaks in a consumer: the counts and each pin's line first, with what was compared or why
+    it was not, then what the answer is at least of, then each checked pin's breaks and, apart, the records it may
+    break, under their own label, each list cut on its own (`Page`)."""
+    checked = [one for one in found.pins if one.checked == CHECKED]
+    breaks = sum(len(one.breaks) for one in found.pins)
+    leads = sum(len(one.leads) for one in found.pins)
+    lines = [
+        f"What the next pin bump breaks in {found.consumer}: {len(found.pins)} pin(s), {len(checked)} checked, "
+        f"{breaks} break(s), {leads} lead(s)"
+    ]
+    lines += [f"- {_pin_check(one)}" for one in found.pins] or [f"- {found.consumer} pins no workspace repository"]
+    lines += _at_least(found.unknown, "read", page)
+    for one in checked:
+        at = f"{one.pin.dependency} at {one.commit[:12]}"
+        lines += _listed(f"Breaks on the next bump of {at}", [f"  {_break(each)}" for each in one.breaks], page)
+        lines += _listed(f"{at}, {BUMP_LEADS}", [f"  {_break(each)}" for each in one.leads], page)
+    return "\n".join(lines)
+
+
+def _pin_check(one: PinCheck) -> str:
+    """A pin's line: the dependency, how it is pinned, and what its check found, or why there was none."""
+    pin = one.pin
+    head = f"{pin.dependency}, by {pin.kind}{f' at {pin.rev[:12]}' if pin.rev else ''}{_group(pin.group)}"
+    if one.checked != CHECKED:
+        return f"{head}: {one.checked} ({one.why})"
+    counted = f"{len(one.breaks)} break(s), {len(one.leads)} lead(s)" if one.breaks or one.leads else "no break found"
+    return f"{head}: {counted}; {one.why}"
+
+
+def _break(one: Break) -> str:
+    """A record a bump breaks, as evidence: `path:line`, the name as written, and what breaks it."""
+    return f"{one.file}:{one.line} {one.name}: {one.detail}"

@@ -2,8 +2,9 @@
 read, never written: its Python and Markdown files as git lists them (tracked, and untracked but not ignored), and the
 files that say how its code runs, at any depth (codegraph's `config.NAMES`); its pyproject.toml and uv.lock; once
 an impact asks, which Python files its last commits changed (`history`); and, once a diff is asked, git's diff of
-its work or of a range, with the blobs it names (`diff`, `blobs`); and, for a git pin by a name no repository has now,
-its pyproject.toml at the pinned commit (`pyprojects`). git runs with no optional lock, `core.fsmonitor`
+its work or of a range, with the blobs it names (`diff`, `blobs`); for a git pin by a name no repository has now,
+its pyproject.toml at the pinned commit (`pyprojects`); and, once a pin's next bump is asked, the dependency's Python
+files and pyproject.toml at the pinned commit (`read_at`). git runs with no optional lock, `core.fsmonitor`
 off and no transport (`_GIT`: a partial clone's fetch of a missing blob ran its own `core.sshCommand`, 0.4.1), and
 never as `git status`, which rewrites the index and runs the repository's own hooks and filters (the code review of
 0.3.0); `diff` runs git's plumbing alone, never `git diff`, which rewrote the index, every filter driver turned off
@@ -606,7 +607,13 @@ def blobs(root: Path, names: Iterable[str]) -> dict[str, str]:
 
 
 def _batch(root: Path, names: list[str]) -> list[str | None] | None:
-    """Each named object's text, in the order asked, by one `cat-file --batch` on a pipe of its own, None for one git
+    """Each named object's text, in the order asked, as `git` decodes it (`_objects`)."""
+    found = _objects(root, names)
+    return None if found is None else [None if one is None else one.decode("utf-8", "replace") for one in found]
+
+
+def _objects(root: Path, names: list[str]) -> list[bytes | None] | None:
+    """Each named object's bytes, in the order asked, by one `cat-file --batch` on a pipe of its own, None for one git
     has not or that is no blob; None for all where git ends whole, as it does at a blob a partial clone lacks (exit 128,
     probed with git 2.56), or gives other than one answer a name."""
     if not names:
@@ -616,21 +623,90 @@ def _batch(root: Path, names: list[str]) -> list[str | None] | None:
     return found if len(found) == len(names) else None
 
 
-def _batched(out: bytes) -> list[str | None]:
+def _batched(out: bytes) -> list[bytes | None]:
     """`cat-file --batch`'s answers, in order: an object as `<id> <type> <size>`, a line, then its bytes and a newline,
-    decoded as `git` decodes, None where it is no blob; `<name> missing` for one git has not, None."""
-    found: list[str | None] = []
+    None where it is no blob; `<name> missing` for one git has not, None."""
+    found: list[bytes | None] = []
     at = 0
     while at < len(out):
         end = out.index(b"\n", at)
         head, at = out[at:end].split(b" "), end + 1
         if len(head) == 3:
             size = int(head[2])
-            found.append(out[at : at + size].decode("utf-8", "replace") if head[1] == b"blob" else None)
+            found.append(out[at : at + size] if head[1] == b"blob" else None)
             at += size + 1
         else:
             found.append(None)
     return found
+
+
+def read_at(member: Member, revision: str) -> Source | None:
+    """A repository's Python files and its pyproject.toml as they are at the commit `revision` names, from git's
+    objects alone, read as `read` reads the working tree: what a git pin installs (`query.bump`). The names an answer
+    cannot print are left out and said (`_printable`), and the files the manifest withholds and the folders that are
+    repositories of their own are as there (`_listed_files`). `ls-tree` lists the commit's tree from the repository's
+    folder (a package of a monorepo reads its own) and one `cat-file --batch` reads the blobs, with `blobs`' guards: no
+    filter or textconv runs and no blob a partial clone lacks is fetched (`_GIT`); where the batch ends whole at one,
+    each is read alone, and the one git has not here is said unread (`MISSING_BLOB`), as are a link (never followed)
+    and a file not UTF-8, as `_text` says them. None where `revision` names no commit git has here (a pin never fetched
+    in this clone) or reads as an option; the source's `commit` is the whole id it names."""
+    found = (
+        git(member.root, "rev-parse", "--verify", "-q", f"{revision}^{{commit}}")
+        if _REVISION.fullmatch(revision)
+        else None
+    )
+    if not found:
+        return None
+    commit = found.strip()
+    listed = git(member.root, "ls-tree", "-r", "-z", "--end-of-options", commit, errors="surrogateescape")
+    if listed is None:
+        return None
+    entries = {path: head.split(" ") for head, _, path in (one.partition("\t") for one in listed.split("\0")) if path}
+    names, said = _printable(member, "\0".join(entries))
+    files: dict[str, str] = {}
+    unread: dict[str, str] = {}
+    top = entries.get("pyproject.toml", ["", ""])
+    wanted = ["pyproject.toml"] if top[1] == "blob" and top[0] != _LINK_MODE else []
+    for path, why in _listed_files(member, names, lambda path: path.endswith(PYTHON) and entries[path][1] == "blob"):
+        if why or entries[path][0] == _LINK_MODE:
+            unread[path] = why or LINK
+        else:
+            wanted.append(path)
+    for path, raw in zip(wanted, _contents(member.root, [entries[path][2] for path in wanted]), strict=True):
+        text = _decoded(raw) if raw is not None else _Unread(MISSING_BLOB)
+        if isinstance(text, str):
+            files[path] = text
+        else:
+            unread[path] = text.why
+    pyproject = files.pop("pyproject.toml", None) if "pyproject.toml" in wanted else None
+    unread.pop("pyproject.toml", None)
+    return Source(member, commit, files, unread, pyproject, findings=said)
+
+
+#: A link's mode in a tree: never followed, as `_text` says.
+_LINK_MODE = "120000"
+#: Why a file is never read: a link, which could lead out of the repository.
+LINK = "a link, never followed"
+#: Why a file of a commit is not read: a blob a partial clone lacks, never fetched (`_GIT`).
+MISSING_BLOB = "git has not its text here (a partial clone's blob, never fetched)"
+
+
+def _contents(root: Path, names: list[str]) -> list[bytes | None]:
+    """Each blob's bytes, by one `cat-file --batch` (`_objects`); where it ends whole, as at a blob a partial clone
+    lacks, each read alone, so that one is its own alone, as `blobs` reads them."""
+    found = _objects(root, names)
+    if found is not None:
+        return found
+    alone = [_run(root, "cat-file", "blob", name) for name in names]
+    return [done.stdout if done is not None and done.returncode == 0 else None for done in alone]
+
+
+def _decoded(raw: bytes) -> str | _Unread:
+    """A file's text as `_text` decodes it, or why not."""
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return _Unread("not UTF-8")
 
 
 def _revisions(root: Path, given: str) -> tuple[str, str]:
@@ -832,7 +908,7 @@ def _text(path: Path) -> str | _Unread | None:
     """A Python file's text; why it is not read, where it is a link (which could lead out of the repository) or no
     UTF-8; None where it is gone."""
     if path.is_symlink():
-        return _Unread("a link, never followed")
+        return _Unread(LINK)
     try:
         return path.read_bytes().decode("utf-8-sig")
     except FileNotFoundError, IsADirectoryError, NotADirectoryError:

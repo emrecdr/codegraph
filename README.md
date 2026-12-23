@@ -159,7 +159,7 @@ called by:
   task-service/…/repository.py:85 SQLModelWorkflowRepository.replace_active -> ensure_utc, as ensure_utc
 ```
 
-The other questions are `dependents`, `path`, `find`, `context`, `duplicates`, `duplicate-groups`, `similar` and
+The other questions are `dependents`, `bump`, `path`, `find`, `context`, `duplicates`, `duplicate-groups`, `similar` and
 `findings`; `codegraph-rag --help` lists them, and `--json` answers any of them as records. `path` gives the shortest
 chain of imports, of those the one with the fewest steps that may go to another file.
 
@@ -1037,6 +1037,7 @@ from pathlib import Path
 
 from codegraph_rag import (
     Workspace,
+    bump,
     callees,
     callers,
     connections,
@@ -1062,6 +1063,8 @@ callees(workspace, "service/service/report.py::page", transitive=True)  # what i
 impact(workspace, {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order.total"])  # by definition
 impact_of_diff(workspace, "shared")  # the uncommitted work's, by the definitions its changed lines touch
 impact_of_diff(workspace, "shared", "v1.2..HEAD")  # a range's, and whether each git pin holds its end
+bump(workspace, "service")  # what the next bump of each of service's git pins breaks in its code
+bump(workspace, "service", "shared")  # its pin on shared alone
 find(workspace, "where are orders written to disk")  # files and their definitions, best first
 context(workspace, "where are orders written to disk")  # the definitions' code, lines and neighbours, for a model
 duplicates(workspace, "shared/src/shared")  # its code's copies elsewhere: exact, renamed or near, per other folder
@@ -1237,6 +1240,41 @@ commit's diff found, but module constants, which codegraph keeps as definitions;
 and 4 whole (two module docstrings, an import, a method the commit removed); git's part took 13-15 ms for a range, and
 the command 0.2 s with a warm cache.
 
+### What a pin bump breaks: `bump`
+
+`bump(workspace, consumer, dependency=None)` (`bump CONSUMER [DEPENDENCY]`, and the MCP tool `pin_bump`) says what the
+next bump of each git pin a consumer holds on a workspace repository breaks in the consumer's code, where `impact` says
+only when a change reaches it. The consumer's graph with its dependencies' library files is built twice, as the links
+between repositories are: once with the dependency's files at the pinned commit, read from git's objects (`ls-tree` and
+one `cat-file --batch`, no filter run and no blob fetched), and once as the workspace reads it now, uncommitted work
+included. codegraph's `diff` of the two gives the answer, its records on the consumer's own files kept, each with its
+file and line: a use or an import of what the bump removes, a call whose arguments no longer fit (a misfit), an import
+of a name the module no longer binds; and apart, the leads that may break (a candidate gone, a call no graph resolves
+named like what the bump removes). A pin whose library files at its commit are those read now has nothing to check. A
+commit the dependency's clone does not hold is said, never guessed: fetch it, then ask again. A pin by a folder takes
+the dependency as it is now, and one by an index or a URL installs code not read here, so neither is checked, each said
+so. What the answer is at least of: the files not parsed, in the graph now and in the dependency's library at the pin,
+and the consumer's imports read as outside that a file of its own would answer.
+
+```console
+$ codegraph-rag bump adk_spec
+What the next pin bump breaks in adk_spec: 1 pin(s), 1 checked, 3 break(s), 0 lead(s)
+- codegraph, by git at 06e95526a4af: 3 break(s), 0 lead(s); codegraph's library at 06e95526a4af against codegraph …
+
+At least: what this answer could not read
+- adk_spec: 2 import(s) read as outside that a file here would answer were its folder on the path, e.g. …
+
+Breaks on the next bump of codegraph at 06e95526a4af:
+  adk_spec/adk_spec/workspace/graph.py:22 codegraph.model.stem_of: imports …/model.py::stem_of, gone after the bump
+  adk_spec/adk_spec/workspace/graph.py:293 stem_of: calls …/model.py::stem_of, gone after the bump
+  adk_spec/tests/test_graph.py:566 path_of: its arguments no longer fit …/store.py::path_of: missing name
+```
+
+Measured on clones of codegraph, adk-spec and adk-review, both pinning codegraph by git at 0.5.3: with develop's library
+unchanged since, nothing to check, in 0.08 s; with `stem_of` renamed and a parameter `name` added to `store.path_of`,
+uncommitted, it named adk-spec's three breaks above and none in adk-review, which uses neither, in 2.3 s and 3.8 s, two
+builds each, so no cache file is kept for it.
+
 ### Copies and similar code
 
 Copies are leads with scores, never links. `duplicates` takes a definition (a class with its methods), a file or a
@@ -1267,6 +1305,7 @@ python -m codegraph_rag callers shared/src/shared/models.py::Order.total --trans
 python -m codegraph_rag callees service/service/report.py::page --max-depth 3 --detailed
 python -m codegraph_rag impact shared src/shared/models.py --symbol src/shared/models.py::Order.total
 python -m codegraph_rag impact shared --diff  # or --diff REV, or --diff A..B
+python -m codegraph_rag bump service shared  # what the next bump of service's pin on shared breaks
 python -m codegraph_rag context "where are orders written to disk"
 python -m codegraph_rag duplicates shared/src/shared --tests
 python -m codegraph_rag duplicate-groups --within shared --offset 30
@@ -1275,9 +1314,9 @@ python -m codegraph_rag similar shared/src/shared/models.py::Order
 
 ### MCP server
 
-As an MCP server, with the optional extra `codegraph-ast[mcp]` (thirteen read-only tools, each taking what its command
-takes; the workspace is fixed when the server starts, and no tool names another folder):
-`codegraph-mcp --root <workspace>`, the same as `python -m codegraph_rag.mcp_server --root <workspace>`, over stdio,
+As an MCP server, with the optional extra `codegraph-ast[mcp]` (read-only tools, each taking what its command takes;
+the workspace is fixed when the server starts, and no tool names another folder): `codegraph-mcp --root <workspace>`,
+the same as `python -m codegraph_rag.mcp_server --root <workspace>`, over stdio,
 set up as under [MCP setup for Claude Code](#mcp-setup-for-claude-code). Each call reads the workspace again, from the
 cache where nothing changed, so an answer is never older than the call; calls that come at once, as Claude Code sends
 read-only tools in parallel, share one open. Every tool answers in text alone.

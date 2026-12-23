@@ -83,11 +83,25 @@ def consumer_links(
     """What crosses from one consumer to the repositories it depends on (`others`): its own build with their library
     files, so a change elsewhere in the workspace leaves it standing (the review of 0.3.0: an edit anywhere rebuilt
     every consumer's, 3.2 s of a 5.1 s open)."""
-    sources, withheld = _closure(consumer, others, repos, texts, unread)
-    both = build(sources, commit=CLOSURE, unread=withheld, installed=_installed(others, repos))
+    both = closure(consumer, others, repos, texts, unread)
     exported = {package for name in others for package in repos[name].packages}
     links, missed = _harvested(consumer, graphs[consumer], both, exported)
     return tuple(sorted(links)), _crossing_uses(consumer, graphs[consumer], both), tuple(sorted(missed))
+
+
+def closure(
+    consumer: str,
+    others: set[str],
+    repos: Mapping[str, Repo],
+    texts: Mapping[str, Mapping[str, str]],
+    unread: Mapping[str, Mapping[str, str]],
+) -> Graph:
+    """The consumer's graph with the library files of the repositories it depends on (`others`), every path under its
+    repository's name, each dependency's package roots on its path (`_installed`): what crosses is read from it here,
+    and what a pin's next bump breaks from two of it, the dependency at the pin and as read now (`query.bump`), one
+    rule for both."""
+    sources, withheld = _closure(consumer, others, repos, texts, unread)
+    return build(sources, commit=CLOSURE, unread=withheld, installed=_installed(others, repos))
 
 
 def _closure(

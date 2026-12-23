@@ -16,7 +16,9 @@
   what they call, each with its chain, the calls no graph resolves in the code read counted;
 - `find` and `context`: the code a question names, ranked, and the snippets to hand a model;
 - `impact_of_diff`: `impact` of the change git's diff says, each changed line of code mapped to the innermost
-  definition holding it.
+  definition holding it;
+- `bump`: what the next bump of a consumer's git pin breaks in its code, by codegraph's `diff` of its graph with the
+  dependency at the pinned commit and as read now.
 
 Inside a repository a change is followed through importers and the files that take a definition through a re-export,
 and through a test file too, as `conftest.py` and a test's helpers take the code for the tests that import them:
@@ -30,19 +32,20 @@ import ast
 import re
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
-from codegraph import File, Graph, Symbol, Use
+from codegraph import BrokenImport, BrokenUse, Delta, File, Graph, Import, Misfit, Symbol, Use, diff
 from codegraph.config import NAMES
 from codegraph.extract import PYTHON, _parsed, symbols_of
 from codegraph.link import _first_package, _packages_of, _trie  # how link reads roots: one rule for both packages
 from codegraph.model import _EVERY_CLASS, _private, module_parts
 from codegraph.reach import code_lines, dispatched, innermost, within  # the core's rules: the mapping, the overrides
 
-from . import discover, search
+from . import discover, link, search
 from .calls import (
     CALLS,
+    VERBS,
     Affected,
     PossibleCall,
     Ref,
@@ -60,7 +63,8 @@ from .calls import (
 )
 from .link import dependencies
 from .manifest import LOCKED
-from .model import Finding, FindingKind, Pin, at_least_one, file_of, name_of, outer_of, repo_of
+from .model import Finding, FindingKind, Pin, Repo, at_least_one, file_of, name_of, outer_of, repo_of
+from .packages import Exported, exported
 from .workspace import Hop, Workspace
 
 #: When a change reaches a consumer; `CHANGED`, the repository the change is made in.
@@ -1759,3 +1763,234 @@ def _side(path: str, text: str | None) -> tuple[tuple[Symbol, ...], frozenset[in
     if text is None or (symbols := symbols_of(path, text)) is None:
         return None
     return symbols, code_lines(text)
+
+
+#: What a pin's check found: `codegraph.diff` read, its breaks and leads listed (none, perhaps); nothing to check, as
+#: the dependency's library files at the pin are those read now; or not checked, with why.
+CHECKED, SAME, UNCHECKED = "checked", "nothing to check", "not checked"
+#: What a broken record reached at the pin and the head holds no more: "gone after the bump".
+GONE = "gone after the bump"
+
+
+@dataclass(frozen=True, slots=True, order=True)
+class Break:
+    """A record of the consumer's code the next pin bump breaks, or may break, from codegraph's `Delta`: at `file`'s
+    `line` (the consumer's, by id), the name as written, how (`kind`: `use`, `import`, `misfit` or `missing import`;
+    a lead, `ambiguous` or `possibly broken`), and what, in the package's words (`detail`)."""
+
+    file: str
+    line: int
+    kind: str
+    name: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class PinCheck:
+    """One of a consumer's pins and what its next bump breaks in the consumer's code (`bump`): whether it was
+    `checked`, found `nothing to check` or `not checked`, with why; the whole commit the pin names, where git has it
+    here; the records the bump breaks (`breaks`) and, apart, those it may break (`leads`), each to check."""
+
+    pin: Pin
+    checked: str
+    why: str
+    commit: str = ""
+    breaks: tuple[Break, ...] = ()
+    leads: tuple[Break, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Bump:
+    """What the next bump of each of a consumer's pins breaks in its code, and what the answer is at least of: the
+    files the graphs compared could not parse, at the pin and now, and the consumer's imports read as outside that a
+    file of its own would answer (`workspace._off_path`), a lead."""
+
+    consumer: str
+    pins: tuple[PinCheck, ...]
+    unknown: tuple[Finding, ...]
+
+
+def bump(workspace: Workspace, consumer: str, dependency: str | None = None) -> Bump:
+    """What the next bump of each git pin `consumer` holds on a workspace repository (on `dependency`, where given)
+    breaks in its code. The consumer's graph with its dependencies' library files is built twice, as `link` builds it
+    (`link.closure`): with the dependency's files at the pinned commit, read from git's objects (`discover.read_at`),
+    and as the workspace reads it now, its uncommitted work too; codegraph's `diff` of the two says what breaks, and
+    its records on the consumer's own files are kept (`_breaks`). `impact` says when a change reaches a pinned consumer
+    (`_pin_reach`), never whether it breaks it: before a change to the API adk-spec and adk-review read, the owner told
+    both on the messageboard by hand (the read-only audit of 2026-12-23). A pin by a folder takes the dependency as it
+    is now, and one by an index or a URL installs code not read here: neither is checked, each said so. `ValueError`
+    for a repository the workspace lacks, or a dependency the consumer does not pin."""
+    now = _Now(workspace, consumer, _pins_of(workspace, consumer, dependency))
+    checks: list[PinCheck] = []
+    unknown = [one for one in workspace.findings if one.kind == "off_path" and one.where == consumer]
+    for pin in now.pins:
+        check, said = _bumped(now, pin)
+        checks.append(check)
+        unknown += said
+    return Bump(consumer, tuple(checks), tuple(dict.fromkeys([*now.unknown, *unknown])))
+
+
+def _pins_of(workspace: Workspace, consumer: str, dependency: str | None) -> list[Pin]:
+    """The consumer's pins to check, on `dependency` where given, each dependency, kind and rev once, in the group an
+    install takes first, as `_reach_of` orders them: the project's own, then a group, the lock last."""
+    known(workspace, consumer)
+    pins = [one for one in workspace.pins if one.consumer == consumer]
+    held = [one for one in pins if dependency in (None, one.dependency)]
+    if dependency is not None and not held:
+        on = ", ".join(sorted({one.dependency for one in pins})) or "none"
+        raise ValueError(f"{consumer} pins no repository {dependency!r}; it pins {on}")
+    chosen: dict[tuple[str, str, str], Pin] = {}
+    for pin in sorted(held, key=lambda one: (one.dependency, one.group != "", one.group == LOCKED, one)):
+        chosen.setdefault((pin.dependency, pin.kind, pin.rev), pin)
+    return list(chosen.values())
+
+
+class _Now:
+    """A consumer's graph with its dependencies' library files as the workspace reads them, built once, at the first
+    pin whose library changed since (`graph`), and the files it could not parse; and the same graph with one
+    dependency's library at a pinned commit (`at`)."""
+
+    def __init__(self, workspace: Workspace, consumer: str, pins: list[Pin]) -> None:
+        self.workspace, self.consumer, self.pins = workspace, consumer, pins
+        self.others = dependencies(workspace.pins).get(consumer, set())
+        self.unread = {name: _withheld(workspace, name) for name in sorted({consumer, *self.others})}
+        self.unknown: list[Finding] = []
+        self._graph: Graph | None = None
+
+    def graph(self) -> Graph:
+        if self._graph is None:
+            texts = self.workspace.texts
+            self._graph = link.closure(self.consumer, self.others, self.workspace.repos, texts, self.unread)
+            self.unknown += _not_parsed(self._graph)
+        return self._graph
+
+    def at(self, name: str, read: discover.Source, library: Exported) -> Graph:
+        """The graph with `name`'s library files as `read` holds them, at a pinned commit, and its exports then."""
+        repo = replace(self.workspace.repos[name], packages=library.packages, library=library.library)
+        repos = {**self.workspace.repos, name: repo}
+        texts = {**self.workspace.texts, name: read.files}
+        return link.closure(self.consumer, self.others, repos, texts, {**self.unread, name: read.unread})
+
+
+def _withheld(workspace: Workspace, name: str) -> dict[str, str]:
+    """A repository's files listed and never read, with why, as the open passed them to `build` (`Source.unread`): each
+    file its graph lists unparsed whose text was not read."""
+    texts = workspace.texts.get(name, {})
+    return {one.path: one.why for one in workspace.graphs[name].files if not one.parsed and one.path not in texts}
+
+
+def _bumped(now: _Now, pin: Pin) -> tuple[PinCheck, list[Finding]]:
+    """One pin checked, and what its check is at least of: the dependency's library files not parsed at the pin, and
+    its files there whose names an answer cannot print (`discover._printable`)."""
+    if why := _unchecked(pin):
+        return PinCheck(pin, UNCHECKED, why), []
+    name, workspace = pin.dependency, now.workspace
+    member = workspace.members.get(name) or discover.Member(name, _root(workspace, name))
+    read = discover.read_at(member, pin.rev)
+    if read is None:
+        return PinCheck(pin, UNCHECKED, f"{name}'s clone holds no commit {pin.rev}: fetch it there, then ask again"), []
+    library = exported(read.pyproject, [*read.files, *read.unread], member.packages)
+    said = f"{name}'s library at {read.commit[:12]}"
+    then, held = _library(read.files, read.unread, library), workspace.repos[name]
+    if then == _library(workspace.texts[name], now.unread[name], held):
+        return PinCheck(pin, SAME, f"{said} is the one read now", read.commit), []
+    base = now.at(name, read, library)
+    breaks, leads = _breaks(diff(base, now.graph()), now.consumer)
+    why = f"{said} against {name} as read now, {_head_of(workspace, name, read.commit)}"
+    unknown = [*_not_parsed(base, name, read.commit), *read.findings]
+    return PinCheck(pin, CHECKED, why, read.commit, breaks, leads), unknown
+
+
+def _unchecked(pin: Pin) -> str:
+    """Why a pin's next bump is not checked; `""` where it is: a git pin naming a commit."""
+    if pin.kind in _FOLDERS:
+        return f"{pin.consumer} takes {pin.dependency} as it is on disk: it runs what is read now, and no bump waits"
+    if pin.kind != "git":
+        return f"by {pin.kind}: the code it installs is not read here"
+    return "" if pin.rev else "by git with no commit named: which code it installs is not known"
+
+
+def _library(
+    texts: Mapping[str, str], unread: Mapping[str, str], exports: Exported | Repo
+) -> tuple[tuple[str, ...], dict[str, str], dict[str, str]]:
+    """What a dependency gives the consumer's graph: its exports, its library files' texts and those never read, with
+    why; two equal give the same graph, so a pin whose library is the one read now has nothing to check."""
+    held = set(exports.library)
+    return (
+        exports.packages,
+        {path: text for path, text in texts.items() if path in held},
+        {path: why for path, why in unread.items() if path in held},
+    )
+
+
+def _head_of(workspace: Workspace, name: str, commit: str) -> str:
+    """What is read now of a dependency, and whether its HEAD holds the pin's commit, as git says: one that does not is
+    behind the pin or on another line, so what is read now may be no bump of the pin."""
+    head = workspace.repos[name].commit.partition("+")[0]
+    said = f"its working tree at HEAD {head[:12]}"
+    held = discover.contains(_root(workspace, name), commit, head)
+    if held is None:
+        return f"{said}; git cannot tell whether HEAD holds the pin's commit"
+    return said if held else f"{said}, which does not hold the pin's commit: what is read now may be no bump of it"
+
+
+def _not_parsed(graph: Graph, only: str = "", commit: str = "") -> list[Finding]:
+    """The files a consumer's graph with its dependencies could not parse, one finding a repository, as `_unparsed`
+    says them; given `only`, that dependency's library files alone, at the pinned `commit`."""
+    by_repo: dict[str, list[File]] = defaultdict(list)
+    for one in graph.unparsed():
+        if repo_of(one.path) == (only or repo_of(one.path)):
+            by_repo[repo_of(one.path)].append(one)
+    found = []
+    for repo, files in sorted(by_repo.items()):
+        first = files[0]
+        at = f"at {commit[:12]}, {len(files)} library file(s)" if commit else f"{len(files)} file(s)"
+        found.append(
+            Finding("unparsed", repo, 0, f"{at} not parsed, e.g. {first.path.partition('/')[2]} ({first.why})")
+        )
+    return found
+
+
+def _breaks(found: Delta, consumer: str) -> tuple[tuple[Break, ...], tuple[Break, ...]]:
+    """The records of `diff`'s answer on the consumer's own files: those the bump breaks (uses and imports of what it
+    removes, calls whose arguments no longer fit, imports of a name no longer bound), and apart, those it may break
+    (`ambiguous`, a candidate or the reach gone, and `possibly_broken`, calls no graph resolves): leads."""
+    mine = f"{consumer}/"
+    breaks = [_lost(one, "use") for one in found.broken_uses if one.head.path.startswith(mine)]
+    breaks += [_lost(one, "import") for one in found.broken_imports if one.head.path.startswith(mine)]
+    breaks += [_misfit(one) for one in found.misfits if one.use.path.startswith(mine)]
+    missing = (one for one in found.missing_imports if one.path.startswith(mine))
+    breaks += [Break(one.path, one.line, "missing import", _imported(one), _unbound(one)) for one in missing]
+    leads = [_lost(one, "ambiguous") for one in found.ambiguous if one.head.path.startswith(mine)]
+    possibly = (one for one in found.possibly_broken if one.path.startswith(mine))
+    leads += [Break(one.path, one.line, "possibly broken", one.name, POSSIBLY) for one in possibly]
+    return tuple(sorted(breaks)), tuple(sorted(leads))
+
+
+#: What a call no graph resolves after the bump may be: one of what the bump removes, named like it, or bound by a star
+#: import in its place (`Delta.possibly_broken`).
+POSSIBLY = "resolves to no definition; it may run one the bump removes"
+
+
+def _unbound(one: Import) -> str:
+    """Why an import the bump leaves `missing` raises: the module it names binds the name no way (ImportError)."""
+    return f"{one.target} binds it no way after the bump: ImportError"
+
+
+def _lost(one: BrokenUse | BrokenImport, kind: str) -> Break:
+    """A record that reached what the bump removes, `lost`: a use as its kind says it, an import as written."""
+    if isinstance(one, BrokenImport):
+        return Break(one.head.path, one.head.line, kind, _imported(one.head), f"imports {one.lost}, {GONE}")
+    verb = "calls" if one.head.kind == "call" else VERBS.get(one.head.kind, "uses")
+    return Break(one.head.path, one.head.line, kind, one.head.name, f"{verb} {one.lost}, {GONE}")
+
+
+def _misfit(one: Misfit) -> Break:
+    """A call whose arguments no longer fit what it runs, as CPython's TypeError says why (`codegraph.Misfit`)."""
+    why = f"{one.why} {one.name}" if one.name else one.why
+    return Break(one.use.path, one.use.line, "misfit", one.use.name, f"its arguments no longer fit {one.symbol}: {why}")
+
+
+def _imported(one: Import) -> str:
+    """An import as written, `module.name` (`link._written`'s rule)."""
+    return f"{one.module}.{one.name}" if one.name and one.module else one.module or one.name

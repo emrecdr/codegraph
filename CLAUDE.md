@@ -21,7 +21,8 @@ from codegraph's graphs: who depends on a repository and at which pin; what a ch
 every one that depends on it, and whether now or only on the next pin bump, by file and, given changed definitions, by
 definition, with, apart, the tests and the documents that name the changed code and the files its history says usually
 change with it, the change given by its files or read from git's diff (`impact_of_diff`, each changed line of code
-mapped to the innermost definition holding it); how one file reaches another; every connection of a file, a definition,
+mapped to the innermost definition holding it); what the next bump of a consumer's git pin breaks in its code, by
+codegraph's `diff` (`bump`); how one file reaches another; every connection of a file, a definition,
 a folder or a repository, typed and both ways, its calls and uses among them (`connections`, whose list of groups is
 where more kinds slot in); who calls a definition, directly or on through its callers (`callers`), and what it calls,
 directly or on down (`callees`); where the code a question names is, as snippets to hand a model, each with the tests
@@ -545,7 +546,9 @@ empty): a patch's target, checked by patching it under CPython.
   rewrote the index for a file whose stat alone changed, with every filter driver turned off (comparing the working tree
   ran a clean filter `.git/info/attributes` chose), no submodule asked (its `git status` ran its own filter), no missing
   blob fetched (`protocol.allow=never`: a partial clone's fetch ran its `core.sshCommand`), and no program
-  `diff.external`, a diff driver or textconv names, each probed (`tests/rag/test_diff.py`); it writes only
+  `diff.external`, a diff driver or textconv names, each probed (`tests/rag/test_diff.py`); a pinned commit's files
+  (`discover.read_at`, for `bump`) read from git's objects alone, by `ls-tree` and one `cat-file --batch`, with the same
+  guards (`tests/rag/test_bump.py`); it writes only
   `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules; a cache an open reads that is past what a reader
   takes (`LOAD_MAX_BYTES`) is built again at every open, so a `cache` finding says so (`cache.past_cap`). A second
   working tree of a repository is skipped, and a child folder that may not be searched for `.git` (EACCES, which
@@ -573,6 +576,19 @@ empty): a patch's target, checked by patching it under CPython.
   label, so an edit to one builds it again. What crosses repositories comes from one more build, a consumer with its
   dependencies' library files (`link.py`), each dependency's package roots `installed` on the consumer's path, and only
   what crosses is kept.
+- **What a pin's next bump breaks** (`query.bump`; the read-only audit of 2026-12-23: `impact` said when a change
+  reaches a git-pinned consumer, `_pin_reach`, never whether its next bump breaks it, and the owner told adk-spec and
+  adk-review on the messageboard by hand before a change to the API they read). That one build (`link.closure`, which
+  the links read too) is made twice: with the dependency's library at the pinned commit, read from git's objects
+  (`discover.read_at`, its exports read from its pyproject.toml there, the manifest's `withhold` and carved folders as
+  at the open, `Workspace.members`), and as the workspace reads it now, uncommitted work included. codegraph's `diff` of
+  the two gives the answer, never a rule of this package's: its records on the consumer's own files (`Break`), broken
+  uses and imports, misfits and missing imports, and apart, as leads, `ambiguous` and `possibly_broken`. A pin whose
+  library files, their texts and the exports at its commit are those read now has nothing to check, and builds nothing;
+  a commit the dependency's clone lacks, and a pin by a folder, an index or a URL, is `not checked`, said, never
+  guessed. At least: the files the two builds could not parse, now and at the pin, and the consumer's `off_path`
+  finding. No cache file: measured on clones of codegraph, adk-spec and adk-review, a check of two builds took 2.3 s
+  and 3.8 s.
 - **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a
   repository with no dependency declared is a finding, never a link; a repository's imports read as outside that a file
   of its own would answer, were its folder on the path (codegraph's `Graph.off_path`), but those a link follows, are one

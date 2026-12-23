@@ -14,7 +14,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   (`discover.diff`) is read by `diff-index` or `diff-tree`, never `git diff` (it rewrote `.git/index`), with each option
   of `_DIFF` for a reason given beside it, every filter driver turned off (`_unfiltered`), and no transport, as every
   git call has (`_GIT`); a new git call that reads a blob or the working tree takes the same guards, each probed in
-  `tests/rag/test_diff.py`. A workspace or a manifest that cannot be read is a `ValueError` naming it, never an
+  `tests/rag/test_diff.py` (a pinned commit's files, `discover.read_at`, in `tests/rag/test_bump.py`). A workspace or a
+  manifest that cannot be read is a `ValueError` naming it, never an
   `OSError` (a traceback, and a tool error with no reason), one nested too deep or too large for `tomllib` among them
   (RecursionError, MemoryError: a repository's pyproject.toml or uv.lock so reads as none, as codegraph's `config` reads
   one); a child folder that may not be searched for `.git` (`discover._children`), and a repository git lists no Python
@@ -91,6 +92,11 @@ applyTo: "src/codegraph_rag/**/*.py"
   whole; an added, renamed, binary or unparsed one too; a deleted one, one of another language, or one changing no line
   of code (comments, blank lines, its mode) is said, never followed. Then it calls `impact` unchanged, with a range's
   end as `commit`.
+- `bump` (`query.bump`) reads what a pin's next bump breaks in a consumer from codegraph's `diff` of two builds of its
+  graph with its dependencies (`link.closure`, the one build the links read): the dependency's library at the pinned
+  commit, from git's objects (`discover.read_at`), and as the workspace reads it now; its records on the consumer's own
+  files kept, `ambiguous` and `possibly_broken` apart as leads. Never a rule of its own: what breaks is `diff`'s. A pin
+  it cannot check (a commit the clone lacks, a folder, an index, a URL) is said, never guessed.
 - Ranking is measured: run `.github/skills/rag-benchmark` before and after a change to `search.py`, and keep it only
   where its MRR interval is above zero on the kind of question it aims at, with no loss beyond its interval on the
   others. Embeddings need 5 points of recall@10 on questions with the code words taken out (the owner's gates of
