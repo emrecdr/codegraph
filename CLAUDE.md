@@ -575,7 +575,8 @@ empty): a patch's target, checked by patching it under CPython.
   a file's way that leads out of the repository (`discover._Tree`: git's index listed `pkg/a.py` with `pkg` a link to a
   folder outside, and `context` showed its text), and a file opened as `codegraph.store` opens a graph, never waiting,
   read only where it is a regular one (`discover._text`: a named pipe hung the open; both the read-only audit of
-  2026-12-23, P2); a diff (`discover.diff`) read by git's plumbing (`diff-index`, `diff-tree`), never `git diff`, which
+  2026-12-23, P2; a socket, which opening refuses, said no regular file too, `discover._UNOPENED`, review round 1 of
+  0.5.5); a diff (`discover.diff`) read by git's plumbing (`diff-index`, `diff-tree`), never `git diff`, which
   rewrote the index for a file whose stat alone changed, with every filter driver turned off (comparing the working tree
   ran a clean filter `.git/info/attributes` chose), no submodule asked (its `git status` ran its own filter), no missing
   blob fetched (`protocol.allow=never`: a partial clone's fetch ran its `core.sshCommand`), and no program

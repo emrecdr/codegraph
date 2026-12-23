@@ -892,7 +892,8 @@ is of no class known, never outside, as the module may be a file here, and so is
 (a parameter, a variable, `cast(ModuleType, x)`; `ModuleType("m")`'s object is outside, a class here so named that
 class, a type alias of it, `Mod = ModuleType` or `type TS = ModuleType`, alike), but for a function or a fixture at
 the module's top declared `-> ModuleType` whose returns all name one module, read as an undeclared one, and a test's
-or a fixture's parameter declared `ModuleType`, which takes the requested fixture's value as an undeclared one does; the object `typing.cast(T, x)` (declared a `T`),
+or a fixture's parameter declared `ModuleType`, which takes the requested fixture's value as an undeclared one does;
+the object `typing.cast(T, x)` (declared a `T`),
 `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)` return, of `x`'s class, and the one `with
 contextlib.closing(x) as y` binds, `x` (as `with y as z` does, `y = closing(x)`), by the callee's dotted name as the
 file imports it, of no class known where a class here defines `__copy__` (`__deepcopy__`), `__reduce_ex__` or
@@ -1049,7 +1050,7 @@ names inside another is read by it alone: the outer repository's imports into it
 so. It reads the repositories, never writes them: no git call it makes takes an optional lock, fetches
 (`protocol.allow=never`) or runs a program a repository's configuration names. A file it reads is never one reached
 through a link, at its own name or at a folder on its way that leads out of the repository, nor one that is no regular
-file (a named pipe): each is listed unread, with why. It keeps its caches in
+file (a named pipe, a socket): each is listed unread, with why. It keeps its caches in
 `<workspace>/.codegraph/rag.*.json`: each repository's graph and words, and each file's facts and words by a hash of its
 text, so a re-open parses only the files whose text changed, and a document edited alone, which has a label of its own,
 builds nothing else again. The links between repositories come from one more build of each consumer with its

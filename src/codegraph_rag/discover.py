@@ -746,6 +746,11 @@ OUTSIDE = "reached through a link out of the repository, never followed"
 NOT_REGULAR = "no regular file (a named pipe, a device or a socket), never read"
 #: Why a file is not read where the system refused it.
 UNREADABLE = "could not be read"
+#: Why a file is not read, by what opening it raised before its kind could be asked: a link at its own name
+#: (`O_NOFOLLOW` refuses it, ELOOP), and a Unix socket, which no open reads (EOPNOTSUPP on macOS, ENXIO on Linux;
+#: review round 1 of 0.5.5: said as one that could not be read). Neither of the last two is raised opening a regular
+#: file to read it.
+_UNOPENED: dict[int | None, str] = {errno.ELOOP: LINK, errno.EOPNOTSUPP: NOT_REGULAR, errno.ENXIO: NOT_REGULAR}
 #: Why a file of a commit is not read: a blob a partial clone lacks, never fetched (`_GIT`).
 MISSING_BLOB = "git has not its text here (a partial clone's blob, never fetched)"
 
@@ -998,9 +1003,9 @@ def _text(path: Path) -> str | _Unread | None:
     or no UTF-8; None where it is gone. Opened as `codegraph.store` opens a graph (`_READ`): never through a link at its
     own name, as `O_NOFOLLOW` refuses one (ELOOP, said as the link) and, where the system has none (Windows),
     `is_symlink` asks first (asked everywhere, it cost a second `lstat` a file: the simplify pass of 0.5.5); never
-    waiting (`O_NONBLOCK`); then read only where the file opened is a regular one. The read-only audit of
-    2026-12-23, P2: a tracked `x.py` replaced by a named pipe hung the open for good, opening it waiting for a
-    writer."""
+    waiting (`O_NONBLOCK`); then read only where the file opened is a regular one, a socket, which no open reads,
+    said so by what opening it raised (`_UNOPENED`). The read-only audit of 2026-12-23, P2: a tracked `x.py` replaced
+    by a named pipe hung the open for good, opening it waiting for a writer."""
     if not _NO_FOLLOW and path.is_symlink():
         return _Unread(LINK)
     try:
@@ -1008,7 +1013,7 @@ def _text(path: Path) -> str | _Unread | None:
     except FileNotFoundError, IsADirectoryError, NotADirectoryError:
         return None
     except OSError as error:
-        return _Unread(LINK if error.errno == errno.ELOOP else UNREADABLE)
+        return _Unread(_UNOPENED.get(error.errno, UNREADABLE))
     with open(handle, "rb") as held:
         try:
             kind = stat.S_IFMT(os.fstat(handle).st_mode)

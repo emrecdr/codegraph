@@ -392,7 +392,8 @@ by patching it under CPython.
   (`query._commit_asked`), no link followed, nor a folder
   on a file's way that leads out of the repository (`discover._Tree`), and a file opened as `codegraph.store` opens a
   graph, never waiting, read only where it is a regular one (`discover._text`: a named pipe hung the open; both the
-  read-only audit of 2026-12-23, P2); a diff read by git's
+  read-only audit of 2026-12-23, P2; a socket, which opening refuses, no regular file too, `discover._UNOPENED`);
+  a diff read by git's
   plumbing, `diff-index` and `diff-tree`, never `git diff`, which rewrote the index, with every filter driver turned
   off, no submodule asked, no missing blob fetched (`protocol.allow=never`) and no program a diff driver names, each
   probed in `tests/rag/test_diff.py`; a pinned commit's files, for `bump`, by `ls-tree` and one `cat-file --batch` with

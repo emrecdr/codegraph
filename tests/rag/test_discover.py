@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import re
+import socket
 import subprocess
 import sys
 import threading
@@ -233,6 +234,22 @@ def test_a_file_replaced_by_a_named_pipe_is_listed_never_read_and_never_waited_o
     assert not waited, "the read waited on a named pipe"
     assert done[0].unread == {"x.py": discover.NOT_REGULAR}
     assert (done[0].docs, done[0].config) == ({}, {})
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a Unix socket in a folder is POSIX's")
+def test_a_file_replaced_by_a_unix_socket_is_listed_as_no_regular_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review round 1 of 0.5.5: a tracked `x.py` replaced by a Unix socket was listed as one that could not be read,
+    as opening a socket fails before its kind is asked (EOPNOTSUPP on macOS, ENXIO on Linux); it is no regular file,
+    as a named pipe is. Bound by its name in its folder: a socket's path has a short limit, which `tmp_path` passes."""
+    root = repo(tmp_path, "r", {"a.py": "", "x.py": ""})
+    (root / "x.py").unlink()
+    monkeypatch.chdir(root)
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as bound:
+        bound.bind("x.py")
+        monkeypatch.undo()
+        assert read(members(tmp_path)[0][0]).unread == {"x.py": discover.NOT_REGULAR}
 
 
 def test_the_files_that_say_how_the_code_runs_are_read_at_any_depth_as_git_lists_them(tmp_path: Path) -> None:
