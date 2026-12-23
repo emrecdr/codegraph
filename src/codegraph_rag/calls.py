@@ -40,7 +40,7 @@ from codegraph.model import (
 from codegraph.reach import Ref, UseStep, as_step, ref_of  # a use as a step, and the walk: one rule for both
 from codegraph.reach import walk as walked
 
-from .model import Finding, file_of, name_of, repo_of
+from .model import Finding, counted, file_of, name_of, repo_of
 from .once import Once
 
 if TYPE_CHECKING:
@@ -56,21 +56,27 @@ VERBS = {
     "base": "inherits",
     "fixture": "requests the fixture",
 }
-#: What an answer says where a use dispatches: a subclass's override may run instead of what it reaches.
-DISPATCH = "dispatches: an override may run instead"
 
 
-def how(kind: str, name: str, end: str, through: str, dispatch: bool) -> str:
+def dispatches(instead: int) -> str:
+    """What an answer says where a use dispatches and `instead` overrides may run in place of what it reaches
+    (`UseIndex.instead`); nothing where none may."""
+    return f"dispatches: {counted(instead, 'override')} may run instead" if instead else ""
+
+
+def how(kind: str, name: str, end: str, through: str, instead: int = 0) -> str:
     """A use in the library's words: its kind and its name as written; where it runs `end` only through the definition
     it reaches, how: calling `through`, a class whose `__init__` or `__new__` `end` is, or reaching `through`, which
-    `end` overrides; and whether it dispatches."""
+    `end` overrides; and, where it dispatches, how many overrides may run instead (`dispatches`), nothing where none
+    may. Said of every dispatching use, the transitive callers of four definitions gave 1,476 steps, 517 so, none with
+    an override (measured: the read-only audit of 2026-12-23, P2). JSON's `dispatch` stays codegraph's."""
     text = f"{VERBS.get(kind, 'uses')} {name}".rstrip()
     if through:
         made = name_of(through).rpartition(".")[2] != name_of(end).rpartition(".")[2]
         if not made:
             return f"{text}, reaching {name_of(through)}, which it overrides"
         text += f", calling the class {name_of(through)}"
-    return text + (f", {DISPATCH}" if dispatch else "")
+    return f"{text}, {dispatches(instead)}" if instead else text
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -244,6 +250,17 @@ class UseIndex:
                     if (member := f"{below}.{name}") in self.kinds:
                         found.add(member)
         return sorted(found)
+
+    def instead(self, user: str, line: int, name: str, used: str) -> int:
+        """How many overrides the dispatching use `user` makes at `line`, written `name`, may run in place of `used`:
+        each of `overrides(used)`, one in a test file only where codegraph's rule let a way lead its object to the use
+        (`_Ways`), as `into` keeps it, the walk's own reading."""
+        return sum(
+            1
+            for one in self.overrides(used)
+            if file_of(one) not in self._tests
+            or any((ref.user, ref.line, ref.name) == (user, line, name) for ref in self.into.get(one, ()))
+        )
 
     @Once
     def _below(self) -> dict[str, list[str]]:

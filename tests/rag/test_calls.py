@@ -24,7 +24,7 @@ from codegraph_rag import (
     render,
 )
 from codegraph_rag.cache import folder_of
-from codegraph_rag.calls import DISPATCH
+from codegraph_rag.calls import dispatches
 from codegraph_rag.model import Finding
 
 ORDER = "shared/src/shared/models.py::Order"
@@ -138,7 +138,7 @@ def test_a_definition_s_calls_and_callers_come_both_ways_across_repositories(tmp
     workspace = billing(tmp_path)
     assert groups_of(workspace, TOTAL) == {
         "calls": [],
-        "called by": [(TOTAL, SUMMARY, 5, "as order.total, dispatches: an override may run instead")],
+        "called by": [(TOTAL, SUMMARY, 5, "as order.total")],  # no class overrides it
         "uses": [],
         "used by": [],
     }
@@ -152,14 +152,14 @@ def test_a_definition_s_calls_and_callers_come_both_ways_across_repositories(tmp
     assert groups_of(workspace, ORDER)["called by"] == [(ORDER, PAGE, 9, "as Order")]
     text = render.connections(connections(workspace, TOTAL))
     assert "  called by: 1 (1 across repositories)" in text
-    assert f"called by:\n  {REPORT}:5 summary, as order.total, dispatches: an override may run instead" in text
+    assert f"called by:\n  {REPORT}:5 summary, as order.total\n" in f"{text}\n"
 
 
 def test_a_file_adds_up_its_definitions_calls_and_leaves_out_those_inside_it(tmp_path: Path) -> None:
     found = groups_of(billing(tmp_path), REPORT)
     assert found["calls"] == [
         (PAGE, ORDER, 9, "as Order"),
-        (SUMMARY, TOTAL, 5, "as order.total, dispatches: an override may run instead"),
+        (SUMMARY, TOTAL, 5, "as order.total"),
     ]  # page's call of summary is inside the file
     assert found["uses"] == [(SUMMARY, ORDER, 4, "annotates with Order")]
     assert found["called by"] == found["used by"] == []
@@ -206,6 +206,42 @@ def test_a_test_file_s_override_in_another_repository_runs_only_where_a_way_lead
     describe = "shared/src/shared/models.py::Order.describe"
     assert called("service/tests/test_fakes.py::Fake.total") == {describe}
     assert called("service/tests/test_summary.py::Cheap.total") == {describe, "service/service/report.py::summary"}
+
+
+def test_a_dispatching_call_says_how_many_overrides_may_run_instead_and_nothing_where_none_may(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23, P2: every dispatching call was said to dispatch, "an override may run
+    instead", whether a class overrode the method or none did: the transitive callers of four definitions gave 1,476
+    steps, 517 so, none with an override. Said only where an override may run, with how many: a test file's only where
+    a way leads its object to the call (codegraph's `_Ways`), as the walk reads it. JSON's `dispatch` stays
+    codegraph's."""
+    alone = billing(tmp_path / "alone")
+    assert groups_of(alone, TOTAL)["called by"] == [(TOTAL, SUMMARY, 5, "as order.total")]
+    found = callers(alone, TOTAL)
+    assert found.callers[0].via[0].dispatch
+    assert "dispatches" not in render.callers(found, workspace=alone)
+    root = tmp_path / "fakes"
+    models = SHARED["src/shared/models.py"] + "\n    def describe(self):\n        return self.total()\n"
+    repo(root, "shared", {**SHARED, "src/shared/models.py": models})
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    files["service/report.py"] = "from shared import Order\n\n\ndef summary(order: Order):\n    return order.total()\n"
+    files["tests/test_fakes.py"] = (
+        "from shared import Order\n\n\nclass Fake(Order):\n    def total(self):\n        return 0\n"
+    )
+    files["tests/test_summary.py"] = (
+        "from service.report import summary\nfrom shared import Order\n\n\nclass Cheap(Order):\n"
+        "    def total(self):\n        return 1\n\n\ndef test_summary():\n    summary(Cheap())\n"
+    )
+    repo(root, "service", files)
+    workspace = Workspace.open(root)
+    describe = f"{ORDER}.describe"
+    assert groups_of(workspace, TOTAL)["called by"] == [
+        (TOTAL, SUMMARY, 5, "as order.total, dispatches: 1 override may run instead"),
+        (TOTAL, describe, 8, "as self.total, dispatches: 2 overrides may run instead"),
+    ]
+    text = render.callers(callers(workspace, TOTAL), workspace=workspace)
+    assert f"  {SUMMARY}, 1 call(s) away: line 5 -> {TOTAL} (as order.total, {dispatches(1)})" in text
+    assert f"  {describe}, 1 call(s) away: line 8 -> {TOTAL} (as self.total, {dispatches(2)})" in text
 
 
 def test_calls_that_resolve_to_nothing_are_counted_never_shown(tmp_path: Path) -> None:
@@ -257,11 +293,11 @@ def test_who_calls_a_definition_directly_or_on_through_its_callers_tests_in_or_o
     tested = callers(workspace, TOTAL, transitive=True, tests=True)
     test_page = "service/tests/test_report.py::test_page"
     assert [(one.definition, one.hops) for one in tested.callers] == [(SUMMARY, 1), (PAGE, 2), (test_page, 3)]
-    text = render.callers(tested)
+    text = render.callers(tested, workspace=workspace)
     assert text.startswith(f"Who calls {TOTAL}, a definition (and who calls them, tests in): 3 caller(s), 1 possible")
-    assert f"  {SUMMARY}, 1 call(s) away: line 5 -> {TOTAL} (as order.total, {DISPATCH})" in text
-    whole = render.callers(tested, render.Page(detailed=True))
-    assert f"  {test_page}, 3 call(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH})" in whole
+    assert f"  {SUMMARY}, 1 call(s) away: line 5 -> {TOTAL} (as order.total)" in text  # dispatching to no override
+    whole = render.callers(tested, render.Page(detailed=True), workspace)
+    assert f"  {test_page}, 3 call(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total) <- " in whole
     assert f"  {REPORT}:13 loose: thing.total, may be {TOTAL}" in text
 
 
@@ -327,8 +363,8 @@ def test_a_change_to_a_definition_reaches_what_may_run_or_use_it_beside_the_file
     assert "2 definition(s), 2 test(s), 1 possible caller(s)" in text
     assert f"    {PAGE}, 2 use(s) away: line 9 -> {SUMMARY} (as summary)" in text  # its last step
     assert (
-        f"    {PAGE}, 2 use(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH}) <- {REPORT}:9 page"
-        in render.impact(found, render.Page(detailed=True))
+        f"    {PAGE}, 2 use(s) away: {TOTAL} <- {REPORT}:5 summary (as order.total) <- {REPORT}:9 page"
+        in render.impact(found, render.Page(detailed=True), workspace)
     )
 
 

@@ -44,7 +44,7 @@ from codegraph_rag import (
     render,
     similar,
 )
-from codegraph_rag.calls import DISPATCH, Affected
+from codegraph_rag.calls import Affected, dispatches
 from codegraph_rag.cli import (
     BUDGET_LEAST,
     BUDGET_MOST,
@@ -187,12 +187,13 @@ def test_transitive_callers_come_nearest_first_one_line_each_the_whole_chain_whe
     """The audit, A3: sorted by id, a cut of `link`'s 462 callers kept 38, 7-10 calls away, and dropped both callers
     one call away; each line repeated its whole chain (208,072 characters). The read-only audit of 2026-12-23: the
     line, `build.py::build, ...: link.py::link <- line 56`, read as the callee's; it is the caller's, said first."""
-    found = callers(billing(tmp_path), TOTAL, transitive=True, tests=True)
+    workspace = billing(tmp_path)
+    found = callers(workspace, TOTAL, transitive=True, tests=True)
     assert [(one.definition, one.hops) for one in found.callers] == [(SUMMARY, 1), (PAGE, 2), (TEST_PAGE, 3)]
-    text = render.callers(found)
+    text = render.callers(found, workspace=workspace)
     assert f"\n  {TEST_PAGE}, 3 call(s) away: line 5 -> {PAGE} (as page)\n" in text
-    whole = render.callers(found, render.Page(detailed=True))
-    chain = f"{TOTAL} <- {REPORT}:5 summary (as order.total, {DISPATCH}) <- {REPORT}:9 page (as summary)"
+    whole = render.callers(found, render.Page(detailed=True), workspace)
+    chain = f"{TOTAL} <- {REPORT}:5 summary (as order.total) <- {REPORT}:9 page (as summary)"
     assert f"\n  {TEST_PAGE}, 3 call(s) away: {chain} <- service/tests/test_report.py:5 test_page (as page)" in whole
 
 
@@ -230,9 +231,9 @@ def test_what_a_definition_calls_directly_or_on_down_across_repositories(tmp_pat
         UseStep(PAGE, 9, SUMMARY, "summary", "call"),
         UseStep(SUMMARY, 5, TOTAL, "order.total", "call", dispatch=True),
     )
-    text = render.callees(deep)
+    text = render.callees(deep, workspace=workspace)
     assert text.startswith(f"What {PAGE}, a definition, calls (and what they call, tests left out): 3 callee(s)")
-    assert f"\n  {TOTAL}, 2 call(s) away: {REPORT}:5 summary (as order.total, {DISPATCH})" in text
+    assert f"\n  {TOTAL}, 2 call(s) away: {REPORT}:5 summary (as order.total)\n" in f"{text}\n"
     assert callees(workspace, PAGE, max_depth=1).callees == direct.callees
     said = f"1 call(s) in its code resolve to no definition, e.g. {REPORT}:13 thing.total: it may call more"
     assert Finding("unresolved", LOOSE, 0, said) in callees(workspace, LOOSE).unknown
@@ -243,12 +244,15 @@ def test_a_dispatching_call_s_callees_are_what_it_reaches_and_each_override(tmp_
     billing(tmp_path)
     big = "from shared import Order\n\n\nclass Big(Order):\n    def total(self):\n        return 1\n"
     write(tmp_path / "service", {"service/orders.py": big})
-    found = callees(Workspace.open(tmp_path), SUMMARY)
+    workspace = Workspace.open(tmp_path)
+    found = callees(workspace, SUMMARY)
     assert [(one.definition, one.via[-1].through) for one in found.callees] == [
         (f"{ORDERS}::Big.total", TOTAL),
         (TOTAL, ""),
     ]
-    assert "as order.total, reaching Order.total, which it overrides" in render.callees(found)
+    text = render.callees(found, workspace=workspace)
+    assert "as order.total, reaching Order.total, which it overrides" in text
+    assert f"  {TOTAL}, 1 call(s) away: {REPORT}:5 summary (as order.total, {dispatches(1)})" in text
 
 
 LIB = {
@@ -492,7 +496,7 @@ def test_the_command_line_and_the_mcp_tools_page_lower_to_fit_unless_a_limit_is_
 ) -> None:
     billing(tmp_path)
     for name in ("callers", "bump"):
-        monkeypatch.setattr(render, name, lambda _found, page: long_answer(page))
+        monkeypatch.setattr(render, name, lambda _found, page, *_workspace: long_answer(page))
     for args in (["callers", TOTAL], ["bump", "service"]):
         assert main(["-C", str(tmp_path), *args]) == DONE
         assert capsys.readouterr().out.startswith(f"Counts first\n{CUT_TO_20}\n")

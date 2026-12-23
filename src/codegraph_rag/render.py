@@ -197,7 +197,7 @@ def _pinned(repo: str, kind: str, rev: str, group: str) -> str:
     return f"{repo}, by {kind}{f' at {rev[:12]}' if rev else ''}{_group(group)}"
 
 
-def impact(found: Impact, page: Page = PAGE) -> str:
+def impact(found: Impact, page: Page = PAGE, workspace: Workspace | None = None) -> str:
     """Every repository's summary and what the answer is at least of first, then every repository's tests to run,
     then each repository's lists, each list cut on its own (`Page`): `bounded` cuts at the end, where a later
     repository and the "at least" were (an outside audit of 0.3.2: 300 files reached in one repository cut both), and
@@ -207,7 +207,7 @@ def impact(found: Impact, page: Page = PAGE) -> str:
     after a repository's answer by file, under their own label, as they are read from text, not from the graph, and the
     documents that name the changed code after them, under theirs: what to check, never what the change reaches; and
     after them, under a heading of their own, the files that usually change with the change, as they are read from
-    history."""
+    history. A dispatching use says how many overrides may run instead, where `workspace` is given (`_used`)."""
     repos = sorted(found.repos, key=_soonest)
     lines = [f"A change to {', '.join(found.changed)}:"]
     lines += [f"Changed definitions: {', '.join(found.symbols)}"] if found.symbols else []
@@ -218,7 +218,7 @@ def impact(found: Impact, page: Page = PAGE) -> str:
         for repo in repos:
             lines += _section(repo.repo, [f"    {test}" for test in repo.tests], page)
     for repo in repos:
-        if body := [*_by_definition(repo, page), *_by_file(repo, page)]:
+        if body := [*_by_definition(repo, page, workspace), *_by_file(repo, page)]:
             lines += ["", f"{repo.repo}:", *body]
     return "\n".join(lines)
 
@@ -269,12 +269,13 @@ def _counted(repo: RepoImpact, found: Impact) -> str:
     return f"{counted}; by definition: {by}" + (f", {len(repo.overrides)} override(s)" if repo.overrides else "")
 
 
-def _by_definition(repo: RepoImpact, page: Page) -> list[str]:
+def _by_definition(repo: RepoImpact, page: Page, workspace: Workspace | None) -> list[str]:
     """A repository's answer by definition, nearest first, before its answer by file: narrower, so a long answer cut
     at its end keeps it. Its headings say it is the call graph's, never the tests to run, as replayed on history
     (`query._by_definition`); the possible callers and the overrides of a changed method last, each under its own
     label, leads never users."""
-    used = [f"    {one.definition}, {one.hops} use(s) away: {_uses(one, page)}" for one in _nearest(repo.definitions)]
+    near = _nearest(repo.definitions)
+    used = [f"    {one.definition}, {one.hops} use(s) away: {_uses(one, page, workspace)}" for one in near]
     label = "by definition, what may run or use a changed one (calls; the files to check are by file)"
     lines = _section(label, used, page)
     lines += _section(CALLING_TESTS, [f"    {one}" for one in repo.definition_tests], page)
@@ -283,31 +284,33 @@ def _by_definition(repo: RepoImpact, page: Page) -> list[str]:
     return lines + _section(OVERRIDES, overrides, page)
 
 
-def callers(found: Callers, page: Page = PAGE) -> str:
+def callers(found: Callers, page: Page = PAGE, workspace: Workspace | None = None) -> str:
     """Who calls the subject: the counts and what the answer is at least of first; each caller after, nearest first, a
     line each with the call that makes it one (its chain whole where detailed); the uses that read it, not called
     (passed on, kept, compared or patched), and the possible callers last, each under its own label; each list cut on
-    its own (`Page`)."""
+    its own (`Page`); a dispatching call says how many overrides may run instead, where `workspace` is given
+    (`_used`)."""
     scope = _scope(found.transitive, found.max_depth, "and who calls them", found.tests)
     lines = [
         f"Who calls {found.subject}, a {found.kind} ({scope}): {len(found.callers)} caller(s), "
         f"{len(found.possible)} possible, {len(found.values)} read, not called"
     ]
     lines += _at_least(found.unknown, "follow", page)
-    called = [f"  {one.definition}, {one.hops} call(s) away: {_uses(one, page)}" for one in found.callers]
+    called = [f"  {one.definition}, {one.hops} call(s) away: {_uses(one, page, workspace)}" for one in found.callers]
     lines += _listed("callers, nearest first", called, page)
-    lines += _listed(VALUES, [f"  {one.user}: {_last(one)}" for one in found.values], page)
+    lines += _listed(VALUES, [f"  {one.user}: {_last(one, workspace)}" for one in found.values], page)
     return "\n".join(lines + _listed(POSSIBLE, [_possible(one, "  ") for one in found.possible], page))
 
 
-def callees(found: Callees, page: Page = PAGE) -> str:
+def callees(found: Callees, page: Page = PAGE, workspace: Workspace | None = None) -> str:
     """What the subject calls: the count and what the answer is at least of first (the calls no graph resolves in the
     code read, counted, never callees); each callee after, nearest first, a line each with the call that reaches it,
-    from a definition listed above it, or each call on the way where detailed; a dispatching call said so."""
+    from a definition listed above it, or each call on the way where detailed; a dispatching call said so, with how
+    many overrides may run instead, where `workspace` is given (`_used`)."""
     scope = _scope(found.transitive, found.max_depth, "and what they call", found.tests)
     lines = [f"What {found.subject}, a {found.kind}, calls ({scope}): {len(found.callees)} callee(s)"]
     lines += _at_least(found.unknown, "follow", page)
-    called = [f"  {one.definition}, {one.hops} call(s) away: {_calls(one, page)}" for one in found.callees]
+    called = [f"  {one.definition}, {one.hops} call(s) away: {_calls(one, page, workspace)}" for one in found.callees]
     return "\n".join(lines + _listed("callees, nearest first", called, page))
 
 
@@ -317,41 +320,46 @@ def _scope(transitive: bool, depth: int | None, on: str, tests: bool) -> str:
     return scope + (", tests in" if tests else ", tests left out")
 
 
-def _uses(one: Affected, page: Page) -> str:
+def _uses(one: Affected, page: Page, workspace: Workspace | None) -> str:
     """A caller's or a user's chain whole where detailed, else its last step, which leads to one listed above it."""
-    return _uses_chain(one) if page.detailed or not one.via else _last(one.via[-1])
+    return _uses_chain(one, workspace) if page.detailed or not one.via else _last(one.via[-1], workspace)
 
 
-def _last(step: UseStep) -> str:
+def _last(step: UseStep, workspace: Workspace | None) -> str:
     """A step on a line that names its user already: where in it, then what it uses, `line 3 -> b.py::f (as f)`. The
     user's path and name said again took half of each line (the 462 callers of `link` took 123,000 characters so,
     against the audit's 56,553 for a line each: the audit of 0.4.0). The line comes first, from the user to what it
     uses, as `connections` writes an edge going out: after what it uses, `link.py::link <- line 56`, it read as that
     definition's line, where it was its caller's (the read-only audit of 2026-12-23); as long, and true of a read, a
     base or a fixture's request as of a call."""
-    return f"line {step.line} -> {step.used} {_used(step)}"
+    return f"line {step.line} -> {step.used} {_used(step, workspace)}"
 
 
-def _calls(one: Affected, page: Page) -> str:
+def _calls(one: Affected, page: Page, workspace: Workspace | None) -> str:
     """A callee's calls from the subject down, each where it is written: every one where detailed, else the last,
     whose user is listed above it: `a.py:3 f (as g) -> b.py:9 g (as h)`."""
-    return " -> ".join(map(_call, _shown(one.via, page)))
+    return " -> ".join(_call(step, workspace) for step in _shown(one.via, page))
 
 
-def _uses_chain(one: Affected) -> str:
+def _uses_chain(one: Affected, workspace: Workspace | None) -> str:
     """From the changed or asked definition outward, each user and the use it makes of the one before:
     `a.py::f <- b.py:3 g (as f) <- c.py:9 h (as g)`."""
-    return one.via[0].used + "".join(f" <- {_call(step)}" for step in one.via) if one.via else ""
+    return one.via[0].used + "".join(f" <- {_call(step, workspace)}" for step in one.via) if one.via else ""
 
 
-def _call(step: UseStep) -> str:
+def _call(step: UseStep, workspace: Workspace | None) -> str:
     """A use where it is written, and how: `b.py:3 g (as f)`."""
-    return f"{_place(step.user, step.line, '')} {_used(step)}"
+    return f"{_place(step.user, step.line, '')} {_used(step, workspace)}"
 
 
-def _used(step: UseStep) -> str:
-    """How a step uses what it reaches, and whether that is one of several answers: `(as f)`."""
-    return f"({how(step.kind, step.name, step.used, step.through, step.dispatch)}){_maybe(step.ambiguous)}"
+def _used(step: UseStep, workspace: Workspace | None) -> str:
+    """How a step uses what it reaches, and whether that is one of several answers: `(as f)`; where it dispatches, how
+    many overrides may run instead, read on `workspace` (`UseIndex.instead`), none said where it is not given, as no
+    override is known then (the read-only audit of 2026-12-23, P2)."""
+    instead = 0
+    if step.dispatch and workspace is not None:
+        instead = workspace.calls.instead(step.user, step.line, step.name, step.used)
+    return f"({how(step.kind, step.name, step.used, step.through, instead)}){_maybe(step.ambiguous)}"
 
 
 def _possible(one: PossibleCall, indent: str) -> str:
@@ -593,7 +601,7 @@ def _maybe(ambiguous: bool) -> str:
     return " (one of several answers)" if ambiguous else ""
 
 
-def diff(found: DiffImpact, page: Page = PAGE) -> str:
+def diff(found: DiffImpact, page: Page = PAGE, workspace: Workspace | None = None) -> str:
     """A diff's answer (`query.impact_of_diff`): what it compared; the files it does not follow first, as the answer is
     at least of them, on every page (`_kept`), then those followed whole, each with why, and the definitions that
     narrow the rest, each list paged on its own (`Page`); then `impact`'s own answer, paged alike. Each path git's
@@ -610,7 +618,7 @@ def diff(found: DiffImpact, page: Page = PAGE) -> str:
     lines += _listed("By definition", given, page)
     if found.impact is None:
         return "\n".join([*lines, "", "Nothing to follow: no Python file the graph holds changes a line of code."])
-    return "\n".join([*lines, "", impact(found.impact, page)])
+    return "\n".join([*lines, "", impact(found.impact, page, workspace)])
 
 
 #: The label of the records a pin's next bump may break: leads, never breaks.

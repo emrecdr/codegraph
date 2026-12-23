@@ -1546,7 +1546,7 @@ def _out(workspace: Workspace, subject: Subject, kinds: Callable[[str], bool]) -
     """Each use of `kinds` by the subject's code, to what it reaches directly outside the subject: a definition, a file
     reached as a module, or each of the files an ambiguous one may be."""
     return [
-        Edge(ref.user, ref.end, ref.line, ambiguous=ref.ambiguous, how=_said(ref))
+        Edge(ref.user, ref.end, ref.line, ambiguous=ref.ambiguous, how=_said(workspace, ref))
         for file in sorted(subject.files)
         for ref in workspace.calls.out.get(file, ())
         if kinds(ref.kind) and (not subject.definition or ref.user == subject.definition) and not subject.holds(ref.end)
@@ -1557,16 +1557,18 @@ def _in(workspace: Workspace, subject: Subject, kinds: Callable[[str], bool]) ->
     """Each use of `kinds` from outside the subject that may run or use it, at the user's line; never a test's."""
     index = workspace.calls
     return [
-        Edge(end, ref.user, ref.line, ambiguous=ref.ambiguous, how=_said(ref))
+        Edge(end, ref.user, ref.line, ambiguous=ref.ambiguous, how=_said(workspace, ref))
         for end in _ends(index, subject)
         for ref in index.into.get(end, ())
         if kinds(ref.kind) and not subject.holds(ref.user) and not _is_test(workspace, ref.file)
     ]
 
 
-def _said(ref: Ref) -> str:
-    """How an edge of calls or uses says its use (`calls.how`)."""
-    return how(ref.kind, ref.name, ref.end, ref.through, ref.dispatch)
+def _said(workspace: Workspace, ref: Ref) -> str:
+    """How an edge of calls or uses says its use (`calls.how`), and, where it dispatches, how many overrides may run
+    instead (`UseIndex.instead`)."""
+    instead = workspace.calls.instead(ref.user, ref.line, ref.name, ref.end) if ref.dispatch else 0
+    return how(ref.kind, ref.name, ref.end, ref.through, instead)
 
 
 #: The groups an answer holds, in order: a name, whether the group goes out of the subject (it imports, it inherits,

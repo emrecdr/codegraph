@@ -188,8 +188,9 @@ def build_server(root: Path) -> MCPServer:
         detailed: Detailed = False,
     ) -> str:
         changes = {repo: paths}
-        found = _asked(query.impact, opened(), changes, symbols=symbols or (), commit=commit)
-        return render.fitted(lambda page: render.impact(found, page), limit, offset, detailed)
+        workspace = opened()
+        found = _asked(query.impact, workspace, changes, symbols=symbols or (), commit=commit)
+        return render.fitted(lambda page: render.impact(found, page, workspace), limit, offset, detailed)
 
     @server.tool(description="The chain of imports from one file or definition to another.", annotations=READS)
     def import_path(
@@ -234,8 +235,9 @@ def build_server(root: Path) -> MCPServer:
         offset: Offset = 0,
         detailed: Detailed = False,
     ) -> str:
-        found = _asked(query.callers, opened(), id, transitive=transitive, tests=tests, max_depth=max_depth)
-        return render.fitted(lambda page: render.callers(found, page), limit, offset, detailed)
+        workspace = opened()
+        found = _asked(query.callers, workspace, id, transitive=transitive, tests=tests, max_depth=max_depth)
+        return render.fitted(lambda page: render.callers(found, page, workspace), limit, offset, detailed)
 
     @server.tool(description=f"The files and definitions a question names, best first. {MATCHES}", annotations=READS)
     def find_code(
@@ -276,9 +278,9 @@ def _callees_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     @server.tool(
         description="Outgoing calls, the usages a definition makes: what its code calls (or a file's, a folder's, a "
         "repository's), across repositories, nearest first, each callee with the call that reaches it: directly, or "
-        "on down through what they call. A call of a class runs its __init__; a dispatching call is said so, and each "
-        "override it may run is a callee. At least: the calls no graph resolves in the code read are counted, never "
-        "callees.",
+        "on down through what they call. A call of a class runs its __init__; a dispatching call says how many "
+        "overrides may run instead, where any may, and each is a callee. At least: the calls no graph resolves in the "
+        "code read are counted, never callees.",
         annotations=READS,
     )
     def callees(
@@ -290,8 +292,9 @@ def _callees_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
         offset: Offset = 0,
         detailed: Detailed = False,
     ) -> str:
-        found = _asked(query.callees, opened(), id, transitive=transitive, tests=tests, max_depth=max_depth)
-        return render.fitted(lambda page: render.callees(found, page), limit, offset, detailed)
+        workspace = opened()
+        found = _asked(query.callees, workspace, id, transitive=transitive, tests=tests, max_depth=max_depth)
+        return render.fitted(lambda page: render.callees(found, page, workspace), limit, offset, detailed)
 
 
 def _diff_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
@@ -313,8 +316,9 @@ def _diff_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
         offset: Offset = 0,
         detailed: Detailed = False,
     ) -> str:
-        found = _asked(query.impact_of_diff, opened(), repo, base)
-        return render.fitted(lambda page: render.diff(found, page), limit, offset, detailed)
+        workspace = opened()
+        found = _asked(query.impact_of_diff, workspace, repo, base)
+        return render.fitted(lambda page: render.diff(found, page, workspace), limit, offset, detailed)
 
 
 def _bump_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:

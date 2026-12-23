@@ -114,6 +114,12 @@ def at_least_one(**given: int) -> None:
             raise ValueError(f"give a {name} of 1 or more, not {value}: with none, an answer would say none is there")
 
 
+def counted(count: int, noun: str, plural: str = "") -> str:
+    """A count and its noun, singular for one: `1 repository`, `3 repositories` (`plural` where adding an s is not
+    it). An answer read "1 repositories" and "1 findings" (the read-only audit of 2026-12-23, P2)."""
+    return f"{count:,} {noun if count == 1 else plural or f'{noun}s'}"
+
+
 def in_repo(repo: str, identifier: str) -> str:
     """A path or a definition's id (`path::qualname`) as the workspace names it, its repository's name first; itself
     where `repo` is empty: one repository's own ids, as its graph names them (`repository.py`)."""
