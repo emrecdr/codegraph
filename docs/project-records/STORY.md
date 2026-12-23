@@ -55,3 +55,9 @@ Format:
 - What we set out to do: build the audit's validated P1 items, by the owner's word of 2026-12-23. No P0 item survived validation.
 - What happened: no recursion over input in two more readers, and a file the walk cannot finish is listed unparsed. codegraph_rag's links cache is read back, and a nested TOML text, a repository with no Python file and a workspace that is itself a repository are said. Answers fit their lists under the cut and suggest close names. A new question, `bump`, says what the next pin bump breaks in a consumer, by codegraph's diff. No graph record changed.
 - Where we stand now: both tools pin v0.5.3; the audit's P2 items wait for the owner's word.
+
+## 2026-12-23: the audit's P2 items and modules declared ModuleType (v0.5.5)
+- Where we stood: 0.5.4 released; the audit's P2 items waited for the owner's word, and adk-review's brainstorm named the calls in its own tests that codegraph read as outside.
+- What we set out to do: build the P2 items worth their cost, by the owner's word of 2026-12-23, and the one codegraph-side option the brainstorm measured.
+- What happened: codegraph_rag reads no file through a link out of the repository and waits on no pipe, checks every revision, says a cache that could not be written, and parses again only the files that changed between two opens. Its answers say an override only where one may run, label each repository's tests by reach, and say each fact once. A value declared `types.ModuleType`, or an alias of it, is of no class known, and a fixture or function so declared that returns `import_module` of a literal is that module: adk-review agreed the golden case (amb #1558). No other graph record changed.
+- Where we stand now: adk-spec keeps its pin of v0.5.3's code; adk-review takes v0.5.5 in its release 2.5.0.
