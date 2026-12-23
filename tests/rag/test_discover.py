@@ -457,6 +457,19 @@ def test_a_repository_holding_a_folder_that_may_not_be_searched_is_refused_namin
     assert capsys.readouterr().err == f"codegraph_rag: {refused.value}\n"
 
 
+def test_a_python_file_deleted_from_the_working_tree_is_no_name_left_out(tmp_path: Path) -> None:
+    """Review round 2 of 0.5.4: a repository whose one Python file git lists with a name an answer can print, deleted
+    from the working tree, beside one whose name it cannot print, was said to have its Python files all left out for
+    their names (`UNPRINTED`). It is said as one git lists no Python file in to read (`NO_PYTHON`), beside the finding
+    for the name."""
+    root = repo(tmp_path, "gone", {"a.py": "x = 1\n", "a\u2028b.py": "y = 1\n"})
+    (root / "a.py").unlink()
+    source = read(members(tmp_path)[0][0])
+    assert (source.why, source.files, source.unread) == ("", {}, {})
+    workspace = Workspace.open(tmp_path, use_cache=False)
+    assert [one.detail for one in workspace.findings if one.kind == "skipped"] == [discover.NO_PYTHON]
+
+
 def test_a_repository_whose_python_files_are_all_left_out_for_their_names_says_so(tmp_path: Path) -> None:
     """Review round 1 of 0.5.4: a repository whose only Python files have names an answer cannot print was said to be
     one git lists no Python file in, beside the finding that left them out for their names."""

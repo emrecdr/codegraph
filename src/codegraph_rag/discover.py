@@ -55,7 +55,8 @@ UNSEARCHED = "the folder may not be searched (permission denied), so whether it 
 NO_PYTHON = "git lists no Python file in it to read, left out"
 #: Why a repository is not read where git lists Python files in it, each named so an answer cannot print it as it is
 #: (`_unprinted`): review round 1 of 0.5.4, it was said to hold none (`NO_PYTHON`), beside the finding that left them
-#: out.
+#: out. Only where git lists no Python name it can print: one it lists may be deleted from the working tree, so the
+#: repository holds none to read, `NO_PYTHON` (review round 2 of 0.5.4: said all left out for their names).
 UNPRINTED = "its Python files are all left out for their names, which an answer cannot print as they are"
 #: Why a workspace is refused where discovery finds no repository in it and its folder is a git repository itself:
 #: given one (`-C <repo>`, or the MCP server's `--root .` run in a repository), the answer was "0 repositories", exit 0,
@@ -392,7 +393,8 @@ def read(member: Member) -> Source:
     said = _unprinted(member, controlled, _read_here)
     files: dict[str, str] = {}
     unread: dict[str, str] = {}
-    for path, why in _listed_files(member, listed, _python):
+    python = list(_listed_files(member, listed, _python))
+    for path, why in python:
         if why:
             unread[path] = why
         elif (text := _text(member.root / path)) is None:
@@ -401,7 +403,7 @@ def read(member: Member) -> Source:
             files[path] = text
         else:
             unread[path] = text.why
-    if not files and not unread and any(_listed_files(member, controlled, _python)):
+    if not python and any(_listed_files(member, controlled, _python)):
         return Source(member, "", why=UNPRINTED, findings=said)
     pyproject, uv_lock = _plain_text(member.root / "pyproject.toml"), _plain_text(member.root / "uv.lock")
     head = (git(member.root, "rev-parse", "--verify", "-q", "HEAD") or "none").strip()
