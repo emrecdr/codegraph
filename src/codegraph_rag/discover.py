@@ -53,6 +53,12 @@ UNSEARCHED = "the folder may not be searched (permission denied), so whether it 
 #: Why a repository is not read: no Python file to read (a site, a repository of documents), said as every folder left
 #: out is (the read-only audit of 2026-12-23: it vanished unsaid).
 NO_PYTHON = "git lists no Python file in it to read, left out"
+#: Why a workspace is refused where discovery finds no repository in it and its folder is a git repository itself:
+#: given one (`-C <repo>`, or the MCP server's `--root .` run in a repository), the answer was "0 repositories", exit 0,
+#: and the advice to pass `-C`, which the person had done; the server answered each search "Nothing found. Try the
+#: names..." (the read-only audit of 2026-12-23). The workspace is the folder that holds repositories, never one of
+#: them, so the parent is named and never taken in its place, as an answer never guesses.
+ITSELF = "{root} is itself a git repository: give the folder that holds your repositories (its parent)"
 #: Each definite answer of `contains`, by repository, change and pin.
 _HOLDS: dict[tuple[Path, str, str], bool] = {}
 #: git by its full path, found once (where it is not there, by its name, which fails as it did): CPython starts a
@@ -160,6 +166,12 @@ class Source:
     findings: tuple[Finding, ...] = ()
 
 
+class ItselfARepositoryError(ValueError):
+    """A workspace whose folder is a git repository holding none (`ITSELF`): refused by `members`, so the Python API,
+    the command line and every MCP tool say it alike, and the MCP server refuses to start on it (the simplify pass of
+    0.5.4: the command line and the server each made the check, the API none)."""
+
+
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
     """The workspace's repositories, by name, and the folders left out: the manifest's entries first, which claim
     their repositories and names, then each child folder none claims. An entry for a repository found as a folder
@@ -168,7 +180,8 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     (the review of 0.3.1, round 1: that folder was read without the entry's `withhold`); a second working tree of a
     repository already read is skipped; a folder whose name an answer cannot print as it is (`model.CONTROL`) too,
     said escaped, as it would begin every id an answer prints (an outside report on 0.4.1). Every folder left out is
-    said."""
+    said. A folder that holds `.git` itself (as `_holds_git` tells a repository) and no repository is refused,
+    `ItselfARepositoryError`."""
     if not root.is_dir():
         raise ValueError(f"{root} is no folder")
     config = workspace_config(root)
@@ -193,6 +206,8 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
             claimed[identity] = child.name
             found[child.name] = Member(child.name, child)
     carved, said = _carved(found, {name: identity for identity, name in claimed.items()})
+    if not carved and _holds_git(root):
+        raise ItselfARepositoryError(ITSELF.format(root=root))
     return [carved[name] for name in sorted(carved)], sorted([*skipped, *said])
 
 

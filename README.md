@@ -170,7 +170,7 @@ shortest chain of imports, of those the one with the fewest steps that may go to
   that holds it, so the repository and its siblings; else the current folder. Each child folder that is a git
   repository is one of its repositories, and a `codegraph-workspace.toml` there may name others. A folder given that
   is itself a git repository, holding none, is refused, its parent named and never taken in its place: the command
-  exits 2, and the server does not start, saying why on stderr.
+  exits 2, the server does not start, saying why on stderr, and `Workspace.open` raises the same `ValueError`.
 - **The cache** is `<workspace>/.codegraph/`: JSON files written whole or not at all, in a folder git ignores, and one
   that cannot be read is built again. For the two repositories above (192 Python files) it holds 9.1 MB, 9.4 MB once
   history and copies were asked for; the first run took 0.64 s and each later one 0.20 s. For 0.4.0, twelve

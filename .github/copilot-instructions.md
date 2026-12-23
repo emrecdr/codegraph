@@ -377,9 +377,12 @@ by patching it under CPython.
   (`cache.past_cap`). All its I/O is in `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a
   second working tree of a repository is skipped, and a child folder that may not be searched for `.git`, or a
   repository git lists no Python file in (`discover.NO_PYTHON`), is a `skipped` finding; a workspace or a manifest that
-  cannot be read, or a manifest not UTF-8, is a `ValueError` naming it (exit 2, a tool error saying why); a TOML text
-  nested too deep or too large for `tomllib` does not parse either (a manifest so is that `ValueError`, a repository's
-  pyproject.toml or uv.lock reads as none; the read-only audit of 2026-12-23). Markdown files are read too, by the same
+  cannot be read, or a manifest not UTF-8, is a `ValueError` naming it (exit 2, a tool error saying why), as is a
+  workspace folder that holds `.git` and no repository, refused by discovery with its parent named
+  (`discover.ItselfARepositoryError`: the API too, and the MCP server does not start on it), and a workspace of no
+  repository says why in one wording (`render.none_read`); a TOML text nested too deep or too large for `tomllib` does
+  not parse either (a manifest so is that `ValueError`, a repository's pyproject.toml or uv.lock reads as none through
+  codegraph's `config._toml`; the read-only audit of 2026-12-23). Markdown files are read too, by the same
   rules, for `docs.py` alone, under a label of their own: a document edited alone is linked again, and nothing else is
   built again. A name an answer cannot print as it is
   (`model.CONTROL`: a control character, a line or paragraph separator, a bidi control, or a name that is not UTF-8), a
@@ -404,7 +407,8 @@ by patching it under CPython.
   consumer with its dependencies' library files, their package roots `installed` on its path.
 - What a pin's next bump breaks (`query.bump`, the read-only audit of 2026-12-23): that one build (`link.closure`) made
   twice, with the dependency's library at the pinned commit from git's objects (`discover.read_at`, its exports read
-  there, the manifest's rules as at the open, `Workspace.members`) and as read now, uncommitted work included;
+  there, the manifest's rules as at the open, `Workspace.members`) and as read now (`Workspace.unread`), uncommitted
+  work included, each file's facts extracted once a bump (`link.closure`'s `kept`);
   codegraph's `diff` of the two gives the answer, never a rule of this package's: its records on the consumer's files
   (`Break`), broken uses and imports, misfits and missing imports, and apart, as leads, `ambiguous` and
   `possibly_broken`. A pin whose library at its commit is the one read now has nothing to check, and builds nothing; a

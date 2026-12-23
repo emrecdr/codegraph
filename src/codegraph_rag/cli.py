@@ -60,10 +60,11 @@ DIFF = (
     "as added; another revision to compare the work with; or A..B for the commits after A up to B"
 )
 
-#: What `bump` and the MCP tool `pin_bump` answer, and what their dependency names, in one wording.
+#: What `bump` and the MCP tool `pin_bump` answer, first in the words an agent searches by, and what their dependency
+#: names, in one wording (the simplify pass of 0.5.4: the first words were copied beside it, in each).
 BUMP = (
-    "what bumping a consumer's git pins to each workspace repository as it is now breaks in the consumer's code, each "
-    "with its file and line"
+    "breaking changes on the next pin bump: what bumping a consumer's git pins to each workspace repository as it is "
+    "now breaks in the consumer's code, each with its file and line"
 )
 BUMP_DEPENDENCY = "the dependency whose pin to check; every pin the consumer holds where none is given"
 
@@ -75,39 +76,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         workspace = Workspace.open(workspace_root(args.workspace), use_cache=not args.no_cache)
-        if not workspace.repos and itself_a_repository(workspace.root):
-            print(f"codegraph_rag: {ITSELF.format(root=workspace.root)}", file=sys.stderr)
-            return USAGE
         if not workspace.repos:  # "0 repositories" alone left the cause unsaid (the audit of 0.4.0)
-            print(f"codegraph_rag: {_none_read(workspace)}; pass -C <folder>", file=sys.stderr)
+            print(f"codegraph_rag: {render.none_read(workspace)}; pass -C <folder>", file=sys.stderr)
         value, text, code = answer(workspace, args)
-    except ValueError as exc:  # a manifest that does not parse, a repository not in the workspace
+    except ValueError as exc:  # a manifest that does not parse, a folder that is a repository, a repository not there
         print(f"codegraph_rag: {exc}", file=sys.stderr)
         return USAGE
     print(render.as_json(value) if args.json else render.bounded(text))
     return code
-
-
-def _none_read(workspace: Workspace) -> str:
-    """Why a workspace holds no repository: none below it, or each one left out, which `findings` says (the read-only
-    audit of 2026-12-23: a git repository of no Python file, alone, read as no git repository at all)."""
-    if workspace.findings:
-        return f"no repository was read below {workspace.root}; `findings` says what was left out"
-    return f"no git repositories below {workspace.root}"
-
-
-#: What a workspace of no repository says where its folder is a git repository itself: given one (`-C <repo>`, or the
-#: MCP server's `--root .` run in a repository), the answer was "0 repositories", exit 0, and the advice to pass `-C`,
-#: which the person had done; the server answered each search "Nothing found. Try the names..." (the read-only audit
-#: of 2026-12-23). The workspace is the folder that holds repositories, never one of them, so the parent is named and
-#: never taken in its place, as an answer never guesses.
-ITSELF = "{root} is itself a git repository: give the folder that holds your repositories (its parent)"
-
-
-def itself_a_repository(root: Path) -> bool:
-    """Whether the workspace's folder holds `.git` (a folder, or a file for a linked working tree), as discovery tells a
-    repository; asked only of a workspace in which no repository was found."""
-    return (root / ".git").exists()
 
 
 def workspace_root(given: Path | None) -> Path:
@@ -247,7 +223,7 @@ def _parser() -> argparse.ArgumentParser:
     impact.add_argument("--commit", default="", help="the change's commit, to tell whether each pin holds it")
     _paging(impact, detailed=True)
     impact.add_argument("--diff", nargs="?", const="HEAD", metavar="REV", help=DIFF)
-    bumped = _command(commands, "bump", f"breaking changes on the next pin bump: {BUMP}")
+    bumped = _command(commands, "bump", BUMP)
     bumped.add_argument("consumer", help="the consumer repository's name, as repos lists it")
     bumped.add_argument("dependency", nargs="?", help=BUMP_DEPENDENCY)
     _paging(bumped, detailed=False)

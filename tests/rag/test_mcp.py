@@ -4,6 +4,7 @@ each answering in text, and a repository not in the workspace a tool error, neve
 from __future__ import annotations
 
 import asyncio
+import re
 import threading
 import time
 from pathlib import Path
@@ -99,6 +100,9 @@ def test_a_root_that_is_itself_a_repository_stops_the_server_saying_so(
     assert refused.value.code == cli.USAGE
     whole = f"{one.resolve()} is itself a git repository: give the folder that holds your repositories (its parent)"
     assert whole in capsys.readouterr().err
+    held = build_server(one.resolve())  # started otherwise, each tool says it (the simplify pass of 0.5.4)
+    with pytest.raises(Exception, match=re.escape(whole)):
+        asyncio.run(held.call_tool("find_code", {"question": "order"}))
     (tmp_path / "nothing").mkdir()
     server = build_server(tmp_path / "nothing")
 

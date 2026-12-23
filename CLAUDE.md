@@ -556,14 +556,18 @@ empty): a patch's target, checked by patching it under CPython.
   audit of 2026-12-23: it vanished unsaid), is a `skipped` finding, never silence; a workspace or a manifest that cannot
   be read, or a manifest not UTF-8, is a `ValueError` naming it, as one that does not parse: exit 2, and a tool error
   saying why (the principal audit of 2026-12-15, validated: a traceback, and "Error executing tool workspace" from every
-  tool, the reason withheld). A TOML text nested too deep or too large for `tomllib` (RecursionError, MemoryError) does
-  not parse either: a manifest so is that `ValueError`, a repository's pyproject.toml or uv.lock reads as none, as
-  codegraph's `config` reads one (the read-only audit of 2026-12-23: a deep nest of arrays stopped every tool, the
-  reason hidden). `discover.py` and `cache.py` hold all its I/O (`cache.source_hash` reads the package's own
-  modules); `records.py` starts its pool's interpreters. Markdown files are read too, by the same rules, for `docs.py`
-  alone, under a label of their own (`Source.docs_label`): a document edited alone is linked again, and nothing else is
-  built again. A name an answer cannot print as it is (`model.CONTROL`: a control character, a line or paragraph
-  separator, a bidi control, or a name that is not UTF-8), a file's or a child folder's, is never read, and is said
+  tool, the reason withheld); so is a workspace folder that holds `.git` and no repository, refused by discovery with
+  its parent named (`discover.ItselfARepositoryError`, the API's `Workspace.open` too; the MCP server does not start
+  on it; the read-only audit of 2026-12-23, moved into discovery by the simplify pass of 0.5.4), and a workspace of no
+  repository says why in one wording (`render.none_read`). A TOML text nested too deep or too large for `tomllib`
+  (RecursionError, MemoryError) does not parse either: a manifest so is that `ValueError`, a repository's
+  pyproject.toml or uv.lock reads as none through codegraph's own reader (`config._toml`; the read-only audit of
+  2026-12-23: a deep nest of arrays stopped every tool, the reason hidden). `discover.py` and `cache.py` hold all its
+  I/O (`cache.source_hash` reads the package's own modules); `records.py` starts its pool's interpreters. Markdown
+  files are read too, by the same rules, for `docs.py` alone, under a label of their own (`Source.docs_label`): a
+  document edited alone is linked again, and nothing else is built again. A name an answer cannot print as it is
+  (`model.CONTROL`: a control character, a line or paragraph separator, a bidi control, or a name that is not UTF-8), a
+  file's or a child folder's, is never read, and is said
   escaped, and a manifest entry's is never taken (`discover._entry_name`; the principal audit of 2026-12-15, validated:
   one became a repository's name, raw in every id): a folder in a `skipped` finding, a folder an entry carves out of
   another escaped in its own, a repository's files in one `unparsed` finding, which every answer about it is at least of
@@ -581,14 +585,15 @@ empty): a patch's target, checked by patching it under CPython.
   adk-review on the messageboard by hand before a change to the API they read). That one build (`link.closure`, which
   the links read too) is made twice: with the dependency's library at the pinned commit, read from git's objects
   (`discover.read_at`, its exports read from its pyproject.toml there, the manifest's `withhold` and carved folders as
-  at the open, `Workspace.members`), and as the workspace reads it now, uncommitted work included. codegraph's `diff` of
-  the two gives the answer, never a rule of this package's: its records on the consumer's own files (`Break`), broken
-  uses and imports, misfits and missing imports, and apart, as leads, `ambiguous` and `possibly_broken`. A pin whose
-  library files, their texts and the exports at its commit are those read now has nothing to check, and builds nothing;
-  a commit the dependency's clone lacks, and a pin by a folder, an index or a URL, is `not checked`, said, never
-  guessed. At least: the files the two builds could not parse, now and at the pin, and the consumer's `off_path`
-  finding. No cache file: measured on clones of codegraph, adk-spec and adk-review, a check of two builds took 2.3 s
-  and 3.8 s.
+  at the open, `Workspace.members`), and as the workspace reads it now (`Workspace.unread` the files the open withheld),
+  uncommitted work included, each file's facts extracted once a bump by path and text (`link.closure`'s `kept`).
+  codegraph's `diff` of the two gives the answer, never a rule of this package's: its records on the consumer's own
+  files (`Break`), broken uses and imports, misfits and missing imports, and apart, as leads, `ambiguous` and
+  `possibly_broken`. A pin whose library files, their texts and the exports at its commit are those read now has
+  nothing to check, and builds nothing; a commit the dependency's clone lacks, and a pin by a folder, an index or a URL,
+  is `not checked`, said, never guessed. At least: the files the two builds could not parse, now and at the pin, and the
+  consumer's `off_path` finding. No cache file: measured on clones of codegraph, adk-spec and adk-review, a check of
+  two builds took 2.3 s and 3.8 s.
 - **Never guess, as codegraph does not**: two repositories that answer an import stay `ambiguous`; an import of a
   repository with no dependency declared is a finding, never a link; a repository's imports read as outside that a file
   of its own would answer, were its folder on the path (codegraph's `Graph.off_path`), but those a link follows, are one

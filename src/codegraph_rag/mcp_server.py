@@ -44,7 +44,6 @@ from .cli import (
     DETAILED,
     DIFF,
     FIND_MOST,
-    ITSELF,
     LIMIT,
     LINES_MOST,
     MAX_DEPTH,
@@ -55,7 +54,6 @@ from .cli import (
     TRANSITIVE,
     USAGE,
     WITHIN,
-    itself_a_repository,
     program,
     workspace_root,
 )
@@ -99,16 +97,14 @@ Unlike a language server's references, the answers cross the workspace's reposit
 consumer gets a change now or only on its next pin bump), and each counts what it could not resolve.
 
 The tools: find_code and code_context find the code a question names (BM25 over names, comments and docstrings, one
-step along the import graph); impact says what a change to files reaches, inside its repository and in every repository
-that depends on it, with the chain of imports and the tests, and, apart, the documents that name the changed code and
-the files its history says usually change with it; connections lists every connection typed, both ways and across
-repositories (imports with the definition each takes, importers, tests, bases, subclasses, overrides, calls, callers,
-uses); callers says who calls a definition, directly or on through its callers, each with its chain, and apart who reads
-it as a value; callees says what it calls, directly or on down; impact given changed definitions says, beside the files,
-the definitions that may run or use them and the methods overriding them; pin_bump says what the next bump of a
-consumer's git pin breaks in its code (breaking changes, each with its file and line); workspace lists the repositories,
-their dependencies and what could not be followed; duplicates, duplicate_groups and similar_code give copies of code and
-code like a definition, as leads with scores, never as links.
+step along the import graph); impact follows a change into every repository that depends on it, with the chain of
+imports, and, apart, the files its history says usually change with it; given changed definitions, it adds the
+definitions that may run or use them and the methods overriding them; connections types each connection, both ways and
+across repositories (imports with the definition each takes, importers, tests, bases, subclasses, overrides, calls,
+callers, uses); callers goes on through the callers' callers, each with its chain; callees says what a definition calls,
+directly or on down; workspace lists the repositories, their dependencies and what could not be followed; duplicates,
+duplicate_groups and similar_code give copies of code and code like a definition, as leads with scores, never as
+links.
 Every answer says what it is at least of: a call that resolves to no definition is counted there, and named like the
 definition asked of, listed as a possible caller, never as a caller. Each list of an answer shows its first lines and
 counts the rest: ask again with offset (and limit) for more, or narrow the question (max_depth, groups, within)."""
@@ -327,7 +323,7 @@ def _bump_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     2026-12-23). Its description starts with the words an agent searches by."""
 
     @server.tool(
-        description=f"Breaking changes on the next pin bump: {BUMP}. Read by codegraph's diff of the consumer's graph "
+        description=f"{BUMP[:1].upper()}{BUMP[1:]}. Read by codegraph's diff of the consumer's graph "
         "with the dependency at the pinned commit (from git) and as it is now, uncommitted work too: uses and imports "
         "of what the bump removes, calls whose arguments no longer fit, imports of a name no longer bound; apart, "
         "leads that may break. A pin by a folder, an index or a URL is not checked, and a pinned commit this clone "
@@ -398,22 +394,16 @@ def main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--root", type=Path, help="the folder that holds the repositories (default: as the CLI finds)")
     args = parser.parse_args(argv)
     root = workspace_root(args.root)
-    if itself_a_repository(root) and not _holds_repositories(root):
+    try:
+        discover.members(root)  # discovery alone, reading no repository
+    except discover.ItselfARepositoryError as exc:
         # Refused at the start, on stderr, where a client shows why a server failed: started, every tool answered as
         # if the code held no match (the read-only audit of 2026-12-23), and no tool may name another folder.
-        print(f"codegraph-mcp: {ITSELF.format(root=root)}", file=sys.stderr)
-        raise SystemExit(USAGE)
-    build_server(root).run("stdio")
-
-
-def _holds_repositories(root: Path) -> bool:
-    """Whether discovery finds a repository in the workspace, its child folders and its manifest's entries, without
-    reading one (`discover.members`); a workspace it refuses (a manifest that does not parse) is left to each tool's
-    error, which says why, as before."""
-    try:
-        return bool(discover.members(root)[0])
+        print(f"codegraph-mcp: {exc}", file=sys.stderr)
+        raise SystemExit(USAGE) from None
     except ValueError:
-        return True
+        pass  # a workspace refused otherwise (a manifest that does not parse) is each tool's error, which says why
+    build_server(root).run("stdio")
 
 
 def _asked[**P, T](question: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:

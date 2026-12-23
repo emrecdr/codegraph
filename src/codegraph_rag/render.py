@@ -390,15 +390,22 @@ def path(source: str, target: str, steps: Sequence[Step] | None) -> str:
     return "\n".join(_step(step) for step in steps)
 
 
+def none_read(workspace: Workspace) -> str:
+    """Why a workspace holds no repository, in one wording for every answer and the command line (the simplify pass of
+    0.5.4: each made the choice): each one left out, which its findings say, a repository of no Python file among them,
+    which git holds; else no git repository below its folder (the read-only audit of 2026-12-23: such a repository,
+    alone, read as no git repository at all)."""
+    if workspace.findings:
+        return f"no repository was read below {workspace.root}; its findings say what was left out"
+    return f"no repository was read, as there are no git repositories below {workspace.root}"
+
+
 def _nothing(workspace: Workspace | None) -> str:
-    """What a search that found nothing says: on a workspace of no repository, that none was read, as `findings` says
-    it, where anything was left out too; advice to try other words was false there (the read-only audit of
-    2026-12-23)."""
+    """What a search that found nothing says: on a workspace of no repository, why none was read (`none_read`); advice
+    to try other words was false there (the read-only audit of 2026-12-23)."""
     if workspace is None or workspace.repos:
         return NOTHING
-    if workspace.findings:  # a repository left out (one of no Python file) is one git holds: `findings` names it
-        return f"Nothing found: no repository was read below {workspace.root}; its findings say what was left out."
-    return f"Nothing found: no repository was read, as there are no git repositories below {workspace.root}."
+    return f"Nothing found: {none_read(workspace)}."
 
 
 def hits(found: Sequence[Hit], workspace: Workspace | None = None) -> str:
@@ -500,11 +507,10 @@ def findings(workspace: Workspace) -> str:
     findings, a folder that may not be searched, the workspace's one repository, was hidden again (the principal audit
     of 2026-12-15's fix of such folders, probed)."""
     listed = [f"- {one.kind}: {said(one)}" for one in workspace.findings]
-    if not workspace.repos:
-        if listed:
-            return "\n".join([f"No repository was read below {workspace.root}; what was left out:", *listed])
-        return f"No findings: no repository was read, as there are no git repositories below {workspace.root}."
-    return "\n".join(listed) or "No findings: every import of a workspace repository was followed."
+    if workspace.repos:
+        return "\n".join(listed) or "No findings: every import of a workspace repository was followed."
+    why = none_read(workspace)  # why none was read, then the findings it names
+    return "\n".join([f"{why[:1].upper()}{why[1:]}:", *listed]) if listed else f"No findings: {why}."
 
 
 def said(finding: Finding) -> str:

@@ -127,7 +127,8 @@ def test_a_workspace_of_no_repository_still_lists_the_folders_it_left_out(tmp_pa
     finally:
         hidden.chmod(0o700)
     assert render.findings(workspace) == (
-        f"No repository was read below {tmp_path}; what was left out:\n- skipped: hidden: {discover.UNSEARCHED}"
+        f"No repository was read below {tmp_path}; its findings say what was left out:\n"
+        f"- skipped: hidden: {discover.UNSEARCHED}"
     )
 
 
@@ -142,10 +143,12 @@ def test_a_repository_git_lists_no_python_file_in_is_said_as_left_out(
     alone = Workspace.open(tmp_path, use_cache=False)
     left = Finding("skipped", "site", 0, discover.NO_PYTHON)
     assert (alone.repos, alone.findings) == ({}, (left,))
-    listed = f"No repository was read below {tmp_path}; what was left out:\n- skipped: site: {discover.NO_PYTHON}"
+    why = f"No repository was read below {tmp_path}; its findings say what was left out"
+    listed = f"{why}:\n- skipped: site: {discover.NO_PYTHON}"
     assert render.findings(alone) == listed
     assert cli.main(["-C", str(tmp_path), "repos"]) == cli.DONE
-    assert f"no repository was read below {tmp_path}; `findings` says what was left out" in capsys.readouterr().err
+    said = f"no repository was read below {tmp_path}; its findings say what was left out; pass -C <folder>"
+    assert said in capsys.readouterr().err  # one wording, the answers' (`render.none_read`; the simplify pass of 0.5.4)
     repo(tmp_path, "kept", {"a.py": ""})
     workspace = Workspace.open(tmp_path, use_cache=False)
     assert (list(workspace.repos), workspace.findings) == (["kept"], (left,))
@@ -376,6 +379,21 @@ def test_a_manifest_entry_for_a_second_working_tree_is_read_in_place_of_the_firs
 def test_a_workspace_that_is_no_folder_is_said() -> None:
     with pytest.raises(ValueError, match="no folder"):
         members(Path("/nonexistent/workspace"))
+
+
+def test_a_workspace_that_is_itself_a_repository_is_refused_by_discovery_naming_its_parent(tmp_path: Path) -> None:
+    """The simplify pass of 0.5.4: the command line and the MCP server each asked whether a workspace of no repository
+    is a repository itself, and the Python API asked nothing, `Workspace.open(<repo>)` holding no repository unsaid.
+    Discovery refuses it, so each says it alike; a folder holding the repository, or holding none, is read as before."""
+    one = repo(tmp_path, "one", {"a.py": ""}).resolve()
+    whole = f"{one} is itself a git repository: give the folder that holds your repositories (its parent)"
+    with pytest.raises(discover.ItselfARepositoryError, match=re.escape(whole)):
+        members(one)
+    with pytest.raises(ValueError, match=re.escape(whole)):
+        Workspace.open(one, use_cache=False)
+    assert [found.name for found in members(tmp_path)[0]] == ["one"]
+    (tmp_path / "empty").mkdir()
+    assert members(tmp_path / "empty") == ([], [])
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="macOS and Windows hold no name that is not UTF-8")

@@ -17,8 +17,9 @@ applyTo: "src/codegraph_rag/**/*.py"
   `tests/rag/test_diff.py` (a pinned commit's files, `discover.read_at`, in `tests/rag/test_bump.py`). A workspace or a
   manifest that cannot be read is a `ValueError` naming it, never an
   `OSError` (a traceback, and a tool error with no reason), one nested too deep or too large for `tomllib` among them
-  (RecursionError, MemoryError: a repository's pyproject.toml or uv.lock so reads as none, as codegraph's `config` reads
-  one); a child folder that may not be searched for `.git` (`discover._children`), and a repository git lists no Python
+  (RecursionError, MemoryError: a repository's pyproject.toml or uv.lock so reads as none, through codegraph's
+  `config._toml`), and so is a workspace folder that holds `.git` and no repository (`discover.ItselfARepositoryError`,
+  refused by `discover.members`, its parent named); a child folder that may not be searched for `.git` (`discover._children`), and a repository git lists no Python
   file in (`discover.NO_PYTHON`), is a `skipped` finding (the read-only audit of 2026-12-23: a deep nest of arrays
   stopped every tool, and a repository of no Python file vanished unsaid). Every other module is pure: text and graphs
   in, records out; `records.py` alone starts a pool, of interpreters, whose workers print nothing (they share the MCP
@@ -94,7 +95,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   end as `commit`.
 - `bump` (`query.bump`) reads what a pin's next bump breaks in a consumer from codegraph's `diff` of two builds of its
   graph with its dependencies (`link.closure`, the one build the links read): the dependency's library at the pinned
-  commit, from git's objects (`discover.read_at`), and as the workspace reads it now; its records on the consumer's own
+  commit, from git's objects (`discover.read_at`), and as the workspace reads it now, each file's facts extracted once
+  a bump (`link.closure`'s `kept`); its records on the consumer's own
   files kept, `ambiguous` and `possibly_broken` apart as leads. Never a rule of its own: what breaks is `diff`'s. A pin
   it cannot check (a commit the clone lacks, a folder, an index, a URL) is said, never guessed.
 - Ranking is measured: run `.github/skills/rag-benchmark` before and after a change to `search.py`, and keep it only
