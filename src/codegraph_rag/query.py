@@ -29,6 +29,7 @@ change only with their agreement."""
 from __future__ import annotations
 
 import ast
+import difflib
 import re
 from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -81,6 +82,13 @@ SNIPPET_LINES = 60
 _LINE_END = re.compile(r"\r\n|\r|\n")
 #: The most candidates a refusal names; the rest are counted.
 CANDIDATES = 5
+#: How close a name must be to one the workspace defines, ignoring case, to be named in a refusal where nothing else is
+#: (difflib's ratio): measured on codegraph, adk-spec and adk-review (the read-only audit of 2026-12-23), at 0.8
+#: `Graph.calers`, `lnk` and `Workspce.open` named the names meant, and `README.md`, `pyproject.toml` and `nosuch`
+#: none; at difflib's own 0.6, `README.md` named `renamed`. In the one file an id names, difflib's own (`_not_defined`).
+CLOSE = 0.8
+#: Where a refusal says the ids are found: the search answers by id, as no listing of the workspace does.
+FINDS = "find_code (the command find) gives ids"
 #: A file usually changes with a changed one where the two changed together in at least `SUPPORT` commits, and in at
 #: least `CONFIDENCE` of the changed file's; `TOGETHER` such files are listed at most (`_changed_with`).
 SUPPORT, CONFIDENCE, TOGETHER = 2, 0.5, 5
@@ -624,13 +632,15 @@ FOLLOWED: tuple[FindingKind, ...] = ("unparsed", "off_path")
 def path(workspace: Workspace, source: str, target: str) -> tuple[Step, ...] | None:
     """The shortest chain of imports from the file `source` (or a definition's) to the file `target` (or a
     definition's); None where there is none. Among chains of that length, the one with the fewest ambiguous steps,
-    each of which Python may take to another file; then the first found (`_chains`), so the answer is one."""
+    each of which Python may take to another file; then the first found (`_chains`), so the answer is one. Each id is
+    read without whitespace around it (`_subject`)."""
+    source, target = source.strip(), target.strip()
     start, goal = _file(workspace, source), _file(workspace, target)
     for one, given in ((start, source), (goal, target)):  # a misspelt id is no answer of "no chain" (round 3)
         if one not in workspace.files:  # said as written, never cut at a `::` its name holds (0.3.1, round 2)
             roots = {f"{name}/": Path(repo.root) for name, repo in workspace.repos.items()}
-            found = [*_like(given, roots, workspace.files), *_named(workspace, given)]
-            raise _no_file(given, "the workspace", "give repo/path, as `workspace` lists repositories", found)
+            found = [*_like(given, roots, workspace.files), *_named(workspace, given)] or _near(workspace, given)
+            raise _no_file(given, "the workspace", f"give repo/path or repo/path::Name; {FINDS}", found)
     came = _chains(workspace.forward, start, goal)
     if goal not in came:
         return None
@@ -719,14 +729,20 @@ def known(workspace: Workspace, repo: str) -> str:
 
 def _definition(workspace: Workspace, changes: Mapping[str, Sequence[str]], given: str) -> str:
     """A changed definition's id: `given` whole where a changed repository holds it so, else `given` in a changed
-    repository (`service/orders.py::Big` in the repository `service`, the code review of 0.3.0)."""
-    for repo in sorted(changes):
-        for candidate in (given, f"{repo}/{given}"):
-            if repo_of(candidate) == repo and candidate in workspace.definitions:
-                if file_of(candidate).partition("/")[2] not in changes[repo]:
-                    raise ValueError(f"{given!r} is not in a changed file of {repo}")
-                return candidate
-    found = [one for one in _named(workspace, given) if repo_of(one) in changes]
+    repository (`service/orders.py::Big` in the repository `service`, the code review of 0.3.0); read without
+    whitespace around it (`_subject`). A name a file of a changed repository does not define is refused as
+    `_not_defined` says."""
+    given = given.strip()
+    candidates = [(repo, one) for repo in sorted(changes) for one in (given, f"{repo}/{given}") if repo_of(one) == repo]
+    for repo, candidate in candidates:
+        if candidate in workspace.definitions:
+            if file_of(candidate).partition("/")[2] not in changes[repo]:
+                raise ValueError(f"{given!r} is not in a changed file of {repo}")
+            return candidate
+    for _, candidate in candidates:
+        if (refused := _not_defined(workspace, candidate)) is not None:
+            raise refused
+    found = [one for one in _named(workspace, given) or _near(workspace, given) if repo_of(one) in changes]
     raise ValueError(f"no definition {given!r} in {', '.join(sorted(changes))}{_did_you_mean(found)}")
 
 
@@ -797,6 +813,37 @@ def _named(workspace: Workspace, given: str) -> tuple[str, ...]:
     """The definitions whose qualified name, or its last part, is the name `given` ends with, after its last `::`
     (`Order`; `total` for `Order.total`), sorted (`Workspace.named`)."""
     return workspace.named.get(given.rpartition("::")[2], ())
+
+
+def _near(workspace: Workspace, given: str) -> list[str]:
+    """The definitions whose names are closest to the name `given` ends with, after its last `::` (`_close` over
+    `Workspace.named`, at `CLOSE`): a refusal's candidates where nothing else is named, `Graph.calers` for
+    `Graph.callers`; none for a path, whose candidates are files (`_like`)."""
+    name = given.rpartition("::")[2]
+    return _close(workspace.named, name, CLOSE) if name and "/" not in name else []
+
+
+def _not_defined(workspace: Workspace, given: str) -> ValueError | None:
+    """The refusal of `file::Name` where the file is the workspace's and defines no such name: said so, naming the
+    file's names closest to it, ignoring case, never taking one; None where no file of the workspace comes before the
+    `::`. The read-only audit of 2026-12-23: `link.py::lnk` was "no file", naming nothing, and `link.py::Link` named
+    another file's `Link` before the file's own `link`."""
+    file, name = file_of(given), name_of(given)
+    if not name or file not in workspace.files:
+        return None
+    held = search.named(one for one in workspace.definitions if file_of(one) == file)
+    return ValueError(f"no definition {name!r} in {file}: {FINDS}{_did_you_mean(_close(held, name))}")
+
+
+def _close(names: Mapping[str, Sequence[str]], name: str, cutoff: float = 0.6) -> list[str]:
+    """The ids of the names closest to `name`, ignoring case (difflib's ratio, at `cutoff`, `CANDIDATES` names at most,
+    best first, a tie by the name), each name's ids sorted, each id once: a refusal's candidates for a misspelt name,
+    never taken."""
+    lowered: dict[str, set[str]] = defaultdict(set)
+    for one, ids in names.items():
+        lowered[one.lower()].update(ids)
+    close = difflib.get_close_matches(name.lower(), lowered, CANDIDATES, cutoff)
+    return list(dict.fromkeys(one for spelt in close for one in sorted(lowered[spelt])))
 
 
 def _did_you_mean(found: Sequence[str]) -> str:
@@ -1253,7 +1300,12 @@ def _asked_groups(groups: Collection[str] | None) -> frozenset[str]:
 
 
 def _subject(workspace: Workspace, given: str) -> Subject:
-    """The subject an id names, exactly: a file, a definition, a repository, or a folder holding at least one file."""
+    """The subject an id names, exactly: a file, a definition, a repository, or a folder holding at least one file. The
+    id is read without whitespace around it, as an agent may copy it with a trailing space ("no file '...::link '":
+    the read-only audit of 2026-12-23); a limit, named: a folder or a repository whose name begins or ends with
+    whitespace is not named so. A definition its file does not define is refused as `_not_defined` says; else the
+    files, folders and definitions it may be are named (`_no_subject`)."""
+    given = given.strip()
     if given in workspace.files:  # first, as a file's name may hold `::` (an outside review of 0.3.0, F6)
         return Subject(given, "file", frozenset({given}))
     if given in workspace.definitions:
@@ -1263,11 +1315,20 @@ def _subject(workspace: Workspace, given: str) -> Subject:
         return Subject(name, "repository", frozenset(one for one in workspace.files if repo_of(one) == name))
     if name and (files := frozenset(one for one in workspace.files if one.startswith(f"{name}/"))):
         return Subject(name, "folder", files)
+    raise _no_subject(workspace, given)
+
+
+def _no_subject(workspace: Workspace, given: str) -> ValueError:
+    """The refusal of an id `_subject` does not find: a name its file does not define (`_not_defined`); else the files,
+    folders and definitions of its name it may be, or, where none is, the definitions named closest to it (`_near`)."""
+    if (refused := _not_defined(workspace, given)) is not None:
+        return refused
     roots = {f"{repo}/": Path(held.root) for repo, held in workspace.repos.items()}
     folders = {"/".join(one.split("/")[:end]) for one in workspace.files for end in range(2, one.count("/") + 1)}
+    name = given.rstrip("/")
     found = [*_like(given, roots, workspace.files), *_like(name, roots, folders), *_named(workspace, given)]
-    advice = "give repo/path, repo/path::Name, a folder as repo/path, or a repository's name, as `workspace` lists them"
-    raise _no_file(given, "the workspace", advice, list(dict.fromkeys(found)))
+    advice = f"give repo/path, repo/path::Name, a folder as repo/path, or a repository's name; {FINDS}"
+    return _no_file(given, "the workspace", advice, list(dict.fromkeys(found)) or _near(workspace, given))
 
 
 def _ordered(edges: Iterable[Edge], outward: bool) -> tuple[Edge, ...]:

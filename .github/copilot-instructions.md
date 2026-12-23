@@ -418,7 +418,9 @@ by patching it under CPython.
   a requirement names a repository by its distribution's name now or, pinned by git, by one it had: the repository that
   holds the commit and whose pyproject.toml declared that name there, as git says (`workspace._former`; 0.4.1's rename
   to `codegraph-ast` dropped adk-spec's pin), never by a folder's name or a remote's URL, and none where two did, said;
-  an id that names nothing exactly is refused with what it may be, never taken; a document's code span, or link to a
+  an id that names nothing exactly is refused with what it may be, never taken (read without whitespace around it; a
+  name its file does not define with the file's closest names, ignoring case: `query._not_defined`, `_near`); a
+  document's code span, or link to a
   Python file, links to its own repository's code only where it names exactly one definition or file, with Graphify's
   guards for prose words (`docs.py`). What is read from text or from history is listed apart, never among the graph's
   files or tests: the tests naming a changed module in a string (`RepoImpact.mentioned`), the documents naming the

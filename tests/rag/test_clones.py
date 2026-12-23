@@ -238,8 +238,19 @@ def test_a_target_not_in_the_workspace_is_refused_naming_what_it_may_be(tmp_path
         duplicates(held, "login.py")
     with pytest.raises(ValueError, match="no function or class"):
         duplicates(held, "app/pkg/nothing.py::keep_private")
-    with pytest.raises(ValueError, match="no function or class"):
+
+
+def test_similar_given_a_file_or_a_misspelt_name_says_what_it_takes(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23: `similar` given a file was told to "give ... a file's repo/path or a
+    folder", which it refuses, and named the file's definitions by their order alone; a misspelt name, none of them."""
+    held = workspace(tmp_path)
+    with pytest.raises(ValueError, match=r"^'app/pkg/login\.py' is a file: similar takes a function, method or class"):
         similar(held, "app/pkg/login.py")
+    with pytest.raises(ValueError, match=r"^no function or class 'Sesion' in app/pkg/login\.py: .*did you mean: "):
+        similar(held, "app/pkg/login.py::Sesion")
+    with pytest.raises(ValueError, match=r"did you mean: app/pkg/login\.py::Session, app/pkg/login\.py::Session\.h"):
+        duplicates(held, " app/pkg/login.py::sesion ")  # the closest first
+    assert similar(held, "app/pkg/login.py::Session ") == similar(held, "app/pkg/login.py::Session")
 
 
 def test_groups_are_every_copy_once_a_class_s_methods_folded_into_it(tmp_path: Path) -> None:

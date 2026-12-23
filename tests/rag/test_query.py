@@ -694,6 +694,45 @@ def test_a_definition_not_there_is_refused_naming_those_of_its_name(tmp_path: Pa
         path(workspace, "service/service/api.py", "shared/models.py::Order")
 
 
+def test_a_misspelt_definition_is_refused_naming_its_file_s_closest_names_and_never_taking_one(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23: `link.py::lnk` was "no file '...::lnk'", naming nothing, though the file was
+    there; `link.py::Link` named another file's `Link`; `Graph.calers` named nothing, and read as a file of another
+    language. A misspelt name in a file of the workspace is said so, the file's names closest to it named (ignoring
+    case), never taken; a bare name, the workspace's closest names."""
+    editable(tmp_path)
+    repo(tmp_path, "other", {"m.py": "class Total:\n    pass\n"})
+    workspace = Workspace.open(tmp_path)
+    models = "shared/src/shared/models.py"
+    for asked in (callers, callees, connections):
+        with pytest.raises(ValueError, match=rf"^no definition 'Ordr' in {models}: .*; did you mean: {models}::Order$"):
+            asked(workspace, f"{models}::Ordr")
+    with pytest.raises(ValueError, match=rf"did you mean: {models}::Order\.total$"):
+        connections(workspace, f"{models}::Total")  # never other/m.py::Total: the file asked holds a `total`
+    with pytest.raises(ValueError, match=rf"did you mean: {models}::Order\.total$"):
+        callers(workspace, "Order.totl")
+    with pytest.raises(ValueError, match=rf"^no definition 'Ordr' in {models}: .*; did you mean: {models}::Order$"):
+        impact(workspace, {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Ordr"])
+    with pytest.raises(ValueError, match=rf"did you mean: {models}::Order\.total$"):
+        impact(workspace, {"shared": ["src/shared/models.py"]}, symbols=["Order.totl"])
+    with pytest.raises(
+        ValueError, match=r"^no definition 'zzz' in .*models\.py: find_code \(the command find\) gives ids$"
+    ):
+        callers(workspace, f"{models}::zzz")
+    with pytest.raises(ValueError, match=r"find_code \(the command find\)"):
+        connections(workspace, "nosuch")
+
+
+def test_an_id_with_whitespace_around_it_is_read_without_it(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23: an id copied with a trailing space was "no file '...::link '"."""
+    workspace = opened(tmp_path)
+    total = "shared/src/shared/models.py::Order.total"
+    assert callers(workspace, f" {total} \n").subject == total
+    assert connections(workspace, f"{total} ").subject == total
+    assert path(workspace, "service/service/api.py ", " shared/src/shared/models.py") is not None
+    found = impact(workspace, {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order.total "])
+    assert found.symbols == (total,)
+
+
 def test_a_file_of_another_language_is_said_to_be_no_python_file(tmp_path: Path) -> None:
     """Not "as git lists it": git lists pyproject.toml, which the workspace does not read."""
     workspace = opened(tmp_path)
