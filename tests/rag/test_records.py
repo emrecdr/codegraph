@@ -88,6 +88,29 @@ def test_a_notebook_s_record_holds_its_definitions_as_build_gives_them() -> None
         assert one.words is not None
 
 
+def test_a_file_too_deep_to_read_after_its_parse_is_so_in_its_record_as_in_build(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The read-only audit of 2026-12-23: where the reading of a parsed file passes the stack, `facts_of` lists it
+    unparsed, as `extract` lists a file that does not parse, so its record holds nothing but why, reads back the same
+    from the cache's JSON, and builds the graph `build` gives."""
+    real = codegraph.extract.walk
+
+    def walk(tree: ast.Module) -> object:
+        if any(isinstance(one, ast.FunctionDef) and one.name == "deep" for one in tree.body):
+            raise RecursionError
+        return real(tree)
+
+    monkeypatch.setattr(codegraph.extract, "walk", walk)
+    texts = {"deep.py": "def deep():\n    pass\n", "a.py": "from deep import deep\ndeep()\n"}
+    held = record("deep.py", texts["deep.py"])
+    unread = codegraph.File("deep.py", test=False, parsed=False, why="too deeply nested to read")
+    assert held == records.Record(codegraph.FileFacts(unread), None, ())
+    assert read("deep.py", json.loads(json.dumps(written(held)))) == held
+    facts = {path: record(path, text).facts for path, text in texts.items()}
+    assert build(texts, commit="c", extracted=facts).to_json() == build(texts, commit="c").to_json()
+
+
 #: A file whose uses are bound every way a use records (`uses.Root`): the module's names, a builtin's where a star
 #: import may pass it on, a function's own import, a class body's name, `self`, `cls()`, `super()`, a declared type, a
 #: constructor's object, a string `import_module` names, an untyped parameter, a local bound otherwise, an expression.

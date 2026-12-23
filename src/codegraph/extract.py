@@ -8,7 +8,8 @@ Statements are walked with an explicit stack, never by recursion, so no input th
 this walk reads no expression past a signature's parts, a base's or a decorator's dotted name, a literal `__all__`,
 and the attributes a method's assignments set on its object (`self.x = ...`). What each definition's code uses is
 read by a walk of its own over statements and expressions, also with an explicit stack (uses.py), and kept with the
-facts, each by a definition the file keeps.
+facts, each by a definition the file keeps. A reading that passes the stack or the memory all the same lists the file
+unparsed (`facts_of`), so one file is lost, never the graph.
 
 A class made inside a function is a definition, and so is each of its members, named as CPython's `__qualname__`
 names them: `outer.<locals>.Cls`, `outer.<locals>.Cls.m`, `outer.<locals>.inner.<locals>.Cls` through a function
@@ -79,6 +80,9 @@ _IPYTHON = ("%", "!")
 #: it the notebook is unparsed, with why, where adk-review, which sets no bound, parses it (codegraph 0.5.0).
 _ASIDE_CHARS = 8_000_000
 _TOO_MANY = "not parsed: a notebook with more lines IPython runs than are set aside"
+#: Why a file that parses is listed unparsed all the same: its reading after the parse passed the stack or the memory
+#: (`facts_of`), said as the parser's own `RecursionError` is (`_parse`).
+_TOO_DEEP = "too deeply nested to read"
 #: What a module's text names where it may bind names at its top by no statement read (`FileFacts.dynamic`): a write
 #: to its own globals, and enum's `global_enum` and `_convert_`, which write a class's members into the module by its
 #: name (CPython 3.14: `re`'s flags, `signal`'s, `socket`'s, `ssl`'s and `calendar`'s constants). A limit, named: a
@@ -194,7 +198,21 @@ def facts_of(path: str, text: str, tree: ast.Module) -> FileFacts:
     aside, as `_parsed` gives it and adk-review's own parse does). A caller that reads more of the same tree
     parses each file once: codegraph_rag's words, which, with a walk of statements alone for the docstrings, took 20
     repositories' graphs and words from 18.7-19.5 s of CPU to 11.9-12.7 s (measured for 0.4.0); adk-review's own
-    resolver, which parses each file too (amb #1179-#1181). Kept as `extract`'s are, by path, text and `VERSION`."""
+    resolver, which parses each file too (amb #1179-#1181). Kept as `extract`'s are, by path, text and `VERSION`.
+
+    A reading that passes the stack or the memory lists the file unparsed, with why in the library's own words, as a
+    parse that passes them does (`_parse`), and as `extract` gives it, nothing but why, so a caller keeping the facts
+    reads it alike: no input stops the graph. Every walk here is meant to hold no recursion over input; this is the
+    net under one that does (the read-only audit of 2026-12-23: a chain of `replace` calls read by recursion raised
+    RecursionError out of `extract`, and `build` lost the whole graph)."""
+    try:
+        return _facts(path, text, tree)
+    except RecursionError, MemoryError:
+        return FileFacts(File(path, test=False, parsed=False, why=_TOO_DEEP))
+
+
+def _facts(path: str, text: str, tree: ast.Module) -> FileFacts:
+    """`facts_of`'s reading, which may pass the stack or the memory."""
     walker = _walked(path, text, tree)
     main = walker.main or stem_of(path) == "__main__"
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)

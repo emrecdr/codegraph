@@ -804,6 +804,37 @@ def test_a_with_over_a_name_bound_to_closing_binds_the_argument() -> None:
     ]
 
 
+#: Each call that may return its argument, as a chain binds `x` to it again and again, and how a member of what it
+#: gives is used: through `with x as y` for `closing`, whose own object has no `run`.
+CHAINS = {
+    "dataclasses.replace(x, a=1)": "    x.run()\n",
+    "copy.copy(x)": "    x.run()\n",
+    "contextlib.closing(x)": "    with x as y:\n        y.run()\n",
+}
+
+
+@pytest.mark.parametrize(("call", "lines"), [("dataclasses.replace(x, a=1)", 170), *((one, 2_000) for one in CHAINS)])
+def test_a_long_chain_of_calls_that_may_return_their_argument_reads_one_call_without_recursion(
+    call: str, lines: int
+) -> None:
+    """The read-only audit of 2026-12-23: `cfg = replace(cfg, a=i)` about 170 times in one function raised
+    RecursionError from `extract`, so `build` lost the whole graph, and chains of `copy.copy` and `contextlib.closing`
+    near 200 alike: each argument's class was read through every call before it, to be dropped. One call is read,
+    never one inside another, as before: after the first, `x` is a `Cfg`; after any more, of no class known."""
+    use = CHAINS[call]
+    body = "".join(f"    x = {call}\n" + (use if at == 0 else "") for at in range(lines))
+    text = (
+        "import contextlib\nimport copy\nimport dataclasses\n@dataclasses.dataclass\nclass Cfg:\n    a: int = 0\n"
+        f"    def run(self):\n        pass\n    def close(self):\n        pass\ndef f():\n    x = Cfg()\n{body}{use}"
+    )
+    g = graph({"m.py": text, "a.py": "def ok():\n    pass\n"})
+    assert all(one.parsed for one in g.files)
+    assert [(one.status, one.symbol) for one in g.uses if one.name.endswith(".run")] == [
+        ("local", "m.py::Cfg.run"),
+        ("unresolved", ""),
+    ]
+
+
 NOTIFY = (
     "from lib import Outside, Remote\n"
     "class Base:\n    def send(self):\n        pass\n"

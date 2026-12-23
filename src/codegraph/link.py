@@ -97,7 +97,7 @@ from __future__ import annotations
 import sys
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Generator, Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import PurePosixPath
 from typing import Any
@@ -161,6 +161,7 @@ _PATCHERS = frozenset({"unittest.mock.patch", "unittest.mock.patch.object", "moc
 _Parts = tuple[str, ...]
 _Bound = tuple[str, str | None]  # a file, and the name taken from it; None for the module itself
 _Found = tuple[str, str]  # a file, and a definition's id in it
+_Binds = dict[str, tuple[str, str]]  # a module's fixtures by name: each one's id, and the name the module binds it by
 #: What a re-export's following gives where it cannot know, beside a definition found and None, which no import
 #: passes on: a file not read, a star from outside the repository, a name bound two ways (the code review of 0.2.5).
 _UNKNOWN: _Found = ("", "")
@@ -2539,7 +2540,7 @@ class _Fixtures:
         for one in facts:
             self._defined(one, targets)
         self.spaces: dict[str, dict[str, str]] = {}
-        self.binds: dict[str, dict[str, tuple[str, str]]] = {}
+        self.binds: dict[str, _Binds] = {}
         self.chains: dict[tuple[str, str], list[dict[str, str]]] = {}
         self.mros: dict[str, list[str]] = {}
         self.unsure: dict[str, bool] = {}  # whether a class of a class's order is `_unsure`, kept with its order
@@ -2853,14 +2854,36 @@ class _Fixtures:
             held = self.spaces[path] = {name: ident for name, (ident, _bound) in self._bound(path).items()}
         return held
 
-    def _bound(self, path: str, seen: frozenset[str] = frozenset()) -> dict[str, tuple[str, str]]:
+    def _bound(self, path: str) -> _Binds:
         """`_space`'s fixtures, each with the name the module binds it by, the function's own or an import's: a star
         passes a fixture on by that name, as any of the module's names, never by the name pytest knows it by (review
         round 3 of 0.4.0: asked by `name=`'s, it passed `@pytest.fixture(name="db") def _db()` on, which pytest never
-        sees, and held `name="_x"` on a public `x` back)."""
+        sees, and held `name="_x"` on a public `x` back). Each module a star imports is read before the module goes
+        on, on an explicit stack of `_binding`s, never by recursion: read by recursion, a chain of 1,000 modules each
+        star-importing the next raised RecursionError in `link`, and the whole graph was lost (the read-only audit of
+        2026-12-23). Kept by module where read first, as `_space` asks; one read under a star is not, as where the
+        chain comes back to a module on it is cut by the way it came (`seen`)."""
         if (held := self.binds.get(path)) is not None:
             return held
-        held = {}
+        stack = [self._binding(path, frozenset())]
+        passed: _Binds | None = None
+        while True:
+            try:
+                target, seen = stack[-1].send(passed)
+            except StopIteration as done:
+                stack.pop()
+                passed = done.value
+                if not stack:
+                    self.binds[path] = done.value
+                    return done.value
+                continue
+            if (passed := self.binds.get(target)) is None:
+                stack.append(self._binding(target, seen))
+
+    def _binding(self, path: str, seen: frozenset[str]) -> Generator[tuple[str, frozenset[str]], Any, _Binds]:
+        """One module's `_bound`, `seen` the modules whose stars led to it: each star's module asked of `_bound` as
+        `(module, seen)`, and its fixtures, sent back, taken where it passes them on."""
+        held: _Binds = {}
         for name, ident in self.own.get(path, {}).items():
             bound = ident.partition("::")[2]
             held[name] = ("" if self._bound_twice(path, bound) else ident, bound)
@@ -2868,7 +2891,7 @@ class _Fixtures:
             if one.lazy or one.type_checking:
                 continue
             if one.name == "*" and one.local and one.target not in seen and self.index.facts[one.target].file.parsed:
-                passed = self._bound(one.target, seen | {path})
+                passed = yield one.target, seen | {path}
                 source = self.index.facts[one.target]
                 held.update(
                     {name: each for name, each in passed.items() if name not in held and _passes(source, each[1])}
@@ -2878,8 +2901,6 @@ class _Fixtures:
                 key = name if named else one.bound
                 twice = self._bound_twice(path, one.bound)
                 held[key] = ("", one.bound) if twice else held.get(key, (one.symbol, one.bound))
-        if not seen:
-            self.binds[path] = held
         return held
 
     def _bound_twice(self, path: str, name: str) -> bool:

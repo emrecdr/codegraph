@@ -885,3 +885,15 @@ def test_getfixturevalue_through_a_request_fixture_defined_here_is_no_use() -> N
         "tests/test_c.py": "def test_c(request):\n    request.getfixturevalue('db')\n",
     }
     assert "db" not in {name for name, _status, _fixture in requested(graph(files), "tests/test_c.py::test_c")}
+
+
+def test_a_fixture_a_long_chain_of_star_imports_passes_on_is_found_without_recursion() -> None:
+    """The read-only audit of 2026-12-23: a module's fixtures were read through its star imports by recursion
+    (`_Fixtures._bound`), so a chain of 1,000 modules raised RecursionError in `link` and lost the whole graph, where
+    900 gave the first module's fixture. Read with an explicit stack, a chain twice Python's recursion limit gives it
+    too."""
+    files = {"tests/m0.py": "import pytest\n@pytest.fixture\ndef fx():\n    return 1\n"}
+    files |= {f"tests/m{at}.py": f"from tests.m{at - 1} import *\n" for at in range(1, 2_000)}
+    files |= {"tests/conftest.py": "from tests.m1999 import *\n", "tests/test_a.py": "def test_a(fx):\n    pass\n"}
+    found = [(one.user, one.status, one.symbol) for one in graph(files).uses if one.kind == "fixture"]
+    assert found == [("test_a", "local", "tests/m0.py::fx")]

@@ -520,10 +520,17 @@ empty): a patch's target, checked by patching it under CPython.
   never a turn followed again, as 100 levels of loops parse); `link._Uses._on` reads a member chain past an attribute a
   step a part, `PARTS_READ` deep at most; a declared type and a callee are unwound with loops, a callee's written name
   from its last `uses.PARTS` parts; syspath.py, only for a file whose text names `sys.path`, unwinds an edit's folder
-  one step at a time, `_STEPS` at most. `RecursionError` or `MemoryError` from `ast.parse` makes the file unparsed. The
-  limits (`PARTS_READ`, the timed tests in test_golden.py) come from adk-review's measurements, and the star imports'
-  from the audit of v0.2: `_follow` keeps each answer by module, name and depth, so names passed on star to star are
-  looked for once each. The uses' walk keeps its stack as four lists and each load as one tuple: each object it makes is
+  one step at a time, `_STEPS` at most. What a call that may return its argument gives (`copy.copy(x)`,
+  `dataclasses.replace(x, ...)`, `contextlib.closing(x)`) reads one call, never one inside another, asked of the
+  argument's bindings before any is read (`uses._Walk._argument_class`), and a module's fixtures are read through its
+  star imports with a stack of generators (`link._Fixtures._bound`, `_binding`): read by recursion, about 170 lines of
+  `cfg = replace(cfg, a=i)` in one function, and a chain of 1,000 modules each star-importing the next, raised
+  RecursionError and lost the whole graph (the read-only audit of 2026-12-23). `RecursionError` or `MemoryError` from
+  `ast.parse` makes the file unparsed, and so does one from any reading after it (`facts_of`, "too deeply nested to
+  read"), a net under a walk that recurses, so that one file is lost, never the graph. The limits (`PARTS_READ`, the
+  timed tests in test_golden.py) come from adk-review's measurements, and the star imports' from the audit of v0.2:
+  `_follow` keeps each answer by module, name and depth, so names passed on star to star are looked for once each. The
+  uses' walk keeps its stack as four lists and each load as one tuple: each object it makes is
   one the garbage collector counts, and its collections scan the file's whole tree (a tuple, a generator and a closure a
   node made 100,000 calls take 2.65 s, 0.53 s with no collection); a library may not turn it off. A walk breaks its own
   reference cycles as it ends (`_Walk._release`), so it and its tree are freed at once.

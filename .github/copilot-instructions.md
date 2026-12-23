@@ -352,9 +352,14 @@ by patching it under CPython.
 - Ranking, weighing and what to read belong to the callers: the queries stay plain lookups.
 - Thread-safe parsing; no recursion over input: statements and expressions are walked with explicit stacks (extract.py,
   uses.py; `_Flow` a function's blocks, a loop's body once), a declared type and a callee unwound with loops, and a
-  `sys.path` edit's folder one step at a time (syspath.py); the uses' walk makes few objects the garbage collector
-  counts (its stack four lists, each load one tuple), as its collections scan the whole tree, and breaks its own
-  reference cycles as it ends (`_release`).
+  `sys.path` edit's folder one step at a time (syspath.py); what a call that may return its argument gives reads one
+  call, never one inside another, asked of the argument's bindings before any is read (`uses._Walk._argument_class`),
+  and a module's fixtures are read through its star imports with a stack of generators (`link._Fixtures._bound`): each
+  read by recursion raised RecursionError and lost the whole graph (the read-only audit of 2026-12-23). A
+  `RecursionError` or `MemoryError` from the parse, or from any reading after it (`facts_of`), lists the file
+  unparsed, so one file is lost, never the graph. The uses' walk makes few objects the garbage collector counts (its
+  stack four lists, each load one tuple), as its collections scan the whole tree, and breaks its own reference cycles
+  as it ends (`_release`).
 
 ## codegraph_rag: its own invariants
 

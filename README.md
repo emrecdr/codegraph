@@ -593,7 +593,8 @@ separator. Line endings (LF, CRLF as git checks files out on Windows, a lone CR)
 Python reads them. A file of another language, one that does not parse, or one whose path git would not list is listed
 unparsed, with why (for one that does not parse, its line and that its syntax may be newer than the running Python's:
 `syntax error at line 2, or syntax newer than Python 3.14`); one whose path git would not list is never an import's
-target either.
+target either. A file nested too deeply for the parser, or for the reading of what it holds after the parse, is listed
+unparsed too (`too deeply nested to parse`, `too deeply nested to read`): one file is lost, never the graph.
 
 A notebook kept as a `.py` file, Databricks' (its first line `# Databricks notebook source`) or one with a `# %%` cell
 (Jupytext's and VS Code's percent format), holds lines IPython runs and Python refuses: a magic, `%pip install x` or

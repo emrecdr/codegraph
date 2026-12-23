@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import ast
 import subprocess
 import sys
+from collections.abc import Callable
 
 import pytest
 from conftest import graph
 
+import codegraph.extract
 from codegraph import Graph, build
 
 
@@ -87,6 +90,39 @@ def test_an_expression_too_deep_for_the_parser_is_listed_not_raised() -> None:
     """Checked on Python 3.14.10: a 200,000-term expression raises RecursionError from ast.parse."""
     deep = "x = " + "+".join(["1"] * 200_000) + "\n"
     assert _why(graph({"deep.py": deep}), "deep.py") == "too deeply nested to parse"
+
+
+def _failing(real: Callable[[ast.Module], object], error: type[BaseException]) -> Callable[[ast.Module], object]:
+    """`real`, raising `error` for a module that defines `deep`, as a reading past the stack or the memory would."""
+
+    def read(tree: ast.Module) -> object:
+        if any(isinstance(one, ast.FunctionDef) and one.name == "deep" for one in tree.body):
+            raise error
+        return real(tree)
+
+    return read
+
+
+@pytest.mark.parametrize(("reading", "error"), [("walk", RecursionError), ("pytest_facts", MemoryError)])
+def test_a_file_too_deep_to_read_after_its_parse_is_listed_unparsed_and_the_rest_stands(
+    monkeypatch: pytest.MonkeyPatch, reading: str, error: type[BaseException]
+) -> None:
+    """The read-only audit of 2026-12-23: a RecursionError in the uses' walk (a chain of `replace` calls read by
+    recursion) went out of `extract`, and `build` lost the whole graph. A reading of a parsed file past the stack or
+    the memory, the uses' or the fixtures', lists that file unparsed, in the library's own words, as a parse past them
+    does; every other file's facts stand, and an import of it still reaches it."""
+    monkeypatch.setattr(codegraph.extract, reading, _failing(getattr(codegraph.extract, reading), error))
+    files = {
+        "deep.py": "def deep():\n    pass\ndef test_deep():\n    deep()\n",
+        "test_a.py": "from deep import deep\ndef test_a():\n    deep()\n",
+    }
+    g = graph(files)
+    assert _why(g, "deep.py") == "too deeply nested to read"
+    assert not [one for one in g.symbols if one.path == "deep.py"]
+    assert g.importers("deep.py", tests=True) == ("test_a.py",)
+    assert [(one.user, one.name) for one in g.uses if one.path == "test_a.py" and one.kind == "call"] == [
+        ("test_a", "deep")
+    ]
 
 
 def test_a_byte_order_mark_is_read_as_python_reads_it() -> None:

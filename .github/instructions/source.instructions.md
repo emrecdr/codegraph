@@ -13,7 +13,11 @@ applyTo: "src/codegraph/**/*.py"
   statements and expressions together by uses.py's `_Walk`, its stack four lists so that it makes few objects the
   garbage collector counts; a declared type and a callee are unwound with loops, a callee's written name from its
   last `uses.PARTS` parts, so a chain of calls is not unwound again at each call; a `sys.path` edit's folder is
-  unwound one step at a time, at most `syspath._STEPS`. Configuration comes as text (`build`'s `config`), read by
+  unwound one step at a time, at most `syspath._STEPS`; what a call that may return its argument gives reads one call,
+  never one inside another, asked of the argument's bindings before any is read (`uses._Walk._argument_class`), and a
+  module's fixtures through its star imports are read with a stack of generators (`link._Fixtures._bound`, the
+  read-only audit of 2026-12-23). A `RecursionError` or `MemoryError` from any reading after the parse lists the file
+  unparsed (`extract.facts_of`), a net, never a reason to recurse. Configuration comes as text (`build`'s `config`), read by
   config.py; a `setup.py` in a package's folder that calls no `setup` an import binds to setuptools' or distutils' is a
   module of it, no project's (`config._module_of`, `_calls_setup`), and a uv workspace's members and root each take
   every installed member's roots (`config._workspaces`), only as uv declares them, each checked with uv itself.
