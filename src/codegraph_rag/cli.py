@@ -66,13 +66,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         workspace = Workspace.open(workspace_root(args.workspace), use_cache=not args.no_cache)
         if not workspace.repos:  # "0 repositories" alone left the cause unsaid (the audit of 0.4.0)
-            print(f"codegraph_rag: no git repositories below {workspace.root}; pass -C <folder>", file=sys.stderr)
+            print(f"codegraph_rag: {_none_read(workspace)}; pass -C <folder>", file=sys.stderr)
         value, text, code = answer(workspace, args)
     except ValueError as exc:  # a manifest that does not parse, a repository not in the workspace
         print(f"codegraph_rag: {exc}", file=sys.stderr)
         return USAGE
     print(render.as_json(value) if args.json else render.bounded(text))
     return code
+
+
+def _none_read(workspace: Workspace) -> str:
+    """Why a workspace holds no repository: none below it, or each one left out, which `findings` says (the read-only
+    audit of 2026-12-23: a git repository of no Python file, alone, read as no git repository at all)."""
+    if workspace.findings:
+        return f"no repository was read below {workspace.root}; `findings` says what was left out"
+    return f"no git repositories below {workspace.root}"
 
 
 def workspace_root(given: Path | None) -> Path:

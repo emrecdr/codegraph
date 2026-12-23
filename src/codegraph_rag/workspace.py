@@ -79,9 +79,12 @@ class Workspace:
         root = Path(root).resolve()  # a string too (the audit of 0.4.0: AttributeError)
         members, skipped = discover.members(root)
         read = discover.read_all(members)
-        skipped += [Finding("skipped", one.member.name, 0, one.why) for one in read if one.why]
-        skipped += [found for one in read for found in one.findings]
         sources = [source for source in read if not source.why and (source.files or source.unread)]
+        kept = {source.member.name for source in sources}
+        # Every repository left out is said, one of no Python file too (the read-only audit of 2026-12-23).
+        left = [one for one in read if one.member.name not in kept]
+        skipped += [Finding("skipped", one.member.name, 0, one.why or discover.NO_PYTHON) for one in left]
+        skipped += [found for one in read for found in one.findings]
         if previous is not None and _same(previous, sources, skipped):
             return previous
         built = _built(root, sources, use_cache, previous)

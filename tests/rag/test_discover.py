@@ -131,6 +131,30 @@ def test_a_workspace_of_no_repository_still_lists_the_folders_it_left_out(tmp_pa
     )
 
 
+def test_a_repository_git_lists_no_python_file_in_is_said_as_left_out(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The read-only audit of 2026-12-23: a git repository of no Python file (a site, a repository of documents)
+    vanished from the workspace unsaid, though every folder left out is said; and alone in it, the command line said
+    there were no git repositories. It is a `skipped` finding, kept while the workspace is held, and gone once the
+    repository holds Python."""
+    repo(tmp_path, "site", {"index.html": "<p></p>\n", "README.md": "# Site\n"})
+    alone = Workspace.open(tmp_path, use_cache=False)
+    left = Finding("skipped", "site", 0, discover.NO_PYTHON)
+    assert (alone.repos, alone.findings) == ({}, (left,))
+    listed = f"No repository was read below {tmp_path}; what was left out:\n- skipped: site: {discover.NO_PYTHON}"
+    assert render.findings(alone) == listed
+    assert cli.main(["-C", str(tmp_path), "repos"]) == cli.DONE
+    assert f"no repository was read below {tmp_path}; `findings` says what was left out" in capsys.readouterr().err
+    repo(tmp_path, "kept", {"a.py": ""})
+    workspace = Workspace.open(tmp_path, use_cache=False)
+    assert (list(workspace.repos), workspace.findings) == (["kept"], (left,))
+    assert Workspace.open(tmp_path, use_cache=False, previous=workspace) is workspace
+    commit(tmp_path / "site", {"build.py": ""})
+    again = Workspace.open(tmp_path, use_cache=False, previous=workspace)
+    assert (sorted(again.repos), again.findings) == (["kept", "site"], ())
+
+
 def test_files_are_read_as_git_lists_them_and_some_are_listed_unread(tmp_path: Path) -> None:
     root = repo(tmp_path, "r", {".gitignore": "ignored.py\n", "a.py": "x = 1\n", "pyproject.toml": "[project]\n"})
     write(root, {"untracked.py": "", "ignored.py": "", "secret_key.py": "", "latin.py": ""})

@@ -1016,9 +1016,10 @@ reading, each call case standing for a real call.
 `codegraph_rag`, in the same distribution, answers questions about a workspace: a folder of git repositories (every
 child folder that is one, a second working tree of one skipped), with an optional `codegraph-workspace.toml` that names
 repositories first (found elsewhere, or a child folder under another name), each with the files it withholds and what it
-exports, and leaves folders out; every folder left out is said, one that may not be searched for a repository among
-them. A workspace or a manifest that cannot be read, or a manifest not UTF-8 or nested too deep or too large to read,
-is an error naming it; a repository's pyproject.toml or uv.lock so is read as one that does not parse. A repository it
+exports, and leaves folders out; every folder left out is said, one that may not be searched for a repository and a
+repository git lists no Python file in among them. A workspace or a manifest that cannot be read, or a manifest not
+UTF-8 or nested too deep or too large to read, is an error naming it; a repository's pyproject.toml or uv.lock so is
+read as one that does not parse. A repository it
 names inside another is read by it alone: the outer repository's imports into it are not followed, and a finding says
 so. It reads the repositories, never writes them: no git call it makes takes an optional lock, fetches
 (`protocol.allow=never`) or runs a program a repository's configuration names. It keeps its caches in

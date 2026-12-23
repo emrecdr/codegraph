@@ -49,6 +49,9 @@ NAMELESS = "has no name a repository could take, left out"
 CARVED = "read as the repository {other}, which the workspace manifest names: {name}'s imports into it are not followed"
 #: Why a child folder is not read: whether it holds `.git` cannot be asked.
 UNSEARCHED = "the folder may not be searched (permission denied), so whether it is a repository is not known"
+#: Why a repository is not read: no Python file to read (a site, a repository of documents), said as every folder left
+#: out is (the read-only audit of 2026-12-23: it vanished unsaid).
+NO_PYTHON = "git lists no Python file in it to read, left out"
 #: Each definite answer of `contains`, by repository, change and pin.
 _HOLDS: dict[tuple[Path, str, str], bool] = {}
 #: git by its full path, found once (where it is not there, by its name, which fails as it did): CPython starts a
