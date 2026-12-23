@@ -66,10 +66,11 @@ def save(graph: Graph, root: str | os.PathLike[str]) -> Path:
     try:
         # A lone surrogate, as a path or a label decoded with `surrogateescape` holds, is no UTF-8: refused before
         # anything is made (the Graphify audit: UnicodeEncodeError escaped the StoreError promised); a NUL in the
-        # folder's path is ValueError too (the read-only audit of 2026-12-23, P2). The closing LF added to the bytes,
-        # never to the text, which would be a second copy of it (the same audit measured the standard library's graph
-        # at 626 MB as text where one character past the Basic Multilingual Plane makes it four bytes a character).
-        _write(target, graph.to_json().encode("utf-8") + b"\n")
+        # folder's path is ValueError too (the read-only audit of 2026-12-23, P2). The closing LF written apart, never
+        # added to the text or to the bytes, either of which would be a second copy (the same audit measured the
+        # standard library's graph at 626 MB as text where one character past the Basic Multilingual Plane makes it
+        # four bytes a character; review round 1 of 0.5.5: added to the bytes, an ASCII graph's peak stood).
+        _write(target, graph.to_json().encode("utf-8"), b"\n")
     except (OSError, ValueError) as exc:  # OSError also where Windows says another process holds it past every try
         raise StoreError(f"{target} could not be written ({exc}); the graph there stands") from exc
     return target
@@ -83,15 +84,17 @@ def load(root: str | os.PathLike[str], *, commit: str | None = None, max_bytes: 
     return _load_at(_target(root), commit, max_bytes)
 
 
-def _write(target: Path, data: bytes) -> None:
-    """`data` put at `target`, whole or not at all, in a folder that ignores itself; codegraph_rag's caches are kept
-    by it too (one set of rules for both packages, the review of 0.3.0)."""
+def _write(target: Path, data: bytes, end: bytes = b"") -> None:
+    """`data`, then `end`, put at `target`, whole or not at all, in a folder that ignores itself; codegraph_rag's caches
+    are kept by it too (one set of rules for both packages, the review of 0.3.0). `end` is written apart, so that no
+    copy of `data` is made to add it (`save`'s closing LF)."""
     import tempfile  # a writer's alone: 6 ms of every caller's import otherwise (measured)
 
     target.parent.mkdir(exist_ok=True)
     _ignored(target.parent)
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f".{target.stem}.", delete_on_close=False) as out:
         out.write(data)
+        out.write(end)
         out.close()
         _replaced(out.name, target)
 

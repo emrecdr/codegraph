@@ -8,7 +8,8 @@ applyTo: "src/codegraph/**/*.py"
   imports `tempfile` inside its writer, so a caller that never saves never pays for it. `store` takes a folder as a
   `str` or any path-like, a `Path` at once (`path_of`; the audit of 0.4.0: a string raised TypeError); its every
   failure is a `StoreError`, a NUL in the folder's path among them, and `save` holds the graph's text once, the
-  closing LF added to the bytes (the read-only audit of 2026-12-23).
+  closing LF written apart from the bytes (`store._write`'s `end`; the read-only audit of 2026-12-23, review round 1
+  of 0.5.5).
 - No recursion over input. Statements are walked with explicit stacks (extract.py's `_Walker.walk`, `_blocks_of` and
   `_set_on`, syspath.py's `_statements`, uses.py's `pytest_facts`), an assignment's targets by uses.py's `_leaves`,
   which extract.py imports with `_blocks` and `_names`, and syspath.py those two, so that each walk is written once, and

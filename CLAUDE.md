@@ -158,7 +158,8 @@ store.py keeps a graph at `<root>/.codegraph/graph.json`, where both tools look 
 `path_of`, each taking the folder as a string or any path-like; agreed with adk-review, amb #721-#725): a folder that
 ignores itself, written whole or not at all, never through a link, read only from a regular file, up to a cap and only
 as this version wrote it, every failure a `StoreError` (a NUL in the folder's path among them), its text held once in
-memory as it is written, the closing LF added to the bytes (the read-only audit of 2026-12-23).
+memory as it is written, the closing LF written apart from the bytes, never added to them (the read-only audit of
+2026-12-23; review round 1 of 0.5.5: added to the bytes, it copied them).
 
 sign.py says how a definition is called (codegraph 0.5.0, SCHEMA 4, item 3, amb #1247/#1249/#1251/#1252; the owner's
 approvals of 2026-12-15): `Symbol.params` (as Python writes them, names only, `/` and a bare `*` kept), `signed`

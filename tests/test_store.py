@@ -130,13 +130,16 @@ def test_the_file_is_the_same_bytes_on_every_system(tmp_path) -> None:
     assert raw == (held.to_json() + "\n").encode("utf-8") and b"\r\n" not in raw
 
 
-def test_a_save_holds_no_second_copy_of_the_graph_s_text(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize("first", ["\U0001f600", "x"], ids=["past-the-plane", "ascii"])
+def test_a_save_holds_no_second_copy_of_the_graph_s_text(tmp_path, monkeypatch, first) -> None:
     """The read-only audit of 2026-12-23, P2: `save` added the closing LF to the text before encoding it, a second
     copy of the whole text in memory (the audit measured the standard library's graph at 626 MB as text where one
     character past the Basic Multilingual Plane makes it four bytes a character). What `save` allocates past the text
-    `to_json` gives is the encoder's own buffer, as large as the text, with no copy of the text beside it: twice the
-    text before (measured with tracemalloc)."""
-    text = "\U0001f600" + "x" * 2_000_000
+    `to_json` gives is the encoder's own buffer, as large as the text, with no copy of the text or of the bytes beside
+    it: twice the text before (measured with tracemalloc). Review round 1 of 0.5.5: the LF added to the bytes still
+    made a copy of them, the same peak for an ASCII graph, whose bytes are as large as its text; the LF is written
+    apart."""
+    text = first + "x" * 2_000_000
     monkeypatch.setattr(Graph, "to_json", lambda _self: text)
     traced = tracemalloc.is_tracing()
     if not traced:

@@ -131,7 +131,8 @@ test module's own code in its
 scope, or by a test class, standing for every test in it. store.py keeps a graph at
 `<root>/.codegraph/graph.json` (`save`, `load`, `path_of`, each taking the folder as a string or any path-like): the
 library's only I/O, every failure a `StoreError` (a NUL in the folder's path among them), the text held once as it is
-written (the read-only audit of 2026-12-23). delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181)
+written, the closing LF written apart from the bytes (the read-only audit of 2026-12-23; review round 1 of 0.5.5).
+delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181)
 compares two graphs of one
 repository, before and after a change, pure and outside the stored graph (`SCHEMA` holds): `removed` and `added` by id;
 uses and imports matched by what they are, lines ignored, a moved file at its head path where the caller's `moved` says
