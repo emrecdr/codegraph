@@ -689,8 +689,9 @@ def _asked(workspace: Workspace, target: str) -> tuple[str, str]:
 def _definition(workspace: Workspace, given: str, advice: str = TAKES_DEFINITION) -> str:
     """A function's, method's or class's id, read without whitespace around it; `ValueError` naming those it may be,
     never taking one: in a file of the workspace, its functions and classes named closest to it, ignoring case
-    (`query._close`, the read-only audit of 2026-12-23: they were named in their order alone); a file given where a
-    definition is asked, said so; else those its name is, or is closest to, and the files it may be, with `advice`."""
+    (`query._not_defined`, the read-only audit of 2026-12-23: they were named in their order alone); a file given
+    where a definition is asked, said so; else those its name is, or is closest to, and the files it may be, with
+    `advice`."""
     given = given.strip()
     held = workspace.clones.prints
     if given in held:
@@ -699,14 +700,13 @@ def _definition(workspace: Workspace, given: str, advice: str = TAKES_DEFINITION
         # A class made inside a function is codegraph's definition, which `callers` takes, but its copies are read as
         # part of its function's tree (`_definitions`): said so, never "no function or class" (review round 1 of 0.5.0).
         raise ValueError(f"{given!r} is made inside a function, compared as part of it: give {given[:cut]}")
-    file, name = file_of(given), name_of(given)
-    if name and file in workspace.files:
-        close = query._close(search.named(one for one in held if file_of(one) == file), name)
-        raise ValueError(f"no function or class {name!r} in {file}: {advice}{query._did_you_mean(close)}")
+    if (refused := query._not_defined(workspace, given, held, "function or class", advice)) is not None:
+        raise refused
     if given in workspace.files:
         raise ValueError(f"{given!r} is a file: similar takes a function, method or class, as repo/path::Name")
     found = [one for one in query._named(workspace, given) or query._near(workspace, given) if one in held]
     roots = {f"{key}/": Path(repo.root) for key, repo in workspace.repos.items()}
+    file = file_of(given)
     found += [one for one in query._like(file, roots, workspace.files) if one != file]
     raise ValueError(f"no function or class {given!r} in the workspace: {advice}{query._did_you_mean(found)}")
 

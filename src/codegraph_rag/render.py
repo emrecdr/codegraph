@@ -177,7 +177,7 @@ def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[Findi
         lines += ["", "At least: imported with no dependency declared (never linked)"]
         lines += [*(f"- {said(one)}" for one in undeclared), "", "Declared:"]
     for one in found:
-        line = f"- {one.repo}, by {one.kind}{f' at {one.rev[:12]}' if one.rev else ''}{_group(one.group)}"
+        line = f"- {_pinned(one.repo, one.kind, one.rev, one.group)}"
         if one.behind is not None:
             changed = ", ".join(one.changed or ()) or "none"
             line += f"; {repo}'s HEAD is {one.behind} commit(s) past the pin"
@@ -185,6 +185,12 @@ def dependents(repo: str, found: Sequence[Dependent], undeclared: Sequence[Findi
             line += f"; library files that differ: {changed}"
         lines.append(line)
     return "\n".join(lines)
+
+
+def _pinned(repo: str, kind: str, rev: str, group: str) -> str:
+    """A pin as `dependents` and `bump` name it: the repository, how it is pinned, at which commit (its short id) and
+    in which group (the simplify pass of 0.5.4: each built it)."""
+    return f"{repo}, by {kind}{f' at {rev[:12]}' if rev else ''}{_group(group)}"
 
 
 def impact(found: Impact, page: Page = PAGE) -> str:
@@ -624,7 +630,7 @@ def bump(found: Bump, page: Page = PAGE) -> str:
 def _pin_check(one: PinCheck) -> str:
     """A pin's line: the dependency, how it is pinned, and what its check found, or why there was none."""
     pin = one.pin
-    head = f"{pin.dependency}, by {pin.kind}{f' at {pin.rev[:12]}' if pin.rev else ''}{_group(pin.group)}"
+    head = _pinned(pin.dependency, pin.kind, pin.rev, pin.group)
     if one.checked != CHECKED:
         return f"{head}: {one.checked} ({one.why})"
     counted = f"{len(one.breaks)} break(s), {len(one.leads)} lead(s)" if one.breaks or one.leads else "no break found"

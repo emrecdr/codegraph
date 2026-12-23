@@ -8,11 +8,14 @@ import asyncio
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 from rag_helpers import SHARED, commit, editable, git, partial_clone, repo, text_of, tripwire, write
 
+import codegraph_rag.link
+from codegraph import FileFacts
 from codegraph_rag import Break, Workspace, bump, discover, render
 from codegraph_rag.cli import DONE, USAGE, main
 from codegraph_rag.query import CHECKED, SAME, UNCHECKED
@@ -83,6 +86,29 @@ def test_a_change_that_keeps_what_the_consumer_uses_breaks_nothing(tmp_path: Pat
     [check] = bump(Workspace.open(tmp_path), "service").pins
     assert (check.checked, check.breaks, check.leads) == (CHECKED, (), ())
     assert "no break found" in render.bump(bump(Workspace.open(tmp_path), "service"))
+
+
+def test_a_bump_extracts_each_file_once_for_both_its_builds(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The simplify pass of 0.5.4: the consumer's graph is built twice a pin, at the pin and as read now, and each
+    build extracted every file again, though most files hold the same text in both. Each path and text is extracted
+    once a bump, its facts kept for every build (`link.closure`'s `kept`)."""
+    shared, _ = pinned_at(tmp_path)
+    commit(shared, {"src/shared/api.py": "def bill(amount):\n    return amount\n"})
+    workspace = Workspace.open(tmp_path, use_cache=False)
+    extracted: list[tuple[str, str]] = []
+    built = sys.modules["codegraph.build"]  # the package's `build` is the function
+    real = built.extract
+
+    def counted(path: str, text: str) -> FileFacts:
+        extracted.append((path, text))
+        return real(path, text)
+
+    monkeypatch.setattr(built, "extract", counted)
+    monkeypatch.setattr(codegraph_rag.link, "extract", counted, raising=False)
+    [check] = bump(workspace, "service").pins
+    assert check.checked == CHECKED and check.breaks
+    assert "service/service/pay.py" in {path for path, _ in extracted}
+    assert len(extracted) == len(set(extracted))
 
 
 def test_a_pin_whose_library_files_are_those_read_now_has_nothing_to_check(tmp_path: Path) -> None:

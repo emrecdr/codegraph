@@ -21,10 +21,11 @@ graphs and text in, links out."""
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import PurePosixPath
 
-from codegraph import Graph, Import, Use, build
+from codegraph import FileFacts, Graph, Import, Use, build
+from codegraph.extract import extract
 from codegraph.model import _MAY_NAME_FILE as MAY_NAME_FILE  # the statuses of a record that may reach a file here
 from codegraph.model import stem_of
 
@@ -95,30 +96,48 @@ def closure(
     repos: Mapping[str, Repo],
     texts: Mapping[str, Mapping[str, str]],
     unread: Mapping[str, Mapping[str, str]],
+    kept: dict[tuple[str, str], FileFacts] | None = None,
 ) -> Graph:
     """The consumer's graph with the library files of the repositories it depends on (`others`), every path under its
     repository's name, each dependency's package roots on its path (`_installed`): what crosses is read from it here,
     and what a pin's next bump breaks from two of it, the dependency at the pin and as read now (`query.bump`), one
-    rule for both."""
-    sources, withheld = _closure(consumer, others, repos, texts, unread)
-    return build(sources, commit=CLOSURE, unread=withheld, installed=_installed(others, repos))
-
-
-def _closure(
-    consumer: str,
-    others: set[str],
-    repos: Mapping[str, Repo],
-    texts: Mapping[str, Mapping[str, str]],
-    unread: Mapping[str, Mapping[str, str]],
-) -> tuple[dict[str, str], dict[str, str]]:
-    """The consumer's files and its dependencies' library files, each under its repository's name."""
+    rule for both. `kept` holds the facts of the files a caller builds again, by path and text, taken where both are the
+    same and filled with the rest (`_facts`): a bump's two builds share most files' text (the simplify pass of 0.5.4:
+    each extracted every file again)."""
     sources = {f"{consumer}/{path}": text for path, text in texts[consumer].items()}
     withheld = {f"{consumer}/{path}": why for path, why in unread.get(consumer, {}).items()}
     for name in sorted(others):
-        library = set(repos[name].library)
-        sources |= {f"{name}/{path}": text for path, text in texts[name].items() if path in library}
-        withheld |= {f"{name}/{path}": why for path, why in unread.get(name, {}).items() if path in library}
-    return sources, withheld
+        held, never = library_files(texts[name], unread.get(name, {}), repos[name].library)
+        sources |= {f"{name}/{path}": text for path, text in held.items()}
+        withheld |= {f"{name}/{path}": why for path, why in never.items()}
+    facts = None if kept is None else _facts(sources, withheld, kept)
+    return build(sources, commit=CLOSURE, unread=withheld, extracted=facts, installed=_installed(others, repos))
+
+
+def library_files(
+    texts: Mapping[str, str], unread: Mapping[str, str], library: Iterable[str]
+) -> tuple[dict[str, str], dict[str, str]]:
+    """A dependency's library files' texts and those never read, with why, by path in it: what a consumer's graph with
+    it holds (`closure`), and what `query.bump` compares at a pin and now, one rule for both."""
+    held = set(library)
+    return (
+        {path: text for path, text in texts.items() if path in held},
+        {path: why for path, why in unread.items() if path in held},
+    )
+
+
+def _facts(
+    sources: Mapping[str, str], withheld: Mapping[str, str], kept: dict[tuple[str, str], FileFacts]
+) -> dict[str, FileFacts]:
+    """Each file's facts that `build` reads, as `extract` gives them for its path and text (`build`'s `extracted`): from
+    `kept`, else extracted and kept there; none for a file withheld, which `build` never reads."""
+    found = {}
+    for path, text in sources.items():
+        if path not in withheld:
+            if (key := (path, text)) not in kept:
+                kept[key] = extract(path, text)
+            found[path] = kept[key]
+    return found
 
 
 def _installed(others: set[str], repos: Mapping[str, Repo]) -> list[str]:

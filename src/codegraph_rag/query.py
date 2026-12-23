@@ -36,7 +36,7 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 
-from codegraph import BrokenImport, BrokenUse, Delta, File, Graph, Import, Misfit, Symbol, Use, diff
+from codegraph import BrokenImport, BrokenUse, Delta, File, FileFacts, Graph, Import, Misfit, Symbol, Use, diff
 from codegraph.config import NAMES
 from codegraph.extract import PYTHON, _parsed, symbols_of
 from codegraph.link import _first_package, _packages_of, _trie  # how link reads roots: one rule for both packages
@@ -617,10 +617,15 @@ def _unparsed(
     found = []
     for repo in sorted(repos):
         if unparsed := workspace.graphs[repo].unparsed():
-            detail = f"{len(unparsed)} file(s) not parsed, e.g. {unparsed[0].path} ({unparsed[0].why})"
-            found.append(Finding("unparsed", repo, 0, detail))
+            found.append(_not_parsed_in(repo, f"{len(unparsed)} file(s)", unparsed[0].path, unparsed[0].why))
         found += [one for one in workspace.findings if one.kind in kinds and one.where == repo]
     return found
+
+
+def _not_parsed_in(repo: str, count: str, path: str, why: str) -> Finding:
+    """A repository's files not parsed, as one finding: how many (`count`, in words), and the first, by `path` in the
+    repository, with why; one wording for every answer (`_unparsed`, `_not_parsed`; the simplify pass of 0.5.4)."""
+    return Finding("unparsed", repo, 0, f"{count} not parsed, e.g. {path} ({why})")
 
 
 #: What each repository leaves an answer that follows imports or uses at least of, beside its files not parsed: its
@@ -823,16 +828,24 @@ def _near(workspace: Workspace, given: str) -> list[str]:
     return _close(workspace.named, name, CLOSE) if name and "/" not in name else []
 
 
-def _not_defined(workspace: Workspace, given: str) -> ValueError | None:
+def _not_defined(
+    workspace: Workspace,
+    given: str,
+    ids: Iterable[str] | None = None,
+    noun: str = "definition",
+    advice: str = FINDS,
+) -> ValueError | None:
     """The refusal of `file::Name` where the file is the workspace's and defines no such name: said so, naming the
     file's names closest to it, ignoring case, never taking one; None where no file of the workspace comes before the
     `::`. The read-only audit of 2026-12-23: `link.py::lnk` was "no file", naming nothing, and `link.py::Link` named
-    another file's `Link` before the file's own `link`."""
+    another file's `Link` before the file's own `link`. `ids` are the definitions a question takes (every one where
+    none is given), said by `noun`, with `advice`: one rule for the questions of copies too (`clones._definition`, the
+    simplify pass of 0.5.4)."""
     file, name = file_of(given), name_of(given)
     if not name or file not in workspace.files:
         return None
-    held = search.named(one for one in workspace.definitions if file_of(one) == file)
-    return ValueError(f"no definition {name!r} in {file}: {FINDS}{_did_you_mean(_close(held, name))}")
+    held = search.named(one for one in (workspace.definitions if ids is None else ids) if file_of(one) == file)
+    return ValueError(f"no {noun} {name!r} in {file}: {advice}{_did_you_mean(_close(held, name))}")
 
 
 def _close(names: Mapping[str, Sequence[str]], name: str, cutoff: float = 0.6) -> list[str]:
@@ -1098,14 +1111,19 @@ def _reach_of(workspace: Workspace, consumer: str, origin: str, commit: str) -> 
     step through a re-export skips the repository between, and a pin there says nothing of `origin`'s commit (the code
     review of 0.3.0, round 2: either made a consumer two repositories away `unknown`)."""
     held = sorted(
-        (one for one in workspace.pins if (one.consumer, one.dependency) == (consumer, origin)),
-        key=lambda one: (one.group != "", one.group == LOCKED, one),
+        (one for one in workspace.pins if (one.consumer, one.dependency) == (consumer, origin)), key=_installed_first
     )
     if held:
         return _pin_reach(workspace, held[0], commit)
     if through := _through_folders(workspace, consumer, origin):
         return NOW, f"{consumer} takes {origin} through {', '.join(through)}, each as a folder"
     return UNKNOWN, f"{consumer} takes {origin} through another repository, and no lock of its own pins it"
+
+
+def _installed_first(pin: Pin) -> tuple[bool, bool, Pin]:
+    """A pin's place among a consumer's pins on one dependency: the group an install takes first, the project's own,
+    then a group, the lock last (`_reach_of`, `_pins_of`)."""
+    return pin.group != "", pin.group == LOCKED, pin
 
 
 def _through_folders(workspace: Workspace, consumer: str, origin: str) -> list[str]:
@@ -1895,7 +1913,7 @@ def bump(workspace: Workspace, consumer: str, dependency: str | None = None) -> 
 
 def _pins_of(workspace: Workspace, consumer: str, dependency: str | None) -> list[Pin]:
     """The consumer's pins to check, on `dependency` where given, each dependency, kind and rev once, in the group an
-    install takes first, as `_reach_of` orders them: the project's own, then a group, the lock last."""
+    install takes first (`_installed_first`), as `_reach_of` orders them."""
     known(workspace, consumer)
     pins = [one for one in workspace.pins if one.consumer == consumer]
     held = [one for one in pins if dependency in (None, one.dependency)]
@@ -1903,7 +1921,7 @@ def _pins_of(workspace: Workspace, consumer: str, dependency: str | None) -> lis
         on = ", ".join(sorted({one.dependency for one in pins})) or "none"
         raise ValueError(f"{consumer} pins no repository {dependency!r}; it pins {on}")
     chosen: dict[tuple[str, str, str], Pin] = {}
-    for pin in sorted(held, key=lambda one: (one.dependency, one.group != "", one.group == LOCKED, one)):
+    for pin in sorted(held, key=lambda one: (one.dependency, *_installed_first(one))):
         chosen.setdefault((pin.dependency, pin.kind, pin.rev), pin)
     return list(chosen.values())
 
@@ -1911,35 +1929,37 @@ def _pins_of(workspace: Workspace, consumer: str, dependency: str | None) -> lis
 class _Now:
     """A consumer's graph with its dependencies' library files as the workspace reads them, built once, at the first
     pin whose library changed since (`graph`), and the files it could not parse; and the same graph with one
-    dependency's library at a pinned commit (`at`)."""
+    dependency's library at a pinned commit (`at`). Each file's facts are extracted once a bump, by path and text
+    (`facts`, `link.closure`'s `kept`): most files' text is the same in every build (the simplify pass of 0.5.4)."""
 
     def __init__(self, workspace: Workspace, consumer: str, pins: list[Pin]) -> None:
         self.workspace, self.consumer, self.pins = workspace, consumer, pins
         self.others = dependencies(workspace.pins).get(consumer, set())
-        self.unread = {name: _withheld(workspace, name) for name in sorted({consumer, *self.others})}
         self.unknown: list[Finding] = []
+        self.facts: dict[tuple[str, str], FileFacts] = {}
         self._graph: Graph | None = None
 
     def graph(self) -> Graph:
         if self._graph is None:
-            texts = self.workspace.texts
-            self._graph = link.closure(self.consumer, self.others, self.workspace.repos, texts, self.unread)
+            workspace = self.workspace
+            self._graph = self._closure(workspace.repos, workspace.texts, workspace.unread)
             self.unknown += _not_parsed(self._graph)
         return self._graph
 
     def at(self, name: str, read: discover.Source, library: Exported) -> Graph:
         """The graph with `name`'s library files as `read` holds them, at a pinned commit, and its exports then."""
-        repo = replace(self.workspace.repos[name], packages=library.packages, library=library.library)
-        repos = {**self.workspace.repos, name: repo}
-        texts = {**self.workspace.texts, name: read.files}
-        return link.closure(self.consumer, self.others, repos, texts, {**self.unread, name: read.unread})
+        workspace = self.workspace
+        repo = replace(workspace.repos[name], packages=library.packages, library=library.library)
+        repos = {**workspace.repos, name: repo}
+        return self._closure(repos, {**workspace.texts, name: read.files}, {**workspace.unread, name: read.unread})
 
-
-def _withheld(workspace: Workspace, name: str) -> dict[str, str]:
-    """A repository's files listed and never read, with why, as the open passed them to `build` (`Source.unread`): each
-    file its graph lists unparsed whose text was not read."""
-    texts = workspace.texts.get(name, {})
-    return {one.path: one.why for one in workspace.graphs[name].files if not one.parsed and one.path not in texts}
+    def _closure(
+        self,
+        repos: Mapping[str, Repo],
+        texts: Mapping[str, Mapping[str, str]],
+        unread: Mapping[str, Mapping[str, str]],
+    ) -> Graph:
+        return link.closure(self.consumer, self.others, repos, texts, unread, self.facts)
 
 
 def _bumped(now: _Now, pin: Pin) -> tuple[PinCheck, list[Finding]]:
@@ -1948,14 +1968,14 @@ def _bumped(now: _Now, pin: Pin) -> tuple[PinCheck, list[Finding]]:
     if why := _unchecked(pin):
         return PinCheck(pin, UNCHECKED, why), []
     name, workspace = pin.dependency, now.workspace
-    member = workspace.members.get(name) or discover.Member(name, _root(workspace, name))
+    member = workspace.members[name]
     read = discover.read_at(member, pin.rev)
     if read is None:
         return PinCheck(pin, UNCHECKED, f"{name}'s clone holds no commit {pin.rev}: fetch it there, then ask again"), []
     library = exported(read.pyproject, [*read.files, *read.unread], member.packages)
     said = f"{name}'s library at {read.commit[:12]}"
     then, held = _library(read.files, read.unread, library), workspace.repos[name]
-    if then == _library(workspace.texts[name], now.unread[name], held):
+    if then == _library(workspace.texts[name], workspace.unread[name], held):
         return PinCheck(pin, SAME, f"{said} is the one read now", read.commit), []
     base = now.at(name, read, library)
     breaks, leads = _breaks(diff(base, now.graph()), now.consumer)
@@ -1977,13 +1997,9 @@ def _library(
     texts: Mapping[str, str], unread: Mapping[str, str], exports: Exported | Repo
 ) -> tuple[tuple[str, ...], dict[str, str], dict[str, str]]:
     """What a dependency gives the consumer's graph: its exports, its library files' texts and those never read, with
-    why; two equal give the same graph, so a pin whose library is the one read now has nothing to check."""
-    held = set(exports.library)
-    return (
-        exports.packages,
-        {path: text for path, text in texts.items() if path in held},
-        {path: why for path, why in unread.items() if path in held},
-    )
+    why (`link.library_files`); two equal give the same graph, so a pin whose library is the one read now has nothing
+    to check."""
+    return (exports.packages, *link.library_files(texts, unread, exports.library))
 
 
 def _head_of(workspace: Workspace, name: str, commit: str) -> str:
@@ -2006,11 +2022,8 @@ def _not_parsed(graph: Graph, only: str = "", commit: str = "") -> list[Finding]
             by_repo[repo_of(one.path)].append(one)
     found = []
     for repo, files in sorted(by_repo.items()):
-        first = files[0]
         at = f"at {commit[:12]}, {len(files)} library file(s)" if commit else f"{len(files)} file(s)"
-        found.append(
-            Finding("unparsed", repo, 0, f"{at} not parsed, e.g. {first.path.partition('/')[2]} ({first.why})")
-        )
+        found.append(_not_parsed_in(repo, at, files[0].path.partition("/")[2], files[0].why))
     return found
 
 
@@ -2023,7 +2036,7 @@ def _breaks(found: Delta, consumer: str) -> tuple[tuple[Break, ...], tuple[Break
     breaks += [_lost(one, "import") for one in found.broken_imports if one.head.path.startswith(mine)]
     breaks += [_misfit(one) for one in found.misfits if one.use.path.startswith(mine)]
     missing = (one for one in found.missing_imports if one.path.startswith(mine))
-    breaks += [Break(one.path, one.line, "missing import", _imported(one), _unbound(one)) for one in missing]
+    breaks += [Break(one.path, one.line, "missing import", link._written(one), _unbound(one)) for one in missing]
     leads = [_lost(one, "ambiguous") for one in found.ambiguous if one.head.path.startswith(mine)]
     possibly = (one for one in found.possibly_broken if one.path.startswith(mine))
     leads += [Break(one.path, one.line, "possibly broken", one.name, POSSIBLY) for one in possibly]
@@ -2043,7 +2056,7 @@ def _unbound(one: Import) -> str:
 def _lost(one: BrokenUse | BrokenImport, kind: str) -> Break:
     """A record that reached what the bump removes, `lost`: a use as its kind says it, an import as written."""
     if isinstance(one, BrokenImport):
-        return Break(one.head.path, one.head.line, kind, _imported(one.head), f"imports {one.lost}, {GONE}")
+        return Break(one.head.path, one.head.line, kind, link._written(one.head), f"imports {one.lost}, {GONE}")
     verb = "calls" if one.head.kind == "call" else VERBS.get(one.head.kind, "uses")
     return Break(one.head.path, one.head.line, kind, one.head.name, f"{verb} {one.lost}, {GONE}")
 
@@ -2052,8 +2065,3 @@ def _misfit(one: Misfit) -> Break:
     """A call whose arguments no longer fit what it runs, as CPython's TypeError says why (`codegraph.Misfit`)."""
     why = f"{one.why} {one.name}" if one.name else one.why
     return Break(one.use.path, one.use.line, "misfit", one.use.name, f"its arguments no longer fit {one.symbol}: {why}")
-
-
-def _imported(one: Import) -> str:
-    """An import as written, `module.name` (`link._written`'s rule)."""
-    return f"{one.module}.{one.name}" if one.name and one.module else one.module or one.name

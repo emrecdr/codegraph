@@ -70,6 +70,10 @@ class Workspace:
     #: Each repository as `discover` found it, by name: its folder and what the manifest withholds, exports and carves
     #: out of it, so a read of it at a pinned commit (`discover.read_at`, `query.bump`) reads as the open did.
     members: dict[str, discover.Member] = field(default_factory=dict, repr=False)
+    #: Each repository's files listed and never read, with why, by name, as the open passed them to `build`
+    #: (`Source.unread`): a pin's next bump builds with them again (`query.bump`), which read them back from the graph
+    #: (the simplify pass of 0.5.4).
+    unread: dict[str, dict[str, str]] = field(default_factory=dict, repr=False)
 
     @classmethod
     def open(
@@ -114,7 +118,9 @@ class Workspace:
         findings = tuple(sorted({*skipped, *named, *renamed, *found, *leads, *_capped(root, graphs, use_cache)}))
         labels = {source.member.name: source.docs_label for source in sources}
         members = {source.member.name: source.member for source in sources}
-        return cls(root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses, labels, members)
+        return cls(
+            root, repos, graphs, texts, held, links, findings, words, cited, use_cache, uses, labels, members, unread
+        )
 
     @Once
     def tests(self) -> frozenset[str]:
