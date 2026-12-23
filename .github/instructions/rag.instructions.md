@@ -10,8 +10,9 @@ applyTo: "src/codegraph_rag/**/*.py"
 - All I/O is in `discover.py` (git, and reading the repositories' files) and `cache.py`
   (`<workspace>/.codegraph/rag.*.json`, written by `codegraph.store`'s rules). The repositories are read, never written;
   git runs with no optional lock, `core.fsmonitor` off and no transport (`protocol.allow=never`), never as `git status`,
-  `git log` with `--no-show-signature`, and no revision reaches it as an option (`impact`'s commit is refused, quoted,
-  where git may not be given it or an answer cannot print it: `query._commit_asked`); a link is never followed, nor a
+  `git log` with `--no-show-signature`, and no revision reaches it as an option or holding a character an answer
+  cannot print, a lone surrogate among them (`discover._revision`; `impact`'s commit is refused, quoted:
+  `query._commit_asked`); a link is never followed, nor a
   folder on a file's way that leads out of the repository (`discover._Tree`), and a file is opened as
   `codegraph.store` opens a graph, never waiting, and read only where it is a regular one (`discover._text`: a named
   pipe hung the open; both the read-only audit of 2026-12-23, P2). A diff
@@ -57,7 +58,7 @@ applyTo: "src/codegraph_rag/**/*.py"
   what crosses repositories. Its files' facts are extracted once an open for every consumer and held in memory alone
   (`Workspace.facts`, by prefixed path and text, `link.closure`'s `kept`), taken by the next open (`previous`): a
   re-open extracts again only the files whose text changed, and holds none gone or changed (`workspace._current`); no
-  cache file (the read-only audit of 2026-12-23, P2).
+  cache file (the read-only audit of 2026-12-23, P2). `bump`'s builds start from a copy of them (`query._Now.facts`).
 - Never guess: two repositories that answer an import stay `ambiguous`; an undeclared import is a `Finding`, never a
   `Link`; an import read as outside that a file of the repository would answer (`Graph.off_path`) is a lead, one
   `off_path` finding a repository (`workspace._off_path`) that each answer following imports or uses is at least of

@@ -711,7 +711,7 @@ def test_a_commit_git_cannot_be_given_or_an_answer_cannot_print_is_refused(tmp_p
     """The read-only audit of 2026-12-23, P2: `impact`'s commit was printed raw, a newline forging a line of the
     answer ("git cannot compare it with abc" then "FAKE LINE: all tests pass"), and reached git unchecked, a lone
     surrogate raising UnicodeEncodeError, the tool error a codec's message. Refused, quoted, as a revision git is never
-    given (`discover._REVISION`) or a name an answer cannot print as it is (`model.CONTROL`)."""
+    given or an answer cannot print as it is (`discover._revision`)."""
     shared = repo(tmp_path, "shared", SHARED)
     pinned = git(shared, "rev-parse", "HEAD")
     repo(tmp_path, "service", service(f"shared-lib @ git+https://example.invalid/shared@{pinned}"))

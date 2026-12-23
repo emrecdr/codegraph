@@ -113,7 +113,8 @@ Read each of these with its tests, and probe what the tests do not hold:
 - **git.** Every call goes through `discover._run`, so through `_GIT` (no optional lock, `core.fsmonitor` off,
   `protocol.allow=never`: a partial clone's fetch ran its own `core.sshCommand`); never `git status`; a diff by
   plumbing alone (`diff-index`, `diff-tree`), with every option of `_DIFF` and every filter driver turned off
-  (`_unfiltered`); a revision never read as an option (`_REVISION`), a diff's resolved to its whole commit id first
+  (`_unfiltered`); a revision never read as an option nor holding a control character or a lone surrogate
+  (`_revision`), a diff's resolved to its whole commit id first
   (`_commit`) and given after `--end-of-options`. A new call that reads a blob or the working tree takes the same
   guards, and its probe in `tests/rag/test_diff.py` shows git itself running or writing the thing the guard stops,
   beside the assertion that this read does not.

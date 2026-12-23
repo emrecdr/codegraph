@@ -562,9 +562,10 @@ empty): a patch's target, checked by patching it under CPython.
 - **Reads the workspace's repositories, never writes them.** Files as git lists them, git run with no optional lock,
   `core.fsmonitor` off and no transport (`protocol.allow=never`: a partial clone's lazy fetch ran the repository's own
   `core.sshCommand`), never as `git status` (which writes the index and runs hooks), `git log` never checking a
-  signature (a repository's `log.showSignature` runs its own `gpg.program`), a revision never read as an option, and
-  `impact`'s commit refused, quoted, where git may not be given it or an answer cannot print it (`query._commit_asked`:
-  a newline forged a line of the answer, a lone surrogate gave a codec's error), a link never followed, nor a folder on
+  signature (a repository's `log.showSignature` runs its own `gpg.program`), a revision never read as an option nor
+  holding a character an answer cannot print, a lone surrogate among them, each where git is given it
+  (`discover._revision`: a lone surrogate gave a codec's error, the simplify pass of 0.5.5), and `impact`'s commit
+  refused, quoted (`query._commit_asked`: a newline forged a line of the answer), a link never followed, nor a folder on
   a file's way that leads out of the repository (`discover._Tree`: git's index listed `pkg/a.py` with `pkg` a link to a
   folder outside, and `context` showed its text), and a file opened as `codegraph.store` opens a graph, never waiting,
   read only where it is a regular one (`discover._text`: a named pipe hung the open; both the read-only audit of
@@ -734,7 +735,9 @@ empty): a patch's target, checked by patching it under CPython.
   every file, and a file gone, withheld or of another text is held no more (`workspace._current`; the read-only audit
   of 2026-12-23, P2: measured on codegraph, adk_spec and adk_review, a re-open after one edit in adk_review, best of
   three on a loaded machine, 1.40 s from 2.87 s, its links 0.41 s from 1.74 s, one file extracted of 165, the links,
-  uses and findings the same; 27 MiB held for 326 files, by tracemalloc).
+  uses and findings the same; 27 MiB held for 326 files, by tracemalloc). `bump` starts from a copy of them (the
+  simplify pass of 0.5.5, measured on the same three after an open that built the links: adk_spec's 0.93-1.13 s from
+  1.60-1.89 s, adk_review's 1.28-1.39 s from 2.37-2.66 s, the answers the same).
   Its graph and words, and a consumer's links, are kept under the repositories' labels, `VERSION` and a hash of the code
   that makes each (`cache.MADE_BY`, read once a process): a cache older code of the same version made is built again,
   once (develop's graph was served by the next commit, both 0.4.1; test_query checks the modules are all there). Many

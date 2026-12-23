@@ -174,8 +174,7 @@ shortest chain of imports, of those the one with the fewest steps that may go to
   `Workspace.open` raises the same `ValueError`. Where it holds a `codegraph-workspace.toml` and left repositories
   out (excluded by the manifest, for instance), it is a workspace, and its findings say each.
 - **The cache** is `<workspace>/.codegraph/`: JSON files written whole or not at all, in a folder git ignores, and one
-  that cannot be read is built again. Where one cannot be written (a folder made read-only, say), every open builds it
-  again, and a `cache` finding says so. For the two repositories above (192 Python files) it holds 9.1 MB, 9.4 MB once
+  that cannot be read is built again. For the two repositories above (192 Python files) it holds 9.1 MB, 9.4 MB once
   history and copies were asked for; the first run took 0.64 s and each later one 0.20 s. For 0.4.0, twelve
   repositories of about 3,950 Python files measured 113 MB, 7.9 s on the first run and 2.3 s after. `--no-cache` reads
   and builds everything again and writes nothing.
@@ -1056,9 +1055,10 @@ builds nothing else again. The links between repositories come from one more bui
 dependencies' files, under the repositories' names: a process that keeps its workspace and opens it again with it
 (`previous`, as the MCP server does) holds those files' facts in memory, never on disk, so a consumer's links built
 again parse only the files whose text changed too, from the second build in the process on. A repository's graph or
-words past what a reader takes (256 MB), or a cache that could not be written, is built again at every open, and a
-finding says so. The files to parse are parsed on a pool of Python 3.14's interpreters where they are 20 or more and
-hold more than a million characters, an interpreter a million up to the CPUs.
+words past what a reader takes (256 MB), or a cache that could not be written (a folder made read-only, say), is
+built again at every open, and a `cache` finding says so. The files to parse are parsed on a pool of Python 3.14's
+interpreters where they are 20 or more and hold more than a million characters, an interpreter a million up to the
+CPUs.
 
 ### Python API
 

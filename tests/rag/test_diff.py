@@ -211,10 +211,20 @@ def test_a_repository_rooted_below_its_git_top_reads_its_own_paths(tmp_path: Pat
 
 
 def test_a_revision_that_reads_as_an_option_or_names_no_commit_is_refused(tmp_path: Path) -> None:
+    """A lone surrogate, which UTF-8 cannot encode, raised UnicodeEncodeError from the call that runs git, past
+    `impact`'s own check of its commit, which no other revision went through (the simplify pass of 0.5.5): every
+    revision is checked where git is given it (`discover._revision`)."""
     root = lib(tmp_path)
     written = tmp_path / "pwned.txt"
     workspace = Workspace.open(tmp_path)
-    for given in (f"--output={written}", f"HEAD..--output={written}", "nosuch", "HEAD...HEAD"):
+    for given in (
+        f"--output={written}",
+        f"HEAD..--output={written}",
+        "nosuch",
+        "HEAD...HEAD",
+        "\ud800",
+        "HEAD..\udce9",
+    ):
         with pytest.raises(ValueError, match=r"names no commit|symmetric"):
             impact_of_diff(workspace, "lib", given)
     assert not written.exists()

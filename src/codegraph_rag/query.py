@@ -65,7 +65,7 @@ from .calls import (
 )
 from .link import dependencies
 from .manifest import LOCKED
-from .model import CONTROL, Finding, FindingKind, Pin, Repo, at_least_one, file_of, name_of, outer_of, repo_of
+from .model import Finding, FindingKind, Pin, Repo, at_least_one, file_of, name_of, outer_of, repo_of
 from .packages import Exported, exported
 from .workspace import Hop, Workspace
 
@@ -800,15 +800,15 @@ def _check(workspace: Workspace, changes: Mapping[str, Sequence[str]], commit: s
 
 
 def _commit_asked(changes: Mapping[str, Sequence[str]], commit: str) -> None:
-    """Refuses a commit `impact` cannot ask git of, or print: one git is never given (`discover._REVISION`: a space, a
-    NUL, a leading `-` that reads as an option) or that an answer cannot print as it is (`model.CONTROL`), quoted as
-    other refusals quote what they were given. The read-only audit of 2026-12-23, P2: given raw, a newline in it
-    forged a line of the answer ("git cannot compare it with abc" then "FAKE LINE: all tests pass"), and a lone
-    surrogate reached git, its UnicodeEncodeError the tool's error. And a commit asked of two repositories read
-    `unknown` in the one that lacks it (the simplify pass of 0.3.3)."""
+    """Refuses a commit `impact` cannot ask git of, or print (`discover._revision`: a space, a NUL, a leading `-` that
+    reads as an option, a character an answer cannot print as it is), quoted as other refusals quote what they were
+    given: discover would read it as no commit, and the answer would say only that. The read-only audit of
+    2026-12-23, P2: given raw, a newline in it forged a line of the answer ("git cannot compare it with abc" then
+    "FAKE LINE: all tests pass"), and a lone surrogate reached git, its UnicodeEncodeError the tool's error. And a
+    commit asked of two repositories read `unknown` in the one that lacks it (the simplify pass of 0.3.3)."""
     if not commit:
         return
-    if not discover._REVISION.fullmatch(commit) or CONTROL.search(commit):
+    if not discover._revision(commit):
         rule = "with no space, no control character and no leading '-'"
         raise ValueError(f"{commit!r} is no commit git may be given: give its id, or a branch or a tag, {rule}")
     if sum(1 for paths in changes.values() if paths) > 1:  # a commit is one repository's
@@ -1992,13 +1992,15 @@ class _Now:
     """A consumer's graph with its dependencies' library files as the workspace reads them, built once, at the first
     pin whose library changed since (`graph`), and the files it could not parse; and the same graph with one
     dependency's library at a pinned commit (`at`). Each file's facts are extracted once a bump, by path and text
-    (`facts`, `link.closure`'s `kept`): most files' text is the same in every build (the simplify pass of 0.5.4)."""
+    (`facts`, `link.closure`'s `kept`): most files' text is the same in every build (the simplify pass of 0.5.4), and
+    the same as the open's builds of the links, whose facts the workspace holds (`Workspace.facts`, copied, as a bump
+    adds those of the files at a pin: the simplify pass of 0.5.5)."""
 
     def __init__(self, workspace: Workspace, consumer: str, pins: list[Pin]) -> None:
         self.workspace, self.consumer, self.pins = workspace, consumer, pins
         self.others = dependencies(workspace.pins).get(consumer, set())
         self.unknown: list[Finding] = []
-        self.facts: dict[tuple[str, str], FileFacts] = {}
+        self.facts: dict[tuple[str, str], FileFacts] = dict(workspace.facts)
         self._graph: Graph | None = None
 
     def graph(self) -> Graph:

@@ -382,8 +382,9 @@ by patching it under CPython.
 - It reads the workspace's repositories and never writes them (files as git lists them, git with no optional lock,
   `core.fsmonitor` off, no transport (`protocol.allow=never`: a partial clone's lazy fetch ran the repository's own
   `core.sshCommand`) and never as `git status`, `git log` never checking a signature, as a repository's
-  `log.showSignature` runs its own `gpg.program`, no revision read as an option, and `impact`'s commit refused, quoted,
-  where git may not be given it or an answer cannot print it (`query._commit_asked`), no link followed, nor a folder
+  `log.showSignature` runs its own `gpg.program`, no revision read as an option nor holding a character an answer
+  cannot print, a lone surrogate among them (`discover._revision`), and `impact`'s commit refused, quoted
+  (`query._commit_asked`), no link followed, nor a folder
   on a file's way that leads out of the repository (`discover._Tree`), and a file opened as `codegraph.store` opens a
   graph, never waiting, read only where it is a regular one (`discover._text`: a named pipe hung the open; both the
   read-only audit of 2026-12-23, P2); a diff read by git's
@@ -425,8 +426,9 @@ by patching it under CPython.
   extracts each file once an open for every consumer, its facts held in memory alone (`Workspace.facts`, by path and
   text, no cache file) for the next open (`previous`), so a server's links built again extract only the files whose
   text changed, the first build in a process every file, a file gone or changed held no more (the read-only audit of
-  2026-12-23, P2, measured: a re-open after one edit in adk_review 1.40 s from 2.87 s, 27 MiB held for 326 files); its
-  graph and words, and a consumer's links, under the labels, `VERSION` and a hash of the code that
+  2026-12-23, P2, measured: a re-open after one edit in adk_review 1.40 s from 2.87 s, 27 MiB held for 326 files), and
+  `bump` starting from a copy of them (the simplify pass of 0.5.5, measured: adk_review's 1.28-1.39 s from
+  2.37-2.66 s); its graph and words, and a consumer's links, under the labels, `VERSION` and a hash of the code that
   makes each (`cache.MADE_BY`), so a cache older code of the same version made is built again. Many records are made on
   a pool of interpreters (`InterpreterPoolExecutor`, one per 1 MB up to the CPUs), else here: below two workers or 20
   files, and where the pool cannot start or breaks. A worker imports `records` alone, never the main module, and prints

@@ -20,6 +20,7 @@ is read by it alone: the outer repository's imports into it are not followed, an
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import re
@@ -91,12 +92,15 @@ def _closes_fds() -> bool:
 
 
 _CLOSE_FDS = _closes_fds()
+#: Whether an open refuses a link at the file's own name (`O_NOFOLLOW`, in `codegraph.store`'s `_READ`): all but
+#: Windows, where `_text` asks first.
+_NO_FOLLOW = bool(getattr(os, "O_NOFOLLOW", 0))
 #: Never a repository's own choice of program (its `core.fsmonitor`), and no lock or index written; and no transport,
 #: so no blob a partial clone lacks is ever fetched: the fetch ran the repository's own `core.sshCommand`, probed for
 #: 0.4.1 in a diff's patch and in `drift`'s rename detection. Where a blob is missing, git cannot say, and says so.
 _GIT = (_PROGRAM, "--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "protocol.allow=never")
 #: A revision git may be given: never one that reads as an option (`--output=...` wrote any file, the code review of
-#: 0.3.0), nor one holding a space or a NUL.
+#: 0.3.0), nor one holding a space or a NUL; asked with `model.CONTROL` (`_revision`).
 _REVISION = re.compile(r"[^-\s\0][^\s\0]*")
 #: A whole commit id, SHA-1 or SHA-256: the only revisions whose answers are kept, as a branch or a tag moves.
 _COMMIT = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -513,7 +517,7 @@ def contains(root: Path, change: str, pin: str) -> bool | None:
     """Whether the commit `pin` holds the commit `change` in the repository at `root`; None where git knows either
     not (a pin to a commit never fetched here). A definite answer is kept: commits do not change, and an impact asks
     once a step (the review of 0.3.0: 10 asks, 6 of them distinct, about 8 ms each)."""
-    if not _REVISION.fullmatch(change) or not _REVISION.fullmatch(pin):
+    if not _revision(change) or not _revision(pin):
         return None
     if (held := _HOLDS.get((root, change, pin))) is not None:
         return held
@@ -528,7 +532,7 @@ def contains(root: Path, change: str, pin: str) -> bool | None:
 def drift(root: Path, pin: str, library: tuple[str, ...]) -> tuple[int | None, int | None, tuple[str, ...] | None]:
     """How many commits HEAD is past `pin`, how many `pin` is past HEAD (a pin newer than the checkout, or on another
     line: round 3), and which of the library's files differ between them; None where git cannot say."""
-    if not _REVISION.fullmatch(pin):
+    if not _revision(pin):
         return None, None, None
     counted = (git(root, "rev-list", "--left-right", "--count", f"{pin}...HEAD") or "").split()
     changed = git(root, "diff", "--relative", "--name-only", "-z", pin, "HEAD")  # paths from the repository's folder
@@ -602,7 +606,7 @@ def diff(root: Path, revisions: str = "HEAD") -> Diff:
     """A change, as git's diff of the repository at `root` says: `REV` (HEAD by default), the working tree against
     that commit, staged or not, with the untracked files as added; `A..B`, the commits after A up to B (HEAD for a side
     left out), from git's objects alone. Each revision becomes its whole commit id first, never one that reads as an
-    option (`_REVISION`), and only that id reaches the diff. Comparing the working tree, every filter git's
+    option (`_revision`), and only that id reaches the diff. Comparing the working tree, every filter git's
     configuration names is turned off (`_unfiltered`). `ValueError` for a revision naming no commit, a symmetric range,
     or a diff git cannot read (a blob a partial clone lacks, never fetched)."""
     base, head = _revisions(root, revisions)
@@ -776,13 +780,20 @@ def _revisions(root: Path, given: str) -> tuple[str, str]:
 
 
 def _commit(root: Path, revision: str) -> str:
-    """The whole id of the commit `revision` names; `ValueError` where it names none, or reads as an option."""
-    found = (
-        git(root, "rev-parse", "--verify", "-q", f"{revision}^{{commit}}") if _REVISION.fullmatch(revision) else None
-    )
+    """The whole id of the commit `revision` names; `ValueError` where it names none, or git is never given it
+    (`_revision`)."""
+    found = git(root, "rev-parse", "--verify", "-q", f"{revision}^{{commit}}") if _revision(revision) else None
     if not found:
         raise ValueError(f"{revision!r} names no commit in {root}")
     return found.strip()
+
+
+def _revision(given: str) -> bool:
+    """Whether git may be given `given` as a revision (`_REVISION`), none holding a character an answer cannot print
+    as it is (`model.CONTROL`): a lone surrogate among them, which UTF-8 cannot encode, raised UnicodeEncodeError from
+    the call that runs git, and `impact`'s commit alone was checked for one (the simplify pass of 0.5.5). Every
+    revision a repository or a caller gives is asked so where git is given it."""
+    return _REVISION.fullmatch(given) is not None and not CONTROL.search(given)
 
 
 def _unfiltered(root: Path) -> tuple[str, ...]:
@@ -985,17 +996,19 @@ class _Tree:
 def _text(path: Path) -> str | _Unread | None:
     """A file's text; why it is not read, where it is a link (which could lead out of the repository), no regular file
     or no UTF-8; None where it is gone. Opened as `codegraph.store` opens a graph (`_READ`): never through a link at its
-    own name (`O_NOFOLLOW`, and `is_symlink` where the system has none, Windows), and never waiting (`O_NONBLOCK`), then
-    read only where the file opened is a regular one. The read-only audit of 2026-12-23, P2: a tracked `x.py` replaced
-    by a named pipe hung the open for good, opening it waiting for a writer."""
-    if path.is_symlink():
+    own name, as `O_NOFOLLOW` refuses one (ELOOP, said as the link) and, where the system has none (Windows),
+    `is_symlink` asks first (asked everywhere, it cost a second `lstat` a file: the simplify pass of 0.5.5); never
+    waiting (`O_NONBLOCK`); then read only where the file opened is a regular one. The read-only audit of
+    2026-12-23, P2: a tracked `x.py` replaced by a named pipe hung the open for good, opening it waiting for a
+    writer."""
+    if not _NO_FOLLOW and path.is_symlink():
         return _Unread(LINK)
     try:
         handle = os.open(path, _READ)
     except FileNotFoundError, IsADirectoryError, NotADirectoryError:
         return None
-    except OSError:  # a link put in its place since, too (ELOOP)
-        return _Unread(UNREADABLE)
+    except OSError as error:
+        return _Unread(LINK if error.errno == errno.ELOOP else UNREADABLE)
     with open(handle, "rb") as held:
         try:
             kind = stat.S_IFMT(os.fstat(handle).st_mode)

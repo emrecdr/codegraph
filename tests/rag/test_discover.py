@@ -351,6 +351,9 @@ def test_a_rev_that_looks_like_an_option_never_reaches_git_as_one(tmp_path: Path
     assert drift(root, f"--output={written}", ()) == (None, None, None)
     assert contains(root, f"--output={written}", "HEAD") is None
     assert not written.exists()
+    # nor one UTF-8 cannot encode, which raised UnicodeEncodeError (the simplify pass of 0.5.5)
+    assert drift(root, "\ud800", ()) == (None, None, None)
+    assert contains(root, "HEAD", "\ud800") is None
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a hook runs by its shebang on POSIX alone")

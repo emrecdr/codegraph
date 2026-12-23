@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from codegraph import FileFacts, Graph, Use
+from codegraph.model import _NAMING  # the fields of a record that name a file or a definition: from_json's own
 
 from . import cache, discover, link, records, search
 from .calls import UseIndex
@@ -96,9 +97,9 @@ class Workspace:
         members, skipped = discover.members(root)
         read = discover.read_all(members)
         sources = [source for source in read if not source.why and (source.files or source.unread)]
-        kept = {source.member.name for source in sources}
+        names = {source.member.name for source in sources}
         # Every repository left out is said, one of no Python file too (the read-only audit of 2026-12-23).
-        left = [one for one in read if one.member.name not in kept]
+        left = [one for one in read if one.member.name not in names]
         skipped += [Finding("skipped", one.member.name, 0, one.why or discover.NO_PYTHON) for one in left]
         skipped += [found for one in read for found in one.findings]
         if previous is not None and _same(previous, sources, skipped):
@@ -129,7 +130,7 @@ class Workspace:
         findings = tuple(sorted({*skipped, *named, *renamed, *found, *leads, *capped}))
         labels = {source.member.name: source.docs_label for source in sources}
         members = {source.member.name: source.member for source in sources}
-        kept = _current(facts, texts, unread)
+        facts = _current(facts, texts)
         return cls(
             root,
             repos,
@@ -145,7 +146,7 @@ class Workspace:
             labels,
             members,
             unread,
-            kept,
+            facts,
         )
 
     @Once
@@ -639,18 +640,15 @@ def _links(
 
 
 def _current(
-    facts: dict[tuple[str, str], FileFacts],
-    texts: Mapping[str, Mapping[str, str]],
-    unread: Mapping[str, Mapping[str, str]],
+    facts: dict[tuple[str, str], FileFacts], texts: Mapping[str, Mapping[str, str]]
 ) -> dict[tuple[str, str], FileFacts]:
     """The facts a workspace holds for the next open: each file's whose text is the one read now, keyed by that text,
-    the workspace's own (`texts`), so a text replaced is never held twice; none of a file gone or withheld, so what is
-    held never grows past the files read."""
+    the workspace's own (`texts`), so a text replaced is never held twice; none of a file gone or withheld, which
+    `texts` holds no more, so what is held never grows past the files read."""
     found: dict[tuple[str, str], FileFacts] = {}
     for (path, text), one in facts.items():
         name, _, inner = path.partition("/")
-        now = texts.get(name, {}).get(inner)
-        if now == text and inner not in unread.get(name, {}):
+        if (now := texts.get(name, {}).get(inner)) == text:
             found[path, now] = one
     return found
 
@@ -686,8 +684,9 @@ def _named_in(one: Link | Use, names: Collection[str]) -> bool:
     a definition raised KeyError (`workspace.graphs[repo]`) at every open."""
     if isinstance(one, Link):
         ids = (one.source, one.target, one.symbol, *one.candidates, *one.packages)
-    else:
-        ids = (one.path, one.target, one.symbol, *one.candidates)
+    else:  # each field codegraph's `from_json` reads as naming a file or a definition, a new one among them
+        values = [getattr(one, field) for field in _NAMING["uses"]]
+        ids = tuple(held for value in values for held in (value if isinstance(value, tuple) else (value,)))
     return all(repo_of(held) in names for held in ids if held)
 
 
