@@ -3,8 +3,9 @@
 A deterministic graph of Python repositories, built from their files' text with the standard library's `ast` and no
 other dependency, and the questions it answers across them: who calls a definition and what it calls; what a change
 affects, by file, by definition or read from git's diff, in its own repository and in each one that depends on it, with
-whether each consumer's pin holds it yet; every connection of a file, a definition, a folder or a repository; which code
-is copied or alike; and where the code a question names is, as search hits or as snippets to hand a model. Every answer
+whether each consumer's pin holds it yet; what the next bump of a consumer's git pin breaks in its code; every
+connection of a file, a definition, a folder or a repository; which code is copied or alike; and where the code a
+question names is, as search hits or as snippets to hand a model. Every answer
 says what it is "at least" of: what it could not resolve is counted, never guessed. It reads the repositories and never
 writes them. Ask from Claude Code or another MCP client, from a terminal, or from Python.
 
@@ -116,7 +117,7 @@ By definition:
 A change to task-service/app/core/datetime_utils.py:
 Changed definitions: task-service/app/core/datetime_utils.py::ensure_utc
 
-task-service: changed (…); 8 file(s), 20 test(s), 2 document(s) naming it; by definition: 12 definition(s), …
+task-service: changed (…); 8 file(s), 20 test(s), 2 document(s) naming it; by definition: 26 definition(s), …
 
 Tests to run (by file: each test that reaches a changed file, by its imports or by its name):
   task-service (changed):
@@ -144,7 +145,7 @@ Connections of task-service/app/core/datetime_utils.py, a file:
   called by: 3
 
 At least: what this answer could not follow
-- task-service/app/core/datetime_utils.py: 2 call(s) in its code resolve to no definition, e.g. …
+- task-service/app/core/datetime_utils.py: 1 call(s) in its code resolve to no definition, e.g. …
 
 imported by:
   task-service/app/core/diagnose.py:30, takes iso_z
@@ -174,10 +175,10 @@ shortest chain of imports, of those the one with the fewest steps that may go to
   `Workspace.open` raises the same `ValueError`. Where it holds a `codegraph-workspace.toml` and left repositories
   out (excluded by the manifest, for instance), it is a workspace, and its findings say each.
 - **The cache** is `<workspace>/.codegraph/`: JSON files written whole or not at all, in a folder git ignores, and one
-  that cannot be read is built again. For the two repositories above (192 Python files) it holds 9.1 MB, 9.4 MB once
-  history and copies were asked for; the first run took 0.64 s and each later one 0.20 s. For 0.4.0, twelve
-  repositories of about 3,950 Python files measured 113 MB, 7.9 s on the first run and 2.3 s after. `--no-cache` reads
-  and builds everything again and writes nothing.
+  that cannot be read is built again. Measured for 0.4.1, for the two repositories above (192 Python files) it held
+  9.1 MB, 9.4 MB once history and copies were asked for; the first run took 0.64 s and each later one 0.20 s. For
+  0.4.0, twelve repositories of about 3,950 Python files measured 113 MB, 7.9 s on the first run and 2.3 s after.
+  `--no-cache` reads and builds everything again and writes nothing.
 - **Exit codes**: 0, an answer; 1, no answer (`path` found no chain of imports); 2, a question asked wrongly (an option
   out of its range, an id or a repository the workspace does not hold, a `codegraph-workspace.toml` that does not
   parse, a workspace that is itself a repository), with the reason on stderr.
@@ -1334,8 +1335,8 @@ false, renamed 6 of 9 outside the tests, near about half, similar's top 3 a quar
 8-byte hashes, size, the names it uses that its file binds and, from 3 statements, its shape (a code for each node's
 type, no name or literal) are cached per file beside the graph, by a hash of the file's text, never its text (the
 renamed hash reduces a literal to its type); near copies are found from the kept shapes at the first question that
-asks, held in memory, a file parsed again only where its text changed (1.2 s and 114 MB for 19,917 definitions in eight
-repositories, 3.7 s when each file was parsed again).
+asks, held in memory, a file parsed again only where its text changed (measured: 1.2 s and 114 MB for 19,917
+definitions in eight repositories, 3.7 s when each file was parsed again).
 
 ### Command line
 
@@ -1368,3 +1369,8 @@ when to use it: before changing or removing a definition (`callers`, `impact`), 
 the tests to run), before bumping a pin or changing an API other repositories read (`pin_bump`), and for any question
 across repositories, `find_code` first for the ids; each tool's description starts with the words an agent looks for
 (references, usages, affected code, breaking changes).
+
+The tools, each with the command it answers as: `workspace` (`repos` and `findings`), `dependents`, `impact`,
+`impact_of_diff` (`impact --diff`), `pin_bump` (`bump`), `import_path` (`path`), `connections`, `callers`, `callees`,
+`find_code` (`find`), `code_context` (`context`), `duplicates`, `duplicate_groups` (`duplicate-groups`) and
+`similar_code` (`similar`).
