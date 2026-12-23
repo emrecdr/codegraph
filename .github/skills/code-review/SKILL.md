@@ -118,8 +118,8 @@ Read each of these with its tests, and probe what the tests do not hold:
   guards, and its probe in `tests/rag/test_diff.py` shows git itself running or writing the thing the guard stops,
   beside the assertion that this read does not.
 - **Paging and cut answers.** Every answer says what it is at least of first, after its counts; each list is cut on
-  its own (`render.Page`, `LINES` unless asked), the rest counted with how to ask for it, and `bounded` cuts at `LIMIT`
-  only as a last resort. Look for a list that pushes another out, an offset past the end, a count that disagrees with
+  its own (`render.Page`, `LINES` unless asked, fewer where the whole answer would not fit: `render.fitted`), the rest
+  counted with how to ask for it, and `bounded` cuts at `LIMIT` only as a last resort. Look for a list that pushes another out, an offset past the end, a count that disagrees with
   what was listed, and a JSON answer that is cut (it holds every record whole). The command line refuses what the MCP
   schema refuses (`cli._between`, its bounds shared with `mcp_server`), and the API a limit, a budget or a depth below
   1 (`model.at_least_one`); every tool answers in text alone (`mcp_server._TextServer`).

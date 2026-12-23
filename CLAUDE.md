@@ -647,8 +647,9 @@ empty): a patch's target, checked by patching it under CPython.
   are codegraph's (`codegraph.reach`, which its `impact` reads), never a copy (`tests/rag/test_boundaries.py`; codegraph
   0.5.0, item 2: the answers were byte-identical when they moved).
 - **Every answer says what it is at least of, first** (`render.py`), after its counts. Each list of an answer in text is
-  cut on its own (`render.Page`: `limit` lines from `offset`, `LINES` unless asked), the rest counted with how to ask
-  for it, so no list pushes another out before `bounded`'s last cut at `LIMIT`; the at-least list, and a diff's files
+  cut on its own (`render.Page`: `limit` lines from `offset`, `LINES` unless asked, and fewer by `FITS` where the
+  whole answer would not fit, said at its end: `render.fitted`, the read-only audit of 2026-12-23), the rest counted
+  with how to ask for it, so no list pushes another out before `bounded`'s last cut at `LIMIT`; the at-least list, and a diff's files
   not followed, from 0 again where the offset passes its end, so every page says them and a long one still pages
   (`render._kept`; the principal audit of 2026-12-15, validated: a second page read "... 1 before these" where the
   findings were); a chain is one step a line, nearest first, the whole chain where `detailed`; `impact` gives the

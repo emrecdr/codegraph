@@ -455,7 +455,8 @@ by patching it under CPython.
   mapping (`code_lines`, `innermost`, `within`) are codegraph's (`codegraph.reach`, which its `impact` reads), never a
   copy (`tests/rag/test_boundaries.py`; codegraph 0.5.0, item 2).
 - Every answer says what it is at least of, first, after its counts (`render.py`). Each list of an answer in text is cut
-  on its own (`render.Page`: `limit` lines from `offset`), the rest counted with how to ask for it, so no list pushes
+  on its own (`render.Page`: `limit` lines from `offset`; unasked, fewer where the whole answer would not fit,
+  `render.fitted`), the rest counted with how to ask for it, so no list pushes
   another out before `bounded`'s last cut; the at-least list, and a diff's files not followed, from 0 again where the
   offset passes its end, so every page says them (`render._kept`); a chain is one step a line, nearest first, whole
   where `detailed`; `impact` gives the changed repository first, then the soonest reached, and every repository's tests

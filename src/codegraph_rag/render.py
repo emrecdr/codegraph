@@ -7,7 +7,7 @@ for it, so a long list never pushes out what comes after it (the audit of 0.4.0)
 from __future__ import annotations
 
 import json
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, replace
 from typing import Any
 
@@ -45,10 +45,13 @@ from .workspace import Workspace
 
 #: The most characters an answer holds.
 LIMIT = 24_000
-#: The most lines each list of an answer shows unless asked otherwise (`Page`): measured on codegraph, adk-spec and
-#: adk-review, the impact of a change to `words_of`, 25 tests to run in one repository and 42 in the other, and the
-#: callers of `link`, 462 with the tests, each fit under `LIMIT` with every list's first 30.
+#: The most lines each list of an answer shows unless asked otherwise (`Page`); where the answer would pass `LIMIT` so,
+#: fewer (`FITS`, `fitted`), as an answer with many lists may: measured, the impact of a change to codegraph's `link`
+#: on codegraph, adk-spec and adk-review came to 29,154 characters at 30 lines a list, and `bounded` cut adk-spec's
+#: tests and its answer by file whole (the read-only audit of 2026-12-23).
 LINES = 30
+#: The lines each list shows where the caller asked for no limit, tried in turn until the answer fits under `LIMIT`.
+FITS = (LINES, 20, 10, 5)
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +116,22 @@ def bounded(text: str) -> str:
     kept = text[: cut if cut > 0 else _ROOM]
     left = f"{len(text) - len(kept):,} more characters left out"
     return f"{kept}\n... {left}: ask a narrower question, or page it (limit, offset)"
+
+
+def fitted(answer: Callable[[Page], str], limit: int | None = None, offset: int = 0, detailed: bool = False) -> str:
+    """An answer paged as asked and cut by `bounded`; where no `limit` is asked, each list's first lines by `FITS`, the
+    first count under which the whole answer fits, said at its end, after the counts and what it is at least of, which
+    stay first. `bounded` cuts the end of an answer, where a later repository's lists were: lists shorter alike keep
+    every section (the read-only audit of 2026-12-23). A limit asked is kept as asked, cut by `bounded` alone."""
+    if limit is not None:
+        return bounded(answer(Page(limit, offset, detailed)))
+    text = ""
+    for lines in FITS:
+        said = f"\n\nEach list cut to {lines} lines to fit; ask with limit for more." if lines != LINES else ""
+        text = answer(Page(lines, offset, detailed)) + said
+        if len(text) <= LIMIT:
+            break
+    return bounded(text)
 
 
 def _paged(lines: Sequence[str], page: Page, indent: str) -> list[str]:

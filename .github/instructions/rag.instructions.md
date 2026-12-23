@@ -128,7 +128,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   are the console scripts `codegraph-rag` and `codegraph-mcp` (pyproject.toml's `[project.scripts]`,
   `tests/rag/test_scripts.py`), which exit with what `main` returns.
 - An answer stays under `render.LIMIT` characters and says what it left out: what it is at least of first, after its
-  counts, and each list cut on its own (`render.Page`, `limit` and `offset`), the rest counted with how to ask for it,
+  counts, and each list cut on its own (`render.Page`, `limit` and `offset`; unasked, fewer lines where the whole
+  answer would not fit, `render.fitted`), the rest counted with how to ask for it,
   so no list pushes another out, the at-least list on every page (`render._kept`); a chain one step a line, nearest
   first, whole where `detailed`; in `impact`, every repository's tests to run before any long list. A new option goes in
   the command line and the MCP tool alike, with the same bounds (`cli._between`; a `Field` with `ge`/`le`), refused with

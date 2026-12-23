@@ -39,7 +39,10 @@ CALLEES_TRANSITIVE = "what the callees call too, and on, each with its chain of 
 CALLEES_IN_TESTS = "read the tests' code too: without it, a callee in a test a runner collects is left out"
 #: What the options that narrow an answer do, the command's and the MCP tools' (the audit of 0.4.0: an answer cut at
 #: its limit said "ask a narrower question", and no question took a limit, an offset, a depth or a scope).
-LIMIT = "how many lines each list of the answer shows, the rest counted (page with offset)"
+LIMIT = (
+    "how many lines each list of the answer shows, the rest counted (page with offset); unset, the first "
+    f"{render.LINES}, or fewer where the whole answer would not fit otherwise"
+)
 OFFSET = "how many lines of each list to skip, to page past those an answer left out"
 DETAILED = "each chain whole, every step, where a line otherwise gives the one step that reaches what it lists"
 MAX_DEPTH = "how many calls away at most: walks on to that depth, transitive or not"
@@ -134,7 +137,7 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
             return _impact_answer(workspace, args)
         case "connections":
             joined = query.connections(workspace, args.id, groups=args.group)
-            return joined, render.connections(joined, _page(args)), DONE
+            return joined, _paged(args, lambda page: render.connections(joined, page)), DONE
         case "callers" | "callees":
             return _call_answer(workspace, args)
         case "path":
@@ -153,9 +156,10 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
             return workspace.findings, render.findings(workspace), DONE
 
 
-def _page(args: argparse.Namespace) -> render.Page:
-    """The lines each list of the answer shows, as the command's options ask."""
-    return render.Page(args.limit, args.offset, getattr(args, "detailed", False))
+def _paged(args: argparse.Namespace, answer: Callable[[render.Page], str]) -> str:
+    """The answer's text, each list paged as the command's options ask: with no `--limit`, fewer lines where the
+    answer would not fit otherwise (`render.fitted`)."""
+    return render.fitted(answer, args.limit, args.offset, getattr(args, "detailed", False))
 
 
 def _pin_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
@@ -163,7 +167,7 @@ def _pin_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object,
     repository, and what the next bump of a consumer's pins breaks."""
     if args.command == "bump":
         found = query.bump(workspace, args.consumer, args.dependency)
-        return found, render.bump(found, _page(args)), DONE
+        return found, _paged(args, lambda page: render.bump(found, page)), DONE
     held, undeclared = query.dependents(workspace, args.repo)
     return {"dependents": held, "undeclared": undeclared}, render.dependents(args.repo, held, undeclared), DONE
 
@@ -174,23 +178,23 @@ def _call_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object
         found = query.callers(
             workspace, args.id, transitive=args.transitive, tests=args.tests, max_depth=args.max_depth
         )
-        return found, render.callers(found, _page(args)), DONE
+        return found, _paged(args, lambda page: render.callers(found, page)), DONE
     reached = query.callees(workspace, args.id, transitive=args.transitive, tests=args.tests, max_depth=args.max_depth)
-    return reached, render.callees(reached, _page(args)), DONE
+    return reached, _paged(args, lambda page: render.callees(reached, page)), DONE
 
 
 def _impact_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
     """`impact` of the files given, or of git's diff (`--diff`), which gives the files, the definitions and, for a
-    range, the commit: the two ways are never mixed. Either is paged alike (`_page`)."""
+    range, the commit: the two ways are never mixed. Either is paged alike (`_paged`)."""
     if args.diff is None:
         if not args.paths:
             raise ValueError("give the changed files, by path in the repository, or --diff to read them from git")
         found = query.impact(workspace, {args.repo: args.paths}, symbols=args.symbol, commit=args.commit)
-        return found, render.impact(found, _page(args)), DONE
+        return found, _paged(args, lambda page: render.impact(found, page)), DONE
     if args.paths or args.symbol or args.commit:
         raise ValueError("give the changed files or --diff, not both: --diff reads files, definitions and commit")
     read = query.impact_of_diff(workspace, args.repo, args.diff)
-    return read, render.diff(read, _page(args)), DONE
+    return read, _paged(args, lambda page: render.diff(read, page)), DONE
 
 
 def _clone_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str, int]:
@@ -199,13 +203,13 @@ def _clone_answer(workspace: Workspace, args: argparse.Namespace) -> tuple[objec
     match args.command:
         case "duplicates":
             found = clones.duplicates(workspace, args.target, tests=args.tests)
-            return found, render.duplicates(found, _page(args)), DONE
+            return found, _paged(args, lambda page: render.duplicates(found, page)), DONE
         case "similar":
             leads = clones.similar(workspace, args.definition, limit=args.limit, tests=args.tests)
             return leads, render.similar(args.definition, leads), DONE
         case _:
             groups = clones.duplicate_groups(workspace, tests=args.tests, within=args.within)
-            return groups, render.groups(groups, _page(args)), DONE
+            return groups, _paged(args, lambda page: render.groups(groups, page)), DONE
 
 
 def program(script: str, module: str) -> str:
@@ -321,7 +325,7 @@ def _clone_commands(commands: argparse._SubParsersAction) -> None:
 
 def _paging(command: argparse.ArgumentParser, *, detailed: bool) -> None:
     """The options that page each list of an answer (`render.Page`), and, for an answer of chains, `--detailed`."""
-    command.add_argument("--limit", type=_between(1, LINES_MOST), default=render.LINES, help=LIMIT)
+    command.add_argument("--limit", type=_between(1, LINES_MOST), help=LIMIT)
     command.add_argument("--offset", type=_between(0, OFFSET_MOST), default=0, help=OFFSET)
     if detailed:
         command.add_argument("--detailed", action="store_true", help=DETAILED)

@@ -431,7 +431,8 @@ def test_the_mcp_tools_take_the_narrowing_and_callees_is_a_tool(tmp_path: Path) 
     assert {"groups", "limit", "offset"} <= set(props["connections"])
     assert {"within", "limit", "offset"} <= set(props["duplicate_groups"])
     assert {"limit", "offset"} <= set(props["duplicates"])
-    assert props["callers"]["limit"]["minimum"] == 1 and props["callers"]["offset"]["minimum"] == 0
+    # unset, the limit is fitted to the answer (`render.fitted`), so the schema reads as `max_depth`'s: a number or none
+    assert '"minimum": 1' in json.dumps(props["callers"]["limit"]) and props["callers"]["offset"]["minimum"] == 0
     assert '"minimum": 1' in json.dumps(props["callers"]["max_depth"])
     most = {name: props[name]["limit"]["maximum"] for name in ("find_code", "code_context", "similar_code")}
     assert most == {"find_code": FIND_MOST, "code_context": CONTEXT_MOST, "similar_code": SIMILAR_MOST}
@@ -440,3 +441,52 @@ def test_the_mcp_tools_take_the_narrowing_and_callees_is_a_tool(tmp_path: Path) 
     for name in ("callees", "duplicates", "duplicate_groups"):
         assert "at least" in (tools[name].description or "").lower(), name
     assert found.startswith(f"What {PAGE}, a definition, calls (and what they call, tests left out): 3 callee(s)")
+
+
+def long_answer(page: render.Page) -> str:
+    """An answer whose lists each show `page.limit` lines of a thousand characters: past `LIMIT` at `LINES` each."""
+    return "Counts first\n\nAt least: what this answer could not follow\n" + "\n".join(
+        "x" * 999 for _ in range(page.limit)
+    )
+
+
+def test_an_answer_too_long_at_the_default_page_is_paged_lower_to_fit_and_says_so() -> None:
+    """The read-only audit of 2026-12-23: the impact of a change to one of codegraph's definitions on codegraph,
+    adk-spec and adk-review came to 29,154 characters at 30 lines a list (measured), and `bounded` cut adk-spec's tests
+    and its answer by file whole. Asked for no limit, each list shows fewer lines (`FITS`) until the answer fits, said
+    at its end; its first lines stay as they were; a limit asked is kept as asked."""
+    fitted = render.fitted(long_answer)
+    assert len(fitted) <= render.LIMIT and fitted.startswith("Counts first\n\nAt least: what this answer could not")
+    assert fitted.endswith("\n\nEach list cut to 20 lines to fit; ask with limit for more.")
+    assert fitted.count("x" * 999) == 20
+    asked = render.fitted(long_answer, render.LINES)
+    assert asked == render.bounded(long_answer(render.Page(render.LINES))) and "Each list cut" not in asked
+    short = render.fitted(lambda page: f"{page.limit} {page.offset} {page.detailed}", None, 7, True)
+    assert short == f"{render.LINES} 7 True"
+
+
+def test_the_command_line_and_the_mcp_tools_page_lower_to_fit_unless_a_limit_is_asked(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    billing(tmp_path)
+    for name in ("callers", "bump"):
+        monkeypatch.setattr(render, name, lambda _found, page: long_answer(page))
+    for args in (["callers", TOTAL], ["bump", "service"]):
+        assert main(["-C", str(tmp_path), *args]) == DONE
+        assert capsys.readouterr().out.endswith("Each list cut to 20 lines to fit; ask with limit for more.\n")
+        assert main(["-C", str(tmp_path), *args, "--limit", "30"]) == DONE
+        assert "Each list cut" not in capsys.readouterr().out
+    pytest.importorskip("mcp")
+    from codegraph_rag.mcp_server import build_server
+
+    server = build_server(tmp_path)
+
+    async def asked(name: str, arguments: dict[str, object]) -> tuple[str, str]:
+        unset = await server.call_tool(name, arguments)
+        thirty = await server.call_tool(name, {**arguments, "limit": 30})
+        return text_of(unset), text_of(thirty)
+
+    for name, arguments in (("callers", {"id": TOTAL}), ("pin_bump", {"consumer": "service"})):
+        unset, thirty = asyncio.run(asked(name, arguments))
+        assert unset.endswith("Each list cut to 20 lines to fit; ask with limit for more."), name
+        assert "Each list cut" not in thirty and len(thirty) <= render.LIMIT, name

@@ -62,7 +62,7 @@ from .workspace import Opener, Workspace
 
 READS = ToolAnnotations(read_only_hint=True, destructive_hint=False, idempotent_hint=True, open_world_hint=False)
 #: The parameters several tools take, each typed once, with the bounds the command line shares (`cli`).
-Lines = Annotated[int, Field(description=LIMIT, ge=1, le=LINES_MOST)]
+Lines = Annotated[int | None, Field(description=LIMIT, ge=1, le=LINES_MOST)]
 Offset = Annotated[int, Field(description=OFFSET, ge=0, le=OFFSET_MOST)]
 Detailed = Annotated[bool, Field(description=DETAILED)]
 MaxDepth = Annotated[int | None, Field(description=MAX_DEPTH, ge=1, le=DEPTH_MOST)]
@@ -170,13 +170,13 @@ def build_server(root: Path) -> MCPServer:
             Field(description="Changed definitions, as path::Name: adds the answer by definition; none for all"),
         ] = None,
         commit: Annotated[str, Field(description="The change's commit, where it is committed")] = "",
-        limit: Lines = render.LINES,
+        limit: Lines = None,
         offset: Offset = 0,
         detailed: Detailed = False,
     ) -> str:
         changes = {repo: paths}
         found = _asked(query.impact, opened(), changes, symbols=symbols or (), commit=commit)
-        return render.bounded(render.impact(found, render.Page(limit, offset, detailed)))
+        return render.fitted(lambda page: render.impact(found, page), limit, offset, detailed)
 
     @server.tool(description="The chain of imports from one file or definition to another.", annotations=READS)
     def import_path(
@@ -197,11 +197,11 @@ def build_server(root: Path) -> MCPServer:
         groups: Annotated[
             list[GroupName] | None, Field(description="The groups to answer; every group where none is named")
         ] = None,
-        limit: Lines = render.LINES,
+        limit: Lines = None,
         offset: Offset = 0,
     ) -> str:
         found = _asked(query.connections, opened(), id, groups=groups)
-        return render.bounded(render.connections(found, render.Page(limit, offset)))
+        return render.fitted(lambda page: render.connections(found, page), limit, offset)
 
     @server.tool(
         description="Who calls a definition (or a file's, a folder's, a repository's definitions), across "
@@ -216,12 +216,12 @@ def build_server(root: Path) -> MCPServer:
         transitive: Annotated[bool, Field(description=TRANSITIVE)] = False,
         tests: Annotated[bool, Field(description=CALLERS_IN_TESTS)] = False,
         max_depth: MaxDepth = None,
-        limit: Lines = render.LINES,
+        limit: Lines = None,
         offset: Offset = 0,
         detailed: Detailed = False,
     ) -> str:
         found = _asked(query.callers, opened(), id, transitive=transitive, tests=tests, max_depth=max_depth)
-        return render.bounded(render.callers(found, render.Page(limit, offset, detailed)))
+        return render.fitted(lambda page: render.callers(found, page), limit, offset, detailed)
 
     @server.tool(description=f"The files and definitions a question names, best first. {MATCHES}", annotations=READS)
     def find_code(
@@ -271,12 +271,12 @@ def _callees_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
         transitive: Annotated[bool, Field(description=CALLEES_TRANSITIVE)] = False,
         tests: Annotated[bool, Field(description=CALLEES_IN_TESTS)] = False,
         max_depth: MaxDepth = None,
-        limit: Lines = render.LINES,
+        limit: Lines = None,
         offset: Offset = 0,
         detailed: Detailed = False,
     ) -> str:
         found = _asked(query.callees, opened(), id, transitive=transitive, tests=tests, max_depth=max_depth)
-        return render.bounded(render.callees(found, render.Page(limit, offset, detailed)))
+        return render.fitted(lambda page: render.callees(found, page), limit, offset, detailed)
 
 
 def _diff_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
@@ -294,12 +294,12 @@ def _diff_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     def impact_of_diff(
         repo: Annotated[str, Field(description="The changed repository's name")],
         base: Annotated[str, Field(description=DIFF)] = "HEAD",
-        limit: Lines = render.LINES,
+        limit: Lines = None,
         offset: Offset = 0,
         detailed: Detailed = False,
     ) -> str:
         found = _asked(query.impact_of_diff, opened(), repo, base)
-        return render.bounded(render.diff(found, render.Page(limit, offset, detailed)))
+        return render.fitted(lambda page: render.diff(found, page), limit, offset, detailed)
 
 
 def _bump_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
@@ -318,11 +318,11 @@ def _bump_tool(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     def pin_bump(
         consumer: Annotated[str, Field(description="The consumer repository's name, as `workspace` lists it")],
         dependency: Annotated[str | None, Field(description=BUMP_DEPENDENCY)] = None,
-        limit: Lines = render.LINES,
+        limit: Lines = None,
         offset: Offset = 0,
     ) -> str:
         found = _asked(query.bump, opened(), consumer, dependency)
-        return render.bounded(render.bump(found, render.Page(limit, offset)))
+        return render.fitted(lambda page: render.bump(found, page), limit, offset)
 
 
 def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:
@@ -337,11 +337,11 @@ def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     def duplicates(
         target: Annotated[str, Field(description="repo/path::Name, repo/path, or a folder: repo/folder or repo")],
         tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False,
-        limit: Lines = render.LINES,
+        limit: Lines = None,
         offset: Offset = 0,
     ) -> str:
         found = _asked(clones.duplicates, opened(), target, tests=tests)
-        return render.bounded(render.duplicates(found, render.Page(limit, offset)))
+        return render.fitted(lambda page: render.duplicates(found, page), limit, offset)
 
     @server.tool(
         description="Every group of exact and of renamed copies in the workspace, the largest code first; within a "
@@ -352,11 +352,11 @@ def _clone_tools(server: MCPServer, opened: Callable[[], Workspace]) -> None:
     def duplicate_groups(
         tests: Annotated[bool, Field(description=COPIES_IN_TESTS)] = False,
         within: Annotated[str, Field(description=WITHIN)] = "",
-        limit: Lines = render.LINES,
+        limit: Lines = None,
         offset: Offset = 0,
     ) -> str:
         found = _asked(clones.duplicate_groups, opened(), tests=tests, within=within)
-        return render.bounded(render.groups(found, render.Page(limit, offset)))
+        return render.fitted(lambda page: render.groups(found, page), limit, offset)
 
     @server.tool(
         description="The definitions like one, ranked by the words of names and docstrings fused with the imports "
