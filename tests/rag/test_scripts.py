@@ -1,5 +1,5 @@
-"""The two console scripts the distribution installs, so that `uvx --from git+...@<tag> codegraph-mcp --root .` runs
-the server with no environment to manage (the audit of 0.4.0: there were none)."""
+"""The two console scripts the distribution installs, so that `uvx --from git+...@<tag> codegraph-mcp --root
+<workspace>` runs the server with no environment to manage (the audit of 0.4.0: there were none)."""
 
 from __future__ import annotations
 

@@ -72,6 +72,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         workspace = Workspace.open(workspace_root(args.workspace), use_cache=not args.no_cache)
+        if not workspace.repos and itself_a_repository(workspace.root):
+            print(f"codegraph_rag: {ITSELF.format(root=workspace.root)}", file=sys.stderr)
+            return USAGE
         if not workspace.repos:  # "0 repositories" alone left the cause unsaid (the audit of 0.4.0)
             print(f"codegraph_rag: {_none_read(workspace)}; pass -C <folder>", file=sys.stderr)
         value, text, code = answer(workspace, args)
@@ -88,6 +91,20 @@ def _none_read(workspace: Workspace) -> str:
     if workspace.findings:
         return f"no repository was read below {workspace.root}; `findings` says what was left out"
     return f"no git repositories below {workspace.root}"
+
+
+#: What a workspace of no repository says where its folder is a git repository itself: given one (`-C <repo>`, or the
+#: MCP server's `--root .` run in a repository), the answer was "0 repositories", exit 0, and the advice to pass `-C`,
+#: which the person had done; the server answered each search "Nothing found. Try the names..." (the read-only audit
+#: of 2026-12-23). The workspace is the folder that holds repositories, never one of them, so the parent is named and
+#: never taken in its place, as an answer never guesses.
+ITSELF = "{root} is itself a git repository: give the folder that holds your repositories (its parent)"
+
+
+def itself_a_repository(root: Path) -> bool:
+    """Whether the workspace's folder holds `.git` (a folder, or a file for a linked working tree), as discovery tells a
+    repository; asked only of a workspace in which no repository was found."""
+    return (root / ".git").exists()
 
 
 def workspace_root(given: Path | None) -> Path:
@@ -125,11 +142,11 @@ def answer(workspace: Workspace, args: argparse.Namespace) -> tuple[object, str,
             return steps, render.path(args.source, args.target, steps), DONE if steps is not None else NONE
         case "find":
             hits = query.find(workspace, " ".join(args.text), limit=args.limit, tests=args.tests)
-            return hits, render.hits(hits), DONE
+            return hits, render.hits(hits, workspace), DONE
         case "context":
             text = " ".join(args.text)
             entries, left = query.context(workspace, text, limit=args.limit, budget=args.budget, tests=args.tests)
-            return {"entries": entries, "left_out": left}, render.context(entries, left), DONE
+            return {"entries": entries, "left_out": left}, render.context(entries, left, workspace), DONE
         case "duplicates" | "similar" | "duplicate-groups":
             return _clone_answer(workspace, args)
         case _:

@@ -16,7 +16,7 @@ pytest.importorskip("mcp")
 from mcp.server.mcpserver import MCPServer
 from mcp.types import CallToolResult, InputRequiredResult
 
-from codegraph_rag import cli, discover, query
+from codegraph_rag import cli, discover, mcp_server, query
 from codegraph_rag.mcp_server import build_server
 
 
@@ -85,6 +85,28 @@ def test_a_question_asked_wrongly_is_a_tool_error_saying_why(tmp_path: Path) -> 
     (tmp_path / "codegraph-workspace.toml").write_text("x = " + "[" * 2000 + "]" * 2000 + "\n")
     with pytest.raises(Exception, match=r"codegraph-workspace\.toml does not parse: nested too deep"):
         asyncio.run(asked("workspace", {}))
+
+
+def test_a_root_that_is_itself_a_repository_stops_the_server_saying_so(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The read-only audit of 2026-12-23: started with `--root <repo>` (pyproject.toml's comment showed `--root .`),
+    the server read no repository and answered each search "Nothing found. Try the names...". It now refuses to start,
+    saying why on stderr, where a client shows a server's failure; a folder of no repository at all still starts."""
+    one = repo(tmp_path, "one", {"a.py": ""})
+    with pytest.raises(SystemExit) as refused:
+        mcp_server.main(["--root", str(one)])
+    assert refused.value.code == cli.USAGE
+    whole = f"{one.resolve()} is itself a git repository: give the folder that holds your repositories (its parent)"
+    assert whole in capsys.readouterr().err
+    (tmp_path / "nothing").mkdir()
+    server = build_server(tmp_path / "nothing")
+
+    async def asked() -> list[str]:
+        return [text_of(await server.call_tool(name, {"question": "order"})) for name in ("find_code", "code_context")]
+
+    for found in asyncio.run(asked()):
+        assert found.startswith("Nothing found: no repository was read") and "Try the names" not in found
 
 
 def test_a_name_that_is_no_utf_8_is_said_escaped_and_the_answer_is_written_whole(

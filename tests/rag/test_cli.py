@@ -74,6 +74,33 @@ def test_the_workspace_is_the_folder_holding_the_repository_one_is_in(
     assert workspace_root(None) == workspace.resolve()
 
 
+def test_a_workspace_that_is_itself_a_repository_is_refused_naming_its_parent(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The read-only audit of 2026-12-23: `-C <repo>` answered "0 repositories", exit 0, with "no git repositories
+    below <repo>; pass -C <folder>", which the person had just done."""
+    one = repo(tmp_path, "one", {"a.py": "def f():\n    pass\n"})
+    assert main(["-C", str(one), "repos"]) == USAGE
+    said = capsys.readouterr()
+    whole = f"{one.resolve()} is itself a git repository: give the folder that holds your repositories (its parent)"
+    assert said.out == "" and whole in said.err and "pass -C" not in said.err
+
+
+def test_a_search_of_a_workspace_of_no_repository_says_none_was_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The read-only audit of 2026-12-23: a search of a folder holding no repository advised other words, "Nothing
+    found. Try the names the code may use", where no file was read."""
+    for command in ("find", "context"):
+        assert main(["-C", str(tmp_path), command, "order"]) == DONE
+        out = capsys.readouterr().out
+        assert out.startswith("Nothing found: no repository was read") and "Try the names" not in out, command
+    repo(tmp_path, "docs", {"README.md": "# Orders\n"})  # a repository of no Python file is left out, said
+    assert main(["-C", str(tmp_path), "find", "order"]) == DONE
+    said = f"Nothing found: no repository was read below {tmp_path.resolve()}; its findings say what was left out."
+    assert capsys.readouterr().out.strip() == said
+
+
 def test_an_answer_too_long_is_cut_at_a_line_and_says_so() -> None:
     text = "\n".join("x" * 99 for _ in range(1000))
     cut = bounded(text)

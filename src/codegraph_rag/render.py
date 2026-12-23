@@ -362,9 +362,21 @@ def path(source: str, target: str, steps: Sequence[Step] | None) -> str:
     return "\n".join(_step(step) for step in steps)
 
 
-def hits(found: Sequence[Hit]) -> str:
-    if not found:
+def _nothing(workspace: Workspace | None) -> str:
+    """What a search that found nothing says: on a workspace of no repository, that none was read, as `findings` says
+    it, where anything was left out too; advice to try other words was false there (the read-only audit of
+    2026-12-23)."""
+    if workspace is None or workspace.repos:
         return NOTHING
+    if workspace.findings:  # a repository left out (one of no Python file) is one git holds: `findings` names it
+        return f"Nothing found: no repository was read below {workspace.root}; its findings say what was left out."
+    return f"Nothing found: no repository was read, as there are no git repositories below {workspace.root}."
+
+
+def hits(found: Sequence[Hit], workspace: Workspace | None = None) -> str:
+    """The files and definitions a search found, best first; where none, why (`_nothing`)."""
+    if not found:
+        return _nothing(workspace)
     lines = []
     for hit in found:
         named = "; ".join(map(name_of, hit.definitions))
@@ -374,14 +386,15 @@ def hits(found: Sequence[Hit]) -> str:
     return "\n".join(lines)
 
 
-def context(entries: Sequence[Entry], left: int) -> str:
+def context(entries: Sequence[Entry], left: int, workspace: Workspace | None = None) -> str:
     """Whole snippets under `LIMIT`, the rest counted with those the budget left out: cut at the limit, a snippet was
     cut in two and the line saying what was left out was lost (an outside report's check, reproduced: 52 of 60
     answers at the MCP server's maximums, 42 of them losing that line). A definition longer than an answer alone (a
     table on one line: snippets are cut by lines) keeps its start, said (review round 1 of 0.3.3), and none of it where
-    its heading fills the room (review round 2 of 0.3.3: the cut went below zero and kept all but the code's end)."""
+    its heading fills the room (review round 2 of 0.3.3: the cut went below zero and kept all but the code's end).
+    Where none, why (`_nothing`)."""
     if not entries:
-        return NOTHING
+        return _nothing(workspace)
     parts: list[str] = []
     size = 0
     for at, entry in enumerate(entries):

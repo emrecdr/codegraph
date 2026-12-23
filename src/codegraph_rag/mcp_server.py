@@ -18,6 +18,7 @@ characters, saying what it left out, each list of it cut on its own and paged wi
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Annotated, Any
@@ -27,7 +28,7 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import Icon, ToolAnnotations
 from pydantic import Field, WithJsonSchema
 
-from . import clones, query, render
+from . import clones, discover, query, render
 from .cli import (
     BUDGET_LEAST,
     BUDGET_MOST,
@@ -42,6 +43,7 @@ from .cli import (
     DETAILED,
     DIFF,
     FIND_MOST,
+    ITSELF,
     LIMIT,
     LINES_MOST,
     MAX_DEPTH,
@@ -50,7 +52,9 @@ from .cli import (
     SIMILAR_MOST,
     TESTS,
     TRANSITIVE,
+    USAGE,
     WITHIN,
+    itself_a_repository,
     program,
     workspace_root,
 )
@@ -225,7 +229,8 @@ def build_server(root: Path) -> MCPServer:
         limit: Annotated[int, Field(description="How many files", ge=1, le=FIND_MOST)] = 10,
         tests: Annotated[bool, Field(description=TESTS)] = False,
     ) -> str:
-        return render.bounded(render.hits(query.find(opened(), question, limit=limit, tests=tests)))
+        workspace = opened()
+        return render.bounded(render.hits(query.find(workspace, question, limit=limit, tests=tests), workspace))
 
     @server.tool(
         description=f"The code a question names, as snippets with their lines and neighbours. {MATCHES}",
@@ -239,8 +244,9 @@ def build_server(root: Path) -> MCPServer:
         ] = 12_000,
         tests: Annotated[bool, Field(description=TESTS)] = False,
     ) -> str:
-        entries, left = query.context(opened(), question, limit=limit, budget=budget, tests=tests)
-        return render.bounded(render.context(entries, left))
+        workspace = opened()
+        entries, left = query.context(workspace, question, limit=limit, budget=budget, tests=tests)
+        return render.bounded(render.context(entries, left, workspace))
 
     _callees_tool(server, opened)
     _diff_tool(server, opened)
@@ -372,7 +378,23 @@ def main(argv: Sequence[str] | None = None) -> None:
     )
     parser.add_argument("--root", type=Path, help="the folder that holds the repositories (default: as the CLI finds)")
     args = parser.parse_args(argv)
-    build_server(workspace_root(args.root)).run("stdio")
+    root = workspace_root(args.root)
+    if itself_a_repository(root) and not _holds_repositories(root):
+        # Refused at the start, on stderr, where a client shows why a server failed: started, every tool answered as
+        # if the code held no match (the read-only audit of 2026-12-23), and no tool may name another folder.
+        print(f"codegraph-mcp: {ITSELF.format(root=root)}", file=sys.stderr)
+        raise SystemExit(USAGE)
+    build_server(root).run("stdio")
+
+
+def _holds_repositories(root: Path) -> bool:
+    """Whether discovery finds a repository in the workspace, its child folders and its manifest's entries, without
+    reading one (`discover.members`); a workspace it refuses (a manifest that does not parse) is left to each tool's
+    error, which says why, as before."""
+    try:
+        return bool(discover.members(root)[0])
+    except ValueError:
+        return True
 
 
 def _asked[**P, T](question: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:

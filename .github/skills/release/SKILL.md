@@ -62,5 +62,5 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    `[project.scripts]` names:
 
    ```bash
-   uvx --python 3.14 --from "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph@<tag>" codegraph-mcp --root .
+   uvx --python 3.14 --from "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph@<tag>" codegraph-mcp --root <workspace>
    ```
