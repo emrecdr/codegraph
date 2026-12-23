@@ -350,7 +350,7 @@ empty): a patch's target, checked by patching it under CPython.
   `job.items[].run`; a string is read (`import_module("a.b")`, `getattr(x, "m")`, a patch's target:
   `mock.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", v)`, `patch.object(x, "m")`) only where it is a dotted name.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
-  the process's hash seed (test_invariants.py builds the same trees under three). Keep every record tuple sorted.
+  the process's hash seed (test_invariants.py builds the same trees under several seeds). Keep every record tuple sorted.
 - **Never guess**: an import that two files answer is `ambiguous`, each in `candidates` (`importers` and `tests_for`
   count them only with `candidates=True`, a "may" answer; a regular package or a module on every run's path before
   another root's namespace portion, as CPython takes it in any order, so a file only the portion holds past it is no
@@ -683,7 +683,11 @@ empty): a patch's target, checked by patching it under CPython.
   a variable that reaches a class).
   `callees` reads the same uses down (`calls.down`), a
   class call's `__init__` and a dispatching call's overrides among them, each `through` what it reaches, its code's
-  unresolved calls counted; a folder's or a repository's collected tests read only with `tests`, a file or a definition
+  unresolved calls counted; a dispatching step of a chain (`callers`, `callees`, `impact` by definition) says how
+  many overrides may run instead, none where none may (`CountedStep.instead`, counted once as the answer is built,
+  `UseIndex.counted`, a test file's override by codegraph's `reach.dispatched` over the use's own records into it, as
+  `query._overridden` reads it: the read-only audit of 2026-12-23, P2, and the simplify pass of 0.5.5, which dropped a
+  third copy of the rule); a folder's or a repository's collected tests read only with `tests`, a file or a definition
   asked by name always (`query._read`, review round 1 of 0.4.1). Which unresolved call is named like a definition is
   codegraph's rule (`model._written_as`, `_called_name`, `Graph.possible_callers`'), never a copy here; which files are
   looked in is this package's. `impact` given definitions adds, beside the answer by file (kept as it was), the
@@ -722,7 +726,9 @@ empty): a patch's target, checked by patching it under CPython.
   Every tool answers in text alone (`mcp_server._TextServer`, structured output off: each answer was sent twice). A
   folder is taken as a string or any path-like (`Workspace.open`, `Opener`).
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
-  repositories share). `tests/rag/test_boundaries.py` holds both directions.
+  repositories share). `tests/rag/test_boundaries.py` holds both directions. The console script `codegraph-mcp` is
+  `cli.serve`, which imports the server only to serve, so where the extra is not installed it says how to install it,
+  exit 2 (the read-only audit of 2026-12-23, P2: a traceback, ModuleNotFoundError).
 - **A file is parsed once, and only where its text changed** (`records.py`, 0.4.0): one parse gives a record, its
   facts (`facts_of`), its words and each definition's; it is codegraph's own (`extract._parsed`), so a notebook's
   record holds what `build` gives (0.5.0). `rag.<repo>.files.json` keeps each by path with a hash of its
@@ -850,8 +856,7 @@ agent decides which case applies and says why.
 **Simplest design first.** Build the simplest design that does what was asked. Name a harder one as an option for the
 owner; never build it unasked.
 
-A fix that cannot wait branches from `main`, with the owner's word, and merges under the same steps: its CI runs
-through a pull request into `main`, `main` fast-forwards to the commit that pull request passed, and `develop` then
+A fix that cannot wait branches from `main`, with the owner's word, and merges under the same steps; `develop` then
 takes it in.
 
 Here, a finding about what an import, a base, a member or a call resolves to is validated against CPython, and one about
@@ -859,12 +864,14 @@ a fixture against pytest's `--fixtures-per-test` (`.github/skills/cpython-ground
 is measured with the corpus diff (`.github/skills/validate-change`). The gate is the CI gate under Commands. A feature
 joins `develop` rebased onto it and merged with `git merge --ff-only`; the gate runs on `develop`, and CI runs on each
 push to `develop` and each pull request into `develop` or `main` (the default branch, where a pull request opened with
-the default base goes), never on a push to `main`, which fast-forwards only to a commit `develop` passed, or a fix's commit
-its pull request into `main` passed (the owner's choices of 2026-12-18 and 2026-12-22, decision
-`2026-12-22-ci-on-develop-and-pull-requests`), so `develop` is pushed and every workflow run on it passed, `ci` on
-Windows, Ubuntu and macOS, before `main` fast-forwards to it. A dependency pin
-moved with its lock is a version-number change unless it forces code to change. GitHub Copilot follows the same steps
-with `.github/skills/simplify` and `.github/skills/code-review`, which state them for this repository.
+the default base goes), never on a push to `main`, which fast-forwards only to a commit `develop` passed, or, for a fix
+that cannot wait, to the commit its pull request into `main` passed (the owner's choices of 2026-12-18 and 2026-12-22,
+decision `2026-12-22-ci-on-develop-and-pull-requests`), so `develop` is pushed and every workflow run on it passed,
+`ci` on Windows, Ubuntu and macOS, before `main` fast-forwards to it, by that commit (`git push origin <sha>:main`,
+never `develop:main`: `.github/skills/release`). A dependency pin moved with its lock is a version-number change unless
+it forces code to change. GitHub Copilot follows the same steps with `.github/skills/simplify` and
+`.github/skills/code-review`, which state them for this repository: the rule above is the code-review skill's word for
+word, shared with adk-spec and adk-review and changed in the three together.
 
 ## Conventions
 

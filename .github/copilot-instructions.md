@@ -457,8 +457,9 @@ by patching it under CPython.
   holds the commit and whose pyproject.toml declared that name there, as git says (`workspace._former`; 0.4.1's rename
   to `codegraph-ast` dropped adk-spec's pin), never by a folder's name or a remote's URL, and none where two did, said;
   an id that names nothing exactly is refused with what it may be, never taken (read without whitespace around it; a
-  name its file does not define with the file's closest names, ignoring case, then the name's definitions elsewhere:
-  `query._not_defined`, `_near`; a name in a file not parsed said not known, with why); a
+  name its file does not define with the file's closest names, ignoring case, then the name's definitions elsewhere,
+  and a bare name with the workspace's closest at `query.CLOSE`: `query._not_defined`, `_near`; a name in a file not
+  parsed said not known, with why); a
   document's code span, or link to a
   Python file, links to its own repository's code only where it names exactly one definition or file, with Graphify's
   guards for prose words (`docs.py`). What is read from text or from history is listed apart, never among the graph's
@@ -489,7 +490,10 @@ by patching it under CPython.
   measured for 0.5.3: none in the standard library, site-packages, adk-spec, adk-review or codegraph, by a text scan of
   each line holding a call through a variable that reaches a class). `callees` reads the same uses down (`calls.down`),
   a class
-  call's `__init__` and a dispatching call's overrides among them; a folder's or a repository's collected tests read
+  call's `__init__` and a dispatching call's overrides among them; a dispatching step of a chain (`callers`, `callees`,
+  `impact` by definition) says how many overrides may run instead, none where none may (`CountedStep.instead`, counted
+  once as the answer is built, `UseIndex.counted`, a test file's override by codegraph's `reach.dispatched`, as
+  `query._overridden` reads it: one rule, the simplify pass of 0.5.5); a folder's or a repository's collected tests read
   only with `tests`, a file or a definition asked by name always (`query._read`, review round 1 of 0.4.1). `impact`
   given definitions adds the answer by definition beside the answer by file, which stays as it was: narrower, and never
   in its place, as replayed on history (`query._by_definition`), and apart each method that overrides a changed one
@@ -498,8 +502,8 @@ by patching it under CPython.
   mapping (`code_lines`, `innermost`, `within`) are codegraph's (`codegraph.reach`, which its `impact` reads), never a
   copy (`tests/rag/test_boundaries.py`; codegraph 0.5.0, item 2).
 - Every answer says what it is at least of, first, after its counts (`render.py`). Each list of an answer in text is cut
-  on its own (`render.Page`: `limit` lines from `offset`; unasked, fewer where the whole answer would not fit,
-  `render.fitted`), the rest counted with how to ask for it, so no list pushes
+  on its own (`render.Page`: `limit` lines from `offset`; unasked, fewer where the whole answer would not fit, said
+  after its first line where a list was cut so, `render.fitted`), the rest counted with how to ask for it, so no list pushes
   another out before `bounded`'s last cut; the at-least list, and a diff's files not followed, from 0 again where the
   offset passes its end, so every page says them (`render._kept`); a chain is one step a line, nearest first, whole
   where `detailed`; `impact` gives the changed repository first, then the soonest reached, and every repository's tests
@@ -515,7 +519,9 @@ by patching it under CPython.
   thread make its own (the audit of 0.4.0: six first calls at once, 10.6-10.9 s and 1.3 GB on nine repositories, now
   3.6-3.8 s and 0.57 GB). Every tool answers in text alone (`mcp_server._TextServer`, structured output off); a folder
   is taken as a string or any path-like (`Workspace.open`, `Opener`).
-- Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share).
+- Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share). The
+  console script `codegraph-mcp` is `cli.serve`, which imports the server only to serve, so where the extra is not
+  installed it says how to install it, exit 2 (the read-only audit of 2026-12-23, P2).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark
   never reaches, with no loss, as the owner allowed on 2026-12-08); embeddings only with 5 points of recall@10 on
@@ -563,7 +569,8 @@ annotation as written through `annotationlib` (`_shape`), so model.py reads a gr
 ## Before a branch merges into main
 
 The owner's rule, as CLAUDE.md states it: (1) one pass of `.github/skills/simplify` over the branch's diff, applying
-what holds up; (2) a review round with `.github/skills/code-review`, which holds the rounds; (3) every finding validated
+what holds up; (2) a review round with `.github/skills/code-review`, which holds the rounds (the rule word for word, in
+a part shared with adk-spec and adk-review and changed in the three together); (3) every finding validated
 before it is fixed, by a probe or a test that fails first, and one that does not reproduce reported, never fixed; (4)
 every valid finding fixed by the smallest sound fix, or, where the fix is large and the case rare, a sentence in the
 guide naming the limit, and each declined finding named with its reason; (5) the first round at `xhigh` and any later
@@ -572,7 +579,8 @@ if the second found two or more, a fourth and then a fifth only if the round bef
 own fixes caused, code review alone over those fixes at `high`, never a sixth; (6) lint, the type check and the full
 suite, then commit, push `develop` and wait for CI on all platforms (CI runs on each push to `develop` and each pull
 request into `develop` or `main`, never on a push to `main`, the owner's choices of 2026-12-18 and 2026-12-22); merge
-only when every workflow run on that commit passed, then delete the branch
+only when every workflow run on that commit passed, by that commit (`git push origin <sha>:main`, never `develop:main`:
+`.github/skills/release`), then delete the branch
 and its worktree. Steps 1–5 are skipped for a version-number bump, a very small change or a docs-only change, which the
 agent decides and says why; steps 6 and 7 always apply. `main` is production and `develop` gathers the work: each
 approved task on its own feature branch from `develop`, joining it with no gate or CI run of its own, both run once on
