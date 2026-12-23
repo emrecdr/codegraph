@@ -64,7 +64,7 @@ from .calls import (
 )
 from .link import dependencies
 from .manifest import LOCKED
-from .model import Finding, FindingKind, Pin, Repo, at_least_one, file_of, name_of, outer_of, repo_of
+from .model import CONTROL, Finding, FindingKind, Pin, Repo, at_least_one, file_of, name_of, outer_of, repo_of
 from .packages import Exported, exported
 from .workspace import Hop, Workspace
 
@@ -228,7 +228,8 @@ def impact(
     one that holds it, or a module whole, and each repository's answer holds the answer by definition too
     (`_by_definition`); given `commit` (the change, committed), whether a git pin holds it. `ValueError` for a change
     to no file, a repository not in the workspace, a path or a definition no changed repository holds (naming those it
-    may be), or a commit given with two changed repositories, as a commit is one repository's."""
+    may be), a commit given with two changed repositories, as a commit is one repository's, or one git is never given
+    or an answer cannot print (`_commit_asked`)."""
     _check(workspace, changes, commit)
     # A repository given with no path is not changed: it read "the change is made here" (review round 1 of 0.3.3)
     changes = {repo: paths for repo, paths in changes.items() if paths}
@@ -761,22 +762,37 @@ def _definition(workspace: Workspace, changes: Mapping[str, Sequence[str]], give
 
 def _check(workspace: Workspace, changes: Mapping[str, Sequence[str]], commit: str) -> None:
     """Refuses a change asked wrongly, as `impact` says, each rule from where it was found: a change to no file
-    answered "A change to :", reaching nothing (on taking Graphify's near-miss refusals, 0.3.3); a commit asked of two
-    repositories read `unknown` in the one that lacks it (the simplify pass of 0.3.3); a repository the workspace
-    lacks is `known`'s (0.3.0), asked first, as one given with no path read "give at least one changed file" (review
-    round 2 of 0.3.3); and a path its repository lacks reached nothing (the code review of 0.3.0, round 2)."""
+    answered "A change to :", reaching nothing (on taking Graphify's near-miss refusals, 0.3.3); a commit as
+    `_commit_asked` says; a repository the workspace lacks is `known`'s (0.3.0), asked first, as one given with no path
+    read "give at least one changed file" (review round 2 of 0.3.3); and a path its repository lacks reached nothing
+    (the code review of 0.3.0, round 2)."""
     for repo in changes:
         known(workspace, repo)
     if not any(changes.values()):  # a repository with none beside one with a change is no error (round 1 of 0.3.3)
         raise ValueError("give at least one changed file, by its path in the repository: a change to none reaches none")
-    if commit and sum(1 for paths in changes.values() if paths) > 1:  # a commit is one repository's
-        raise ValueError("give a commit with one changed repository: a commit belongs to one")
+    _commit_asked(changes, commit)
     for repo, paths in changes.items():
         held = {one.path for one in workspace.graphs[repo].files}
         for path in paths:
             if path not in held:
                 found = _like(path, {"": Path(workspace.repos[repo].root)}, held, repo)
                 raise _no_file(path, repo, "give the path in the repository, as git lists it", found)
+
+
+def _commit_asked(changes: Mapping[str, Sequence[str]], commit: str) -> None:
+    """Refuses a commit `impact` cannot ask git of, or print: one git is never given (`discover._REVISION`: a space, a
+    NUL, a leading `-` that reads as an option) or that an answer cannot print as it is (`model.CONTROL`), quoted as
+    other refusals quote what they were given. The read-only audit of 2026-12-23, P2: given raw, a newline in it
+    forged a line of the answer ("git cannot compare it with abc" then "FAKE LINE: all tests pass"), and a lone
+    surrogate reached git, its UnicodeEncodeError the tool's error. And a commit asked of two repositories read
+    `unknown` in the one that lacks it (the simplify pass of 0.3.3)."""
+    if not commit:
+        return
+    if not discover._REVISION.fullmatch(commit) or CONTROL.search(commit):
+        rule = "with no space, no control character and no leading '-'"
+        raise ValueError(f"{commit!r} is no commit git may be given: give its id, or a branch or a tag, {rule}")
+    if sum(1 for paths in changes.values() if paths) > 1:  # a commit is one repository's
+        raise ValueError("give a commit with one changed repository: a commit belongs to one")
 
 
 def _no_file(given: str, where: str, advice: str, found: Sequence[str]) -> ValueError:

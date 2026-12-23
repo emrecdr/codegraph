@@ -6,8 +6,8 @@ labels; each consumer's links, keyed by the labels of the consumer and of every 
 that makes them; and each repository's history, keyed by HEAD's commit. Read and written by `codegraph.store`'s own
 steps (whole or not at all, never through a link, a folder that ignores itself, a graph of another commit refused from
 its first bytes), so the two packages keep one set of rules. A cache is a cache: one that cannot be read or written is
-built again (the owner's choice of 2026-12-08: JSON caches loaded in memory), and one past what a reader takes, built
-again at every open, is a finding (`past_cap`)."""
+built again (the owner's choice of 2026-12-08: JSON caches loaded in memory), and one past what a reader takes, or one
+that could not be written, built again at every open, is a finding (`past_cap`, `unwritten`)."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import hashlib
 import importlib
 import json
 import sys
+import threading
 from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
@@ -183,8 +184,33 @@ def _target(workspace: Path, name: str) -> Path:
     return target
 
 
+#: Why each cache file could not be written, by the workspace's cache folder and the file's name, since an open last
+#: asked (`unwritten`).
+_UNWRITTEN: dict[Path, dict[str, str]] = {}
+_UNWRITTEN_LOCK = threading.Lock()
+
+
 def _saved(workspace: Path, name: str, text: str) -> None:
+    """`text` kept as the cache `name`; where it cannot be, nothing is, the next open builds it again, and why is kept
+    for that open to say (`unwritten`)."""
     try:
         _write(_target(workspace, name), text.encode("utf-8"))
-    except OSError, StoreError, UnicodeError:
-        return  # unwritten: the next run builds it again
+    except (OSError, StoreError, UnicodeError) as exc:
+        with _UNWRITTEN_LOCK:
+            _UNWRITTEN.setdefault(folder_of(workspace), {})[f"{PREFIX}{name}"] = _why(exc)
+
+
+def _why(exc: Exception) -> str:
+    """Why a cache file could not be written, in the system's words without the path, or the library's."""
+    if isinstance(exc, OSError):
+        return exc.strerror or type(exc).__name__
+    return "a link, never written through" if isinstance(exc, StoreError) else "not UTF-8"
+
+
+def unwritten(workspace: Path) -> dict[str, str]:
+    """Each cache file of the workspace that could not be written since this was last asked, with why, by its name;
+    taken, so an open says its own. A cache folder that cannot be written made every open build everything again,
+    and nothing said so (the read-only audit of 2026-12-23, P2): `Workspace.open` makes it a finding, as one past
+    what a reader takes is (`past_cap`)."""
+    with _UNWRITTEN_LOCK:
+        return _UNWRITTEN.pop(folder_of(workspace), {})

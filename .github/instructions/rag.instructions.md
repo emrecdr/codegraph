@@ -10,7 +10,11 @@ applyTo: "src/codegraph_rag/**/*.py"
 - All I/O is in `discover.py` (git, and reading the repositories' files) and `cache.py`
   (`<workspace>/.codegraph/rag.*.json`, written by `codegraph.store`'s rules). The repositories are read, never written;
   git runs with no optional lock, `core.fsmonitor` off and no transport (`protocol.allow=never`), never as `git status`,
-  `git log` with `--no-show-signature`, and no revision reaches it as an option; a link is never followed. A diff
+  `git log` with `--no-show-signature`, and no revision reaches it as an option (`impact`'s commit is refused, quoted,
+  where git may not be given it or an answer cannot print it: `query._commit_asked`); a link is never followed, nor a
+  folder on a file's way that leads out of the repository (`discover._Tree`), and a file is opened as
+  `codegraph.store` opens a graph, never waiting, and read only where it is a regular one (`discover._text`: a named
+  pipe hung the open; both the read-only audit of 2026-12-23, P2). A diff
   (`discover.diff`) is read by `diff-index` or `diff-tree`, never `git diff` (it rewrote `.git/index`), with each option
   of `_DIFF` for a reason given beside it, every filter driver turned off (`_unfiltered`), and no transport, as every
   git call has (`_GIT`); a new git call that reads a blob or the working tree takes the same guards, each probed in
@@ -33,7 +37,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   (`Source.docs_label`), so a document edited alone rebuilds nothing else: their code spans and links to Python files
   become `Citation`s, never words of the search index (tried for 0.4.0: 0.047 of MRR lost). A cache an open reads that
   is past what a reader takes (`codegraph.store.LOAD_MAX_BYTES`) is refused and built again at every open: a `cache`
-  finding says so (`cache.past_cap`). A name an answer cannot print as it is (`model.CONTROL`: a control character, a
+  finding says so (`cache.past_cap`), as it does at `.codegraph` for one that could not be written
+  (`cache.unwritten`). A name an answer cannot print as it is (`model.CONTROL`: a control character, a
   line or paragraph separator, a bidi control, or a name that is not UTF-8), a file's or a child folder's, is never
   read, and is said escaped, and a manifest entry's is never taken (`discover._entry_name`): a folder in a `skipped`
   finding, a folder an entry carves out of another escaped in its own, a repository's files in one `unparsed` finding
@@ -67,7 +72,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   never copy its rule here (a kind the core adds, a pytest fixture, must flow in unchanged). Only what crosses
   repositories is read here: the links' uses (`link._crossing_uses`, kept where the consumer's own graph found the use
   outside or nowhere, and a call it found outside that the build resolves nowhere, as that unresolved call; the links'
-  cache reads each back by the same rule, `link.may_keep`), overrides
+  cache reads each back by the same rule, `link.may_keep`, and is linked again where a link or a use names a
+  repository but the consumer and those it depends on, `workspace._named_in`), overrides
   and a class call's `__init__` across repositories, an override in a test file only where codegraph's `model._Ways`
   meets, built here from the workspace's imports and uses (`calls._ways`, 0.5.0): its rule, never a copy. A call no
   graph resolves (the core reads an attribute's or a module object's method, `self.writer.run()`, as a read of it and

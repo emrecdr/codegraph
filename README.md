@@ -174,7 +174,8 @@ shortest chain of imports, of those the one with the fewest steps that may go to
   `Workspace.open` raises the same `ValueError`. Where it holds a `codegraph-workspace.toml` and left repositories
   out (excluded by the manifest, for instance), it is a workspace, and its findings say each.
 - **The cache** is `<workspace>/.codegraph/`: JSON files written whole or not at all, in a folder git ignores, and one
-  that cannot be read is built again. For the two repositories above (192 Python files) it holds 9.1 MB, 9.4 MB once
+  that cannot be read is built again. Where one cannot be written (a folder made read-only, say), every open builds it
+  again, and a `cache` finding says so. For the two repositories above (192 Python files) it holds 9.1 MB, 9.4 MB once
   history and copies were asked for; the first run took 0.64 s and each later one 0.20 s. For 0.4.0, twelve
   repositories of about 3,950 Python files measured 113 MB, 7.9 s on the first run and 2.3 s after. `--no-cache` reads
   and builds everything again and writes nothing.
@@ -1035,12 +1036,14 @@ UTF-8 or nested too deep or too large to read, is an error naming it; a reposito
 read as one that does not parse. A repository it
 names inside another is read by it alone: the outer repository's imports into it are not followed, and a finding says
 so. It reads the repositories, never writes them: no git call it makes takes an optional lock, fetches
-(`protocol.allow=never`) or runs a program a repository's configuration names. It keeps its caches in
+(`protocol.allow=never`) or runs a program a repository's configuration names. A file it reads is never one reached
+through a link, at its own name or at a folder on its way that leads out of the repository, nor one that is no regular
+file (a named pipe): each is listed unread, with why. It keeps its caches in
 `<workspace>/.codegraph/rag.*.json`: each repository's graph and words, and each file's facts and words by a hash of its
 text, so a re-open parses only the files whose text changed, and a document edited alone, which has a label of its own,
-builds nothing else again; a repository's graph or words past what a reader takes (256 MB) is built again at every open,
-and a finding says so. The files to parse are parsed on a pool of Python 3.14's interpreters where they are 20 or more
-and hold more than a million characters, an interpreter a million up to the CPUs.
+builds nothing else again; a repository's graph or words past what a reader takes (256 MB), or a cache that could not be
+written, is built again at every open, and a finding says so. The files to parse are parsed on a pool of Python 3.14's
+interpreters where they are 20 or more and hold more than a million characters, an interpreter a million up to the CPUs.
 
 ### Python API
 
@@ -1068,6 +1071,7 @@ workspace = Workspace.open(Path("~/work").expanduser())
 dependents(workspace, "shared")  # who declares shared, by which pin, how far behind its HEAD each pin is
 impact(workspace, {"shared": ["src/shared/models.py"]})  # what the change reaches here and in each consumer, and when
 impact(workspace, {"shared": ["src/shared/models.py"]}, commit=sha)  # whether each git pin already holds the change
+# (ValueError for a commit git may not be given, a space or a leading '-', or one holding a control character)
 path(workspace, "service/service/api.py", "shared/src/shared/models.py::Order")  # import by import, with lines
 connections(workspace, "shared/src/shared/models.py::Order")  # every connection, typed, both ways, across repositories
 callers(workspace, "shared/src/shared/models.py::Order.total", transitive=True)  # who calls it, and on, nearest first

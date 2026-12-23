@@ -97,6 +97,29 @@ def test_a_links_cache_whose_use_has_a_kind_of_no_string_is_linked_again(tmp_pat
     assert Workspace.open(root).uses == workspace.uses
 
 
+@pytest.mark.parametrize(
+    ("record", "field"),
+    [("uses", 0), ("uses", 7), ("links", 1), ("links", 3)],
+    ids=["a use's path", "a use's definition", "a link's source", "a link's target"],
+)
+def test_a_links_cache_naming_a_repository_outside_its_key_is_linked_again(
+    tmp_path: Path, record: str, field: int
+) -> None:
+    """The read-only audit of 2026-12-23, P2: a links cache of the right types whose use named a repository outside the
+    workspace was read back, and `impact` given a definition raised KeyError (`workspace.graphs[repo]`) at every open.
+    A cache naming any repository but the consumer and those it depends on, its key's, is linked again."""
+    root = editable(tmp_path)
+    workspace = Workspace.open(root)
+    target = folder_of(tmp_path) / "rag.service.links.json"
+    held = json.loads(target.read_text())
+    for one in held["value"][record]:
+        one[field] = "ghost/" + one[field].partition("/")[2]
+    target.write_text(json.dumps(held))
+    again = Workspace.open(root)
+    assert (again.uses, again.links) == (workspace.uses, workspace.links)
+    impact(again, {"shared": ["src/shared/models.py"]}, symbols=["src/shared/models.py::Order"])
+
+
 REPORT = "service/service/report.py"
 SUMMARY, PAGE, LOOSE = f"{REPORT}::summary", f"{REPORT}::page", f"{REPORT}::loose"
 

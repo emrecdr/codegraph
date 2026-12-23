@@ -24,6 +24,7 @@ import hashlib
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tomllib
 from collections.abc import Callable, Iterable, Iterator
@@ -34,6 +35,7 @@ from typing import Any
 
 from codegraph.config import NAMES
 from codegraph.extract import PYTHON
+from codegraph.store import _READ
 
 from .docs import is_markdown
 from .model import CONTROL, Finding, escaped
@@ -391,13 +393,14 @@ def read(member: Member) -> Source:
         return Source(member, "", why="git could not list its files")
     listed, controlled = _printable(listed)
     said = _unprinted(member, controlled, _read_here)
+    tree = _Tree(member.root)
     files: dict[str, str] = {}
     unread: dict[str, str] = {}
     python = list(_listed_files(member, listed, _python))
     for path, why in python:
         if why:
             unread[path] = why
-        elif (text := _text(member.root / path)) is None:
+        elif (text := tree.text(path)) is None:
             continue  # listed, but gone from the working tree
         elif isinstance(text, str):
             files[path] = text
@@ -408,8 +411,8 @@ def read(member: Member) -> Source:
     pyproject, uv_lock = _plain_text(member.root / "pyproject.toml"), _plain_text(member.root / "uv.lock")
     head = (git(member.root, "rev-parse", "--verify", "-q", "HEAD") or "none").strip()
     settings = "\0".join([*member.withhold, "\1", *member.packages, "\2", *member.inner])
-    docs = _documents(member, listed)
-    config = _configuration(member, listed, files)
+    docs = _documents(member, listed, tree)
+    config = _configuration(member, listed, files, tree)
     label = f"{head}+{_digest(files, unread, pyproject, uv_lock, settings, _digest(config, {}))}"
     return Source(
         member,
@@ -464,30 +467,30 @@ def _read_here(path: str) -> bool:
     return _python(path) or is_markdown(path) or path.rpartition("/")[2] in NAMES
 
 
-def _documents(member: Member, listed: str) -> dict[str, str]:
-    """The Markdown files git lists, by path, read as the Python files are (`_listed_files`), never a link. One that
-    cannot be read is left out unsaid, not listed unread, as a document is never a file of the graph, only a place to
-    check."""
+def _documents(member: Member, listed: str, tree: _Tree) -> dict[str, str]:
+    """The Markdown files git lists, by path, read as the Python files are (`_listed_files`, `_Tree`), never through a
+    link. One that cannot be read is left out unsaid, not listed unread, as a document is never a file of the graph,
+    only a place to check."""
     found: dict[str, str] = {}
     for path, why in _listed_files(member, listed, is_markdown):
-        if not why and isinstance(text := _text(member.root / path), str):
+        if not why and isinstance(text := tree.text(path), str):
             found[path] = text
     return found
 
 
-def _configuration(member: Member, listed: str, files: dict[str, str]) -> dict[str, str]:
+def _configuration(member: Member, listed: str, files: dict[str, str], tree: _Tree) -> dict[str, str]:
     """The files git lists whose name is one of codegraph's configuration names (`config.NAMES`: pytest's files, a
     project's pyproject.toml, setup.cfg and setup.py), at any depth, by path, read as the Python files are
-    (`_listed_files`), never a link, a setup.py as its Python file was read. One that cannot be read is left out:
-    codegraph reads a configuration it is not given as none, so what it would have declared reads as outside, never as
-    a guess. Review round 1 of 0.4.0, F3: only the top's pyproject.toml and setup.py were passed, so a `pythonpath` in
-    pytest.ini, tox.ini or setup.cfg, or any configuration below the top, was never read, and imports that resolved in
-    0.3.3 read as outside under 0.4.0's run path."""
+    (`_listed_files`, `_Tree`), never through a link, a setup.py as its Python file was read. One that cannot be read
+    is left out: codegraph reads a configuration it is not given as none, so what it would have declared reads as
+    outside, never as a guess. Review round 1 of 0.4.0, F3: only the top's pyproject.toml and setup.py were passed, so
+    a `pythonpath` in pytest.ini, tox.ini or setup.cfg, or any configuration below the top, was never read, and imports
+    that resolved in 0.3.3 read as outside under 0.4.0's run path."""
     found: dict[str, str] = {}
     for path, why in _listed_files(member, listed, lambda path: path.rpartition("/")[2] in NAMES):
         if why:
             continue  # never read: a file the manifest withholds
-        text = files.get(path) if path.endswith(PYTHON) else _text(member.root / path)
+        text = files.get(path) if path.endswith(PYTHON) else tree.text(path)
         if isinstance(text, str):
             found[path] = text
     return found
@@ -733,6 +736,12 @@ def read_at(member: Member, revision: str) -> Source | None:
 _LINK_MODE = "120000"
 #: Why a file is never read: a link, which could lead out of the repository.
 LINK = "a link, never followed"
+#: Why a file is never read: a folder on its way is a link that leads out of the repository (`_Tree`).
+OUTSIDE = "reached through a link out of the repository, never followed"
+#: Why a file is never read: no regular file, but a named pipe, a device or a socket, which a read may wait on for good.
+NOT_REGULAR = "no regular file (a named pipe, a device or a socket), never read"
+#: Why a file is not read where the system refused it.
+UNREADABLE = "could not be read"
 #: Why a file of a commit is not read: a blob a partial clone lacks, never fetched (`_GIT`).
 MISSING_BLOB = "git has not its text here (a partial clone's blob, never fetched)"
 
@@ -951,17 +960,50 @@ class _Unread:
     why: str
 
 
+class _Tree:
+    """A repository's working tree, its files read one at a time as git lists them, and only where the file's real
+    path is under the repository's real folder: a folder on its way that is a link out of it is never followed
+    (`OUTSIDE`). The read-only audit of 2026-12-23, P2: git's index listed `pkg/a.py` where `pkg` had become a link to
+    a folder outside, the file's own name alone was asked whether it is a link, and the outside file's text was read
+    and shown by `context`. Each folder's real path is asked once a read, as `os.path.realpath` asks the system of
+    each part of a path. A link inside the repository that leads into it is followed: the file is the repository's. A
+    limit, named: a folder made a link between its check and the file's opening is not seen."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+        self._real = Path(os.path.realpath(root))
+        self._inside: dict[str, bool] = {}
+
+    def text(self, path: str) -> str | _Unread | None:
+        """The text of the file at `path`, git's, as `_text` reads it; why it is not read; None where it is gone."""
+        folder = path.rpartition("/")[0]
+        if (inside := self._inside.get(folder)) is None:
+            inside = self._inside[folder] = Path(os.path.realpath(self.root / folder)).is_relative_to(self._real)
+        return _text(self.root / path) if inside else _Unread(OUTSIDE)
+
+
 def _text(path: Path) -> str | _Unread | None:
-    """A Python file's text; why it is not read, where it is a link (which could lead out of the repository) or no
-    UTF-8; None where it is gone."""
+    """A file's text; why it is not read, where it is a link (which could lead out of the repository), no regular file
+    or no UTF-8; None where it is gone. Opened as `codegraph.store` opens a graph (`_READ`): never through a link at its
+    own name (`O_NOFOLLOW`, and `is_symlink` where the system has none, Windows), and never waiting (`O_NONBLOCK`), then
+    read only where the file opened is a regular one. The read-only audit of 2026-12-23, P2: a tracked `x.py` replaced
+    by a named pipe hung the open for good, opening it waiting for a writer."""
     if path.is_symlink():
         return _Unread(LINK)
     try:
-        return _decoded(path.read_bytes())
+        handle = os.open(path, _READ)
     except FileNotFoundError, IsADirectoryError, NotADirectoryError:
         return None
-    except OSError:
-        return _Unread("could not be read")
+    except OSError:  # a link put in its place since, too (ELOOP)
+        return _Unread(UNREADABLE)
+    with open(handle, "rb") as held:
+        try:
+            kind = stat.S_IFMT(os.fstat(handle).st_mode)
+            if kind != stat.S_IFREG:  # a folder is a file gone, as git lists files alone
+                return None if kind == stat.S_IFDIR else _Unread(NOT_REGULAR)
+            return _decoded(held.read())
+        except OSError:
+            return _Unread(UNREADABLE)
 
 
 def _plain_text(path: Path) -> str | None:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -45,6 +46,26 @@ def test_a_cache_past_the_reader_s_cap_is_a_finding_as_it_is_built_again_at_ever
         assert [(one.where, one.line) for one in found] == [("service", 0), ("shared", 0)]
         assert all("past the 1,000 bytes a reader takes: built again at every open" in one.detail for one in found)
     assert len(built) == 2 + 2
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="a folder's mode refuses no write on Windows, nor root's"
+)
+def test_a_cache_folder_that_cannot_be_written_is_a_finding_as_it_is_built_again_at_every_open(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23, P2: a cache folder that cannot be written made every open cold, and nothing
+    said so, as `cache._saved` let the error go; said as one past the reader's cap is."""
+    root = editable(tmp_path)
+    folder = cache.folder_of(root)
+    folder.mkdir()
+    folder.chmod(0o555)
+    try:
+        for _ in range(2):
+            found = [one for one in Workspace.open(root).findings if one.kind == "cache"]
+            assert [(one.where, one.line) for one in found] == [(".codegraph", 0)]
+            assert found[0].detail.endswith(" could not be written (Permission denied): built again at every open")
+    finally:
+        folder.chmod(0o755)
+    assert [one for one in Workspace.open(root).findings if one.kind == "cache"] == []
 
 
 def test_a_repository_whose_toml_nests_too_deep_to_read_is_read_by_its_layout(tmp_path: Path) -> None:

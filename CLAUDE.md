@@ -552,8 +552,13 @@ empty): a patch's target, checked by patching it under CPython.
 - **Reads the workspace's repositories, never writes them.** Files as git lists them, git run with no optional lock,
   `core.fsmonitor` off and no transport (`protocol.allow=never`: a partial clone's lazy fetch ran the repository's own
   `core.sshCommand`), never as `git status` (which writes the index and runs hooks), `git log` never checking a
-  signature (a repository's `log.showSignature` runs its own `gpg.program`), a revision never read as an option, a link
-  never followed; a diff (`discover.diff`) read by git's plumbing (`diff-index`, `diff-tree`), never `git diff`, which
+  signature (a repository's `log.showSignature` runs its own `gpg.program`), a revision never read as an option, and
+  `impact`'s commit refused, quoted, where git may not be given it or an answer cannot print it (`query._commit_asked`:
+  a newline forged a line of the answer, a lone surrogate gave a codec's error), a link never followed, nor a folder on
+  a file's way that leads out of the repository (`discover._Tree`: git's index listed `pkg/a.py` with `pkg` a link to a
+  folder outside, and `context` showed its text), and a file opened as `codegraph.store` opens a graph, never waiting,
+  read only where it is a regular one (`discover._text`: a named pipe hung the open; both the read-only audit of
+  2026-12-23, P2); a diff (`discover.diff`) read by git's plumbing (`diff-index`, `diff-tree`), never `git diff`, which
   rewrote the index for a file whose stat alone changed, with every filter driver turned off (comparing the working tree
   ran a clean filter `.git/info/attributes` chose), no submodule asked (its `git status` ran its own filter), no missing
   blob fetched (`protocol.allow=never`: a partial clone's fetch ran its `core.sshCommand`), and no program
@@ -561,7 +566,9 @@ empty): a patch's target, checked by patching it under CPython.
   (`discover.read_at`, for `bump`) read from git's objects alone, by `ls-tree` and one `cat-file --batch`, with the same
   guards (`tests/rag/test_bump.py`); it writes only
   `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules; a cache an open reads that is past what a reader
-  takes (`LOAD_MAX_BYTES`) is built again at every open, so a `cache` finding says so (`cache.past_cap`). A second
+  takes (`LOAD_MAX_BYTES`) is built again at every open, so a `cache` finding says so (`cache.past_cap`), as one
+  that could not be written does, at `.codegraph` (`cache.unwritten`: silent, every open built everything, the
+  read-only audit of 2026-12-23, P2). A second
   working tree of a repository is skipped, and a child folder that may not be searched for `.git` (EACCES, which
   `Path.exists` reads as no `.git`), or a repository git lists no Python file in (`discover.NO_PYTHON`; the read-only
   audit of 2026-12-23: it vanished unsaid) or none but those named so an answer cannot print them
@@ -636,8 +643,10 @@ empty): a patch's target, checked by patching it under CPython.
   or resolved nowhere, and that its build with its dependencies resolves into another repository, is kept as codegraph's
   `Use` under workspace ids (`Workspace.uses`), in `rag.<consumer>.links.json` beside the links, read back field by
   field and each of a shape `_crossing_uses` keeps (`link.may_keep`, one rule: the read-only audit of 2026-12-23 found
-  its unresolved calls refused there, a consumer holding one linked again at every open; a record of another shape, or
-  a cache without uses, is linked again); a use its own graph answers stands, and
+  its unresolved calls refused there, a consumer holding one linked again at every open; a record of another shape, a
+  cache without uses, or one whose link or use names a repository but the consumer and those it depends on, its key's
+  (`workspace._named_in`: a use naming one outside made `impact` raise KeyError, the read-only audit of 2026-12-23,
+  P2), is linked again); a use its own graph answers stands, and
   two repositories that answer stay `ambiguous`. A call its own graph found outside that the build resolves nowhere (it
   went past what it reaches in another repository, `ORDER.total()` on its module object) replaces the consumer's as that
   unresolved call, a possible call of the method there. Inside a repository, who may run or use a definition is what its

@@ -10,7 +10,7 @@ import copy
 import os
 import threading
 from collections import defaultdict
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping
 from dataclasses import astuple, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -21,7 +21,7 @@ from . import cache, discover, link, records, search
 from .calls import UseIndex
 from .docs import Citation, citations
 from .manifest import Requirement, dist_name, pinned, requirements
-from .model import Finding, Link, Pin, Repo
+from .model import Finding, Link, Pin, Repo, repo_of
 from .once import Once, _lock_of
 from .packages import exported
 from .repository import linked
@@ -115,7 +115,8 @@ class Workspace:
         )
         cited = {one.member.name: _cited(root, one, graphs[one.member.name], use_cache, previous) for one in sources}
         leads = _off_path(graphs, links)
-        findings = tuple(sorted({*skipped, *named, *renamed, *found, *leads, *_capped(root, graphs, use_cache)}))
+        capped = [*_capped(root, graphs, use_cache), *_unwritten(root, use_cache)]
+        findings = tuple(sorted({*skipped, *named, *renamed, *found, *leads, *capped}))
         labels = {source.member.name: source.docs_label for source in sources}
         members = {source.member.name: source.member for source in sources}
         return cls(
@@ -498,6 +499,17 @@ def _capped(root: Path, names: Iterable[str], use_cache: bool) -> list[Finding]:
     ]
 
 
+def _unwritten(root: Path, use_cache: bool) -> list[Finding]:
+    """A finding where a cache could not be written (`cache.unwritten`), at the cache folder: it is built again at
+    every open, a cost no answer would say otherwise. One finding, the first file named and why, as a folder that
+    cannot be written refuses each file alike."""
+    if not use_cache or not (failed := cache.unwritten(root)):
+        return []
+    first = min(failed)
+    said = f"{first}{f' and {len(failed) - 1} more' if len(failed) > 1 else ''} could not be written ({failed[first]})"
+    return [Finding("cache", cache.folder_of(root).name, 0, f"{said}: built again at every open")]
+
+
 def _paths(value: object) -> bool:
     """Whether a cached history is a list of commits, each a list of paths."""
     return isinstance(value, list) and all(
@@ -581,7 +593,7 @@ def _links(
     findings: set[Finding] = set(link.undeclared(repos, graphs, reached))
     for consumer in sorted(reached.keys() & graphs.keys()):
         key = {name: repos[name].commit for name in sorted({consumer, *reached[consumer]} & repos.keys())}
-        kept = _kept(cache.load(root, f"{consumer}.links.json", key)) if use_cache else None
+        kept = _kept(cache.load(root, f"{consumer}.links.json", key), key.keys()) if use_cache else None
         if kept is not None:
             found, used, missed = kept
         else:
@@ -606,18 +618,33 @@ _FINDINGS = records.reader(tuple[Finding, ...])
 _CITATIONS = records.reader(tuple[Citation, ...])
 
 
-def _kept(got: dict | None) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]] | None:
+def _kept(
+    got: dict | None, names: Collection[str]
+) -> tuple[tuple[Link, ...], tuple[Use, ...], tuple[Finding, ...]] | None:
     """A consumer's cached links, uses and findings, or None where they do not read as this version writes them, each
     field of its type (a line written as a string broke sorting: round 3; a use's kind written as a list raised: the
-    simplify pass over 0.4.0), and each use of a shape `link` keeps (`link.may_keep`): a cache from before uses were
-    kept holds none, and is linked again."""
+    simplify pass over 0.4.0), each use of a shape `link` keeps (`link.may_keep`): a cache from before uses were
+    kept holds none, and is linked again; and each id a link or a use holds in a repository of `names`, the consumer
+    and those it depends on, its key's (`_named_in`)."""
     if got is None:
         return None
     try:
         found = _LINKS(got.get("links")), _USES(got.get("uses")), _FINDINGS(got.get("findings"))
     except records.UnreadError:
         return None
-    return found if all(map(link.may_keep, found[1])) else None
+    held = all(map(link.may_keep, found[1])) and all(_named_in(one, names) for one in (*found[0], *found[1]))
+    return found if held else None
+
+
+def _named_in(one: Link | Use, names: Collection[str]) -> bool:
+    """Whether every id a link or a use holds names a repository of `names`. The read-only audit of 2026-12-23, P2: a
+    links cache of the right types whose use named a repository outside the workspace was read back, and `impact` given
+    a definition raised KeyError (`workspace.graphs[repo]`) at every open."""
+    if isinstance(one, Link):
+        ids = (one.source, one.target, one.symbol, *one.candidates, *one.packages)
+    else:
+        ids = (one.path, one.target, one.symbol, *one.candidates)
+    return all(repo_of(held) in names for held in ids if held)
 
 
 def _bags(value: object) -> bool:

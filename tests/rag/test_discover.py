@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -183,6 +185,54 @@ def test_a_link_is_never_followed(tmp_path: Path) -> None:
     source = read(members(tmp_path)[0][0])
     assert source.unread == {"link.py": "a link, never followed"}
     assert source.config == {}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="a symbolic link needs a privilege on Windows")
+def test_a_file_reached_through_a_folder_linked_out_of_the_repository_is_never_read(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23, P2: git's index lists `pkg/a.py` where `pkg` is now a link to a folder outside
+    the repository, and the last part alone was asked whether it is a link, so the outside file's text was read, and
+    `context` showed it. A file whose real path is not under the repository's real folder is listed, never read; one
+    a link inside it leads to stays read."""
+    outside = tmp_path / "outside"
+    write(outside, {"a.py": "secret = 1\n", "README.md": "secret\n", "pytest.ini": "[pytest]\npythonpath = /\n"})
+    files = {"pkg/a.py": "", "pkg/README.md": "", "pkg/pytest.ini": "[pytest]\n", "own/b.py": "kept = 1\n"}
+    root = repo(tmp_path / "ws", "r", files)
+    for folder in ("pkg", "own"):
+        for path in (root / folder).iterdir():
+            path.unlink()
+        (root / folder).rmdir()
+    (root / "pkg").symlink_to(outside, target_is_directory=True)
+    write(root, {"real/b.py": "kept = 1\n"})
+    (root / "own").symlink_to(root / "real", target_is_directory=True)
+    source = read(members(tmp_path / "ws")[0][0])
+    assert source.unread == {"pkg/a.py": discover.OUTSIDE}
+    assert "own/b.py" in source.files and "pkg/a.py" not in source.files
+    assert (source.docs, source.config) == ({}, {})
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipe in a folder on Windows")
+def test_a_file_replaced_by_a_named_pipe_is_listed_never_read_and_never_waited_on(tmp_path: Path) -> None:
+    """The read-only audit of 2026-12-23, P2: a tracked `x.py` replaced by a named pipe (mkfifo) hung the open for
+    good, opening it waiting for a writer. Opened as `codegraph.store` opens a graph, never waiting, it is listed
+    unread, as no regular file; so is a document or a configuration file."""
+    root = repo(tmp_path, "r", {"a.py": "", "x.py": "", "README.md": "", "pytest.ini": "[pytest]\n"})
+    pipes = [root / "x.py", root / "README.md", root / "pytest.ini"]
+    for pipe in pipes:
+        pipe.unlink()
+        os.mkfifo(pipe)
+    done: list[discover.Source] = []
+    reader = threading.Thread(target=lambda: done.append(read(members(tmp_path)[0][0])), daemon=True)
+    reader.start()
+    reader.join(30)
+    waited = reader.is_alive()
+    while reader.is_alive():  # opening each pipe's other end lets the read go on, so the test ends
+        for pipe in pipes:
+            with contextlib.suppress(OSError):
+                os.close(os.open(pipe, os.O_WRONLY | os.O_NONBLOCK))
+        reader.join(0.1)
+    assert not waited, "the read waited on a named pipe"
+    assert done[0].unread == {"x.py": discover.NOT_REGULAR}
+    assert (done[0].docs, done[0].config) == ({}, {})
 
 
 def test_the_files_that_say_how_the_code_runs_are_read_at_any_depth_as_git_lists_them(tmp_path: Path) -> None:

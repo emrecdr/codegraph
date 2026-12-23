@@ -376,14 +376,19 @@ by patching it under CPython.
 - It reads the workspace's repositories and never writes them (files as git lists them, git with no optional lock,
   `core.fsmonitor` off, no transport (`protocol.allow=never`: a partial clone's lazy fetch ran the repository's own
   `core.sshCommand`) and never as `git status`, `git log` never checking a signature, as a repository's
-  `log.showSignature` runs its own `gpg.program`, no revision read as an option, no link followed; a diff read by git's
+  `log.showSignature` runs its own `gpg.program`, no revision read as an option, and `impact`'s commit refused, quoted,
+  where git may not be given it or an answer cannot print it (`query._commit_asked`), no link followed, nor a folder
+  on a file's way that leads out of the repository (`discover._Tree`), and a file opened as `codegraph.store` opens a
+  graph, never waiting, read only where it is a regular one (`discover._text`: a named pipe hung the open; both the
+  read-only audit of 2026-12-23, P2); a diff read by git's
   plumbing, `diff-index` and `diff-tree`, never `git diff`, which rewrote the index, with every filter driver turned
   off, no submodule asked, no missing blob fetched (`protocol.allow=never`) and no program a diff driver names, each
   probed in `tests/rag/test_diff.py`; a pinned commit's files, for `bump`, by `ls-tree` and one `cat-file --batch` with
   the same guards, `discover.read_at`, probed in `tests/rag/test_bump.py`); it writes only
   `<workspace>/.codegraph/rag.*.json`, by `codegraph.store`'s rules,
   and a cache an open reads past what a reader takes (`LOAD_MAX_BYTES`), built again at every open, is a `cache` finding
-  (`cache.past_cap`). All its I/O is in `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a
+  (`cache.past_cap`), as is one that could not be written, at `.codegraph` (`cache.unwritten`). All its I/O is in
+  `discover.py` and `cache.py` (`records.py` starts its pool's interpreters); a
   second working tree of a repository is skipped, and a child folder that may not be searched for `.git`, or a
   repository git lists no Python file in (`discover.NO_PYTHON`) or none but those named so an answer cannot print them
   (`discover.UNPRINTED`), is a `skipped` finding; a workspace or a manifest that cannot be read, or a manifest not
@@ -450,7 +455,8 @@ by patching it under CPython.
 - Calls and uses across repositories (`calls.py`): a consumer's use its own graph found outside or resolved nowhere,
   that its build with its dependencies resolves into another repository, is kept as codegraph's `Use` under workspace
   ids, in `rag.<consumer>.links.json` beside the links, read back field by field and by `link.may_keep`, the shapes
-  `_crossing_uses` keeps, its unresolved calls among them; its own graph's answer stands, and two
+  `_crossing_uses` keeps, its unresolved calls among them, and linked again where a link or a use names a repository
+  but the consumer and those it depends on (`workspace._named_in`); its own graph's answer stands, and two
   repositories that answer stay ambiguous; a call its own graph found outside that the build resolves nowhere (past what
   it reaches there) replaces the consumer's as that unresolved call. Inside a repository, who may run or use a
   definition is what `uses_of` gives, each record saying how, never a reading of this package's; only what crosses is

@@ -653,6 +653,23 @@ def test_a_commit_with_an_empty_second_repository_is_one_repository_s(tmp_path: 
     impact(Workspace.open(tmp_path), {"shared": ["src/shared/models.py"], "extra": []}, commit=pinned)
 
 
+@pytest.mark.parametrize(
+    "given",
+    ["abc\nFAKE LINE: all tests pass", "\ud800", "a\x1b[31m", "--output=x", "a b"],
+    ids=["a newline", "a lone surrogate", "an escape", "an option", "a space"],
+)
+def test_a_commit_git_cannot_be_given_or_an_answer_cannot_print_is_refused(tmp_path: Path, given: str) -> None:
+    """The read-only audit of 2026-12-23, P2: `impact`'s commit was printed raw, a newline forging a line of the
+    answer ("git cannot compare it with abc" then "FAKE LINE: all tests pass"), and reached git unchecked, a lone
+    surrogate raising UnicodeEncodeError, the tool error a codec's message. Refused, quoted, as a revision git is never
+    given (`discover._REVISION`) or a name an answer cannot print as it is (`model.CONTROL`)."""
+    shared = repo(tmp_path, "shared", SHARED)
+    pinned = git(shared, "rev-parse", "HEAD")
+    repo(tmp_path, "service", service(f"shared-lib @ git+https://example.invalid/shared@{pinned}"))
+    with pytest.raises(ValueError, match=f"^{re.escape(repr(given))} is no commit git may be given"):
+        impact(Workspace.open(tmp_path), {"shared": ["src/shared/models.py"]}, commit=given)
+
+
 def test_a_path_given_loosely_is_refused_naming_the_file_it_may_be(tmp_path: Path) -> None:
     """Graphify's near-miss message: a path given without its folders, as a module, after `./`, with the
     repository's name or as an absolute path is refused, naming the file it may be; one is never taken, as codegraph
