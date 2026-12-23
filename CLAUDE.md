@@ -739,7 +739,9 @@ empty): a patch's target, checked by patching it under CPython.
 - **Standard library and codegraph alone**, but `mcp_server.py` (the extra, at the `mcp` version the three
   repositories share). `tests/rag/test_boundaries.py` holds both directions. The console script `codegraph-mcp` is
   `cli.serve`, which imports the server only to serve, so where the extra is not installed it says how to install it,
-  exit 2 (the read-only audit of 2026-12-23, P2: a traceback, ModuleNotFoundError).
+  exit 2 (the read-only audit of 2026-12-23, P2: a traceback, ModuleNotFoundError), a dependency of its modules
+  missing too, and an import of codegraph's or codegraph_rag's own raised as it is (`cli._OURS`, review round 2 of
+  0.5.5: pydantic_core missing raised a traceback).
 - **A file is parsed once, and only where its text changed** (`records.py`, 0.4.0): one parse gives a record, its
   facts (`facts_of`), its words and each definition's; it is codegraph's own (`extract._parsed`), so a notebook's
   record holds what `build` gives (0.5.0). `rag.<repo>.files.json` keeps each by path with a hash of its

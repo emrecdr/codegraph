@@ -23,7 +23,7 @@ uv tool install --python 3.14 "codegraph-ast[mcp] @ git+https://github.com/emrec
 
 To pin a commit, end the URL with `@<sha>`. Two commands come with it: `codegraph-rag`, the command line (the same as
 `python -m codegraph_rag`), and `codegraph-mcp`, the MCP server (`python -m codegraph_rag.mcp_server`), which, installed
-without the extra, says how to install it and exits 2. `uvx` runs either with nothing installed:
+without the extra or a module it needs, says how to install it and exits 2. `uvx` runs either with nothing installed:
 
 ```bash
 uvx --python 3.14 --from "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph" codegraph-rag -C ~/work repos

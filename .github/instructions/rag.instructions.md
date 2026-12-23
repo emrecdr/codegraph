@@ -145,7 +145,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   sent twice, as `structuredContent` too).
 - A function that takes a folder takes `str | os.PathLike` and makes it a `Path` at once (`Workspace.open`, `Opener`;
   the audit of 0.4.0: a string raised AttributeError). `cli.main` and `mcp_server.main` take an optional `argv`;
-  `cli.main` and `cli.serve`, which runs `mcp_server.main` or, without the extra, says how to install it (exit 2), are
+  `cli.main` and `cli.serve`, which runs `mcp_server.main` or, without the extra or a dependency of its modules, says
+  how to install it (exit 2; an import of codegraph's or codegraph_rag's own raised as it is, `cli._OURS`), are
   the console scripts `codegraph-rag` and `codegraph-mcp` (pyproject.toml's `[project.scripts]`,
   `tests/rag/test_scripts.py`), which exit with what `main` returns.
 - An answer stays under `render.LIMIT` characters and says what it left out: what it is at least of first, after its

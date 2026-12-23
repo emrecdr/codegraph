@@ -90,18 +90,21 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 #: How the extra `[mcp]` is installed, as README's install line writes it.
 INSTALL_MCP = 'pip install "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"'
-#: The top-level modules of the extra `[mcp]` the server imports.
-_EXTRA = frozenset({"mcp", "pydantic"})
+#: The top-level modules of this distribution: an import of one that fails is a defect of ours, never the extra's.
+_OURS = frozenset({"codegraph", "codegraph_rag"})
 
 
 def serve(argv: Sequence[str] | None = None) -> None:
     """`codegraph-mcp`, the MCP server's console script: `mcp_server.main`, where the extra `[mcp]` is installed. The
     script is installed without it too, and run so it failed with a traceback, ModuleNotFoundError from the server's
-    imports (the read-only audit of 2026-12-23, P2): said in a line on stderr, with how to install it, exit 2."""
+    imports (the read-only audit of 2026-12-23, P2): said in a line on stderr, with how to install it, exit 2. Any
+    module the import misses is the extra's, a dependency of its modules too (review round 2 of 0.5.5: pydantic_core,
+    anyio, starlette or httpx missing raised a traceback, as `mcp` and `pydantic` alone were told), but one of ours,
+    raised as it is."""
     try:
         from .mcp_server import main as served  # the extra's modules: imported only to serve
     except ImportError as exc:
-        if (exc.name or "").partition(".")[0] not in _EXTRA:
+        if (exc.name or "").partition(".")[0] in _OURS:
             raise
         print(f"codegraph-mcp: {exc}: install the extra: {INSTALL_MCP}", file=sys.stderr)
         raise SystemExit(USAGE) from None

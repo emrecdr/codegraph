@@ -529,7 +529,9 @@ by patching it under CPython.
   is taken as a string or any path-like (`Workspace.open`, `Opener`).
 - Standard library and codegraph alone, but `mcp_server.py`, the extra (`mcp` at the version the three share). The
   console script `codegraph-mcp` is `cli.serve`, which imports the server only to serve, so where the extra is not
-  installed it says how to install it, exit 2 (the read-only audit of 2026-12-23, P2).
+  installed it says how to install it, exit 2 (the read-only audit of 2026-12-23, P2), a dependency of its modules
+  missing too, and an import of codegraph's or codegraph_rag's own raised as it is (`cli._OURS`, review round 2 of
+  0.5.5).
 - Its ranking is measured with `.github/skills/rag-benchmark`: a change to it lands only where its interval is above
   zero on the kind of question it aims at, with no loss beyond its interval on the others (a defect fix the benchmark
   never reaches, with no loss, as the owner allowed on 2026-12-08); embeddings only with 5 points of recall@10 on

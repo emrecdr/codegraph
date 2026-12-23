@@ -58,6 +58,31 @@ def test_the_server_s_script_without_the_extra_says_how_to_install_it() -> None:
     assert "Traceback" not in done.stderr
 
 
+@pytest.mark.parametrize("blocked", ["pydantic_core", "anyio", "codegraph_rag.mcp_server"])
+def test_the_server_s_script_says_how_to_install_a_dependency_of_the_extra_and_raises_a_module_of_its_own(
+    blocked: str,
+) -> None:
+    """Review round 2 of 0.5.5: a dependency of the extra's modules missing (pydantic_core, anyio, starlette, httpx)
+    raised a traceback, as the line was said only where the missing module was `mcp` or `pydantic` itself. Any module
+    the server's import misses is the extra's to install, but one of this distribution's own, a defect of ours, which
+    is raised as it is. Each blocked in a process of its own, as where it is not installed."""
+    pytest.importorskip("mcp")
+    module, _, name = SCRIPTS["codegraph-mcp"].partition(":")
+    code = (
+        "import importlib, sys\n"
+        f"sys.modules[{blocked!r}] = None\n"
+        f"getattr(importlib.import_module({module!r}), {name!r})([])\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False, timeout=60)
+    install = 'pip install "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"'
+    if blocked.startswith("codegraph_rag"):
+        assert done.returncode == 1 and "Traceback" in done.stderr and f"import of {blocked} halted" in done.stderr
+        return
+    assert (done.returncode, done.stdout, "Traceback" in done.stderr) == (2, "", False)
+    assert done.stderr.startswith(f"codegraph-mcp: import of {blocked} halted")
+    assert done.stderr.endswith(f": install the extra: {install}\n")
+
+
 @pytest.mark.parametrize("module", ["codegraph_rag", "codegraph_rag.mcp_server"])
 def test_run_as_a_module_the_usage_says_python_m(module: str) -> None:
     """Run with `python -m`, the usage line gives that form, which is how a checkout without the scripts runs it."""
