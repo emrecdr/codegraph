@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-SCRIPTS = {"codegraph-rag": "codegraph_rag.cli:main", "codegraph-mcp": "codegraph_rag.mcp_server:main"}
+SCRIPTS = {"codegraph-rag": "codegraph_rag.cli:main", "codegraph-mcp": "codegraph_rag.cli:serve"}
 
 
 def test_the_project_declares_the_command_line_and_the_server_as_scripts() -> None:
@@ -38,6 +38,24 @@ def test_each_installed_script_is_a_main_that_takes_no_argument_and_answers_help
     done = subprocess.run([found, "--help"], capture_output=True, text=True, check=False, timeout=60)
     # its usage names the script it ran as, never `python -m ...` (the README front page of 0.4.1)
     assert (done.returncode, done.stdout.startswith(f"usage: {name} ")) == (0, True)
+
+
+def test_the_server_s_script_without_the_extra_says_how_to_install_it() -> None:
+    """The read-only audit of 2026-12-23, P2: `codegraph-mcp` is installed without the extra `[mcp]` too, and run so
+    it failed with a traceback, ModuleNotFoundError from the server's imports. It says how to install the extra, as
+    README's install line writes it, exit 2. Run in a process of its own, where no module of the extra is loaded
+    yet, each made unimportable as where it is not installed."""
+    module, _, name = SCRIPTS["codegraph-mcp"].partition(":")
+    code = (
+        "import importlib, sys\n"
+        "sys.modules.update(mcp=None, pydantic=None)\n"
+        f"getattr(importlib.import_module({module!r}), {name!r})([])\n"
+    )
+    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False, timeout=60)
+    install = 'pip install "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"'
+    assert (done.returncode, done.stdout) == (2, "")
+    assert done.stderr.startswith("codegraph-mcp: ") and done.stderr.endswith(f": install the extra: {install}\n")
+    assert "Traceback" not in done.stderr
 
 
 @pytest.mark.parametrize("module", ["codegraph_rag", "codegraph_rag.mcp_server"])

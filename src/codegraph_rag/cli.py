@@ -86,6 +86,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     return code
 
 
+#: How the extra `[mcp]` is installed, as README's install line writes it.
+INSTALL_MCP = 'pip install "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"'
+#: The top-level modules of the extra `[mcp]` the server imports.
+_EXTRA = frozenset({"mcp", "pydantic"})
+
+
+def serve(argv: Sequence[str] | None = None) -> None:
+    """`codegraph-mcp`, the MCP server's console script: `mcp_server.main`, where the extra `[mcp]` is installed. The
+    script is installed without it too, and run so it failed with a traceback, ModuleNotFoundError from the server's
+    imports (the read-only audit of 2026-12-23, P2): said in a line on stderr, with how to install it, exit 2."""
+    try:
+        from .mcp_server import main as served  # the extra's modules: imported only to serve
+    except ImportError as exc:
+        if (exc.name or "").partition(".")[0] not in _EXTRA:
+            raise
+        print(f"codegraph-mcp: {exc}: install the extra: {INSTALL_MCP}", file=sys.stderr)
+        raise SystemExit(USAGE) from None
+    served(argv)
+
+
 def _elsewhere(workspace: Workspace) -> str:
     """The advice to give another folder, where a workspace holds no repository: only where nothing was found below it.
     Where its findings say what was left out, the folder holds repositories, and the advice was false (review round 1

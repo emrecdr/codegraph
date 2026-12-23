@@ -17,7 +17,7 @@ dependencies = []
 # The server's script needs the `mcp` extra.
 [project.scripts]
 codegraph-rag = "codegraph_rag.cli:main"
-codegraph-mcp = "codegraph_rag.mcp_server:main"
+codegraph-mcp = "codegraph_rag.cli:serve"
 
 [build-system]
 requires = ["hatchling>=1.27"]
