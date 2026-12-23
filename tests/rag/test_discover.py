@@ -389,7 +389,7 @@ def test_a_workspace_that_is_itself_a_repository_is_refused_by_discovery_naming_
     Discovery refuses it, so each says it alike; a folder holding the repository, or holding none, is read as before."""
     one = repo(tmp_path, "one", {"a.py": ""}).resolve()
     whole = f"{one} is itself a git repository: give the folder that holds your repositories (its parent)"
-    with pytest.raises(discover.ItselfARepositoryError, match=re.escape(whole)):
+    with pytest.raises(discover.ItselfARepositoryError, match=f"^{re.escape(whole)}$"):  # nothing left out to say
         members(one)
     with pytest.raises(ValueError, match=re.escape(whole)):
         Workspace.open(one, use_cache=False)
@@ -415,6 +415,46 @@ def test_a_workspace_that_is_a_repository_whose_repositories_are_left_out_says_t
     (tmp_path / "empty").mkdir()
     assert cli.main(["-C", str(tmp_path / "empty"), "repos"]) == cli.DONE
     assert "pass -C" in capsys.readouterr().err  # no repository below it: another folder may be meant
+
+
+def test_a_repository_holding_no_manifest_is_refused_whatever_it_left_out_and_says_each(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review round 2 of 0.5.4: round 1 refused a workspace that is a repository only where nothing was left out, so a
+    repository holding a folder git cannot read, or one that may not be searched (a chmod 000 `pgdata/`, a docker
+    volume), was taken as a workspace of no repository, and the answers blamed that folder. With no workspace manifest
+    it is refused, and the refusal says each folder left out, so nothing is unsaid; with one, the folder is meant as a
+    workspace, and its findings are the answer (the test before)."""
+    one = repo(tmp_path, "one", {"a.py": ""}).resolve()
+    (one / "broken").mkdir()
+    (one / "broken" / ".git").write_text("nonsense\n")
+    itself = f"{one} is itself a git repository: give the folder that holds your repositories (its parent)"
+    whole = f"{itself}; left out below it:\n- skipped: broken: git cannot read it as a repository"
+    with pytest.raises(discover.ItselfARepositoryError, match=f"^{re.escape(whole)}$"):
+        members(one)
+    assert cli.main(["-C", str(one), "repos"]) == cli.USAGE
+    said = capsys.readouterr()
+    assert said.out == "" and said.err == f"codegraph_rag: {whole}\n", said.err
+
+
+@UNSEARCHABLE
+def test_a_repository_holding_a_folder_that_may_not_be_searched_is_refused_naming_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review round 2 of 0.5.4, its probe: a repository holding a chmod 000 `pgdata/` (a docker volume) was read as a
+    workspace of no repository, whose one finding was that folder."""
+    one = repo(tmp_path, "one", {"a.py": ""}).resolve()
+    (one / "pgdata").mkdir()
+    (one / "pgdata").chmod(0)
+    try:
+        with pytest.raises(discover.ItselfARepositoryError) as refused:
+            members(one)
+        assert cli.main(["-C", str(one), "repos"]) == cli.USAGE
+    finally:
+        (one / "pgdata").chmod(0o700)
+    itself = f"{one} is itself a git repository: give the folder that holds your repositories (its parent)"
+    assert str(refused.value) == f"{itself}; left out below it:\n- skipped: pgdata: {discover.UNSEARCHED}"
+    assert capsys.readouterr().err == f"codegraph_rag: {refused.value}\n"
 
 
 def test_a_repository_whose_python_files_are_all_left_out_for_their_names_says_so(tmp_path: Path) -> None:

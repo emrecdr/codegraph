@@ -560,10 +560,12 @@ empty): a patch's target, checked by patching it under CPython.
   (`discover.UNPRINTED`; review round 1 of 0.5.4: it was said to hold none), is a `skipped` finding, never silence; a workspace or a manifest that cannot
   be read, or a manifest not UTF-8, is a `ValueError` naming it, as one that does not parse: exit 2, and a tool error
   saying why (the principal audit of 2026-12-15, validated: a traceback, and "Error executing tool workspace" from every
-  tool, the reason withheld); so is a workspace folder that holds `.git` and no repository, none left out either,
-  refused by discovery with its parent named (`discover.ItselfARepositoryError`, the API's `Workspace.open` too; the
-  MCP server does not start on it; the read-only audit of 2026-12-23, moved into discovery by the simplify pass of
-  0.5.4; where one was left out its finding says why: review round 1 of 0.5.4, the refusal hid them), and a workspace
+  tool, the reason withheld); so is a workspace folder that holds `.git` and no repository, refused by discovery with
+  its parent named and each folder left out below it (`discover.ItselfARepositoryError`, `discover._itself`, the
+  API's `Workspace.open` too; the MCP server does not start on it; the read-only audit of 2026-12-23, moved into
+  discovery by the simplify pass of 0.5.4; review round 1 of 0.5.4: the refusal hid them; review round 2: refused
+  only where none was left out, a repository holding a chmod 000 `pgdata/` was a workspace of no repository),
+  unless it holds a workspace manifest and left one out, a workspace whose findings say why, and a workspace
   of no repository says why in one wording (`render.none_read`), the command line advising `-C` only where no finding
   says what was left out (`cli._elsewhere`). A TOML text nested too deep or too large for `tomllib`
   (RecursionError, MemoryError) does not parse either: a manifest so is that `ValueError`, a repository's

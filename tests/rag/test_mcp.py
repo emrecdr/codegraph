@@ -103,6 +103,13 @@ def test_a_root_that_is_itself_a_repository_stops_the_server_saying_so(
     held = build_server(one.resolve())  # started otherwise, each tool says it (the simplify pass of 0.5.4)
     with pytest.raises(Exception, match=re.escape(whole)):
         asyncio.run(held.call_tool("find_code", {"question": "order"}))
+    # review round 2 of 0.5.4: a folder left out below it took the refusal away, the server started on it
+    (one / "broken").mkdir()
+    (one / "broken" / ".git").write_text("nonsense\n")
+    with pytest.raises(SystemExit) as refused:
+        mcp_server.main(["--root", str(one)])
+    assert refused.value.code == cli.USAGE
+    assert f"{whole}; left out below it:\n- skipped: broken: " in capsys.readouterr().err
     (tmp_path / "nothing").mkdir()
     server = build_server(tmp_path / "nothing")
 

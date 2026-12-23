@@ -172,9 +172,10 @@ class Source:
 
 
 class ItselfARepositoryError(ValueError):
-    """A workspace whose folder is a git repository holding none, and leaving none out (`ITSELF`): refused by
-    `members`, so the Python API, the command line and every MCP tool say it alike, and the MCP server refuses to
-    start on it (the simplify pass of 0.5.4: the command line and the server each made the check, the API none)."""
+    """A workspace whose folder is a git repository holding none (`ITSELF`), with each folder left out below it: refused
+    by `members`, so the Python API, the command line and every MCP tool say it alike, and the MCP server refuses to
+    start on it (the simplify pass of 0.5.4: the command line and the server each made the check, the API none); a
+    folder that holds a workspace manifest and left one out is a workspace, never refused so."""
 
 
 def members(root: Path) -> tuple[list[Member], list[Finding]]:
@@ -185,10 +186,13 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
     (the review of 0.3.1, round 1: that folder was read without the entry's `withhold`); a second working tree of a
     repository already read is skipped; a folder whose name an answer cannot print as it is (`model.CONTROL`) too,
     said escaped, as it would begin every id an answer prints (an outside report on 0.4.1). Every folder left out is
-    said. A folder that holds `.git` itself (as `_holds_git` tells a repository) and in which nothing was found, no
-    repository and none left out, is refused, `ItselfARepositoryError`; where one was left out, its finding says why
-    (review round 1 of 0.5.4: the refusal hid a child the manifest excludes, one that may not be searched, one of a name
-    an answer cannot print, a second working tree, and an entry not read, each behind "give its parent")."""
+    said. A folder that holds `.git` itself (as `_holds_git` tells a repository) in which no repository was found is
+    refused, `ItselfARepositoryError`, each folder left out below it said in the refusal (`_itself`; review round 1 of
+    0.5.4: the refusal hid a child that may not be searched, one of a name an answer cannot print and a second working
+    tree, each behind "give its parent"), unless it holds a workspace manifest and left one out: the folder is then
+    meant as a workspace, and the findings say why (round 1: a child the manifest excludes, an entry not read). Review
+    round 2 of 0.5.4: refused only where nothing was left out, a repository holding a folder that may not be searched
+    (a chmod 000 `pgdata/`, a docker volume) was a workspace of no repository, its one finding that folder."""
     if not root.is_dir():
         raise ValueError(f"{root} is no folder")
     config = workspace_config(root)
@@ -213,9 +217,18 @@ def members(root: Path) -> tuple[list[Member], list[Finding]]:
             claimed[identity] = child.name
             found[child.name] = Member(child.name, child)
     carved, said = _carved(found, {name: identity for identity, name in claimed.items()})
-    if not carved and not skipped and not said and _holds_git(root):
-        raise ItselfARepositoryError(ITSELF.format(root=root))
-    return [carved[name] for name in sorted(carved)], sorted([*skipped, *said])
+    left = sorted([*skipped, *said])
+    if not carved and _holds_git(root) and not (left and (root / MANIFEST).is_file()):
+        raise ItselfARepositoryError(_itself(root, left))
+    return [carved[name] for name in sorted(carved)], left
+
+
+def _itself(root: Path, left: list[Finding]) -> str:
+    """Why a workspace that is a repository is refused (`ITSELF`), then each folder discovery left out below it, a line
+    each as `render.findings` lists a finding (discovery's name no line), escaped as each was made, so a refusal hides
+    none (review round 2 of 0.5.4)."""
+    lines = [f"- {one.kind}: {one.where}: {one.detail}" for one in left]
+    return "\n".join([f"{ITSELF.format(root=root)}{'; left out below it:' if lines else ''}", *lines])
 
 
 def _children(root: Path) -> tuple[list[Path], list[Path]]:
