@@ -743,7 +743,7 @@ def _definition(workspace: Workspace, changes: Mapping[str, Sequence[str]], give
     """A changed definition's id: `given` whole where a changed repository holds it so, else `given` in a changed
     repository (`service/orders.py::Big` in the repository `service`, the code review of 0.3.0); read without
     whitespace around it (`_subject`). A name a file of a changed repository does not define is refused as
-    `_not_defined` says."""
+    `_not_defined` says, the definitions it names a changed repository's alone, as below."""
     given = given.strip()
     candidates = [(repo, one) for repo in sorted(changes) for one in (given, f"{repo}/{given}") if repo_of(one) == repo]
     for repo, candidate in candidates:
@@ -751,8 +751,9 @@ def _definition(workspace: Workspace, changes: Mapping[str, Sequence[str]], give
             if file_of(candidate).partition("/")[2] not in changes[repo]:
                 raise ValueError(f"{given!r} is not in a changed file of {repo}")
             return candidate
+    changed = {one for one in workspace.definitions if repo_of(one) in changes}
     for _, candidate in candidates:
-        if (refused := _not_defined(workspace, candidate)) is not None:
+        if (refused := _not_defined(workspace, candidate, changed)) is not None:
             raise refused
     found = [one for one in _named(workspace, given) or _near(workspace, given) if repo_of(one) in changes]
     raise ValueError(f"no definition {given!r} in {', '.join(sorted(changes))}{_did_you_mean(found)}")
@@ -838,21 +839,36 @@ def _near(workspace: Workspace, given: str) -> list[str]:
 def _not_defined(
     workspace: Workspace,
     given: str,
-    ids: Iterable[str] | None = None,
+    ids: Collection[str] | None = None,
     noun: str = "definition",
     advice: str = FINDS,
 ) -> ValueError | None:
     """The refusal of `file::Name` where the file is the workspace's and defines no such name: said so, naming the
-    file's names closest to it, ignoring case, never taking one; None where no file of the workspace comes before the
-    `::`. The read-only audit of 2026-12-23: `link.py::lnk` was "no file", naming nothing, and `link.py::Link` named
-    another file's `Link` before the file's own `link`. `ids` are the definitions a question takes (every one where
-    none is given), said by `noun`, with `advice`: one rule for the questions of copies too (`clones._definition`, the
-    simplify pass of 0.5.4)."""
+    file's names closest to it, ignoring case, then the definitions of the name in other files (`_named`), never taking
+    one; None where no file of the workspace comes before the `::`. The read-only audit of 2026-12-23: `link.py::lnk`
+    was "no file", naming nothing, and `link.py::Link` named another file's `Link` before the file's own `link`. Review
+    round 1 of 0.5.4: the refusal came before `_named` since, so `r/a.py::Order`, which `r/b.py` defines, named
+    nothing; and a file listed and never parsed (a syntax error, withheld, not UTF-8, nested too deep) was said to
+    define no such name, where what it defines is not known: said so, with why (`_why_not_parsed`). `ids` are the
+    definitions a question takes (every one where none is given), said by `noun`, with `advice`: one rule for the
+    questions of copies too (`clones._definition`, the simplify pass of 0.5.4)."""
     file, name = file_of(given), name_of(given)
     if not name or file not in workspace.files:
         return None
-    held = search.named(one for one in (workspace.definitions if ids is None else ids) if file_of(one) == file)
-    return ValueError(f"no {noun} {name!r} in {file}: {advice}{_did_you_mean(_close(held, name))}")
+    taken = workspace.definitions if ids is None else ids
+    elsewhere = [one for one in _named(workspace, given) if one in taken and file_of(one) != file]
+    if why := _why_not_parsed(workspace, file):
+        said = f"whether {file} defines {name!r} is not known: it was not parsed ({why})"
+        return ValueError(f"{said}; {advice}{_did_you_mean(elsewhere)}")
+    held = search.named(one for one in taken if file_of(one) == file)
+    return ValueError(f"no {noun} {name!r} in {file}: {advice}{_did_you_mean([*_close(held, name), *elsewhere])}")
+
+
+def _why_not_parsed(workspace: Workspace, file: str) -> str:
+    """Why a file of the workspace was not parsed, as its graph says; `""` where it was."""
+    repo = repo_of(file)
+    graph, path = workspace.graphs.get(repo), file.removeprefix(f"{repo}/")
+    return next((one.why for one in graph.unparsed() if one.path == path), "") if graph is not None else ""
 
 
 def _close(names: Mapping[str, Sequence[str]], name: str, cutoff: float = 0.6) -> list[str]:

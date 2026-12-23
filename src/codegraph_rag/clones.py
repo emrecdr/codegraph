@@ -688,8 +688,9 @@ def _asked(workspace: Workspace, target: str) -> tuple[str, str]:
 
 def _definition(workspace: Workspace, given: str, advice: str = TAKES_DEFINITION) -> str:
     """A function's, method's or class's id, read without whitespace around it; `ValueError` naming those it may be,
-    never taking one: in a file of the workspace, its functions and classes named closest to it, ignoring case
-    (`query._not_defined`, the read-only audit of 2026-12-23: they were named in their order alone); a file given
+    never taking one: in a file of the workspace, its functions and classes named closest to it, ignoring case, then
+    those of the name in other files (`query._not_defined`, the read-only audit of 2026-12-23: they were named in their
+    order alone; review round 1 of 0.5.4), and in a file not parsed, that what it defines is not known; a file given
     where a definition is asked, said so; else those its name is, or is closest to, and the files it may be, with
     `advice`."""
     given = given.strip()

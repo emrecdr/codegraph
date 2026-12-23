@@ -614,8 +614,9 @@ empty): a patch's target, checked by patching it under CPython.
   says (`workspace._former`; 0.4.1's rename to `codegraph-ast` dropped adk-spec's pin), never by a folder's name or a
   remote's URL, and none where two did, said; an id that names nothing exactly is refused with what it may be, never
   taken (read without whitespace around it; a name its file, one of the workspace, does not define is said so, with
-  the file's names closest to it, ignoring case, and a bare name with the workspace's closest at `query.CLOSE`:
-  `query._not_defined`, `_near`, the read-only audit of 2026-12-23); a document's code span, or link to a Python file, links to its own repository's code only where it names
+  the file's names closest to it, ignoring case, then the name's definitions in other files, and a bare name with the
+  workspace's closest at `query.CLOSE`: `query._not_defined`, `_near`, the read-only audit of 2026-12-23, review round
+  1 of 0.5.4; a name in a file not parsed is said not known, with why, never "no definition"); a document's code span, or link to a Python file, links to its own repository's code only where it names
   exactly one definition or file, with Graphify's guards for prose words (`docs.py`). What is read from text or from
   history is listed apart, never among the graph's files or tests: the tests naming a changed module in a string
   (`RepoImpact.mentioned`), the documents naming the changed code (`docs`) and the files that usually change with it

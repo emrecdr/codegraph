@@ -1080,7 +1080,8 @@ similar(workspace, "shared/src/shared/models.py::Order")  # definitions like it,
 ### Ids, pins and what every answer holds
 
 Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`, as `find_code` (`find`) gives them; one that names nothing
-exactly is refused, naming what it may be (a misspelt name, its file's names closest to it), and never taken. A
+exactly is refused, naming what it may be (a misspelt name, its file's names closest to it, then the name's
+definitions in other files), and never taken; a name in a file that was not parsed is said not known, with why. A
 consumer's pin says when a change reaches it: a folder (`path`, `editable`, a uv workspace member) at once; a git
 commit once the commit holds it, else on its next pin bump; a version from an index on a release. What crosses repositories is found by codegraph's own resolution, never guessed: an import
 two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency on is a

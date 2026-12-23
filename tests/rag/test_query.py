@@ -28,6 +28,7 @@ from codegraph_rag import (
     query,
     render,
     repository,
+    similar,
 )
 from codegraph_rag import workspace as workspace_module
 from codegraph_rag.cache import folder_of
@@ -706,8 +707,8 @@ def test_a_misspelt_definition_is_refused_naming_its_file_s_closest_names_and_ne
     for asked in (callers, callees, connections):
         with pytest.raises(ValueError, match=rf"^no definition 'Ordr' in {models}: .*; did you mean: {models}::Order$"):
             asked(workspace, f"{models}::Ordr")
-    with pytest.raises(ValueError, match=rf"did you mean: {models}::Order\.total$"):
-        connections(workspace, f"{models}::Total")  # never other/m.py::Total: the file asked holds a `total`
+    with pytest.raises(ValueError, match=rf"did you mean: {models}::Order\.total, other/m\.py::Total$"):
+        connections(workspace, f"{models}::Total")  # the file's own `total` first, then other/m.py::Total
     with pytest.raises(ValueError, match=rf"did you mean: {models}::Order\.total$"):
         callers(workspace, "Order.totl")
     with pytest.raises(ValueError, match=rf"^no definition 'Ordr' in {models}: .*; did you mean: {models}::Order$"):
@@ -720,6 +721,39 @@ def test_a_misspelt_definition_is_refused_naming_its_file_s_closest_names_and_ne
         callers(workspace, f"{models}::zzz")
     with pytest.raises(ValueError, match=r"find_code \(the command find\)"):
         connections(workspace, "nosuch")
+
+
+def test_a_name_another_file_defines_is_named_after_the_file_s_own_closest_names(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.4: since a misspelt name is refused naming its file's closest names (`_not_defined`), the
+    refusal came before the definitions of the name in other files (`_named`), so `r/a.py::Order`, which `r/b.py`
+    defines, named nothing. The file's own closest names first, then the exact name elsewhere, never taken."""
+    repo(tmp_path, "r", {"a.py": "def helper():\n    pass\n", "b.py": "class Order:\n    pass\n"})
+    workspace = Workspace.open(tmp_path, use_cache=False)
+    refused = r"^no definition 'Order' in r/a\.py: .*; did you mean: r/b\.py::Order$"
+    for asked in (callers, callees, connections):
+        with pytest.raises(ValueError, match=refused):
+            asked(workspace, "r/a.py::Order")
+    with pytest.raises(ValueError, match=refused):
+        impact(workspace, {"r": ["a.py", "b.py"]}, symbols=["a.py::Order"])
+    with pytest.raises(
+        ValueError, match=r"^no function or class 'Order' in r/a\.py: .*; did you mean: r/b\.py::Order$"
+    ):
+        similar(workspace, "r/a.py::Order")
+
+
+def test_a_name_in_a_file_not_parsed_is_said_not_known_never_not_defined(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.4: a file listed and never parsed (a syntax error, withheld, not UTF-8, nested too deep)
+    holds no definition the graph knows, and `r/bad.py::Foo` was refused "no definition 'Foo' in r/bad.py", a "none"
+    where the answer is not known. It says the file was not parsed, and why."""
+    repo(tmp_path, "r", {"bad.py": "def Foo(:\n    pass\n", "good.py": "def ok():\n    pass\n"})
+    workspace = Workspace.open(tmp_path, use_cache=False)
+    why = "syntax error at line 1, or syntax newer than Python 3.14"
+    said = rf"^whether r/bad\.py defines 'Foo' is not known: it was not parsed \({re.escape(why)}\); "
+    for asked in (callers, callees, connections, similar):
+        with pytest.raises(ValueError, match=said):
+            asked(workspace, "r/bad.py::Foo")
+    with pytest.raises(ValueError, match=said):
+        impact(workspace, {"r": ["bad.py"]}, symbols=["bad.py::Foo"])
 
 
 def test_an_id_with_whitespace_around_it_is_read_without_it(tmp_path: Path) -> None:
