@@ -40,7 +40,9 @@ applyTo: "src/codegraph_rag/**/*.py"
   is past what a reader takes (`codegraph.store.LOAD_MAX_BYTES`) is refused and built again at every open: a `cache`
   finding says so (`cache.past_cap`), as it does at `.codegraph` for one that could not be written
   (`cache.unwritten`; a history's or copies' fingerprints', `cache.ASKED`, built again when asked, and none once a
-  later save of it is written). A name an answer cannot print as it is (`model.CONTROL`: a control character, a
+  later save of it is written; said by an open that keeps the held workspace too, in a copy, `workspace._restated`,
+  and by the command line on stderr after the answer where its question could not write one,
+  `workspace.unwritten_since`). A name an answer cannot print as it is (`model.CONTROL`: a control character, a
   line or paragraph separator, a bidi control, or a name that is not UTF-8), a file's or a child folder's, is never
   read, and is said escaped, and a manifest entry's is never taken (`discover._entry_name`): a folder in a `skipped`
   finding, a folder an entry carves out of another escaped in its own, a repository's files in one `unparsed` finding

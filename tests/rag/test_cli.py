@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from rag_helpers import editable, repo, write
 
-from codegraph_rag import cli
+from codegraph_rag import cache, cli
 from codegraph_rag.cli import DONE, NONE, USAGE, main, workspace_root
 from codegraph_rag.render import LIMIT, bounded
 
@@ -208,6 +208,30 @@ def test_the_common_options_are_taken_before_or_after_the_command(
     assert capsys.readouterr().out.startswith("service/service/orders.py:1 takes Order")
     assert main(["bump", "service", "shared", "--json", "-C", str(workspace)]) == DONE
     assert json.loads(capsys.readouterr().out)["consumer"] == "service"
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="a folder's mode refuses no write on Windows, nor root's"
+)
+def test_a_cache_the_question_could_not_write_is_said_on_stderr_after_the_answer(
+    workspace: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Review round 2 of 0.5.5: the command line opens once and exits once it answers, so a cache its question could
+    not write, a history at an impact, was said by no open. Said in a line on stderr after the answer, as the findings
+    word it; the answer and its exit code as they were."""
+    assert run(workspace, capsys, "repos")[0] == DONE  # every cache an open builds written
+    folder = cache.folder_of(workspace)
+    folder.chmod(0o500)
+    try:
+        code = main(["-C", str(workspace), "impact", "shared", "src/shared/models.py"])
+    finally:
+        folder.chmod(0o755)
+    out, err = capsys.readouterr()
+    assert code == DONE and "service: now" in out
+    detail = "rag.shared.history.json could not be written (Permission denied): built again when asked"
+    assert err == f"codegraph_rag: cache: .codegraph: {detail}\n"
+    assert main(["-C", str(workspace), "impact", "shared", "src/shared/models.py"]) == DONE  # written now
+    assert capsys.readouterr().err == ""
 
 
 def test_each_command_s_help_says_what_it_answers(capsys: pytest.CaptureFixture[str]) -> None:

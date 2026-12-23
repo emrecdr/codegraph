@@ -14,7 +14,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from . import clones, discover, query, render
-from .workspace import Workspace
+from .workspace import Workspace, unwritten_since
 
 #: Exit codes: an answer; a question with no answer (no chain of imports); a question asked wrongly.
 DONE, NONE, USAGE = 0, 1, 2
@@ -83,6 +83,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         print(f"codegraph_rag: {exc}", file=sys.stderr)
         return USAGE
     print(render.as_json(value) if args.json else render.bounded(text))
+    for one in unwritten_since(workspace):  # a cache the question could not write, which no open of it says
+        print(f"codegraph_rag: {one.kind}: {render.said(one)}", file=sys.stderr)
     return code
 
 

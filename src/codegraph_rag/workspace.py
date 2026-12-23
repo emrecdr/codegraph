@@ -11,7 +11,7 @@ import os
 import threading
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Iterator, Mapping
-from dataclasses import astuple, dataclass, field
+from dataclasses import astuple, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -90,9 +90,9 @@ class Workspace:
     ) -> Workspace:
         """The workspace at `root`: every repository in it (and those its manifest names), read now; `previous`
         itself where every repository was read at the same labels as then, so a server asked again pays only for
-        reading (the review of 0.3.0: a call reloaded every cache, about 1 s of 1.65 s); else `previous`'s graph and
-        words of each repository read as then (`_built`), and its facts of each file the links' builds read
-        (`facts`)."""
+        reading (the review of 0.3.0: a call reloaded every cache, about 1 s of 1.65 s), its caches that could not be
+        written as they stand now (`_restated`); else `previous`'s graph and words of each repository read as then
+        (`_built`), and its facts of each file the links' builds read (`facts`)."""
         root = Path(root).resolve()  # a string too (the audit of 0.4.0: AttributeError)
         members, skipped = discover.members(root)
         read = discover.read_all(members)
@@ -103,7 +103,7 @@ class Workspace:
         skipped += [Finding("skipped", one.member.name, 0, one.why or discover.NO_PYTHON) for one in left]
         skipped += [found for one in read for found in one.findings]
         if previous is not None and _same(previous, sources, skipped):
-            return previous
+            return _restated(previous, root, use_cache)
         built = _built(root, sources, use_cache, previous)
         graphs = {name: graph for name, (graph, _) in built.items()}
         words = {name: held for name, (_, held) in built.items()}
@@ -539,6 +539,30 @@ def _unwritten(root: Path, use_cache: bool) -> list[Finding]:
             said = f"{names[0]}{more} could not be written ({failed[names[0]]}): built again {when}"
             found.append(Finding("cache", cache.folder_of(root).name, 0, said))
     return found
+
+
+def _restated(previous: Workspace, root: Path, use_cache: bool) -> Workspace:
+    """The held workspace, read at the same labels (`_same`), with its caches that could not be written as they stand
+    now (`_unwritten`): a history or copies' fingerprints refused at a question since, or a cache written since, said
+    as `open` says them (review round 2 of 0.5.5: returned before they were asked, the MCP server, which keeps its
+    workspace while nothing changes, never said one, and kept saying one written since). The held workspace itself
+    where they are as it says them; else a copy, never the held one changed, as other threads read it: its indexes
+    are made again at their first question, a cost paid only where what could not be written changed."""
+    folder = cache.folder_of(root).name
+    then = [one for one in previous.findings if one.kind == "cache" and one.where == folder]
+    now = sorted(_unwritten(root, use_cache))
+    if now == then:
+        return previous
+    kept = (one for one in previous.findings if one not in then)
+    return replace(previous, findings=tuple(sorted({*kept, *now})))
+
+
+def unwritten_since(workspace: Workspace) -> list[Finding]:
+    """The caches the workspace's questions could not write since it was opened, as findings its open did not say:
+    the command line, which opens once and exits once it answers, says them on stderr after its answer (review round
+    2 of 0.5.5: a history refused at an impact, or copies' fingerprints at a question of copies, was said by no open);
+    the MCP server's next call says them as its open's findings (`_restated`)."""
+    return [one for one in _unwritten(workspace.root, workspace.use_cache) if one not in workspace.findings]
 
 
 def _paths(value: object) -> bool:

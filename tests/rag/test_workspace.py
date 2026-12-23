@@ -9,6 +9,7 @@ import pytest
 from rag_helpers import editable, repo
 
 from codegraph_rag import Workspace, cache, repository
+from codegraph_rag.workspace import Opener
 
 
 def test_a_workspace_given_as_a_string_or_any_path_like_opens_as_its_path(tmp_path: Path) -> None:
@@ -99,6 +100,37 @@ def test_a_cache_written_once_the_disk_is_freed_is_no_finding_and_one_no_open_bu
             "rag.service.clones.json and 2 more could not be written (Permission denied): built again when asked",
         )
     ]
+
+
+@pytest.mark.skipif(
+    os.name == "nt" or os.geteuid() == 0, reason="a folder's mode refuses no write on Windows, nor root's"
+)
+def test_a_held_workspace_opened_again_says_a_cache_its_questions_could_not_write_till_it_is_written(
+    tmp_path: Path,
+) -> None:
+    """Review round 2 of 0.5.5: an open that keeps the held workspace, as the MCP server's does while nothing changed,
+    returned it before it asked which caches could not be written, so a history refused at an impact was never said,
+    and one written since stayed said. Said by that open, in a copy, the held one unchanged as other threads read it;
+    the same workspace kept while nothing more changes; and no more said once a later save of it is written."""
+
+    def cached(workspace: Workspace) -> list[tuple[str, str]]:
+        return [(one.where, one.detail) for one in workspace.findings if one.kind == "cache"]
+
+    opened = Opener(editable(tmp_path))  # as the MCP server opens it at each call
+    held = opened()
+    folder = cache.folder_of(held.root)
+    folder.chmod(0o500)
+    try:
+        assert held.history("service")
+    finally:
+        folder.chmod(0o755)
+    said = ".codegraph", "rag.service.history.json could not be written (Permission denied): built again when asked"
+    again = opened()
+    assert (cached(again), cached(held)) == ([said], [])
+    assert (again.repos, again.graphs, again.texts) == (held.repos, held.graphs, held.texts)
+    assert opened() is again
+    assert again.history("service")  # asked again, the folder writable: written
+    assert cached(opened()) == []
 
 
 def test_a_repository_whose_toml_nests_too_deep_to_read_is_read_by_its_layout(tmp_path: Path) -> None:

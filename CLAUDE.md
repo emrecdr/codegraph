@@ -588,7 +588,10 @@ empty): a patch's target, checked by patching it under CPython.
   that could not be written does, at `.codegraph` (`cache.unwritten`: silent, every open built everything, the
   read-only audit of 2026-12-23, P2), built again at every open, or, for a cache no open builds (`cache.ASKED`: a
   history, copies' fingerprints), when asked again, and no more said once a later save of it is written (review
-  round 1 of 0.5.5). A second
+  round 1 of 0.5.5); kept till then, never taken by the open that says it, and said by an open that keeps the held
+  workspace too (`workspace._restated`, a copy, never the held one changed), so the MCP server's next call says one
+  its questions could not write; the command line, which opens once, says one its question could not write on stderr
+  after the answer (`workspace.unwritten_since`; review round 2 of 0.5.5: no open said either). A second
   working tree of a repository is skipped, and a child folder that may not be searched for `.git` (EACCES, which
   `Path.exists` reads as no `.git`), or a repository git lists no Python file in (`discover.NO_PYTHON`; the read-only
   audit of 2026-12-23: it vanished unsaid) or none but those named so an answer cannot print them

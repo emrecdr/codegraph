@@ -1059,9 +1059,10 @@ dependencies' files, under the repositories' names: a process that keeps its wor
 again parse only the files whose text changed too, from the second build in the process on. A repository's graph or
 words past what a reader takes (256 MB), or a cache that could not be written (a folder made read-only, say), is
 built again at every open, or, for a history or copies' fingerprints, which no open builds, when asked again, and a
-`cache` finding says so. The files to parse are parsed on a pool of Python 3.14's
-interpreters where they are 20 or more and hold more than a million characters, an interpreter a million up to the
-CPUs.
+`cache` finding says so until a later save of it is written: the MCP server's next call says one its questions could
+not write, and the command line, which opens once, says it on stderr after the answer. The files to parse are
+parsed on a pool of Python 3.14's interpreters where they are 20 or more and hold more than a million characters, an
+interpreter a million up to the CPUs.
 
 ### Python API
 

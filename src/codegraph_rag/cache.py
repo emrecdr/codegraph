@@ -189,14 +189,14 @@ def _target(workspace: Path, name: str) -> Path:
 #: at an impact (`Workspace.history`), and its fingerprints of copies, at a question of copies (`clones.prints`). One
 #: that could not be written is built again when asked again, any other at every open (`unwritten`).
 ASKED = (".history.json", ".clones.json")
-#: Why each cache file could not be written, by the workspace's cache folder and the file's name, since an open last
-#: asked (`unwritten`).
+#: Why each cache file could not be written, by the workspace's cache folder and the file's name, until a later save of
+#: it is written (`unwritten`).
 _UNWRITTEN: dict[Path, dict[str, str]] = {}
 _UNWRITTEN_LOCK = threading.Lock()
 
 
 def _saved(workspace: Path, name: str, text: str) -> None:
-    """`text` kept as the cache `name`; where it cannot be, nothing is, it is built again, and why is kept for the next
+    """`text` kept as the cache `name`; where it cannot be, nothing is, it is built again, and why is kept for each
     open to say (`unwritten`). Written, why it could not be before is dropped, as the cache is there now (review round
     1 of 0.5.5: a history saved once the disk was freed was still said, at the next open, to be built again at every
     open)."""
@@ -219,9 +219,11 @@ def _why(exc: Exception) -> str:
 
 
 def unwritten(workspace: Path) -> dict[str, str]:
-    """Each cache file of the workspace that could not be written since this was last asked, with why, by its name;
-    taken, so an open says its own. A cache folder that cannot be written made every open build everything again,
-    and nothing said so (the read-only audit of 2026-12-23, P2): `Workspace.open` makes it a finding, as one past
-    what a reader takes is (`past_cap`)."""
+    """Each cache file of the workspace that could not be written, with why, by its name, until a later save of it is
+    written (`_saved`). A cache folder that cannot be written made every open build everything again, and nothing said
+    so (the read-only audit of 2026-12-23, P2): `Workspace.open` makes it a finding, as one past what a reader takes
+    is (`past_cap`). Kept, never taken by the open that reads it (review round 2 of 0.5.5): taken, a history refused at
+    an impact was said by one open alone, and the next, the MCP server's that kept its workspace, dropped it though it
+    was still not written."""
     with _UNWRITTEN_LOCK:
-        return _UNWRITTEN.pop(folder_of(workspace), {})
+        return dict(_UNWRITTEN.get(folder_of(workspace), {}))
