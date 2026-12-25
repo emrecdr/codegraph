@@ -464,9 +464,9 @@ class _Walk:
             found += said
             stub = is_stub(node)
             if len(defined) > 1 and (stub or not stubbed) and not _gives_none(node, body.yields):
-                owners = (qualname, f"{qualname}{FIXTURE_VALUE}")[: 1 + _fixture(node, self.stored)]
-                held = {one.owner for one in said}
-                found += [RawType(one, node.lineno, *_UNKNOWN_TYPE) for one in owners if one not in held]
+                owners = {qualname, f"{qualname}{FIXTURE_VALUE}"} if _fixture(node, self.stored) else {qualname}
+                unread = sorted(owners - {one.owner for one in said})
+                found += [RawType(one, node.lineno, *_UNKNOWN_TYPE) for one in unread]
             stubbed = stub
         return found
 
@@ -586,8 +586,8 @@ class _Walk:
         subclass's object maybe. None named, no evidence; a function with no annotation, at the module's top, gives what
         every `return` gives (`_undeclared`), and one declared by a name that too, apart, for `link` to read where the
         name is `ModuleType` or a type alias of it (`MODULE_TYPE`)."""
-        if node.returns is None:  # a method's undeclared return is not read (`_undeclared`)
-            return [] if "." in qualname else self._undeclared(body, node, qualname)
+        if node.returns is None:
+            return self._undeclared(body, node, qualname)
         scope, line = body.parent or body, node.lineno
         chain = _yielded(node.returns) if body.yields else _declared(node.returns) or _subscripted(node.returns)
         own = bool(chain) and (_plain(chain)[-1:] == ("Self",) or self._own_type(body, node, chain))
@@ -634,7 +634,7 @@ class _Walk:
         from another file among them (review round 1 of 0.5.5: `-> Mod`, `Mod = ModuleType`, read the class outside).
         None for a type of Python's own, for `type[...]`, and for a method, whose override may return another
         module."""
-        if not chain or "." in qualname or held[0] == "python" or _CLASSNESS.intersection(chain):
+        if not chain or held[0] == "python" or _CLASSNESS.intersection(chain):
             return []
         return [replace(one, owner=f"{one.owner}{MODULE_RETURN}") for one in self._undeclared(body, node, qualname)]
 
@@ -650,7 +650,7 @@ class _Walk:
         of adk-spec and 311 of adk-review resolved, among them adk-review's `cli` fixture's module (`load_command`'s
         `import_module` of a literal)."""
         fixture = _fixture(node, self.stored)
-        if name in self.again or isinstance(node, ast.AsyncFunctionDef) or (body.yields and not fixture):
+        if "." in name or name in self.again or isinstance(node, ast.AsyncFunctionDef) or (body.yields and not fixture):
             return []
         if not all(_keeps(one, fixture, self.stored) for one in node.decorator_list):
             return []
@@ -1050,16 +1050,11 @@ class _Walk:
         a call of a dotted name, `Cls().m`, a member of the object it makes. A call of anything else is unresolved, by
         its name as written; what it holds is walked on. `shape`, the use's arguments and last line (`_Shape`)."""
         members, root = _unwound(node)
-        if self._member(root, members, scope, user, kind, node.lineno, shape):
-            if isinstance(root, ast.Call) and _chain(root.func) == ("super",):
-                self._push([*root.args, *(one.value for one in root.keywords)], scope, user, False)
-            elif isinstance(root, ast.Call):
-                self._one(root, scope, user, False)
-            return
-        if kind == "call" and not isinstance(root, _LITERALS):  # a literal's method is Python's own
+        left = self._member(root, members, scope, user, kind, node.lineno, shape)
+        if left is None and kind == "call" and not isinstance(root, _LITERALS):  # a literal's method is Python's own
             held = RawUse(user, node.lineno, _written(node), "call", "expression")
             self.uses.append(_shaped(held, shape) if shape[0] or shape[1] != node.lineno else held)
-        self._one(root, scope, user, False)
+        self._push([root] if left is None else left, scope, user, False)
 
     def _member(
         self,
@@ -1070,22 +1065,23 @@ class _Walk:
         kind: UseKind,
         line: int,
         shape: _Shape,
-    ) -> bool:
+    ) -> list[ast.expr] | None:
         """A member chain loaded from where it is read, by the name as written: a name's (none: the name itself),
-        `super()`'s, or a call of a dotted name's; False, nothing loaded, for any other."""
+        `super()`'s, or a call of a dotted name's. What it holds that is still to be walked; None, nothing loaded, for
+        any other."""
         if isinstance(root, ast.Name):
             chain = (root.id, *members)
             self._load(scope, chain, line, kind, user, ".".join(chain), call=kind == "call", node=root, shape=shape)
-            return True
+            return []
         if not isinstance(root, ast.Call) or not members or (callee := _chain(root.func)) is None:
-            return False
+            return None
         self._shape(self.load_shapes, len(self.loads), line, shape)
         written = ".".join(members)
         if callee == ("super",):
             self.loads.append((0, scope, members, line, kind, user, f"super().{written}"))
-        else:
-            self.loads.append((1, scope, callee, members, line, kind, user, f"{'.'.join(callee)}().{written}", root))
-        return True
+            return [*root.args, *(one.value for one in root.keywords)]
+        self.loads.append((1, scope, callee, members, line, kind, user, f"{'.'.join(callee)}().{written}", root))
+        return [root]
 
     def _call(self, node: ast.Call, scope: _Scope, user: str, typed: bool) -> None:
         """A call: its callee reached, and where its callee's last name says so (asked once, as every call asks it),
@@ -1172,8 +1168,8 @@ class _Walk:
         members, root = _unwound(item)
         for method, arguments in runs:
             shape: _Shape = (arguments, item.end_lineno or item.lineno, "implied")
-            read = self._member(root, (*members, method), scope, user, "call", item.lineno, shape)
-            if not read and not isinstance(root, _LITERALS):
+            left = self._member(root, (*members, method), scope, user, "call", item.lineno, shape)
+            if left is None and not isinstance(root, _LITERALS):
                 held = RawUse(user, item.lineno, f"{_written(item)}.{method}", "call", "expression")
                 self.uses.append(_shaped(held, shape))
 

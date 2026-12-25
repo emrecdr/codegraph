@@ -2516,7 +2516,7 @@ def _implied(rows: list[tuple], on: str) -> list[tuple]:
     #1583, #1585). Python looks the method up on the object's class, so a class itself managed, `with Repo:`, runs none
     of its own: unresolved (CPython 3.14: TypeError)."""
     calls = [one for one in rows if one[4] == "call" and one[5] != "external"]
-    return [(*one[:5], *_NOWHERE) for one in calls[:1]] if on == "class" else calls
+    return [(*one[:5], *_NOWHERE) for one in calls] if on == "class" else calls
 
 
 def _placed(found: _Found, rest: tuple[str, ...]) -> _Place:

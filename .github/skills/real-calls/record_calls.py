@@ -3,9 +3,9 @@
 usage: CALLS_ROOT=<project> CALLS_OUT=<calls.json> PYTHONPATH=<this folder> <project's python> -m pytest -p record_calls
 
 Each call instruction in a file under CALLS_ROOT is seen by CPython's `sys.monitoring`, a `with`'s calls of `__enter__`
-and `__exit__` among them, and written once for each thing it called: the caller's file, qualified name, first and last
-line, then the callee's file (empty where it is outside the project) and qualified name. Standard library alone, as it
-runs in the project's own environment."""
+and `__exit__` among them, and written once for each definition of the project it ran: the caller's file, qualified name
+and first line, then the callee's file and qualified name. Standard library alone, as it runs in the project's own
+environment."""
 
 from __future__ import annotations
 
@@ -21,7 +21,7 @@ ROOT = Path(os.environ["CALLS_ROOT"]).resolve()
 #: One of the tool ids `sys.monitoring` leaves free: a debugger, coverage and a profiler have their own.
 TOOL = 4
 _seen: set[tuple] = set()
-_calls: set[tuple[str, str, int, int, str, str]] = set()
+_calls: set[tuple[str, str, int, str, str]] = set()
 
 
 @cache
@@ -35,13 +35,14 @@ def _inside(filename: str) -> str:
 
 
 @cache
-def _lines(code: types.CodeType) -> list[tuple[int, int]]:
-    """Each instruction's first and last line, asked once a code object."""
-    return [(first or 0, last or first or 0) for first, last, _start, _end in code.co_positions()]
+def _lines(code: types.CodeType) -> list[int]:
+    """Each instruction's first line, asked once a code object."""
+    return [first or 0 for first, *_ in code.co_positions()]
 
 
 def _callee(called: object) -> tuple[str, str]:
-    """The file and qualified name of the function or class called, past the method or descriptor around it."""
+    """The file and qualified name of the function or class called, past the method or descriptor around it; the file
+    empty where it is outside the project."""
     while isinstance(called, types.MethodType | staticmethod | classmethod):
         called = called.__func__
     if isinstance(called, type):
@@ -50,7 +51,7 @@ def _callee(called: object) -> tuple[str, str]:
     code = getattr(called, "__code__", None)
     if isinstance(code, types.CodeType):
         return _inside(code.co_filename), code.co_qualname
-    return "", getattr(called, "__qualname__", "") or type(called).__qualname__
+    return "", ""
 
 
 def _called(code: types.CodeType, offset: int, called: object, _first: object) -> object:
@@ -61,7 +62,9 @@ def _called(code: types.CodeType, offset: int, called: object, _first: object) -
     key = (code, offset, id(getattr(held, "__code__", held)))
     if key not in _seen:
         _seen.add(key)
-        _calls.add((caller, code.co_qualname, *_lines(code)[offset // 2], *_callee(called)))
+        file, name = _callee(called)
+        if file:
+            _calls.add((caller, code.co_qualname, _lines(code)[offset // 2], file, name))
     return None
 
 

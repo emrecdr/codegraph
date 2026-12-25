@@ -46,7 +46,7 @@ def test_a_repository_git_cannot_list_is_said(tmp_path: Path) -> None:
     broken = repo(tmp_path, "two", {"b.py": "y = 1\n"})
     (broken / ".git" / "index").write_bytes(b"no index")
     workspace = Workspace.open(tmp_path)
-    assert list(workspace.repos) == ["one"] or not workspace.texts["two"]
+    assert list(workspace.repos) == ["one"]
     assert [one.detail for one in workspace.findings if one.where == "two"] == ["git could not list its files"]
 
 

@@ -43,7 +43,7 @@ def answer(graph: Graph, here: set[Use], callee: str) -> str:
         return "found"
     last = callee.rpartition("::")[2].rpartition(".")[2]
     calls = [one for one in here if one.kind in ("call", "decorator")]
-    named = {one.status for one in calls if one.name.rpartition(".")[2].removesuffix("()") == last}
+    named = {one.status for one in calls if one.name.rpartition(".")[2] == last}
     if named & {"local", "missing", "ambiguous"}:
         return "another definition"
     if "external" in named:
@@ -60,12 +60,12 @@ def main(root: Path, calls: Path, shown: int = 0) -> None:
             on[use.path, use.line].add(use)
     counts: dict[bool, Counter[str]] = {False: Counter(), True: Counter()}
     examples: dict[str, list[str]] = defaultdict(list)
-    for path, user, first, _last, file, name in json.loads(calls.read_text(encoding="utf-8")):
+    for path, user, line, file, name in json.loads(calls.read_text(encoding="utf-8")):
         if (callee := f"{file}::{name}") not in ids:
-            continue  # outside the project, or no definition of the graph's: a nested function, a lambda, a made method
-        said = answer(graph, on[path, first], callee)
+            continue  # no definition of the graph's: a nested function, a lambda, a made method
+        said = answer(graph, on[path, line], callee)
         counts[path in tests][said] += 1
-        examples[said].append(f"{path}:{first} in {user or 'the module'} ran {callee}")
+        examples[said].append(f"{path}:{line} in {user or 'the module'} ran {callee}")
     for tested, held in counts.items():
         total = held.total() or 1
         said = ", ".join(f"{one} {held[one]:,} ({held[one] / total:.1%})" for one in ANSWERS)
