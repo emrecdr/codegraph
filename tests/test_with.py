@@ -113,12 +113,13 @@ def test_a_with_over_an_object_a_subclass_may_be_dispatches() -> None:
 
 
 @pytest.mark.parametrize("item", ["x", "xs[0]", "x if x else None", "make()"])
-def test_a_with_over_an_object_not_known_is_a_lead(item: str) -> None:
-    """Kept unresolved, as the call written out is: "at least", never "none"."""
+def test_a_with_over_an_object_not_known_is_no_record(item: str) -> None:
+    """Kept unresolved, each was a lead to every `__exit__` near it, and a break where a class became a function
+    `contextlib.contextmanager` decorates (review rounds 1 and 2 of 0.5.6). A limit, which codegraph_rag names."""
     use = f"from lib import Client\ndef make(): return [Client()][0]\ndef run(x, xs):\n    with {item}: pass\n"
     held = graph({"lib.py": LIB, "use.py": use})
-    assert [one.status for one in implied(held)] == ["unresolved", "unresolved"]
-    assert [(one.user, one.line) for one in held.possible_callers("lib.py::Client.__exit__")] == [("run", 4)]
+    assert implied(held) == []
+    assert held.possible_callers("lib.py::Client.__exit__") == ()
 
 
 def test_a_class_itself_managed_runs_none_of_its_own_methods() -> None:
@@ -235,45 +236,42 @@ def test_a_target_bound_to_what_it_names_is_read_once_at_each_line(line: str) ->
     assert time.process_time() - began < 1.0
 
 
-#: A class with `__enter__` and `__exit__` made a function `contextlib` gives a context manager of its own, each way to
-#: write it.
+#: A function `contextlib` gives a context manager of its own, in place of the class `lock`, each way to write it; and
+#: each way to hold what its call gives.
 GENERATED = {
-    "from contextlib import contextmanager\n@contextmanager\ndef lock():\n    yield Held()\n": "lock()",
-    "import contextlib as c\n@c.contextmanager\ndef lock():\n    yield Held()\n": "lock()",
-    "import contextlib\nclass Shop:\n    @staticmethod\n    @contextlib.contextmanager\n    def lock():\n"
-    "        yield Held()\n": "Shop.lock()",
+    "its name": "from contextlib import contextmanager\n@contextmanager\ndef lock():\n    yield Held()\n",
+    "a module's alias": "import contextlib as c\n@c.contextmanager\ndef lock():\n    yield Held()\n",
+    "another name": "from contextlib import contextmanager as cm\n@cm\ndef lock():\n    yield Held()\n",
+    "a star import": "from contextlib import *\n@contextmanager\ndef lock():\n    yield Held()\n",
+    "one a platform": "import sys\nfrom contextlib import contextmanager\nif sys.platform == 'win32':\n"
+    "    @contextmanager\n    def lock():\n        yield Held()\n"
+    "else:\n    @contextmanager\n    def lock():\n        yield Held()\n",
+}
+HOLDING = {
+    "a call": "def run():\n    with lock() as one: return one.go()\n",
+    "a local": "def run():\n    held = lock()\n    with held as one: return one.go()\n",
+    "an attribute": "class User:\n    def __init__(self): self.lock = lock()\n    def go(self):\n"
+    "        with self.lock as one: return one.go()\ndef run(): return User().go()\n",
+    "a helper": "def get(): return lock()\ndef run():\n    with get() as one: return one.go()\n",
 }
 
 
-@pytest.mark.parametrize(("head", "item"), GENERATED.items(), ids=["its name", "a module's alias", "a static method"])
-def test_a_with_over_a_function_contextlib_makes_a_context_manager_runs_none_of_the_repository_s(
-    head: str, item: str
-) -> None:
-    """Review round 1 of 0.5.6: such a `with` was named broken where the class before it was a context manager here, and
-    was a false lead to each `__exit__` near it. What it yields is of no class known, so its call stays a lead."""
+@pytest.mark.parametrize("use", HOLDING.values(), ids=HOLDING)
+@pytest.mark.parametrize("head", GENERATED.values(), ids=GENERATED)
+def test_a_class_made_a_function_contextlib_makes_a_context_manager_breaks_no_with(head: str, use: str) -> None:
+    """Review rounds 1 and 2 of 0.5.6: each way round 1's reading of the decorator missed was named broken. What it
+    yields is of no class known, so its call stays a lead."""
     held = "class Held:\n    def go(self): return 'went'\n"
     kept = "class lock(Held):\n    def __enter__(self): return self\n    def __exit__(self, *a): pass\n"
-    base = f"{held}{kept}class Shop:\n    lock = lock\n"
-    use = f"def run():\n    with {item} as one:\n        return one.go()\n"
-    for text in (base + use, held + head + use):
+    for text in (held + kept + use, held + head + use):
         ran: dict = {}
         exec(text, ran)
         assert ran["run"]() == "went"
-    after = graph({"a.py": held + head + use})
-    assert [(one.name, one.status) for one in after.uses if one.user == "run" and "__" in one.name] == []
-    assert [one.user for one in after.possible_callers("a.py::Held.go")] == ["run"]
-    assert diff(graph({"a.py": base + use}), after).broken_uses == ()
-
-
-def test_a_decorator_here_named_as_contextlib_s_leaves_the_with_a_lead() -> None:
-    text = "def contextmanager(f): return f\n@contextmanager\ndef lock(): return Lock()\nclass Lock:\n"
-    text += (
-        "    def __enter__(self): return self\n    def __exit__(self, *a): pass\ndef run():\n    with lock(): pass\n"
-    )
-    held: dict = {}
-    exec(text, held)
-    held["run"]()
-    assert [one.user for one in graph({"a.py": text}).possible_callers("a.py::Lock.__exit__")] == ["run"]
+    before, after = graph({"use.py": held + kept + use}), graph({"use.py": held + head + use})
+    assert [one.name.rpartition(".")[2] for one in implied(before)] == ["__enter__", "__exit__"]
+    assert implied(after) == []
+    assert after.possible_callers("use.py::Held.go") != ()
+    assert diff(before, after).broken_uses == ()
 
 
 def test_a_plain_function_a_class_body_calls_gives_what_it_is_given_never_the_class_s_object() -> None:

@@ -730,20 +730,14 @@ def test_a_with_in_a_consumer_calls_the_enter_and_exit_of_another_repository(tmp
     assert [one.definition for part in found.repos for one in part.definitions] == [held]
 
 
-def test_a_with_over_another_repository_s_object_of_no_class_known_is_counted_as_its_call_is(tmp_path: Path) -> None:
-    """Review round 1 of 0.5.6: the consumer's own graph keeps no record of such a `with`, which it finds outside, and
-    the answer about `Lock.__exit__` said nothing of it, where `HELD.go()` was counted."""
+def test_a_base_s_optional_hook_another_repository_defines_is_counted(tmp_path: Path) -> None:
+    """Review round 2 of 0.5.6: the base's own graph sees no subclass that defines `setup`, and dropped the call."""
     editable(tmp_path)
-    lock = (
-        "class Lock:\n    def __enter__(self): return self\n    def __exit__(self, *a): pass\n    def go(self): pass\n"
-    )
-    lock += "def pick(kinds): return kinds[0]()\nHELD = pick([Lock])\n"
-    hold = "from shared.lock import HELD\n\n\ndef hold():\n    with HELD:\n        HELD.go()\n"
-    write(tmp_path, {"shared/src/shared/lock.py": lock, "service/service/held.py": hold})
-    workspace = Workspace.open(tmp_path)
-    for name in ("__exit__", "go"):
-        unknown = callers(workspace, f"shared/src/shared/lock.py::Lock.{name}").unknown
-        assert [one.where for one in unknown if f"HELD.{name}" in one.detail] == ["service"]
+    base = "class Base:\n    def go(self): return getattr(self, 'setup', lambda: 0)()\n"
+    child = "from shared.base import Base\n\n\nclass Child(Base):\n    def setup(self): return 1\n"
+    write(tmp_path, {"shared/src/shared/base.py": base, "service/service/child.py": child})
+    found = callers(Workspace.open(tmp_path), "service/service/child.py::Child.setup")
+    assert [one.where for one in found.unknown if "self.setup" in one.detail] == ["shared"]
 
 
 def test_a_special_method_python_runs_by_itself_says_so_where_no_code_names_it(tmp_path: Path) -> None:
@@ -759,7 +753,10 @@ def test_a_special_method_python_runs_by_itself_says_so_where_no_code_names_it(t
 
     ends = "one/shop.py::Shop.__len__"
     assert said(callers(workspace, ends).unknown) == [ends]
-    for read in ("Shop.__init__", "Shop.__exit__", "Shop"):
+    assert "a `with` over an object whose class nothing says" in render.callers(
+        callers(workspace, "one/shop.py::Shop.__exit__")
+    )
+    for read in ("Shop.__init__", "Shop"):
         assert said(callers(workspace, f"one/shop.py::{read}").unknown) == []
     assert "Python may run __len__ where no code names it" in render.callers(callers(workspace, ends))
     assert said(impact(workspace, {"one": ["shop.py"]}, symbols=["shop.py::Shop.__len__"]).unknown) == [ends]

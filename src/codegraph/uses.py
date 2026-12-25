@@ -201,7 +201,7 @@ class RawUse:
     #: once `link` reads the members (codegraph 0.5.0, amb #1271).
     on: str = ""
     #: A call the code does not write but Python runs, a `with`'s `__enter__` and `__exit__` (`_Walk._managed`): kept
-    #: only where a definition here may be what runs, or nothing says what does (`link._Uses.of`).
+    #: only where a class here is known to be the item's (`link._Uses._implied`).
     implied: bool = False
 
 
@@ -1095,9 +1095,8 @@ class _Walk:
         end = node.end_lineno or node.lineno
         shape: _Shape = (_arguments(node), end, "")
         if type(func) is ast.Call and (held := _getattr(func)) is not None:  # `getattr(x, "m")(...)`, called
-            chain, rest, lenient = held
-            called: _Shape = (shape[0], end, lenient)
-            self._load(scope, chain, node.lineno, "call", user, ".".join(chain), call=True, shape=called)
+            chain, rest, _lenient = held  # a call given a default is kept as written, a limit (`_getattr`)
+            self._load(scope, chain, node.lineno, "call", user, ".".join(chain), call=True, shape=shape)
             self._push(rest, scope, user, False)
         else:
             self._reach(func, scope, user, "call", shape)
@@ -3009,7 +3008,10 @@ def _getattr(node: ast.expr) -> tuple[tuple[str, ...], list[ast.expr], Literal["
     """`getattr(x, "m")` or `hasattr`, `x` a dotted name and `"m"` a name: the member as a chain, the arguments left to
     read (a default), and `lenient` where the call runs though the member is missing: `hasattr`, or `getattr` given a
     default (never a star's, which may be empty). The graph holds no source text, so a string that is no name is never
-    one."""
+    one. A limit, named: what a `getattr` given a default gives, called on the spot, `getattr(x, "m", default)()`, is
+    the call `x.m()`, a lead where nothing here defines `m`, and broken in `diff` once `m` is gone, though Python calls
+    the default: whether a subclass, a proxy or another repository answers `m` is not told apart (review rounds 1 and 2
+    of 0.5.6; measured on 2026-12-25: one such call in eleven code bases)."""
     if not (isinstance(node, ast.Call) and _last(node.func) in _READERS and len(node.args) >= 2):
         return None
     held, name = _chain(node.args[0]), _identifier(node.args[1])

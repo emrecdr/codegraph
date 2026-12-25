@@ -284,8 +284,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   fake)`), `unresolved` where renamed, and no use where the patch says `create=True` or `raising=False` and only the
   target's last part is missing, as it then runs. A `with` statement's item gives the two calls Python makes (0.5.6):
   `lock.__enter__` with no arguments and `lock.__exit__` with three (`__aenter__` and `__aexit__` for `async with`), by
-  the item as written, at its line, on its object; `unresolved` where nothing says what the item is, and no record
-  where what runs is outside the repository, as for a call of a function `contextlib.contextmanager` decorates. A use through a `missing` import is `missing` too, reaching that file.
+  the item as written, at its line, on its object; `unresolved` where the item's class is one here that lacks the
+  method, and no record where what runs is outside the repository or nothing says what the item is, a limit. A use through a `missing` import is `missing` too, reaching that file.
   A call's `arguments` (0.5.0) are each as written, in order, `""` positional, the keyword's name, `*` for `*x`, `**`
   for `**x` (`f(1, x, key=2, **opts)` gives `("", "", "key", "**")`), none on any other kind; `last`, the use's last
   line, a call's to the end of its arguments, 0 only in a record a caller builds. Uses alike in every field at one place
@@ -404,8 +404,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   import of it that runs at its top: one under `if TYPE_CHECKING:` or in a function binds nothing for an importer).
   Python raises there: AttributeError, ImportError, NameError, or pytest's "fixture not found" for each test requesting
   a renamed fixture. A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`, is no use once
-  it is gone, so never broken (0.5.6), nor is a call of one, `getattr(m, "old", default)()`, but where a subclass here
-  or a `__getattr__` may still answer it. A limit, named: an import a `try:` around it catches (`except ImportError:`) is
+  it is gone, so never broken (0.5.6); called on the spot, `getattr(m, "old", default)()`, it is listed as `m.old()`
+  is, a limit. Another limit, named: an import a `try:` around it catches (`except ImportError:`) is
   listed as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does.
   A use of a member of a class the change removes, gone at its head path too, is none where a class
   at the head defines a member of that name, or the removed class had a base outside, which may: the class renamed, an
@@ -914,7 +914,7 @@ contextlib.closing(x) as y` binds, `x` (as `with y as z` does, `y = closing(x)`)
 file imports it, of no class known where a class here defines `__copy__` (`__deepcopy__`), `__reduce_ex__` or
 `__reduce__` or the argument is not read, never outside; a member `getattr(x, "m")` names, and one `hasattr(x, "m")`
 asks for or `getattr(x, "m", default)` reads only where its module or its object's class may hold it, as Python answers
-False or gives the default (0.5.6; called, a lead unless `x` is known to lack it); a patch's target, a `read` of
+False or gives the default (0.5.6; called on the spot, `getattr(x, "m", default)()` is the call `x.m()`); a patch's target, a `read` of
 what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
 `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members), or
 of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names, read
@@ -925,8 +925,8 @@ module binds no way, or a class here does not define, is kept, `unresolved`, as 
 no use, where only the target's last part is missing. Past a function or a variable a name stops there where its value's
 class is not read as above, so a use reaches the deepest definition it can. A member no class here defines is outside
 the repository where a base is, as Python finds it there; unresolved otherwise. Of the special methods Python runs where
-no code names them, a call of a class (`__init__`, `__new__`) and a `with` (`__enter__`, `__exit__` and their async kin)
-are read; a limit, named: an operator (`a == b`), a loop (`__iter__`), a builtin (`len(shop)`) and a call of an object
+no code names them, a call of a class (`__init__`, `__new__`) and a `with` over an object of a class known here
+(`__enter__`, `__exit__` and their async kin) are read; a limit, named: a `with` over any other object, an operator (`a == b`), a loop (`__iter__`), a builtin (`len(shop)`) and a call of an object
 (`shop(1)`, kept as a call no graph resolves) are not, so such a method's `callers` are only those that name it
 (measured
 on 2026-12-25 against the calls that ran in five projects' tests: 0 to 2 more calls in each of the owner's
@@ -1263,7 +1263,8 @@ no graph follows; never the read half of a call written past it (`chunk.cache_cl
 Where the tests are left out and only they call it, the answer says so (`No caller outside the tests, 2 in them; ask
 with tests for theirs.`), counted in `Callers.test_callers`. Where the definition is a special method Python runs with
 no code naming it (`__len__` for `len(shop)`, `__eq__`, `__call__`), `callers` and `impact` by definition say so in what
-the answer is at least of (0.5.6), as codegraph reads such a run only for a call of a class and a `with`.
+the answer is at least of (0.5.6), as codegraph reads such a run only for a call of a class and a `with`
+over an object whose class it knows; `__exit__` and its kin are said so too, for a `with` over any other object.
 
 `callees` answers the other way: what a definition's code (or a file's, a folder's, a repository's) calls, directly or
 on down (`transitive`, `max_depth`), across repositories, a call of a class running its `__init__`, and a dispatching

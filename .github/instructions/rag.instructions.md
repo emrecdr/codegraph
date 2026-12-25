@@ -88,7 +88,8 @@ applyTo: "src/codegraph_rag/**/*.py"
   `PossibleCall`; never an edge, never a caller nor a callee. Which call is named like a definition is codegraph's rule
   (`model._written_as`, `_called_name`, the core's `possible_callers`), never a copy here; which files are looked in
   stays this package's. A special method asked of that Python runs where no code names it, and codegraph does not read
-  (`__len__`, `__eq__`), is said in the "at least" (`calls.unwritten`; its `_RUNS_READ` names those codegraph reads). A use that reads the asked definition as a value (a patch's target among them, which no record
+  (`__len__`, `__eq__`), is said in the "at least" (`calls.unwritten`), and so is
+  `__exit__` and its kin, which a `with` over an object of no class known runs unread. A use that reads the asked definition as a value (a patch's target among them, which no record
   marks, so said "read as a value, not called (passed on, kept, compared or patched)", review round 2 of 0.4.1) is
   listed apart from its callers (`Callers.values`), never a caller, nor the read half of a call written past it
   (`f.cache_clear()`, its call resolved nowhere or outside, or `Made()` of a type alias, its call reaching another definition, review

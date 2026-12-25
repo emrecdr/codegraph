@@ -358,9 +358,7 @@ def test_a_patch_told_to_create_or_not_to_raise_is_not_broken_where_its_target_i
 ASKED = {
     "hasattr(lib, 'old')": False,
     "getattr(lib, 'old', None)": False,
-    "getattr(lib, 'old', print)()": False,
     "hasattr(repo, 'old')": False,
-    "getattr(repo, 'old', print)()": False,
     "hasattr(ENGINE, 'old')": False,
     "getattr(lib, 'old')": True,
     "getattr(lib, 'old')()": True,
@@ -401,12 +399,14 @@ def test_a_name_asked_of_another_module_s_value_reads_the_value_and_never_its_cl
     assert held == [("lib.ENGINE", "lib.py::ENGINE")]
 
 
-def test_a_call_of_a_name_asked_for_with_a_default_stays_a_lead_where_its_object_is_not_known() -> None:
-    """Nothing says the object lacks it, so the call is kept, unresolved, as `x.old()` is."""
-    lib = "class Repo:\n    def old(self): pass\n"
-    use = "import lib\ndef run(x): return getattr(x, 'old', print)()\ndef main(): run(lib.Repo())\n"
-    held = graph({"lib.py": lib, "use.py": use})
-    assert [(one.path, one.line) for one in held.possible_callers("lib.py::Repo.old")] == [("use.py", 2)]
+@pytest.mark.parametrize("held", ["lib", "lib.Repo()"])
+def test_a_call_of_what_getattr_gives_is_the_call_written_out_a_limit(held: str) -> None:
+    """Python calls the default once `old` is gone, and `diff` names the call broken, as it names `x.old()`."""
+    lib = "class Repo:\n    def old(self): pass\ndef old(): pass\n"
+    use = f"import lib\ndef run():\n    x = {held}\n    return getattr(x, 'old', print)()\n"
+    use = use.replace("    x = lib\n", "").replace("getattr(x,", "getattr(lib,") if held == "lib" else use
+    delta = diff(*changed({"lib.py": lib, "use.py": use}, {"lib.py": "class Repo: pass\n"}))
+    assert [one[:2] for one in uses_of(delta)] == [("use.py", "run")]
 
 
 def test_a_use_a_change_binds_by_an_import_of_a_module_outside_is_never_broken() -> None:
@@ -657,6 +657,23 @@ HOOKS = {
         "Repo.save",
         "run",
     ),
+    "a hook a subclass answers by __getattr__": (
+        "class Repo:\n    def save(self): return 'ran'\n"
+        "class Base:\n    def go(self): return getattr(self, 'save', lambda: None)()\n"
+        "class Child(Base):\n    def __getattr__(self, name): return getattr(Repo(), name)\n"
+        "def run(): return Child().go()\n",
+        "Repo.save",
+        "Base.go",
+    ),
+    **{
+        f"a hook a subclass of one of two defines, {union}": (
+            "class A: pass\nclass B: pass\nclass C(B):\n    def setup(self): return 'ran'\n"
+            f"def go(x: {union}): return getattr(x, 'setup', lambda: None)()\ndef run(): return go(C())\n",
+            "C.setup",
+            "go",
+        )
+        for union in ("A | B", "B | A")
+    },
 }
 
 
@@ -664,25 +681,28 @@ HOOKS = {
 def test_a_call_asked_for_by_a_string_stays_a_lead_where_its_object_may_hold_the_member(
     text: str, ran: str, caller: str
 ) -> None:
-    """Review round 1 of 0.5.6: each lost its record, as if the object were known to lack the member."""
+    """Review rounds 1 and 2 of 0.5.6: each lost its record, as if the object were known to lack the member."""
     held: dict = {}
     exec(text, held)
     assert held["run"]() == "ran"
     assert [one.user for one in graph({"m.py": text}).possible_callers(f"m.py::{ran}")] == [caller]
 
 
-#: What binds `name` in a module only as its code runs, in place of a `def name`.
-RUNNING = ["for name in [print]: pass\n", "for one in ['name']: globals()[one] = print\n"]
+#: What may bind `old` in a module only as its code runs, beside or in place of its `def old`.
+RUNNING = {"a loop": "for old in [print]: pass\n", "globals()": "def other(): return globals()\n"}
 
 
-@pytest.mark.parametrize("bound", RUNNING, ids=["a loop", "globals()"])
-def test_a_name_a_module_binds_as_its_code_runs_and_asked_for_by_a_string_is_a_use_of_the_module(bound: str) -> None:
+@pytest.mark.parametrize("bound", RUNNING.values(), ids=RUNNING)
+def test_a_name_asked_for_by_a_string_is_never_broken_where_its_module_may_bind_it_as_it_runs(bound: str) -> None:
+    """Review round 2 of 0.5.6: read as a use of the module's file, as round 1 had it, each was named broken."""
+    use = "import lib\ndef run(): return hasattr(lib, 'old'), getattr(lib, 'old', None)\n"
     module = types.ModuleType("lib")
     exec(bound, module.__dict__)
-    assert module.name is print
-    use = "import lib\ndef run(): return hasattr(lib, 'name'), getattr(lib, 'name', None)()\n"
-    held = [one for one in graph({"lib.py": bound, "use.py": use}).uses if one.user == "run"]
-    assert {(one.name, one.kind, one.status, one.target) for one in held} == {
-        ("lib.name", "read", "local", "lib.py"),
-        ("lib.name", "call", "local", "lib.py"),
-    }
+    exec(use.replace("import lib\n", ""), ran := {"lib": module})
+    ran["run"]()
+    before, after = (
+        graph({"lib.py": f"def old(): pass\n{bound}", "use.py": use}),
+        graph({"lib.py": bound, "use.py": use}),
+    )
+    assert diff(before, after).broken_uses == ()
+    assert [one.name for one in after.uses if one.user == "run"] == []

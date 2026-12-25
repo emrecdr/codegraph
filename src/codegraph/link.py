@@ -1245,12 +1245,6 @@ _GUARDED: _Reach = ("unresolved", _GUARD, "", (), False)
 _MARKED = (_GUARD, _OWN_REACH[1])
 #: The kinds of definition whose call gives what their declared return names (`_Uses._value`).
 _CALLABLE = frozenset({"function", "method"})
-#: The standard library's decorators that make a generator function give a context manager of its own
-#: (`_Uses._generated`), by their dotted names, and by their last ones; and those that may stand around one, which leave
-#: what its call gives.
-_GENERATORS = frozenset({"contextlib.contextmanager", "contextlib.asynccontextmanager"})
-_GENERATING = frozenset(one.rpartition(".")[2] for one in _GENERATORS)
-_BINDING = frozenset({"staticmethod", "classmethod", "abstractmethod", "override", "final"})
 #: What `_Uses._value` and `_attribute` give: a class's id (one outside the repository by its name after
 #: `_OUTSIDE_CLASS`, `_class_of`) and whether a subclass's object may be it, or None.
 _Typed = tuple[str, bool] | None
@@ -1357,14 +1351,6 @@ class _Uses:
             for one in held.types:
                 self.typed.setdefault(f"{path}::{one.owner}", []).append((path, one))
         self.values: dict[str, _Typed] = {}
-        #: Each function whose outermost decorator is named as `contextlib.contextmanager` is, with its file and the
-        #: decorator as written (`_generated`).
-        self.generators: dict[str, tuple[str, str]] = {}
-        for path, held in index.facts.items():
-            for shape in held.shapes:
-                names = [one.name for one in shape.decorators if one.name.rpartition(".")[2] not in _BINDING]
-                if names and names[0].rpartition(".")[2] in _GENERATING and not shape.again:
-                    self.generators[f"{path}::{shape.qualname}"] = (path, names[0])
         #: The classes each type alias names, by the alias's id (`_aliased`), and whether one is being read now
         #: (`naming`), when no variable's value is read on the way: a chain is read by `_aliased`'s own stack.
         self.aliases: dict[str, tuple[tuple[str, bool], ...]] = {}
@@ -1497,7 +1483,7 @@ class _Uses:
         if passed:
             rows += [(*head[:3], _written_up_to(raw.name, left), *_READ, one, (), False) for one, left in passed]
         rows = self._let_be(path, raw, rows) if raw.lenient else rows
-        rows = _implied(rows, on) if raw.implied else rows
+        rows = self._implied(path, raw, rows, on) if raw.implied else rows
         self.told, self.marked = on, guarded
         return rows
 
@@ -1525,37 +1511,36 @@ class _Uses:
         `hasattr`, or a `getattr` given a default: no use where only its last part is missing, as it runs, its rows
         `unresolved` dropped; kept where a part before it, its owner, is missing too, as mock and pytest import or read
         that whatever they are told, and Python reads it first, and raise AttributeError or ImportError (review round 1
-        of 0.4.1, pytest 9.2 and CPython 3.14). A call, `getattr(x, "m", default)()`, stays one no graph resolves, a
-        lead (`Graph.possible_callers`), but where `x` is known to lack `m` (`_lacks`)."""
+        of 0.4.1, pytest 9.2 and CPython 3.14)."""
         if not any(one[5] == "unresolved" for one in rows) or not (raw.members or len(raw.chain) > 1):
             return rows
-        held: list[_Reach] = []
         # the owner is the object, which exists (review rounds 2 and 4 of 0.5.1; `passed`, `cast(Repo, x)`'s object,
         # review round 1 of 0.5.2: read with no member, `build` raised IndexError)
         if len(raw.members) != 1 or raw.root not in ("parameter", "candidates", "passed"):
             owner = replace(raw, members=raw.members[:-1]) if raw.members else replace(raw, chain=raw.chain[:-1])
-            held = self._reach(path, owner)
-        if any(one[0] == "unresolved" for one in held):
-            return rows
-        if raw.kind == "call" and not self._lacks(path, raw, any(one[1] and not one[2] for one in held)):
-            return rows
+            if any(one[0] == "unresolved" for one in self._reach(path, owner)):
+                return rows
         return [one for one in rows if one[5] != "unresolved"]
 
-    def _lacks(self, path: str, raw: RawUse, module: bool) -> bool:
-        """Whether what a `getattr(x, "m", default)()` asks is known to lack `m`, read as a patch's target is
-        (`strict`): `x` a `module` that binds the name no way, or of a class here that defines no such member, nor
-        answers it as the code runs (`_late`), nor, where a subclass's object may be it, has a class below that defines
-        it. Else the call is a lead: of an object of no class known, `getattr(self.client, "close", None)()`, of a
-        proxy, and of a base's optional hook, `getattr(self, "setup", default)()`, which runs the subclass's (review
-        round 1 of 0.5.6: each lost its record, CPython 3.14)."""
-        name = (raw.members or raw.chain)[-1]
-        asked = self._reach(path, replace(raw, patcher=("getattr",)), read=True)
-        for status, _file, stop, _candidates, dispatch in asked:
-            if status != "unresolved" or not (self.kinds.get(stop) == "class" if stop else module):
-                return False
-            if dispatch and any(self.graph.lookup(cls, name) for cls in self.graph._subclasses(stop)):
-                return False
-        return bool(asked)
+    def _lacking(self, path: str, raw: RawUse) -> _Reach | None:
+        """The stop at the class of the object a use names a member of, where that class is known and lacks the member,
+        read as a patch's target is (`strict`); None where nothing says what the object is, or it may answer the member
+        as the code runs (`_late`)."""
+        asked = self._reach(path, replace(raw, patcher=("",)), read=True)
+        return next((one for one in asked if _past(one) and self.kinds.get(one[2]) == "class"), None)
+
+    def _implied(self, path: str, raw: RawUse, rows: list[tuple], on: str) -> list[tuple]:
+        """The rows of a call the code does not write (`RawUse.implied`): the calls alone, as the item a `with` manages
+        is read by its own record, and those a class here answers: none outside the repository, and none where nothing
+        says what the item is, a limit codegraph_rag's answers name (`calls.unwritten`). Kept unresolved, such a call
+        was a lead to every `__exit__` near it, and a class made a `@contextmanager` function left each `with` over it
+        broken in `diff`, though CPython 3.14 runs it (review rounds 1 and 2 of 0.5.6). A class here that lacks the
+        method is known, so its call stays, unresolved (codegraph 0.5.6, amb #1583, #1585). Python looks the method up
+        on the object's class, so a class itself managed, `with Repo:`, runs none of its own: unresolved (TypeError)."""
+        calls = [one for one in rows if one[4] == "call" and one[5] != "external"]
+        if any(one[5] == "unresolved" for one in calls) and self._lacking(path, raw) is None:
+            return []
+        return [(*one[:5], *_NOWHERE) for one in calls] if on == "class" else calls
 
     def _reach(self, path: str, raw: RawUse, *, read: bool = False) -> list[_Reach]:
         """What a use reaches; `read` for a member read, not called: an object's (`_object`), or past a variable a
@@ -1916,17 +1901,8 @@ class _Uses:
                 return self._members(here, rest, strict=strict, read=read)
             if not rest or not self.index.facts[here].file.parsed:
                 return [("local", here, "", (), False)]
-            loose = lenient and self._binds_as_it_runs(here, rest[0])
-            place = self._in_module(here, rest, strict=strict or (lenient and not loose))
+            place = self._in_module(here, rest, strict=strict or lenient)
         return [_NOWHERE]
-
-    def _binds_as_it_runs(self, path: str, name: str) -> bool:
-        """Whether a module may bind `name` only as its code runs, as `_may_bind` asks of an import: a loop's or a
-        `with`'s target, or a text naming `globals()` and its kin. A `hasattr(lib, "on_start")` is then a use of the
-        module's file, as `lib.on_start` is (review round 1 of 0.5.6). Never a package's `__init__.py` for being one,
-        nor a dunder: `getattr(lib, "__version__", None)` is no use once the name is gone."""
-        held = self.index.facts[path]
-        return held.dynamic or name in held.loose
 
     def _in_module(self, path: str, rest: tuple[str, ...], *, strict: bool = False) -> _Place | _Reach:
         """A module's name, as an importer of it reads it (`_follow`), else its package's submodule of that name; else
@@ -2025,23 +2001,10 @@ class _Uses:
         itself = _ITSELF if on == "class" else "" if on == "object" else _EITHER  # what the bindings say (uses.py)
         if self.kinds.get(cls) == "variable" and (aliased := self._aliased(cls)):  # a type alias's class (uses.py)
             return self._through_alias(aliased, itself, members, dispatch, strict=strict, read=read)
-        if self._generated(cls):  # contextlib's object: what its `__enter__` gives is what the function yields
-            return nowhere if members[0] in ENTERING else [_OUTSIDE]
         if self.kinds.get(cls) != "class":  # a function's declared return, its object's class (`_value`)
             typed = self._value(cls) if self.kinds.get(cls) in _CALLABLE else None
             return nowhere if typed is None else self._on(typed, members, strict=strict, read=read)
         return self._on((f"{itself}{cls}", dispatch), members, strict=strict, read=read)
-
-    def _generated(self, symbol: str) -> bool:
-        """Whether a function's call gives `contextlib`'s own object: its outermost decorator, past `staticmethod` and
-        its kin, is `contextlib.contextmanager` or `asynccontextmanager` by the file's imports. A `with` over it runs
-        contextlib's `__enter__` and `__exit__`, outside the repository (review round 1 of 0.5.6: read as calls no
-        graph resolves, a class made such a function left each `with` over it broken in `diff`, where CPython 3.14 runs
-        it)."""
-        if (held := self.generators.get(symbol)) is None:
-            return False
-        path, name = held
-        return bool(self._called(path, tuple(name.split(".")), _GENERATORS))
 
     def _through_alias(
         self,
@@ -2562,15 +2525,6 @@ def _past_rows(head: tuple, reached: list[_Reach]) -> list[tuple]:
         return [(*head, *_as_read(one)) for one in reached]
     reads = [(*head[:4], "read", *_as_read(one)) for one in reached]
     return reads + [(*head, one[0], "", "", (), False) for one in reached]
-
-
-def _implied(rows: list[tuple], on: str) -> list[tuple]:
-    """The rows of a call the code does not write (`RawUse.implied`): the calls alone, as the item a `with` manages is
-    read by its own record, and none outside the repository, which says nothing the code does (codegraph 0.5.6, amb
-    #1583, #1585). Python looks the method up on the object's class, so a class itself managed, `with Repo:`, runs none
-    of its own: unresolved (CPython 3.14: TypeError)."""
-    calls = [one for one in rows if one[4] == "call" and one[5] != "external"]
-    return [(*one[:5], *_NOWHERE) for one in calls] if on == "class" else calls
 
 
 def _placed(found: _Found, rest: tuple[str, ...]) -> _Place:

@@ -5183,18 +5183,8 @@
       },
       "reads": {
         "use.py::loose": {
-          "client.__enter__": [
-            [
-              "unresolved",
-              ""
-            ]
-          ],
-          "client.__exit__": [
-            [
-              "unresolved",
-              ""
-            ]
-          ]
+          "client.__enter__": [],
+          "client.__exit__": []
         }
       }
     },

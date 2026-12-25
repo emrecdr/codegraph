@@ -28,7 +28,6 @@ from codegraph import FileFacts, Graph, Import, Use, build
 from codegraph.extract import extract
 from codegraph.model import _MAY_NAME_FILE as MAY_NAME_FILE  # the statuses of a record that may reach a file here
 from codegraph.model import stem_of
-from codegraph.uses import MANAGED  # the methods a `with` runs
 
 from .model import Finding, Link, Pin, Repo, repo_of
 
@@ -194,10 +193,7 @@ def _crossing_uses(consumer: str, own: Graph, both: Graph) -> tuple[Use, ...]:
     decorator its own graph found outside, and that the build with its dependencies resolves nowhere, is kept too: it
     went into another repository and past what it reaches there (`ORDER.total()` on a dependency's module object, a
     read of `ORDER` beside it), so it is a call no graph resolves, which `callers` counts and lists as a possible call,
-    never one outside the workspace (an outside report on 0.4.1). So is what a `with` runs, `ORDER.__exit__`, of which
-    a graph keeps no record where it is outside (codegraph's `link._implied`): one the consumer's own graph lacks is one
-    it found so (review round 1 of 0.5.6: the `with` was in no answer about `Lock.__exit__`, nor in what one is at least
-    of)."""
+    never one outside the workspace (an outside report on 0.4.1)."""
     prefix = f"{consumer}/"
     alone: dict[tuple[str, str, int, str, str], set[str]] = defaultdict(set)
     for one in own.uses:
@@ -210,8 +206,7 @@ def _crossing_uses(consumer: str, own: Graph, both: Graph) -> tuple[Use, ...]:
         if not own_status <= _OUTSIDE:
             continue  # the repository's own answer stands
         crosses = any(repo_of(other) != consumer for other in (one.target, one.symbol, *one.candidates) if other)
-        outside = own_status == {"external"} or (not own_status and one.name.rpartition(".")[2] in MANAGED)
-        if crosses or (_called_nowhere(one) and outside):
+        if crosses or (_called_nowhere(one) and own_status == {"external"}):
             found.append(one)
     return tuple(sorted(found))
 

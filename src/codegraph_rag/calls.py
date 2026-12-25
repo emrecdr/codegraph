@@ -453,20 +453,23 @@ def elsewhere(refs: Sequence[Ref], where: str, then: str) -> list[Finding]:
     return found
 
 
-#: The special methods whose runs codegraph reads, though no code names them: a class's call's, and a `with`'s.
-_RUNS_READ = MANAGED.union(MAKERS)
+#: How Python runs a special method no code names, that codegraph does not read; what a `with` runs it reads where the
+#: item's class is known, and `__init__` and `__new__` at each call of their class (`MAKERS`).
+_UNWRITTEN = "an operator, a loop, a builtin or a call of the object"
+_MANAGED = "a `with` over an object whose class nothing says"
 
 
 def unwritten(index: UseIndex, asked: Iterable[str]) -> list[Finding]:
     """A finding for each special method asked of that Python runs where no code names it, `len(shop)` its `__len__`,
     `shop == other` its `__eq__`, `shop(1)` its `__call__`: codegraph reads none of those (measured on 2026-12-25: 0 to
-    2 more calls a home repository), so "0 caller(s)" read as code nothing runs."""
+    2 more calls a home repository), nor a `with` over an object of no class known (its review round 2 of 0.5.6), so "0
+    caller(s)" read as code nothing runs."""
     found = []
     for one in sorted(asked):
         name = name_of(one).rpartition(".")[2]
-        special = len(name) > 4 and name.startswith("__") and name.endswith("__") and name not in _RUNS_READ
+        special = len(name) > 4 and name.startswith("__") and name.endswith("__") and name not in MAKERS
         if special and index.kinds.get(one) in ("method", "function"):
-            how = "an operator, a loop, a builtin or a call of the object"
+            how = _MANAGED if name in MANAGED else _UNWRITTEN
             detail = f"Python may run {name} where no code names it ({how}), which codegraph does not read"
             found.append(Finding("unresolved", one, 0, detail))
     return found
