@@ -310,7 +310,8 @@ by patching it under CPython.
   `staticmethod`, `classmethod`,
   `functools.cache`/`lru_cache`, no generator or coroutine, a name bound once; a method's not read, a limit), read with
   an explicit stack (`link._Uses._settle`), a function or a method defined several times only where each definition
-  gives the class, one not read `unknown`, never silent (`uses._Walk._every_return`, 0.5.6), a fixture's declared value
+  gives the class, one not read `unknown`, never silent (`uses._Walk._every_return`, 0.5.6;
+  none where something but a definition binds the name too, `make = other`), a fixture's declared value
   or, undeclared, what it returns or yields (none
   where pytest may pass a value not read: a `pytest_generate_tests` hook, a `parametrize` mark whose names are not read,
   review round 1 of 0.5.0), a module's object one constructor makes once at its top (Graphify's guards), a loop's

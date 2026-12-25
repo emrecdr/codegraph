@@ -410,8 +410,9 @@ empty): a patch's target, checked by patching it under CPython.
   defined several times, only where each definition gives the class (`uses._Walk._every_return`, codegraph 0.5.6: one
   whose return is not read is `unknown`, never silent, as click's `convert_type` read its first overload's class where
   the last definition returned another, found by comparing the graph with the calls that ran in its tests; a definition
-  after its `@overload` stubs is declared by them, and one that gives only None is no evidence, `_gives_none`); a
-  method's undeclared
+  after its `@overload` stubs is declared by them, and one that gives only None is no evidence, `_gives_none`), and
+  none where something but a definition binds the module's name too (`make = other`; so is `make = cache(make)`, a
+  limit); a method's undeclared
   return is not read (a limit: an override may return another, `return self` among them); a value's class read through
   another's, as deep as the code goes, with an explicit stack (`link._Uses._settle`: the prototype's recursion raised
   RecursionError at 500 helpers), a reading that waits on a value not read yet keeping nothing (`_once`); a builtin

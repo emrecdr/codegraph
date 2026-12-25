@@ -5,6 +5,7 @@ the shape missed most often. Each answer here is checked against what CPython ru
 from __future__ import annotations
 
 import sys
+import time
 import types
 
 import pytest
@@ -200,7 +201,7 @@ def test_a_method_declared_to_return_its_first_parameter_s_type_variable_returns
 #: `go` on what it gives: the status, and what the member was looked up on.
 FIRST = {
     "@classmethod\n    def make[T](cls: type[T]) -> T: return cls()": ("Shop.make().go()", "local", "object"),
-    "@classmethod\n    def make[T](cls: T) -> T: return cls": ("Shop.make()().go()", "unresolved", ""),
+    "@classmethod\n    def make[T](cls: T) -> T: return cls": ("Shop.make().go(Shop())", "unresolved", ""),
     "@staticmethod\n    def make[T](x: T) -> T: return x": ("Shop.make(Other()).go()", "unresolved", ""),
 }
 
@@ -220,3 +221,15 @@ def test_a_first_parameter_s_type_variable_is_the_method_s_class_only_where_pyth
     assert [(one.status, one.symbol, one.on) for one in uses] == [
         (status, "a.py::Shop.go" if status == "local" else "", on)
     ]
+
+
+@pytest.mark.parametrize(
+    "line", ["with lock as lock: pass", "for lock in lock: pass", "with lock as a, a as lock: pass"]
+)
+def test_a_target_bound_to_what_it_names_is_read_once_at_each_line(line: str) -> None:
+    """The simplify pass of 0.5.6: each line's target was read through every line before it, on every way to each, so
+    twenty-four such lines took seconds."""
+    text = "def run(lock):\n" + f"    {line}\n" * 24
+    began = time.process_time()
+    graph({"a.py": text})
+    assert time.process_time() - began < 1.0

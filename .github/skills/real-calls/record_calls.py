@@ -20,7 +20,9 @@ from pathlib import Path
 ROOT = Path(os.environ["CALLS_ROOT"]).resolve()
 #: One of the tool ids `sys.monitoring` leaves free: a debugger, coverage and a profiler have their own.
 TOOL = 4
-_seen: set[tuple] = set()
+#: Each call seen, by its code object's id, as a hash of the object reads its every instruction again (measured: the
+#: recorder took over half of the tests' time); the object is held, so that its id is never another's.
+_seen: dict[tuple[int, int, int], types.CodeType] = {}
 _calls: set[tuple[str, str, int, str, str]] = set()
 
 
@@ -59,9 +61,9 @@ def _called(code: types.CodeType, offset: int, called: object, _first: object) -
     if not caller:
         return sys.monitoring.DISABLE
     held = called.__func__ if isinstance(called, types.MethodType) else called
-    key = (code, offset, id(getattr(held, "__code__", held)))
+    key = (id(code), offset, id(getattr(held, "__code__", held)))
     if key not in _seen:
-        _seen.add(key)
+        _seen[key] = code
         file, name = _callee(called)
         if file:
             _calls.add((caller, code.co_qualname, _lines(code)[offset // 2], file, name))

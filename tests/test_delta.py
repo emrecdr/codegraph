@@ -392,6 +392,15 @@ def test_a_name_asked_for_by_a_string_breaks_only_where_python_raises(asked: str
     assert [one[:2] for one in uses_of(delta)] == ([("use.py", "run")] if breaks else [])
 
 
+def test_a_name_asked_of_another_module_s_value_reads_the_value_and_never_its_class() -> None:
+    files = {
+        "lib.py": "class Repo: pass\nENGINE = Repo()\n",
+        "use.py": "import lib\ndef run(): return hasattr(lib.ENGINE, 'old')\n",
+    }
+    held = [(one.name, one.symbol) for one in graph(files).uses if one.user == "run"]
+    assert held == [("lib.ENGINE", "lib.py::ENGINE")]
+
+
 def test_a_call_of_a_name_asked_for_with_a_default_stays_a_lead_where_its_object_is_not_known() -> None:
     """Nothing says the object lacks it, so the call is kept, unresolved, as `x.old()` is."""
     lib = "class Repo:\n    def old(self): pass\n"

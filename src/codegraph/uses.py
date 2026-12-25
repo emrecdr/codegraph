@@ -312,6 +312,10 @@ class _Walk:
         #: The module's names bound more than once at its top, or again by a function's `global`; and those an
         #: assignment binds to `importlib.import_module` of a literal, with the module's parts (`_loaded`).
         self.again: set[str] = set()
+        #: The module's names something but a definition binds, a function's `global` among them (`_every_return`).
+        self.valued: set[str] = set()
+        #: What each loop's or `with`'s target is, by its source, its part and how deep it is read (`_element`).
+        self.elements: dict[tuple[int, str, int], _How] = {}
         #: The names a function declares `global` and binds: the module's, once the function runs (`walk`).
         self.modules: dict[str, tuple[str, ...]] = {}
         self.stars = False
@@ -400,6 +404,7 @@ class _Walk:
             self.top |= bound
             self.loose |= bound
             self.again |= bound
+            self.valued |= bound
             _shared(one)
         self.loose -= self.defined
         held, shapes = self.named, self.shapes
@@ -456,8 +461,11 @@ class _Walk:
         read is of a class not known (`unknown`), so that an earlier one never answers for it: click's `convert_type`
         read its first overload's class, where the last definition returned another (found on 2026-12-25 by comparing
         the graph with the calls that ran in its tests). A definition after its `@overload` stubs is declared by them,
-        and one that gives no object a member could be read on is no evidence (`_gives_none`)."""
-        found: list[RawType] = []
+        and one that gives no object a member could be read on is no evidence (`_gives_none`). A name something else
+        binds too (`valued`: `make = other`) is of a class not known, as what the code calls is then no `def`'s to say
+        (the simplify pass of 0.5.6: `make().go()` read `A.go` where CPython runs `B.go`); so is `make = cache(make)`,
+        a limit."""
+        found = [RawType(qualname, defined[0][1].lineno, *_UNKNOWN_TYPE)] if qualname in self.valued else []
         stubbed = False
         for body, node in defined:
             said = self._returned(body, node, qualname)
@@ -794,6 +802,7 @@ class _Walk:
         extraction took 13.4 s, 11.9 s once the tree was let go, and develop's 10.9 s (measured for 0.5.0)."""
         self.named = []
         self.handlers = {}
+        self.elements = {}
         for one in self.functions:
             one.node = one.flow = None
             one.names = {}
@@ -829,6 +838,8 @@ class _Walk:
             if name in self.top:
                 self.again.add(name)
             self.top.add(name)
+            if how[0] != "def":
+                self.valued.add(name)
             (self.loose if how[0] == "other" else self.defined).add(name)
         elif scope.kind == "class" and scope.declared.get(name) == "global":
             # a class body's `global` binds the module's name as its code runs, as a function's does (`walk`): review
@@ -836,6 +847,7 @@ class _Walk:
             self.top.add(name)
             self.loose.add(name)
             self.again.add(name)
+            self.valued.add(name)
         elif scope.kind == "class":
             scope.lines[name] = min(scope.lines.get(name, line), line)
         else:
@@ -1046,41 +1058,30 @@ class _Walk:
         self._one(node.value, scope, user, False)
 
     def _reach(self, node: ast.expr, scope: _Scope, user: str, kind: UseKind, shape: _Shape) -> None:
-        """A name, or a member chain read or called: from a name, a dotted name; from `super()`, the bases' member; from
-        a call of a dotted name, `Cls().m`, a member of the object it makes. A call of anything else is unresolved, by
-        its name as written; what it holds is walked on. `shape`, the use's arguments and last line (`_Shape`)."""
-        members, root = _unwound(node)
-        left = self._member(root, members, scope, user, kind, node.lineno, shape)
-        if left is None and kind == "call" and not isinstance(root, _LITERALS):  # a literal's method is Python's own
-            held = RawUse(user, node.lineno, _written(node), "call", "expression")
-            self.uses.append(_shaped(held, shape) if shape[0] or shape[1] != node.lineno else held)
-        self._push([root] if left is None else left, scope, user, False)
+        """A name, or a member chain read or called (`_member`), and what it holds, walked on."""
+        self._push(self._member(node, scope, user, kind, shape), scope, user, False)
 
-    def _member(
-        self,
-        root: ast.expr,
-        members: tuple[str, ...],
-        scope: _Scope,
-        user: str,
-        kind: UseKind,
-        line: int,
-        shape: _Shape,
-    ) -> list[ast.expr] | None:
-        """A member chain loaded from where it is read, by the name as written: a name's (none: the name itself),
-        `super()`'s, or a call of a dotted name's. What it holds that is still to be walked; None, nothing loaded, for
-        any other."""
+    def _member(self, node: ast.expr, scope: _Scope, user: str, kind: UseKind, shape: _Shape) -> list[ast.expr]:
+        """A name, or a member chain, loaded from where it is read: from a name, a dotted name; from `super()`, the
+        bases' member; from a call of a dotted name, `Cls().m`, a member of the object it makes. A call of anything else
+        is unresolved, by its name as written, but a literal's, whose method is Python's own. What it holds that is
+        still to be walked is returned. `shape`, the use's arguments, last line and mark (`_Shape`)."""
+        members, root = _unwound(node)
+        line = node.lineno
         if isinstance(root, ast.Name):
             chain = (root.id, *members)
             self._load(scope, chain, line, kind, user, ".".join(chain), call=kind == "call", node=root, shape=shape)
             return []
-        if not isinstance(root, ast.Call) or not members or (callee := _chain(root.func)) is None:
-            return None
-        self._shape(self.load_shapes, len(self.loads), line, shape)
-        written = ".".join(members)
-        if callee == ("super",):
-            self.loads.append((0, scope, members, line, kind, user, f"super().{written}"))
-            return [*root.args, *(one.value for one in root.keywords)]
-        self.loads.append((1, scope, callee, members, line, kind, user, f"{'.'.join(callee)}().{written}", root))
+        if isinstance(root, ast.Call) and members and (callee := _chain(root.func)) is not None:
+            self._shape(self.load_shapes, len(self.loads), line, shape)
+            written = ".".join(members)
+            if callee == ("super",):
+                self.loads.append((0, scope, members, line, kind, user, f"super().{written}"))
+                return [*root.args, *(one.value for one in root.keywords)]
+            self.loads.append((1, scope, callee, members, line, kind, user, f"{'.'.join(callee)}().{written}", root))
+        elif kind == "call" and not isinstance(root, _LITERALS):
+            held = RawUse(user, line, _written(node), "call", "expression")
+            self.uses.append(_shaped(held, shape) if _says(shape, line) else held)
         return [root]
 
     def _call(self, node: ast.Call, scope: _Scope, user: str, typed: bool) -> None:
@@ -1165,13 +1166,9 @@ class _Walk:
         makes, `lock.__enter__()`, at the item's line, and `implied`, as the code does not write it (codegraph 0.5.6,
         amb #1583, #1585: a changed `__exit__` had no caller, and the shape was the one missed most often of the calls
         that ran in five projects' tests). What the item holds is walked by its own reading."""
-        members, root = _unwound(item)
         for method, arguments in runs:
-            shape: _Shape = (arguments, item.end_lineno or item.lineno, "implied")
-            left = self._member(root, (*members, method), scope, user, "call", item.lineno, shape)
-            if left is None and not isinstance(root, _LITERALS):
-                held = RawUse(user, item.lineno, f"{_written(item)}.{method}", "call", "expression")
-                self.uses.append(_shaped(held, shape))
+            run = ast.Attribute(item, method, ast.Load(), lineno=item.lineno, col_offset=item.col_offset)
+            self._member(run, scope, user, "call", (arguments, item.end_lineno or item.lineno, "implied"))
 
     def _yield(self, node: ast.Yield | ast.YieldFrom, scope: _Scope, user: str, typed: bool) -> None:
         """A `yield` makes the function around it a generator's (`_Scope.yields`), and what it holds is read."""
@@ -1244,7 +1241,7 @@ class _Walk:
     @staticmethod
     def _shape(shapes: dict[int, _Shape], at: int, line: int, shape: _Shape) -> None:
         """A load's `_Shape`, kept by its place where it says more than a name on its line does."""
-        if shape[0] or shape[1] != line or shape[2]:
+        if _says(shape, line):
             shapes[at] = shape
 
     def _named(
@@ -1472,6 +1469,15 @@ class _Walk:
         return [self._element(how, depth) if how[0] == "item" else how for how in ways]
 
     def _element(self, how: _How, depth: int) -> _How:
+        """The way a loop's or a `with`'s target is bound (`_element_read`), read once a depth: read again on every way
+        to it, 24 lines of `with lock as lock: pass` took 7.5 s, each target the one before it (the simplify pass of
+        0.5.6, measured)."""
+        key = (id(how[1]), how[2], depth)
+        if (held := self.elements.get(key)) is None:
+            held = self.elements[key] = self._element_read(how, depth)
+        return held
+
+    def _element_read(self, how: _How, depth: int) -> _How:
         """The way a loop's or a `with`'s target is bound, read from the bindings that reach its iterable or context
         manager, a name (codegraph 0.5.0, item 1): an element of the one container class they declare (`list[T]`,
         `dict[K, V]`'s keys, values or items), or what the one class they give declares `__enter__` returns
@@ -2112,7 +2118,12 @@ class _Flow:
         mask = self.reach.get(id(node)) if name in self.sure else None
         if mask is None:
             return None
-        return [how for bit, how in enumerate(self.hows[name]) if mask >> bit & 1]
+        hows, found = self.hows[name], []
+        while mask:  # each binding that reaches, never each there is: a name bound again at each of 4,000 lines
+            low = mask & -mask
+            found.append(hows[low.bit_length() - 1])
+            mask ^= low
+        return found
 
     # The bindings, found by statements, and the loads, by where they stand
 
@@ -2828,6 +2839,11 @@ def _arguments(node: ast.Call) -> tuple[str, ...]:
         return tuple(one[2] for one in keywords)
     held = [(one.lineno, one.col_offset, "*" if type(one) is ast.Starred else "") for one in node.args]
     return tuple(one[2] for one in sorted([*held, *keywords]))
+
+
+def _says(shape: _Shape, line: int) -> bool:
+    """Whether a use's shape says more than a name on its line does."""
+    return bool(shape[0] or shape[1] != line or shape[2])
 
 
 def _shaped(one: RawUse, shape: _Shape) -> RawUse:

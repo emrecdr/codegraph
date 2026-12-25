@@ -108,7 +108,8 @@ applyTo: "src/codegraph/**/*.py"
   review round 1 of 0.5.3) (`uses._Walk._undeclared`; never through a decorator not read, a name
   bound again, a generator or a coroutine; a method's not read, a limit); a function or a method defined several times
   gives a class only where each definition does, one not read `unknown`, never silent (`uses._Walk._every_return`,
-  codegraph 0.5.6; `@overload` stubs declare the definition after them, one that gives only None no evidence); a
+  codegraph 0.5.6; `@overload` stubs declare the definition after them, one that gives only None no evidence; none where
+  something but a definition binds the module's name too, `make = other`); a
   value's class is read through another's
   with an explicit stack (`link._Uses._settle`),
   never by recursion. A fixture request resolves as

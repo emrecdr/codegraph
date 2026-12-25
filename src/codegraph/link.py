@@ -1875,7 +1875,8 @@ class _Uses:
         self, place: _Place | _Reach, *, strict: bool = False, read: bool = False, lenient: bool = False
     ) -> list[_Reach]:
         """A place's parts read on: a module's, then a definition's, to the deepest reached; `strict` for a patch's
-        target (`_in_module`)."""
+        target (`_in_module`). `lenient`, a name asked for by a string, is strict of a module alone: of a value, a
+        strict stop reads its class, which `hasattr(lib.ENGINE, "old")` names nowhere."""
         for _ in range(PARTS_READ + 1):  # each step reads a part, and a chain holds `PARTS_READ`
             if len(place) == 5:
                 return [place]

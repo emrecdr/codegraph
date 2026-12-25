@@ -461,6 +461,32 @@ SEVERAL = {
         "A",
         "m.py::A.go",
     ),
+    "assigned another function": (
+        "def other(a) -> B: return B()\ndef make(a) -> A: return A()\nmake = other\n",
+        "B",
+        None,
+    ),
+    "defined twice, then assigned": (
+        "def other(a) -> B: return B()\ndef make(a) -> A: return A()\ndef make(a) -> A: return A()\nmake = other\n",
+        "B",
+        None,
+    ),
+    "assigned under a condition": (
+        "def other(a) -> B: return B()\ndef make(a) -> A: return A()\nif len('ab') == 2:\n    make = other\n",
+        "B",
+        None,
+    ),
+    "assigned by a function's `global`": (
+        "def other(a) -> B: return B()\ndef make(a) -> A: return A()\n"
+        "def turn():\n    global make\n    make = other\nturn()\n",
+        "B",
+        None,
+    ),
+    "assigned itself, cached, a limit": (
+        "from functools import cache\ndef make(a) -> A: return A()\nmake = cache(make)\n",
+        "A",
+        None,
+    ),
 }
 
 
@@ -470,7 +496,8 @@ def test_a_function_defined_several_times_gives_a_class_only_where_each_definiti
 ) -> None:
     """An earlier definition's return was kept where a later one's was not read, so a call was sure of a class Python
     never made (found by comparing the graph with the calls that ran in click's tests, 2026-12-25:
-    `convert_type(dict).convert` read `StringParamType.convert`, where `FuncParamType.convert` ran)."""
+    `convert_type(dict).convert` read `StringParamType.convert`, where `FuncParamType.convert` ran); and so was one's
+    whose name an assignment binds after it (the simplify pass of 0.5.6)."""
     text = f"from typing import overload\n{MAKERS}{code}\ndef use():\n    return make(1).go()\n"
     ran: dict = {}
     exec(compile(text, "m.py", "exec"), ran)
