@@ -452,6 +452,25 @@ def elsewhere(refs: Sequence[Ref], where: str, then: str) -> list[Finding]:
     return found
 
 
+#: The special methods whose runs codegraph reads, though no code names them: a class's call's, and a `with`'s.
+_RUNS_READ = frozenset({"__init__", "__new__", "__enter__", "__exit__", "__aenter__", "__aexit__"})
+
+
+def unwritten(index: UseIndex, asked: Iterable[str]) -> list[Finding]:
+    """A finding for each special method asked of that Python runs where no code names it, `len(shop)` its `__len__`,
+    `shop == other` its `__eq__`, `shop(1)` its `__call__`: codegraph reads none of those (measured on 2026-12-25: 0 to
+    2 more calls a home repository), so "0 caller(s)" read as code nothing runs."""
+    found = []
+    for one in sorted(asked):
+        name = one.rpartition("::")[2].rpartition(".")[2]
+        special = len(name) > 4 and name.startswith("__") and name.endswith("__") and name not in _RUNS_READ
+        if special and index.kinds.get(one) in ("method", "function"):
+            how = "an operator, a loop, a builtin or a call of the object"
+            detail = f"Python may run {name} where no code names it ({how}), which codegraph does not read"
+            found.append(Finding("unresolved", one, 0, detail))
+    return found
+
+
 def called_names(refs: Iterable[Ref]) -> str:
     """The last names calls are written with, the first three and how many more: `total, sum and 2 more`."""
     names = sorted({one.name.rpartition(".")[2] for one in refs})

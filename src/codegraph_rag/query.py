@@ -61,6 +61,7 @@ from .calls import (
     how,
     names_of,
     possible,
+    unwritten,
     walk,
 )
 from .link import dependencies
@@ -305,6 +306,7 @@ def callers(
     unknown = _unparsed(workspace, repos | consumers | {repo_of(one) for one in found}, FOLLOWED)
     unknown += _ambiguous_uses(found.values())
     unknown += elsewhere(far, "files that do not reach it by imports", "an object passed in may call it there too")
+    unknown += unwritten(index, narrowed)
     values = _values(workspace, starts, leave, subject)
     tested = _test_callers(index, starts, leave, subject)
     nearest = _nearest(found.values())
@@ -554,7 +556,8 @@ def _by_definition(
         repo: (tuple(sorted(a)), tuple(sorted(b)), tuple(sorted(c)), tuple(d)) for repo, (a, b, c, d) in held.items()
     }
     then = "an object passed in may run a changed definition there too"
-    return level, dict(origins), elsewhere(far, "files the change does not reach", then)
+    unknown = elsewhere(far, "files the change does not reach", then)
+    return level, dict(origins), unknown + unwritten(index, named)
 
 
 def _overridden(workspace: Workspace, named: Collection[str]) -> list[Override]:

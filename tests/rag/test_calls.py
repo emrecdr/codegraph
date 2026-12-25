@@ -715,3 +715,37 @@ def test_a_read_of_a_property_is_a_caller_of_its_getter_never_a_value(tmp_path: 
         ("solo/solo/app.py::read", ["call"])
     ]
     assert answer.values == ()
+
+
+def test_a_with_in_a_consumer_calls_the_enter_and_exit_of_another_repository(tmp_path: Path) -> None:
+    """codegraph 0.5.6: nothing said who runs an `__exit__` a change breaks."""
+    files = service("shared-lib")
+    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    lock = "class Lock:\n    def __enter__(self): return self\n    def __exit__(self, *a): pass\n"
+    files["service/held.py"] = "from shared.lock import Lock\n\n\ndef hold():\n    with Lock():\n        pass\n"
+    repo(tmp_path, "shared", {**SHARED, "src/shared/lock.py": lock})
+    repo(tmp_path, "service", files)
+    workspace = Workspace.open(tmp_path)
+    ends, held = "shared/src/shared/lock.py::Lock.__exit__", "service/service/held.py::hold"
+    assert [one.definition for one in callers(workspace, ends).callers] == [held]
+    found = impact(workspace, {"shared": ["src/shared/lock.py"]}, symbols=["src/shared/lock.py::Lock.__exit__"])
+    assert [one.definition for part in found.repos for one in part.definitions] == [held]
+
+
+def test_a_special_method_python_runs_by_itself_says_so_where_no_code_names_it(tmp_path: Path) -> None:
+    """`len(shop)` runs `__len__`, and codegraph reads no such call: "0 caller(s)" read as code nothing runs."""
+    shop = "class Shop:\n    def __init__(self): self.items = []\n    def __len__(self): return 0\n"
+    shop += "    def __exit__(self, *a): pass\n"
+    use = "from shop import Shop\n\n\ndef run():\n    return len(Shop())\n"
+    repo(tmp_path, "one", {"shop.py": shop, "use.py": use})
+    workspace = Workspace.open(tmp_path)
+
+    def said(findings: tuple[Finding, ...]) -> list[str]:
+        return [one.where for one in findings if one.detail.startswith("Python may run")]
+
+    ends = "one/shop.py::Shop.__len__"
+    assert said(callers(workspace, ends).unknown) == [ends]
+    for read in ("Shop.__init__", "Shop.__exit__", "Shop"):
+        assert said(callers(workspace, f"one/shop.py::{read}").unknown) == []
+    assert "Python may run __len__ where no code names it" in render.callers(callers(workspace, ends))
+    assert said(impact(workspace, {"one": ["shop.py"]}, symbols=["shop.py::Shop.__len__"]).unknown) == [ends]
