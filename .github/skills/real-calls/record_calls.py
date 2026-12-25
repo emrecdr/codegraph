@@ -20,9 +20,10 @@ from pathlib import Path
 ROOT = Path(os.environ["CALLS_ROOT"]).resolve()
 #: One of the tool ids `sys.monitoring` leaves free: a debugger, coverage and a profiler have their own.
 TOOL = 4
-#: Each call seen, by its code object's id, as a hash of the object reads its every instruction again (measured: the
-#: recorder took over half of the tests' time); the object is held, so that its id is never another's.
-_seen: dict[tuple[int, int, int], types.CodeType] = {}
+#: Each call seen: the caller's code object and the callee's, by id, as a hash of a code object reads its every
+#: instruction again (measured: the recorder took over half of the tests' time). Both are held, so that an id is never
+#: another's; a class is told by its name and never held, as a test may ask that one is freed.
+_seen: dict[tuple[int, int, int | str], tuple[types.CodeType, types.CodeType | None]] = {}
 _calls: set[tuple[str, str, int, str, str]] = set()
 
 
@@ -60,10 +61,12 @@ def _called(code: types.CodeType, offset: int, called: object, _first: object) -
     caller = _inside(code.co_filename)
     if not caller:
         return sys.monitoring.DISABLE
-    held = called.__func__ if isinstance(called, types.MethodType) else called
-    key = (id(code), offset, id(getattr(held, "__code__", held)))
+    run = getattr(called.__func__ if isinstance(called, types.MethodType) else called, "__code__", None)
+    run = run if isinstance(run, types.CodeType) else None
+    named = f"{called.__module__}.{called.__qualname__}" if isinstance(called, type) else ""
+    key = (id(code), offset, id(run) if run is not None else named)
     if key not in _seen:
-        _seen[key] = code
+        _seen[key] = (code, run)
         file, name = _callee(called)
         if file:
             _calls.add((caller, code.co_qualname, _lines(code)[offset // 2], file, name))

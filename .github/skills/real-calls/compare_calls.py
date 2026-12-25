@@ -56,15 +56,21 @@ def main(root: Path, calls: Path, shown: int = 0) -> None:
     graph = graph_of(root)
     ids, tests = {one.id for one in graph.symbols}, {one.path for one in graph.files if one.test}
     on: dict[tuple[str, int], set[Use]] = defaultdict(set)
+    over: dict[tuple[str, int], set[Use]] = defaultdict(set)  # each line a use is written over
     for use in graph.uses:
         if use.kind != "annotation":
             on[use.path, use.line].add(use)
+            for line in range(use.line, use.last + 1):
+                over[use.path, line].add(use)
     counts: dict[bool, Counter[str]] = {False: Counter(), True: Counter()}
     examples: dict[str, list[str]] = defaultdict(list)
     for path, user, line, file, name in json.loads(calls.read_text(encoding="utf-8")):
         if (callee := f"{file}::{name}") not in ids:
             continue  # no definition of the graph's: a nested function, a lambda, a made method
-        said = answer(graph, on[path, line], callee)
+        # CPython places a method's call at the line its name is on, the graph at the first line of the expression
+        said = next(
+            (held for by in (on, over) if (held := answer(graph, by[path, line], callee)) != "not said"), "not said"
+        )
         counts[path in tests][said] += 1
         examples[said].append(f"{path}:{line} in {user or 'the module'} ran {callee}")
     for tested, held in counts.items():

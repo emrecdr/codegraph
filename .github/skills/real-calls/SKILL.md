@@ -21,7 +21,9 @@ and the shape missed most often (`with x:`), which every review round before it 
      <its python> -m pytest -q -p record_calls
    ```
 
-   Its tests must pass as they do without the plugin. A suite too slow to record whole is recorded in parts.
+   Its tests must pass as they do without the plugin. Run them in one process: where the project's options start
+   pytest-xdist (`-n auto`), add `-n 0`, as each process writes `CALLS_OUT` and the last one's calls stand alone. A
+   suite too slow to record whole is recorded in parts.
 4. **Compare**, from codegraph's folder, and show examples of each answer that is not `found`:
 
    ```bash
@@ -38,5 +40,7 @@ and the shape missed most often (`with x:`), which every review round before it 
    projects hold it, the ones that use codegraph among them. Name the shape as a limit where it is not.
 
 Limits: a call no test runs is not seen, so this never shows that an edge codegraph lists is wrong; a call is matched by
-its file and line, so two calls on one line stand for each other; a nested function and a lambda are no definitions of
-the graph, and are left out.
+its file and line, so two calls on one line stand for each other, as do those in one call written over several lines; a
+nested function and a lambda are no definitions of the graph, and are left out; and a call of an object (its
+`__call__`) and one of a function `functools.cache` holds are not recorded, as CPython calls the object, whose code it
+does not say.
