@@ -5,6 +5,9 @@ its prototype found are golden cases (tests/golden/resolution.json, `head` and `
 
 from __future__ import annotations
 
+import types
+
+import pytest
 from conftest import graph
 
 from codegraph import BrokenImport, BrokenUse, Delta, Graph, build, diff
@@ -348,6 +351,53 @@ def test_a_patch_told_to_create_or_not_to_raise_is_not_broken_where_its_target_i
         ("test_a", "pkg.lib.old", "pkg/lib.py::old"),
         ("test_b", "pkg.lib.old", "pkg/lib.py::old"),
     ]
+
+
+#: Each way to ask for a name by a string, and whether it breaks once the name is gone: Python answers `hasattr` False
+#: and gives `getattr`'s default, and raises AttributeError for any other, and where the owner itself is gone.
+ASKED = {
+    "hasattr(lib, 'old')": False,
+    "getattr(lib, 'old', None)": False,
+    "getattr(lib, 'old', print)()": False,
+    "hasattr(repo, 'old')": False,
+    "getattr(repo, 'old', print)()": False,
+    "hasattr(ENGINE, 'old')": False,
+    "getattr(lib, 'old')": True,
+    "getattr(lib, 'old')()": True,
+    "getattr(repo, 'old')()": True,
+    "hasattr(lib.old, 'name')": True,
+    "getattr(lib.old, 'name', None)": True,
+}
+
+
+@pytest.mark.parametrize(("asked", "breaks"), ASKED.items(), ids=ASKED)
+def test_a_name_asked_for_by_a_string_breaks_only_where_python_raises(asked: str, breaks: bool) -> None:
+    """`if hasattr(lib, "old")` was named a broken use once `old` was gone, which adk-review said as a major ("this
+    code fails when it runs"), where it is the code that expects it (amb #1583, #1585)."""
+    lib = "class Repo:\n    def old(self): return 1\ndef old(): return 1\n"
+    use = f"import lib\nENGINE = lib.Repo()\ndef run():\n    repo = lib.Repo()\n    return {asked}\n"
+    gone = "class Repo:\n    pass\n"
+    ran: list[str] = []
+    for text in (lib, gone):
+        module = types.ModuleType("lib")
+        exec(text, module.__dict__)
+        held: dict = {"lib": module}
+        exec(use.replace("import lib\n", ""), held)
+        try:
+            held["run"]()
+        except AttributeError as exc:
+            ran.append(type(exc).__name__)
+    assert ran == (["AttributeError"] if breaks else [])
+    delta = diff(*changed({"lib.py": lib, "use.py": use}, {"lib.py": gone}))
+    assert [one[:2] for one in uses_of(delta)] == ([("use.py", "run")] if breaks else [])
+
+
+def test_a_call_of_a_name_asked_for_with_a_default_stays_a_lead_where_its_object_is_not_known() -> None:
+    """Nothing says the object lacks it, so the call is kept, unresolved, as `x.old()` is."""
+    lib = "class Repo:\n    def old(self): pass\n"
+    use = "import lib\ndef run(x): return getattr(x, 'old', print)()\ndef main(): run(lib.Repo())\n"
+    held = graph({"lib.py": lib, "use.py": use})
+    assert [(one.path, one.line) for one in held.possible_callers("lib.py::Repo.old")] == [("use.py", 2)]
 
 
 def test_a_use_a_change_binds_by_an_import_of_a_module_outside_is_never_broken() -> None:

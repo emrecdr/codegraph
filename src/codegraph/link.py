@@ -1452,7 +1452,8 @@ class _Uses:
         read = raw.kind == "read" and bool(raw.members or raw.chain[1:]) and not raw.patcher and raw.root != "super"
         user = raw.user if raw.root == "parameter" else ""  # a request is the user's own (`_requested`)
         patched = bool(raw.patcher)
-        key = (path, raw.root, raw.chain, raw.members, raw.dispatch, raw.at, patched, read, user, raw.classes, raw.on)
+        said = (raw.root, raw.chain, raw.members, raw.dispatch, raw.at, raw.classes, raw.on)
+        key = (path, *said, patched, raw.lenient, read, user)
         if (held := self.done.get(key)) is None:
             self.passed, self.on = [], ""
             reached = tuple(self._reach(path, raw, read=read))
@@ -1505,11 +1506,15 @@ class _Uses:
         return self._stop(cls, False, past=False) if cls in self.kinds else _OUTSIDE
 
     def _let_be(self, path: str, raw: RawUse, rows: list[tuple]) -> list[tuple]:
-        """A patch told to make a missing target or let it be (`RawUse.lenient`: `create=True`, `raising=False`): no use
-        where only its last part is missing, as the patch runs, its rows `unresolved` dropped; kept where a part before
-        it, its owner, is missing too, as mock and pytest import or read that whatever they are told, and raise
-        AttributeError or ImportError (review round 1 of 0.4.1, pytest 9.2 and CPython 3.14)."""
+        """A patch told to make a missing target or let it be (`RawUse.lenient`: `create=True`, `raising=False`), a
+        `hasattr`, or a `getattr` given a default: no use where only its last part is missing, as it runs, its rows
+        `unresolved` dropped; kept where a part before it, its owner, is missing too, as mock and pytest import or read
+        that whatever they are told, and Python reads it first, and raise AttributeError or ImportError (review round 1
+        of 0.4.1, pytest 9.2 and CPython 3.14). `getattr(x, "m", default)()` where nothing says what `x` is stays a
+        call no graph resolves, a lead (`Graph.possible_callers`)."""
         if not any(one[5] == "unresolved" for one in rows) or not (raw.members or len(raw.chain) > 1):
+            return rows
+        if raw.kind == "call" and not any(one[0] == "unresolved" for one in self._reach(path, raw, read=True)):
             return rows
         # the owner is the object, which exists (review rounds 2 and 4 of 0.5.1; `passed`, `cast(Repo, x)`'s object,
         # review round 1 of 0.5.2: read with no member, `build` raised IndexError)
@@ -1545,7 +1550,7 @@ class _Uses:
         if raw.members:
             return self._member(path, raw, place, read=read)
         # `cls()` in a class method: the class, or a subclass's, made
-        walked = self._walk(place, strict=bool(raw.patcher), read=read)
+        walked = self._walk(place, strict=bool(raw.patcher), read=read, lenient=raw.lenient)
         return [(*one[:4], raw.dispatch and bool(one[2])) for one in walked]
 
     def _member(self, path: str, raw: RawUse, place: _Place | _Reach, *, read: bool) -> list[_Reach]:
@@ -1865,7 +1870,9 @@ class _Uses:
                 return ("definition", held, chain[cut:])
         return _NOWHERE
 
-    def _walk(self, place: _Place | _Reach, *, strict: bool = False, read: bool = False) -> list[_Reach]:
+    def _walk(
+        self, place: _Place | _Reach, *, strict: bool = False, read: bool = False, lenient: bool = False
+    ) -> list[_Reach]:
         """A place's parts read on: a module's, then a definition's, to the deepest reached; `strict` for a patch's
         target (`_in_module`)."""
         for _ in range(PARTS_READ + 1):  # each step reads a part, and a chain holds `PARTS_READ`
@@ -1876,7 +1883,7 @@ class _Uses:
                 return self._members(here, rest, strict=strict, read=read)
             if not rest or not self.index.facts[here].file.parsed:
                 return [("local", here, "", (), False)]
-            place = self._in_module(here, rest, strict=strict)
+            place = self._in_module(here, rest, strict=strict or lenient)
         return [_NOWHERE]
 
     def _in_module(self, path: str, rest: tuple[str, ...], *, strict: bool = False) -> _Place | _Reach:

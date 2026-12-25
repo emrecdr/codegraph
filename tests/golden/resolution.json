@@ -5053,6 +5053,112 @@
           ]
         }
       }
+    },
+    {
+      "name": "a function defined several times gives a class only where each definition that counts gives it: an overload whose return is not read leaves the call unresolved",
+      "from": "codegraph's comparison with the calls that ran in click's tests, 2026-12-25 (amb #1583, #1585), against CPython 3.14: `run()` gives ('B', 'A'); it stands for click 9.0.0.dev's src/click/types.py:411, `convert_type(type(choice)).name.upper()`, read as the first overload's `StringParamType` where the last definition returns a `FuncParamType`",
+      "files": {
+        "kinds.py": "class A:\n    def go(self):\n        return \"A\"\n\n\nclass B:\n    def go(self):\n        return \"B\"\n\n\nclass Box[T](B):\n    pass\n",
+        "use.py": "from typing import overload\n\nfrom kinds import A, Box\n\n\n@overload\ndef make(a: None) -> A: ...\n@overload\ndef make(a: int) -> Box[int]: ...\ndef make(a=None) -> Box[int]:\n    return Box()\n\n\n@overload\ndef same(a: None) -> A: ...\n@overload\ndef same(a: int) -> A: ...\ndef same(a=None):\n    return A()\n\n\ndef run():\n    return make(1).go(), same(1).go()\n"
+      },
+      "callers": {
+        "kinds.py::A.go": [
+          "use.py::run"
+        ],
+        "kinds.py::B.go": [],
+        "use.py::make": [
+          "use.py::run"
+        ]
+      },
+      "callees": {
+        "use.py::run": [
+          "kinds.py::A.go",
+          "use.py::make",
+          "use.py::same"
+        ]
+      },
+      "reads": {
+        "use.py::run": {
+          "make().go": [
+            [
+              "unresolved",
+              ""
+            ]
+          ],
+          "same().go": [
+            [
+              "local",
+              "kinds.py::A.go"
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "a name asked for by hasattr and gone is no broken use, as Python answers False",
+      "from": "codegraph's comparison with the calls that ran in five projects' tests, 2026-12-25 (amb #1583, #1585), against CPython 3.14: the base's `run()` runs, and `run()` gives (True, True) on the base and (False, False) on the head; it stands for netlens's tests/test_security_cred_proof.py:248, `assert hasattr(cred_proof, \"load_allowlist\")`, which gives False where the name is gone",
+      "files": {
+        "lib.py": "class Repo:\n    def old(self):\n        return 1\n\n\ndef old():\n    return 1\n",
+        "use.py": "import lib\n\n\ndef run():\n    repo = lib.Repo()\n    return hasattr(lib, \"old\"), hasattr(repo, \"old\")\n"
+      },
+      "head": {
+        "lib.py": "class Repo:\n    pass\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "ambiguous": [],
+        "possibly": []
+      }
+    },
+    {
+      "name": "a name read by getattr with a default and gone is no broken use, as Python gives the default",
+      "from": "codegraph's comparison with the calls that ran in five projects' tests, 2026-12-25 (amb #1583, #1585), against CPython 3.14: the base's `run()` runs, and the head's `run()` gives (None, None); it stands for adk-review's adk_review/judge/catalog.py:164, `getattr(guideline, \"thinking_budget\", None)`",
+      "files": {
+        "lib.py": "class Repo:\n    def old(self):\n        return 1\n\n\ndef old():\n    return 1\n",
+        "use.py": "import lib\n\n\ndef run():\n    repo = lib.Repo()\n    return getattr(lib, \"old\", None), getattr(repo, \"old\", None)\n"
+      },
+      "head": {
+        "lib.py": "class Repo:\n    pass\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "ambiguous": [],
+        "possibly": []
+      }
+    },
+    {
+      "name": "a name read by getattr with no default and gone is a broken use",
+      "from": "codegraph's comparison with the calls that ran in five projects' tests, 2026-12-25 (amb #1583, #1585), against CPython 3.14: the base's `run()` runs, and the head's `run()` raises AttributeError: module 'lib' has no attribute 'old'; it stands for rich's rich/protocol.py:34, `getattr(renderable, \"__rich__\")`, read where the object holds it",
+      "files": {
+        "lib.py": "class Repo:\n    def old(self):\n        return 1\n\n\ndef old():\n    return 1\n",
+        "use.py": "import lib\n\n\ndef run():\n    repo = lib.Repo()\n    return getattr(lib, \"old\"), getattr(repo, \"old\")\n"
+      },
+      "head": {
+        "lib.py": "class Repo:\n    pass\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "use.py",
+            "run",
+            "lib.old",
+            "read",
+            "lib.py::old"
+          ],
+          [
+            "use.py",
+            "run",
+            "repo.old",
+            "read",
+            "lib.py::Repo.old"
+          ]
+        ],
+        "imports": [],
+        "ambiguous": [],
+        "possibly": []
+      }
     }
   ]
 }

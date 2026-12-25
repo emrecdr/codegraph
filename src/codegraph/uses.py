@@ -29,7 +29,8 @@ and `patch.object(x, "m")`'s, `monkeypatch.setattr(x, "m", v)`'s and `monkeypatc
 replaces it, never calls it; a test that patches a target a change renamed fails as it runs, which a comparison of two
 graphs finds only where the graph holds the patch (adk-review, amb #1180; a read, no new kind, amb #1187). One told
 to make a missing target or let it be, `create=True` or `raising=False`, is kept `lenient`: it runs where its last part
-is missing (review round 1 of 0.4.1).
+is missing (review round 1 of 0.4.1). So is a member `hasattr(x, "m")` asks for, or `getattr(x, "m", default)` reads:
+Python gives False or the default, where `getattr(x, "m")` raises.
 
 Measured at 0.4.0's HEAD (December 2026), built with no configuration, of 6,850, 14,214 and 27,227 calls and
 decorators in codegraph, adk-spec and adk-review, 28%, 19% and 26% are Python's own or a function's own nested ones,
@@ -172,7 +173,8 @@ class RawUse:
     object may be it, so an override may run instead). `patcher`, a patch's callee as written (`mock.patch`,
     `patch.object`, `monkeypatch.setattr`, `mocker.patch`), where the use is the target it reads: a use only where
     `link` finds the callee a patch; `lenient` where that patch is told to make its target or let it be where its last
-    part is missing (`_lets_be`), so it is a use only where that part is found (`link._Uses._let_be`)."""
+    part is missing (`_lets_be`), and where the member is one `hasattr(x, "m")` asks for or `getattr(x, "m", default)`
+    reads (`_getattr`), so it is a use only where that part is found (`link._Uses._let_be`)."""
 
     user: str
     line: int
@@ -230,8 +232,8 @@ class RawType:
 
 #: `RawType`'s root, chain, `at` and `exact`, as `_Walk` reads them for a value given.
 _Given = tuple[TypeRoot, tuple[str, ...], int, bool]
-#: A use's arguments and last line, as `RawUse` takes them.
-_Shape = tuple[tuple[str, ...], int]
+#: A use's arguments, last line and whether it lets a missing last part be (`lenient`), as `RawUse` takes them.
+_Shape = tuple[tuple[str, ...], int, bool]
 #: A use's user, line, name as written and kind: what each of a load's records starts with.
 _Head = tuple[str, int, str, UseKind]
 #: Where a type's name is bound, as a use's root and chain, and its `at`: the line of the function's import binding
@@ -324,7 +326,7 @@ class _Walk:
         self.named: list = []
         self.loads: list[tuple] = []
         #: A load's arguments and last line (`_Shape`), by its place in `named`, or in `loads` (`load_shapes`): kept
-        #: only where it has arguments or ends on a later line, as most loads are a name on one line.
+        #: only where it has arguments, ends on a later line or is lenient, as most loads are a name on one line.
         self.shapes: dict[int, _Shape] = {}
         self.load_shapes: dict[int, _Shape] = {}
         #: The module's assignments and `type` statements that stand at its top, under no condition, by identity (a
@@ -1005,7 +1007,8 @@ class _Walk:
 
     def _attribute(self, node: ast.Attribute, scope: _Scope, user: str, typed: bool) -> None:
         if isinstance(node.ctx, ast.Load):
-            self._reach(node, scope, user, "annotation" if typed else "read", ((), node.end_lineno or node.lineno))
+            shape: _Shape = ((), node.end_lineno or node.lineno, False)
+            self._reach(node, scope, user, "annotation" if typed else "read", shape)
             return
         if isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name):  # unpacked, a loop's, a `with`'s
             self.given += (scope, node.value.id, node.attr, None, node.lineno)
@@ -1043,16 +1046,17 @@ class _Walk:
         func, arguments = node.func, list(node.args)
         last = _last(func)
         end = node.end_lineno or node.lineno
-        shape: _Shape = (_arguments(node), end)
+        shape: _Shape = (_arguments(node), end, False)
         if type(func) is ast.Call and (held := _getattr(func)) is not None:  # `getattr(x, "m")(...)`, called
-            chain, rest = held
-            self._load(scope, chain, node.lineno, "call", user, ".".join(chain), call=True, shape=shape)
+            chain, rest, lenient = held
+            called: _Shape = (shape[0], end, lenient)
+            self._load(scope, chain, node.lineno, "call", user, ".".join(chain), call=True, shape=called)
             self._push(rest, scope, user, False)
         else:
             self._reach(func, scope, user, "call", shape)
         if last in _READERS and (held := _getattr(node)) is not None:  # `getattr(x, "m")`: the member, read
-            chain, rest = held
-            self._load(scope, chain, node.lineno, "read", user, ".".join(chain), call=False, shape=((), end))
+            chain, rest, lenient = held
+            self._load(scope, chain, node.lineno, "read", user, ".".join(chain), call=False, shape=((), end, lenient))
             arguments = []
             self._push(rest, scope, user, False)
         elif last in _IMPORTERS and arguments and (named := _dotted_text(arguments[0])):
@@ -1132,7 +1136,7 @@ class _Walk:
         if chain[0] != decorated:
             root = _unwound(target)[1]
             named = root if isinstance(root, ast.Name) else None
-            shape: _Shape = ((), node.end_lineno or node.lineno)
+            shape: _Shape = ((), node.end_lineno or node.lineno, False)
             self._load(
                 scope, chain, node.lineno, "decorator", user, ".".join(chain), call=True, node=named, shape=shape
             )
@@ -1151,7 +1155,7 @@ class _Walk:
         if (chain := _chain(node)) is not None:
             root = _unwound(node)[1]
             named = root if isinstance(root, ast.Name) else None
-            shape: _Shape = ((), node.end_lineno or node.lineno)
+            shape: _Shape = ((), node.end_lineno or node.lineno, False)
             self._load(scope, chain, node.lineno, "base", user, ".".join(chain), call=False, node=named, shape=shape)
         else:
             self._one(node, scope, user, False)
@@ -1180,8 +1184,8 @@ class _Walk:
 
     @staticmethod
     def _shape(shapes: dict[int, _Shape], at: int, line: int, shape: _Shape) -> None:
-        """A load's arguments and last line, kept by its place where they say more than a name on its line does."""
-        if shape[0] or shape[1] != line:
+        """A load's `_Shape`, kept by its place where it says more than a name on its line does."""
+        if shape[0] or shape[1] != line or shape[2]:
             shapes[at] = shape
 
     def _named(
@@ -2763,8 +2767,8 @@ def _arguments(node: ast.Call) -> tuple[str, ...]:
 
 
 def _shaped(one: RawUse, shape: _Shape) -> RawUse:
-    """A use with its arguments, on a call alone, and its last line: made by its constructor, as `replace` took a
-    tenth of the standard library's walk, a quarter of a million uses (measured for 0.5.0)."""
+    """A use with its arguments, on a call alone, its last line and its `lenient`: made by its constructor, as
+    `replace` took a tenth of the standard library's walk, a quarter of a million uses (measured for 0.5.0)."""
     arguments = shape[0] if one.kind == "call" else ()
     return RawUse(
         one.user,
@@ -2777,7 +2781,7 @@ def _shaped(one: RawUse, shape: _Shape) -> RawUse:
         one.dispatch,
         one.at,
         one.patcher,
-        one.lenient,
+        one.lenient or shape[2],
         one.classes,
         arguments,
         shape[1],
@@ -2913,15 +2917,18 @@ def _written(node: ast.expr) -> str:
     return EXPRESSION + "".join(reversed(parts))
 
 
-def _getattr(node: ast.expr) -> tuple[tuple[str, ...], list[ast.expr]] | None:
-    """`getattr(x, "m")` or `hasattr`, `x` a dotted name and `"m"` a name: the member as a chain, and the arguments
-    left to read (a default). The graph holds no source text, so a string that is no name is never one."""
+def _getattr(node: ast.expr) -> tuple[tuple[str, ...], list[ast.expr], bool] | None:
+    """`getattr(x, "m")` or `hasattr`, `x` a dotted name and `"m"` a name: the member as a chain, the arguments left to
+    read (a default), and whether the call runs where the member is missing: `hasattr`, or `getattr` given a default
+    (never a star's, which may be empty). The graph holds no source text, so a string that is no name is never one."""
     if not (isinstance(node, ast.Call) and _last(node.func) in _READERS and len(node.args) >= 2):
         return None
     held, name = _chain(node.args[0]), _identifier(node.args[1])
     if held is None or not name:
         return None
-    return (*held, name), [*node.args[2:], *(one.value for one in node.keywords)]
+    rest = node.args[2:]
+    lenient = _last(node.func) == "hasattr" or (bool(rest) and type(rest[0]) is not ast.Starred)
+    return (*held, name), [*rest, *(one.value for one in node.keywords)], lenient
 
 
 def _patch_target(node: ast.Call) -> tuple[tuple[str, ...], tuple[str, ...], bool, bool] | None:
