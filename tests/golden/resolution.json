@@ -5159,6 +5159,107 @@
         "ambiguous": [],
         "possibly": []
       }
+    },
+    {
+      "name": "a with statement calls its item's __enter__ and __exit__, an async with its __aenter__ and __aexit__, and an item of a class not known calls neither for sure",
+      "from": "codegraph's comparison with the calls that ran in five projects' tests, 2026-12-25 (amb #1583, #1585), against CPython 3.14: `run()` gives ('sent', 'sent', 'sent'), and a profile of it shows each method run from the function that holds the `with`; it stands for httpx 0.29.0's httpx/_api.py:102, `with Client(...) as client:`",
+      "files": {
+        "lib.py": "from typing import TypeVar\n\nT = TypeVar(\"T\", bound=\"Client\")\n\n\nclass Client:\n    def __enter__(self: T) -> T:\n        return self\n\n    def __exit__(self, kind, value, trace):\n        pass\n\n    async def __aenter__(self):\n        return self\n\n    async def __aexit__(self, kind, value, trace):\n        pass\n\n    def request(self):\n        return \"sent\"\n",
+        "use.py": "import asyncio\n\nfrom lib import Client\n\n\ndef api():\n    with Client() as client:\n        return client.request()\n\n\nasync def later():\n    async with Client():\n        return \"sent\"\n\n\ndef loose(client):\n    with client:\n        return \"sent\"\n\n\ndef run():\n    return api(), asyncio.run(later()), loose(Client())\n"
+      },
+      "callers": {
+        "lib.py::Client.__enter__": [
+          "use.py::api"
+        ],
+        "lib.py::Client.__exit__": [
+          "use.py::api"
+        ],
+        "lib.py::Client.__aenter__": [
+          "use.py::later"
+        ],
+        "lib.py::Client.__aexit__": [
+          "use.py::later"
+        ]
+      },
+      "reads": {
+        "use.py::loose": {
+          "client.__enter__": [
+            [
+              "unresolved",
+              ""
+            ]
+          ],
+          "client.__exit__": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "a method that returns its first parameter's type variable returns an object of its own class",
+      "from": "codegraph's comparison with the calls that ran in five projects' tests, 2026-12-25 (amb #1583, #1585), against CPython 3.14: `run()`'s first part is 'sent'; it stands for httpx 0.29.0's httpx/_client.py:1275, `def __enter__(self: T) -> T`, whose `with Client(...) as client:` calls `client.request(...)` at httpx/_api.py:109",
+      "files": {
+        "lib.py": "from typing import TypeVar\n\nT = TypeVar(\"T\", bound=\"Client\")\n\n\nclass Client:\n    def __enter__(self: T) -> T:\n        return self\n\n    def __exit__(self, kind, value, trace):\n        pass\n\n    async def __aenter__(self):\n        return self\n\n    async def __aexit__(self, kind, value, trace):\n        pass\n\n    def request(self):\n        return \"sent\"\n",
+        "use.py": "import asyncio\n\nfrom lib import Client\n\n\ndef api():\n    with Client() as client:\n        return client.request()\n\n\nasync def later():\n    async with Client():\n        return \"sent\"\n\n\ndef loose(client):\n    with client:\n        return \"sent\"\n\n\ndef run():\n    return api(), asyncio.run(later()), loose(Client())\n"
+      },
+      "callers": {
+        "lib.py::Client.request": [
+          "use.py::api"
+        ]
+      }
+    },
+    {
+      "name": "a method a with runs and the change removes is a broken use",
+      "from": "codegraph's comparison with the calls that ran in five projects' tests, 2026-12-25 (amb #1583, #1585), against CPython 3.14: the base's `run()` runs, and the head's raises TypeError: 'lib.Client' object does not support the context manager protocol (missed __exit__ method); it stands for netlens's src/netlens/cli/scan.py:175, `with ScanDashboard(...) as dash:`",
+      "files": {
+        "lib.py": "class Client:\n    def __enter__(self):\n        return self\n\n    def __exit__(self, *raised):\n        pass\n",
+        "use.py": "from lib import Client\n\n\ndef run():\n    with Client():\n        return \"held\"\n"
+      },
+      "head": {
+        "lib.py": "class Client:\n    def __enter__(self):\n        return self\n"
+      },
+      "broken": {
+        "uses": [
+          [
+            "use.py",
+            "run",
+            "Client().__exit__",
+            "call",
+            "lib.py::Client.__exit__"
+          ]
+        ],
+        "imports": [],
+        "ambiguous": [],
+        "possibly": []
+      }
+    },
+    {
+      "name": "an __exit__ that takes no arguments misfits the with that runs it",
+      "from": "codegraph's comparison with the calls that ran in five projects' tests, 2026-12-25 (amb #1583, #1585), against CPython 3.14: the base's `run()` runs, and the head's raises TypeError: Client.__exit__() takes 1 positional argument but 4 were given; it stands for netlens's src/netlens/cli/scan.py:175, `with ScanDashboard(...) as dash:`",
+      "files": {
+        "lib.py": "class Client:\n    def __enter__(self):\n        return self\n\n    def __exit__(self, *raised):\n        pass\n",
+        "use.py": "from lib import Client\n\n\ndef run():\n    with Client():\n        return \"held\"\n"
+      },
+      "head": {
+        "lib.py": "class Client:\n    def __enter__(self):\n        return self\n\n    def __exit__(self):\n        pass\n"
+      },
+      "broken": {
+        "uses": [],
+        "misfits": [
+          [
+            "use.py",
+            "run",
+            "Client().__exit__",
+            "call",
+            "lib.py::Client.__exit__",
+            "too many",
+            ""
+          ]
+        ]
+      }
     }
   ]
 }
