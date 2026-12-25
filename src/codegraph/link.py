@@ -1511,7 +1511,15 @@ class _Uses:
         `hasattr`, or a `getattr` given a default: no use where only its last part is missing, as it runs, its rows
         `unresolved` dropped; kept where a part before it, its owner, is missing too, as mock and pytest import or read
         that whatever they are told, and Python reads it first, and raise AttributeError or ImportError (review round 1
-        of 0.4.1, pytest 9.2 and CPython 3.14)."""
+        of 0.4.1, pytest 9.2 and CPython 3.14). Where the object is a module, a fixture's or one a function returns, its
+        row is the module's file, and it is asked whether it binds the name at all, as a module an import binds is
+        (`_in_module`): `hasattr(mod, "old")` was named broken once `old` was gone."""
+        if len(raw.members) == 1:
+            rows = [
+                one
+                for one in rows
+                if one[5] != "local" or one[7] or self._in_module(one[6], raw.members, strict=True) != _NOWHERE
+            ]
         if not any(one[5] == "unresolved" for one in rows) or not (raw.members or len(raw.chain) > 1):
             return rows
         # the owner is the object, which exists (review rounds 2 and 4 of 0.5.1; `passed`, `cast(Repo, x)`'s object,
@@ -1522,25 +1530,28 @@ class _Uses:
                 return rows
         return [one for one in rows if one[5] != "unresolved"]
 
-    def _lacking(self, path: str, raw: RawUse) -> _Reach | None:
-        """The stop at the class of the object a use names a member of, where that class is known and lacks the member,
-        read as a patch's target is (`strict`); None where nothing says what the object is, or it may answer the member
+    def _lacking(self, path: str, raw: RawUse) -> bool:
+        """Whether a use names a member that the class of its object lacks, a class here known to be the object's, read
+        as a patch's target is (`strict`); not where nothing says what the object is, or where it may answer the member
         as the code runs (`_late`)."""
         asked = self._reach(path, replace(raw, patcher=("",)), read=True)
-        return next((one for one in asked if _past(one) and self.kinds.get(one[2]) == "class"), None)
+        return any(_past(one) and self.kinds.get(one[2]) == "class" for one in asked)
 
     def _implied(self, path: str, raw: RawUse, rows: list[tuple], on: str) -> list[tuple]:
         """The rows of a call the code does not write (`RawUse.implied`): the calls alone, as the item a `with` manages
-        is read by its own record, and those a class here answers: none outside the repository, and none where nothing
-        says what the item is, a limit codegraph_rag's answers name (`calls.unwritten`). Kept unresolved, such a call
-        was a lead to every `__exit__` near it, and a class made a `@contextmanager` function left each `with` over it
-        broken in `diff`, though CPython 3.14 runs it (review rounds 1 and 2 of 0.5.6). A class here that lacks the
-        method is known, so its call stays, unresolved (codegraph 0.5.6, amb #1583, #1585). Python looks the method up
-        on the object's class, so a class itself managed, `with Repo:`, runs none of its own: unresolved (TypeError)."""
-        calls = [one for one in rows if one[4] == "call" and one[5] != "external"]
-        if any(one[5] == "unresolved" for one in calls) and self._lacking(path, raw) is None:
+        is read by its own record, and those a class here answers: each reaches a definition, or one of several. None
+        outside the repository, and none where nothing says what the item is, a limit codegraph_rag's answers name
+        (`calls.unwritten`), a module's name of no value read among them, whose call reached the module's file alone (a
+        finding the reviews of 0.5.6 held back). Kept unresolved, such a call was a lead to every `__exit__` near it,
+        and a class made a `@contextmanager` function left each `with` over it broken in `diff`, though CPython 3.14
+        runs it (review rounds 1 and 2 of 0.5.6). A class here that lacks the method is known, so its call stays,
+        unresolved (codegraph 0.5.6, amb #1583, #1585). Python looks the method up on the object's class, so a class
+        itself managed, `with Repo:`, runs none of its own: unresolved (TypeError)."""
+        calls = [one for one in rows if one[4] == "call"]
+        if any(one[5] == "unresolved" for one in calls) and not self._lacking(path, raw):
             return []
-        return [(*one[:5], *_NOWHERE) for one in calls] if on == "class" else calls
+        found = [one for one in calls if one[5] == "unresolved" or one[7] or not self.kinds.keys().isdisjoint(one[8])]
+        return [(*one[:5], *_NOWHERE) for one in found] if on == "class" else found
 
     def _reach(self, path: str, raw: RawUse, *, read: bool = False) -> list[_Reach]:
         """What a use reaches; `read` for a member read, not called: an object's (`_object`), or past a variable a
@@ -2060,7 +2071,7 @@ class _Uses:
         dispatch = dispatch or bool(made)
         if not (found := self.graph.lookup(cls, members[0])):
             if strict and (self.on == "class" or not self._late(cls)):  # a patch its object may answer runs
-                return [self._stop(cls, dispatch, past=True)]
+                return [self._stop(cls, False, past=True)]
             reached = self._outside(cls)
             every = _EVERY_TYPE if self.on == "class" else _EVERY_OBJECT
             return [] if read and reached == _NOWHERE and members[0] in every else [reached]

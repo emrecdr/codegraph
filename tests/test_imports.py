@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import types
+
 import pytest
 from conftest import graph
 
@@ -939,6 +941,42 @@ def test_a_name_its_module_may_bind_after_all_is_never_missing(lib: str, extra: 
     path = "lib/__init__.py" if extra else "lib.py"
     g = graph({path: lib, "user.py": "from lib import gone\n", **extra})
     assert [one.status for one in _imports(g, "user.py")] == ["local"]
+
+
+@pytest.mark.parametrize(
+    "lib",
+    [
+        "import builtins\nbuiltins.globals()['gone'] = 1\n",
+        "import builtins\nbuiltins.exec('gone = 1')\n",
+        "import sys as _sys\n_sys.modules[__name__].gone = 1\n",
+        "import enum\nenum.IntEnum._convert_('Gone', 'lib', lambda name: name == 'gone')\n",
+    ],
+    ids=["builtins.globals", "builtins.exec", "an alias of sys", "_convert_"],
+)
+def test_a_module_s_own_names_written_through_a_module_s_are_still_read(lib: str) -> None:
+    g = graph({"lib.py": lib, "user.py": "from lib import gone\n"})
+    assert [one.status for one in _imports(g, "user.py")] == ["local"]
+
+
+@pytest.mark.parametrize(
+    "lib",
+    [
+        "def _try_to_convert_date(x): return x\n",
+        "class S:\n    def vars(self): return self.source_vars()\n    def source_vars(self): return 1\n",
+        "class S:\n    def go(self, shell): return shell.vars()\n",
+        "def run(db): return db.exec('select 1')\n",
+        "async def run(): return await create_subprocess_exec('ls')\n",
+    ],
+    ids=["a longer name with _convert_", "a longer name with vars", "a method vars", "a method exec", "a longer exec"],
+)
+def test_a_longer_name_or_a_method_that_holds_a_builtin_s_name_writes_no_module(lib: str) -> None:
+    """The pattern had no word boundary, so `from click.types import nope` went unnamed for `_try_to_convert_date`
+    alone (adk-review's planted changes, amb #1589; CPython 3.14: ImportError)."""
+    held = types.ModuleType("lib")
+    exec(lib, held.__dict__)
+    assert not hasattr(held, "gone")
+    g = graph({"lib.py": lib, "user.py": "from lib import gone\n"})
+    assert [one.status for one in _imports(g, "user.py")] == ["missing"]
 
 
 def test_a_dunder_and_an_import_that_never_runs_are_never_missing() -> None:

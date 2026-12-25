@@ -108,8 +108,9 @@ applyTo: "src/codegraph/**/*.py"
   review round 1 of 0.5.3) (`uses._Walk._undeclared`; never through a decorator not read, a name
   bound again, a generator or a coroutine; a method's not read, a limit); a function or a method defined several times
   gives a class only where each definition does, one not read `unknown`, never silent (`uses._Walk._every_return`,
-  codegraph 0.5.6; `@overload` stubs declare the definition after them, one that gives only None no evidence; none where
-  something but a definition binds the module's name too, `make = other`); a
+  codegraph 0.5.6; `@overload` stubs declare the definition after them, and the one an `if TYPE_CHECKING:` holds the one
+  that runs beside it, 0.5.7; one that gives only None no evidence; none where something but a definition binds the name
+  too, a module's, a fixture's or, again in its class body, a method's, `make = other`); a
   value's class is read through another's
   with an explicit stack (`link._Uses._settle`),
   never by recursion. A fixture request resolves as
@@ -160,7 +161,9 @@ applyTo: "src/codegraph/**/*.py"
   Python's own is no use only where every binding shows it (codegraph 0.5.0, amb #1258): a builtin function's result
   that may be any object (`next`, `getattr`, `type(o)`) is of no class known, never Python's own. `diff` (delta.py)
   calls a record broken only where Python raises, each rule a golden case run in CPython at both sides; what may not
-  raise is `ambiguous` or a lead.
+  raise is `ambiguous` or a lead. An import of a name its module only passes on breaks with that module, and behind a
+  broken import that alone binds the name there (`delta._behind`, `_After.rests_on`, 0.5.7): never where a fallback or
+  another import binds it.
 - `impact` (reach.py, codegraph 0.5.0, item 2, amb #1214/#1215) holds no text: a changed line is mapped to the
   innermost definition holding it on its own side's graph, a line outside every one to its file, so a comment or a
   blank line reads as code (more, never less); a variable bound again (in an `if` and its `else`, or a loop) is one

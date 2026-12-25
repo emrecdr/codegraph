@@ -28,7 +28,9 @@ AttributeError, ImportError or NameError, each case checked against CPython 3.14
 annotations, raises only where it is read). An import whose head reaches outside the repository, where a local copy
 answered it, is broken but where its module is the standard library's, which answers it (review round 3 of 0.4.1,
 CPython 3.14: `import json`, a local json.py deleted, runs); a limit: an install of the same name may answer another,
-and diff does not read what is installed (`_After.nothing`). Never guessed: a head record that reaches a definition that
+and diff does not read what is installed (`_After.nothing`). An import of a name its module only passes on is broken
+with that module, and one behind a broken import, which alone binds the name in the module it names, with that import
+(`_After.lost`, `_behind`; codegraph 0.5.7, amb #1589). Never guessed: a head record that reaches a definition that
 still exists is not broken, as Python may run that one; nor is a use `external`, bound by an import of a module outside
 the repository, where that import raises if the module lacks the name, never the use (amb #1204: adk_spec replaced its
 own `PYTHON` with `from codegraph.extract import PYTHON`; CPython 3.14: `def cache` replaced by `from functools import
@@ -76,9 +78,9 @@ fake`, a definition replaced from outside its module, which no graph records (a 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Container, Hashable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, cached_property
 from itertools import chain
 from pathlib import PurePosixPath
 
@@ -155,7 +157,9 @@ def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> De
     added = tuple(one for one in head.symbols if one.id not in base._kinds and one.path not in unread)
     pairs = chain(_paired(base.uses, head.uses, _use_key, where), _reads_called(base.uses, head.uses, where))
     uses, maybe_uses, starred = _judged(pairs, after, BrokenUse)
-    imports, maybe_imports, _ = _judged(_paired(base.imports, head.imports, _import_key, where), after, BrokenImport)
+    taken = list(_paired(base.imports, head.imports, _import_key, where))
+    imports, maybe_imports, _ = _judged(taken, after, BrokenImport)
+    imports += _behind(taken, imports, after)
     if gone := [one for one in removed if one.kind == "class" and not after.moved_here(one)]:
         classes = {cls.id: (cls.qualname.rpartition(".")[2], bool(base.open_bases(cls.id))) for cls in gone}
         members = _members(head)
@@ -247,6 +251,17 @@ class _After:
         file = self.files.get(self.moved.get(path, path))
         return lost not in self.ids and (file is None or file.parsed)
 
+    def lost(self, was: Use | Import) -> str:
+        """What a base record reached that the head holds no more, by id or path: its definition, else its file, as an
+        import of a name its module only passed on breaks with that module, though the definition stands (codegraph
+        0.5.7, adk-review's planted changes, amb #1589: jinja2's `from .runtime import concat`, `runtime.py` removed,
+        `concat` in `utils.py`); empty where it holds both, or the record reached neither."""
+        if was.status != "local":
+            return ""
+        if was.symbol and self.gone(was.symbol, definition=True):
+            return was.symbol
+        return was.target if was.target and self.gone(was.target, definition=False) else ""
+
     def nothing(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
         """Whether the head's record reaches nothing in place of `lost`: nowhere; outside the repository, for an
         import alone: a use outside is bound by an import of a module outside, which raises where the module lacks the
@@ -293,6 +308,23 @@ class _After:
         if now.status == "local":
             return now.target == module
         return isinstance(now, Use) and (now.path, now.name.partition(".")[0], module) in self.through
+
+    def rests_on(self, module: str, name: str, told: Container[Import]) -> bool:
+        """Whether the head's `module` binds `name` by imports in `told` alone, of those that run as it is imported:
+        never where a definition binds it too, a fallback's among them, or its own `__getattr__` may answer it."""
+        if f"{module}::{name}" in self.ids or f"{module}::__getattr__" in self.ids:
+            return False
+        binds = [*self.binding.get((module, name), ()), *self.binding.get((module, "*"), ())]
+        return bool(binds) and all(one in told for one in binds)
+
+    @cached_property
+    def binding(self) -> dict[tuple[str, str], list[Import]]:
+        """The head's imports that run as their module is imported, by the module and the name each binds there."""
+        held: dict[tuple[str, str], list[Import]] = defaultdict(list)
+        for one in self.head.imports:
+            if not (one.lazy or one.type_checking):
+                held[one.path, one.bound].append(one)
+        return held
 
     def unevaluated(self, now: Use | Import) -> bool:
         """Whether the head's record is an annotation CPython 3.14 evaluates only where something reads it, never as the
@@ -503,8 +535,32 @@ def _written_past(one: Use) -> list[str]:
     return [one.name, *past] if one.kind in _CALLED else past
 
 
+def _behind(
+    pairs: Iterable[tuple[Import, Import]], broken: Iterable[BrokenImport], after: _After
+) -> Iterator[BrokenImport]:
+    """Each import of a name that the module it names binds by broken imports alone, that import broken itself or
+    behind another in turn, with what its base reached, gone, else what the import it rests on lost: Python runs that
+    module first, and raises ImportError there (CPython 3.14; codegraph 0.5.7, adk-review's planted changes, amb #1589:
+    `core.py` loses `old`, which `mid.py` passes on, and `from mid import old` in a third module went unnamed)."""
+    told = {one.head: one.lost for one in broken}
+    waiting: dict[str, dict[str, list[tuple[Import, Import]]]] = defaultdict(dict)
+    for was, now in pairs:
+        if now.status == "local" and not now.symbol and now.name:
+            waiting[now.target].setdefault(now.name, []).append((was, now))
+    todo = list(told)
+    while todo:
+        one = todo.pop()
+        held = waiting.get(one.path, {})
+        for name in [one.bound] if one.name != "*" else list(held):  # a star's, each name it may pass on
+            if name in held and after.rests_on(one.path, name, told):
+                for was, now in held.pop(name):
+                    told[now] = after.lost(was) or told[one]
+                    todo.append(now)
+                    yield BrokenImport(was, now, told[now])
+
+
 def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
-    pairs: Iterator[tuple[R, R]], after: _After, make: Callable[[R, R, str], B]
+    pairs: Iterable[tuple[R, R]], after: _After, make: Callable[[R, R, str], B]
 ) -> tuple[list[B], list[B], list[R]]:
     """The broken records among `pairs`, each head record once, the first pair's, and apart, the ambiguous: a base
     `ambiguous` with a candidate gone, once a candidate; a base reaching `lost`, gone, whose head is `ambiguous`, or an
@@ -522,10 +578,9 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
             gone = [one for one in was.candidates if after.gone(one, definition=one not in after.files)]
             ambiguous += [make(was, now, one) for one in gone]
             continue
-        definition = bool(was.symbol)
-        lost = was.symbol or was.target
-        if was.status != "local" or not after.gone(lost, definition=definition):
+        if not (lost := after.lost(was)):
             continue
+        definition = lost == was.symbol
         if now.status == "ambiguous":
             ambiguous.append(make(was, now, lost))
         elif now not in told and (verdict := after.verdict(now, lost, definition=definition)):

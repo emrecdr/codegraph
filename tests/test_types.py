@@ -3,6 +3,9 @@
 
 from __future__ import annotations
 
+import sys
+import types
+
 import pytest
 from conftest import graph
 
@@ -482,6 +485,22 @@ SEVERAL = {
         "B",
         None,
     ),
+    "overloads under a condition, the last one saying nothing": (
+        "if len('ab') == 2:\n    @overload\n    def make(a: None) -> A: ...\n    @overload\n"
+        "    def make(a: int) -> A: ...\n    def make(a=None): return A()\n",
+        "A",
+        "m.py::A.go",
+    ),
+    "one for a type checker alone, the one that runs saying nothing": (
+        "if TYPE_CHECKING:\n    def make(a) -> A: ...\nelse:\n    def make(*a): return A()\n",
+        "A",
+        "m.py::A.go",
+    ),
+    "one for a type checker alone, the one that runs declared another": (
+        "if TYPE_CHECKING:\n    def make(a) -> A: ...\nelse:\n    def make(*a) -> B: return B()\n",
+        "B",
+        None,
+    ),
     "assigned itself, cached, a limit": (
         "from functools import cache\ndef make(a) -> A: return A()\nmake = cache(make)\n",
         "A",
@@ -498,7 +517,7 @@ def test_a_function_defined_several_times_gives_a_class_only_where_each_definiti
     never made (found by comparing the graph with the calls that ran in click's tests, 2026-12-25:
     `convert_type(dict).convert` read `StringParamType.convert`, where `FuncParamType.convert` ran); and so was one's
     whose name an assignment binds after it (the simplify pass of 0.5.6)."""
-    text = f"from typing import overload\n{MAKERS}{code}\ndef use():\n    return make(1).go()\n"
+    text = f"from typing import TYPE_CHECKING, overload\n{MAKERS}{code}\ndef use():\n    return make(1).go()\n"
     ran: dict = {}
     exec(compile(text, "m.py", "exec"), ran)
     assert ran["use"]() == runs
@@ -513,6 +532,61 @@ def test_a_method_defined_again_with_no_annotation_leaves_its_call_of_no_class()
     exec(compile(text, "m.py", "exec"), ran)
     assert ran["Shop"]().run() == "B"
     assert [one.status for one in graph({"m.py": text}).uses if one.name == "self.make().go"] == ["unresolved"]
+
+
+#: What binds a method's name again in its class body, after its definition, and what CPython 3.14 runs.
+REBOUND = {
+    "an import": "    from other import make\n",
+    "a loop": "    for make in [other]: pass\n",
+    "a with": "    with nullcontext(other) as make: pass\n",
+}
+
+
+@pytest.mark.parametrize("again", REBOUND.values(), ids=REBOUND)
+def test_a_method_s_name_bound_again_in_its_class_body_leaves_its_call_of_no_class(
+    again: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A finding the reviews of 0.5.6 held back as older than the change: the first definition's class was kept."""
+    text = f"from contextlib import nullcontext\n{MAKERS}def other(self): return B()\n"
+    text += f"class Shop:\n    def make(self) -> A: return A()\n{again}    def run(self): return self.make().go()\n"
+    held = types.ModuleType("other")
+    ran: dict = {}
+    exec(f"{MAKERS}def make(self): return B()\n", held.__dict__)
+    monkeypatch.setitem(sys.modules, "other", held)
+    exec(compile(text, "m.py", "exec"), ran)
+    assert ran["Shop"]().run() == "B"
+    assert [one.status for one in graph({"m.py": text}).uses if one.name == "self.make().go"] == ["unresolved"]
+
+
+def test_a_function_deleted_once_it_ran_keeps_the_class_it_gave() -> None:
+    """0.5.6 read a `del` as binding the name to another value, so a call before it was of no class."""
+    text = f"{MAKERS}def make() -> A: return A()\nran = make().go()\ndel make\n"
+    ran: dict = {}
+    exec(compile(text, "m.py", "exec"), ran)
+    assert ran["ran"] == "A"
+    assert [one.symbol for one in graph({"m.py": text}).uses if one.name == "make().go"] == ["m.py::A.go"]
+
+
+def test_an_import_over_two_lines_in_a_function_binds_its_package_once() -> None:
+    """`import p.a, \\` and `p.b` on the next line, one statement: 0.5.6 gives each name its own line, and read the two
+    as two bindings that may differ, so an object made through `p` was of no class. Two statements still are two."""
+    files = {
+        "p/__init__.py": "",
+        "p/a.py": "class Repo:\n    def save(self): pass\n",
+        "p/b.py": "",
+        "m.py": "def use():\n    import p.a, \\\n        p.b\n    r = p.a.Repo()\n    r.save()\n",
+    }
+    assert [one.symbol for one in graph(files).uses if one.name == "r.save"] == ["p/a.py::Repo.save"]
+
+
+def test_an_import_that_binds_one_name_twice_binds_the_last() -> None:
+    text = f"{MAKERS}def use():\n    from m import A as n, \\\n        B as n\n    r = n()\n    return r.go()\n"
+    held = types.ModuleType("m")
+    exec(
+        compile(text.replace("from m import A as n, \\\n        B as n", "n = A; n = B"), "m.py", "exec"), held.__dict__
+    )
+    assert held.use() == "B"
+    assert [one.symbol for one in graph({"m.py": text}).uses if one.name == "r.go"] == ["m.py::B.go"]
 
 
 def test_a_return_declared_self_is_the_class_the_method_is_called_on_or_a_subclass_s() -> None:
@@ -543,6 +617,17 @@ def fixtures(conftest: str, test: str) -> Graph:
             "tests/test_store.py": test,
         }
     )
+
+
+@pytest.mark.parametrize(
+    "again", ["{0} = other\n", "if len('ab') == 2:\n    {0} = other\n"], ids=["plain", "a condition"]
+)
+def test_a_fixture_whose_name_is_bound_again_gives_a_test_no_class(again: str) -> None:
+    """pytest 9.2 passes `other`'s value to a test asking for `box`, as `box` is `other` once the module has run: the
+    first definition's class was kept (a finding the reviews of 0.5.6 held back as older than the change)."""
+    text = f"import pytest\n{MAKERS}@pytest.fixture\ndef box() -> A: return A()\n@pytest.fixture\ndef other() -> B:\n"
+    text += f"    return B()\n{again.format('box')}def test_x(box):\n    assert box.go() == 'B'\n"
+    assert [one.status for one in graph({"test_a.py": text}).uses if one.name == "box.go"] == ["unresolved"]
 
 
 @pytest.mark.parametrize(

@@ -144,8 +144,9 @@ as written, at its line, `on` its object (`uses._Walk._managed`, `RawUse.implied
 adk-review's yes on the shape, amb #1583, #1585): only where a class here is known to be the item's (`_Uses._lacking`:
 one that lacks the method keeps the call, unresolved), none outside the repository, and none where nothing says what the
 item is, a limit (review rounds 1 and 2 of 0.5.6: kept unresolved, each was a lead to every `__exit__` near it, and a
-class made a function `contextlib.contextmanager` decorates left each `with` over it broken), and a class itself managed
-runs none of its own (CPython 3.14: TypeError). A limit, named: no other special method Python runs by itself is read,
+class made a function `contextlib.contextmanager` decorates left each `with` over it broken; codegraph 0.5.7: nor a
+module's name of no value read, whose call reached the module's file as `local`), and a class itself managed, `super()`
+or a module runs none (CPython 3.14: TypeError). A limit, named: no other special method Python runs by itself is read,
 an operator's, a loop's, a builtin's or a call of an object (measured on 2026-12-25 against the calls that ran in five
 projects' tests: 0 to 2 more calls a home repository), and codegraph_rag's `callers` and `impact` say so of one asked
 about (`calls.unwritten`). A `fixture` use is a
@@ -209,7 +210,8 @@ end) come from uses.py (`_arguments`, `_Shape`, kept by place in the walk's load
 line are two records. The status `missing`: `from m import name` where m is a file here that binds the name no way by
 diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
 `FileFacts.dynamic`, a text naming `globals()`, `vars()`, `locals()`, `exec(`, `sys.modules`, enum's `global_enum` or
-`_convert_`, `FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
+`_convert_`, each a name of its own, never inside a longer one nor another object's method (codegraph 0.5.7, amb #1589),
+`FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
 match capture's or a walrus's target and a function's or a class body's `global`, an imported `__getattr__`, or a
 dunder); never where m
 is a package's `__init__.py`, whose submodule a file not listed may be, or a stub, `.pyi`; never under
@@ -235,6 +237,13 @@ module is the standard library's, `import json` with a local json.py deleted, `d
 0.4.1, a named limit: an install of the same name may answer another, which diff does not read), or only the module
 `lost` was looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of it
 that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1, no folder of the name);
+an import of a name its module only passes on
+is broken with that module too, its `lost` the module (`_After.lost`), and where the module it names binds the name by
+broken imports alone, `lost` what they lost, through every module that passes it on (`delta._behind`,
+`_After.rests_on`; codegraph 0.5.7, adk-review's planted changes, amb #1589: jinja2's `from .runtime import concat`,
+measured in nine packages: each of 109 newly named and run under CPython 3.14 raises), never where a fallback or
+another import binds it there; an import of another name of that module fails with it, a limit, as the module's own
+import says it;
 `ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each removed
 definition, and each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`: one from
 outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1), its written
@@ -416,9 +425,10 @@ empty): a patch's target, checked by patching it under CPython.
   defined several times, only where each definition gives the class (`uses._Walk._every_return`, codegraph 0.5.6: one
   whose return is not read is `unknown`, never silent, as click's `convert_type` read its first overload's class where
   the last definition returned another, found by comparing the graph with the calls that ran in its tests; a definition
-  after its `@overload` stubs is declared by them, and one that gives only None is no evidence, `_gives_none`), and
-  none where something but a definition binds the module's name too (`make = other`; so is `make = cache(make)`, a
-  limit); a method's undeclared
+  after its `@overload` stubs, or the one that runs beside one an `if TYPE_CHECKING:` holds, is declared by them, and one
+  that gives only None is no evidence, `_gives_none`), and none where something but a definition binds the name too, a
+  module's, a fixture's or, bound again in its class body, a method's (`make = other`; so is `make = cache(make)`, a
+  limit; a `del` binds it to nothing else, codegraph 0.5.7); a method's undeclared
   return is not read (a limit: an override may return another, `return self` among them); a value's class read through
   another's, as deep as the code goes, with an explicit stack (`link._Uses._settle`: the prototype's recursion raised
   RecursionError at 500 helpers), a reading that waits on a value not read yet keeping nothing (`_once`); a builtin

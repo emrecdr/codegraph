@@ -242,8 +242,8 @@ _Head = tuple[str, int, str, UseKind]
 #: Where a type's name is bound, as a use's root and chain, and its `at`: the line of the function's import binding
 #: it, or how many parts of a `dynamic` chain name the module.
 _TypeRoot = tuple[tuple[Root, tuple[str, ...]], int]
-_How = tuple  # how a function binds a name: ("import", line), ("param",), ("receiver",), ("def",), ("other",),
-# ("class", parts) for a class it makes, `parts` the class's qualified name's,
+_How = tuple  # how a function binds a name: ("import", line, the line its statement starts at), ("param",),
+# ("receiver",), ("def",), ("other",), ("class", parts) for a class it makes, `parts` the class's qualified name's,
 # ("typed", chain, scope, line) for a declared type, ("union", chains, scope, line, kind) for a declared union of two
 # classes or more (`_union`), `kind` "param" for a parameter's, ("made", chain, scope, line) for a constructor's object,
 # ("module", chain, scope, line, parts) for `import_module` of a literal, the module's dotted name's parts,
@@ -312,8 +312,11 @@ class _Walk:
         #: The module's names bound more than once at its top, or again by a function's `global`; and those an
         #: assignment binds to `importlib.import_module` of a literal, with the module's parts (`_loaded`).
         self.again: set[str] = set()
-        #: The module's names something but a definition binds, a function's `global` among them (`_every_return`).
+        #: The names something but a definition binds to a value: the module's, a function's `global` among them, and a
+        #: class body's bound again, by the member's qualified name (`_every_return`).
         self.valued: set[str] = set()
+        #: The definitions an `if TYPE_CHECKING:` holds, by identity (`_if`).
+        self.declaring: set[int] = set()
         #: What each loop's or `with`'s target is, by its source, its part and how deep it is read (`_element`).
         self.elements: dict[tuple[int, str, int], _How] = {}
         #: The names a function declares `global` and binds: the module's, once the function runs (`walk`).
@@ -382,6 +385,7 @@ class _Walk:
             ast.AsyncFor: self._for,
             ast.With: self._with,
             ast.AsyncWith: self._with,
+            ast.If: self._if,
             ast.ExceptHandler: self._capture,
             ast.MatchAs: self._capture,
             ast.MatchStar: self._capture,
@@ -460,21 +464,24 @@ class _Walk:
         """What each definition of one name returns (`_returned`). Where there are several, one whose return is not
         read is of a class not known (`unknown`), so that an earlier one never answers for it: click's `convert_type`
         read its first overload's class, where the last definition returned another (found on 2026-12-25 by comparing
-        the graph with the calls that ran in its tests). A definition after its `@overload` stubs is declared by them,
-        and one that gives no object a member could be read on is no evidence (`_gives_none`). A name something else
-        binds too (`valued`: `make = other`) is of a class not known, as what the code calls is then no `def`'s to say
-        (the simplify pass of 0.5.6: `make().go()` read `A.go` where CPython runs `B.go`); so is `make = cache(make)`,
-        a limit."""
-        found = [RawType(qualname, defined[0][1].lineno, *_UNKNOWN_TYPE)] if qualname in self.valued else []
+        the graph with the calls that ran in its tests). A definition after its `@overload` stubs, or after the one an
+        `if TYPE_CHECKING:` holds in its place (`declaring`), is declared by them, and one that gives no object a
+        member could be read on is no evidence (`_gives_none`). A name something else binds too (`valued`: `make =
+        other`) is of a class not known, a fixture's value too, as what the code calls is then no `def`'s to say (the
+        simplify pass of 0.5.6: `make().go()` read `A.go` where CPython runs `B.go`); so is `make = cache(make)`, a
+        limit."""
+        fixture = any(_fixture(node, self.stored) for _body, node in defined)
+        owners = [qualname, f"{qualname}{FIXTURE_VALUE}"] if fixture else [qualname]
+        valued = qualname in self.valued
+        found = [RawType(one, defined[0][1].lineno, *_UNKNOWN_TYPE) for one in owners] if valued else []
         stubbed = False
-        for body, node in defined:
+        for body, node in sorted(defined, key=lambda one: one[1].lineno):  # the walk reads an `if`'s last one first
             said = self._returned(body, node, qualname)
             found += said
-            stub = is_stub(node)
+            stub = is_stub(node) or id(node) in self.declaring
             if len(defined) > 1 and (stub or not stubbed) and not _gives_none(node, body.yields):
-                owners = {qualname, f"{qualname}{FIXTURE_VALUE}"} if _fixture(node, self.stored) else {qualname}
-                unread = sorted(owners - {one.owner for one in said})
-                found += [RawType(one, node.lineno, *_UNKNOWN_TYPE) for one in unread]
+                known = {one.owner for one in said}
+                found += [RawType(one, node.lineno, *_UNKNOWN_TYPE) for one in owners if one not in known]
             stubbed = stub
         return found
 
@@ -841,7 +848,7 @@ class _Walk:
             if name in self.top:
                 self.again.add(name)
             self.top.add(name)
-            if how[0] != "def":
+            if how[0] != "def" and how is not _DELETED:
                 self.valued.add(name)
             (self.loose if how[0] == "other" else self.defined).add(name)
         elif scope.kind == "class" and scope.declared.get(name) == "global":
@@ -852,6 +859,8 @@ class _Walk:
             self.again.add(name)
             self.valued.add(name)
         elif scope.kind == "class":
+            if how[0] != "def" and name in scope.lines and scope.owner:  # bound again, by an import, a loop or a `with`
+                self.valued.add(f"{scope.owner}.{name}")
             scope.lines[name] = min(scope.lines.get(name, line), line)
         else:
             scope.names.setdefault(name, []).append(how)
@@ -1030,7 +1039,14 @@ class _Walk:
             if alias.name == "*":
                 self.stars = True
                 continue
-            self._bind(scope, _bound_name(node, alias), ("import", alias.lineno), alias.lineno)
+            self._bind(scope, _bound_name(node, alias), ("import", alias.lineno, node.lineno), alias.lineno)
+
+    def _if(self, node: ast.If, scope: _Scope, user: str, typed: bool) -> None:
+        """An `if`, the functions an `if TYPE_CHECKING:` holds noted (`declaring`): a type checker reads each in place
+        of the one that runs."""
+        if _last(node.test) == "TYPE_CHECKING":
+            self.declaring |= {id(one) for one in node.body}
+        self._children(node, scope, user, typed)
 
     def _declare(self, node: ast.Global | ast.Nonlocal, scope: _Scope, _user: str, _typed: bool) -> None:
         for name in node.names:
@@ -1049,7 +1065,7 @@ class _Walk:
             kind: UseKind = "annotation" if typed else "read"
             self._load(scope, (node.id,), node.lineno, kind, user, node.id, call=False, node=node)
         else:
-            self._bind(scope, node.id, ("other",), node.lineno)
+            self._bind(scope, node.id, _DELETED if isinstance(node.ctx, ast.Del) else _OTHER, node.lineno)
 
     def _attribute(self, node: ast.Attribute, scope: _Scope, user: str, typed: bool) -> None:
         if isinstance(node.ctx, ast.Load):
@@ -1167,7 +1183,10 @@ class _Walk:
         """What a `with` runs on an item's object, its `__enter__` and its `__exit__`, each read as the call Python
         makes, `lock.__enter__()`, at the item's line, and `implied`, as the code does not write it (codegraph 0.5.6,
         amb #1583, #1585: a changed `__exit__` had no caller, and the shape was the one missed most often of the calls
-        that ran in five projects' tests). What the item holds is walked by its own reading."""
+        that ran in five projects' tests). What the item holds is walked by its own reading. None over `super()` itself:
+        Python looks both up on the object's type, and `super` holds none (CPython 3.14: TypeError)."""
+        if isinstance(item, ast.Call) and _chain(item.func) == ("super",):
+            return
         for method, arguments in runs:
             run = ast.Attribute(item, method, ast.Load(), lineno=item.lineno, col_offset=item.col_offset)
             self._member(run, scope, user, "call", (arguments, item.end_lineno or item.lineno, "implied"))
@@ -1465,9 +1484,12 @@ class _Walk:
         return self._resolved(ways)
 
     def _resolved(self, ways: list[_How], depth: int = 0) -> list[_How]:
-        """`ways`, each of a loop's or a `with`'s target read for the class it gives (`_element`)."""
+        """`ways`, each of a loop's or a `with`'s target read for the class it gives (`_element`), of no class where
+        more than `_REACHING` bindings reach."""
         if len(ways) == 1:  # as most are
             return [self._element(ways[0], depth)] if ways[0][0] == "item" else ways
+        if len(ways) > _REACHING:
+            return [_OTHER if how[0] == "item" else how for how in ways]
         return [self._element(how, depth) if how[0] == "item" else how for how in ways]
 
     def _element(self, how: _How, depth: int) -> _How:
@@ -1583,8 +1605,8 @@ class _Walk:
         if len(chain) > 1 and (parts := _module_bound(ways)) is not None:
             return ("dynamic", (*parts, *chain[1:])[:PARTS]), len(parts)
         kinds = {how[0] for how in ways}
-        if kinds == {"import"} and len({how[1] for how in ways}) == 1:
-            return ("import", chain), ways[0][1]
+        if kinds == {"import"} and (at := _imported_at(ways)):
+            return ("import", chain), at
         if kinds - {"none"} == {"class"}:  # a class the function made (`_local`)
             return ("own", (*_made_here(ways), *chain[1:])[:PARTS]), 0
         if kinds == {"receiver"} and binder.owner and len(chain) > 1:  # `self.make()`: the method's class's member
@@ -2006,7 +2028,13 @@ _RECEIVING = frozenset(
 )
 #: How deep a loop's target is read through loops over loops' targets (`_Walk._element`).
 _ITEMS = 8
+#: The most bindings that may reach a use of a name and have a loop's or a `with`'s target among them read for its class
+#: (`_Walk._resolved`): a thousand lines of `with lock as lock` in a loop reach each other, and took the square of the
+#: lines, a level of `_ITEMS` at a time, 2.7 s (measured for 0.5.7).
+_REACHING = 64
 _OTHER: _How = ("other",)
+#: A name deleted: bound no more, and never to another value (`_Walk.valued`).
+_DELETED: _How = ("other", "deleted")
 #: How a function binds a name to None: no class, so a call on it raises (`_typed` reads past it).
 _NONE: _How = ("none",)
 #: `_Walk.given`'s name of the object for a function's return, for a module's singleton, and for a module's type alias
@@ -2106,6 +2134,8 @@ class _Flow:
         self.points: list[int] = []
         self.what: list[ast.Name | tuple[str, int]] = []
         self.reach: dict[int, int] = {}
+        #: The last answer of `reaching` for each name, one alone, as a list a load would hold the square of the lines.
+        self.held: dict[str, tuple[int, list[_How]]] = {}
         self.state: _State = {}
         self.todo: list[_Step] = []
         self.loops: list[list] = []
@@ -2124,7 +2154,11 @@ class _Flow:
         mask = self.reach.get(id(node)) if name in self.sure else None
         if mask is None:
             return None
+        last, held = self.held.get(name, (0, []))
+        if mask == last:  # each load in a loop is reached by the same ones
+            return held
         hows, found = self.hows[name], []
+        self.held[name] = (mask, found)
         while mask:  # each binding that reaches, never each there is: a name bound again at each of 4,000 lines
             low = mask & -mask
             found.append(hows[low.bit_length() - 1])
@@ -2429,9 +2463,10 @@ def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
         case ast.For() | ast.AsyncFor() | ast.With() | ast.AsyncWith():
             return [(one.id, one, how) for one, how in _target_hows(node, scope)]
         case ast.Delete():
-            return [(one.id, one, ("other",)) for target in node.targets for one in _names(target)]
+            return [(one.id, one, _DELETED) for target in node.targets for one in _names(target)]
         case ast.Import() | ast.ImportFrom():
-            return [(_bound_name(node, one), one, ("import", one.lineno)) for one in node.names if one.name != "*"]
+            names = [one for one in node.names if one.name != "*"]
+            return [(_bound_name(node, one), one, ("import", one.lineno, node.lineno)) for one in names]
         case ast.FunctionDef() | ast.AsyncFunctionDef():
             return [(node.name, node, ("def",))]
         case ast.ClassDef():
@@ -2877,9 +2912,14 @@ def _shaped(one: RawUse, shape: _Shape) -> RawUse:
 
 
 def _imported(head: _Head, chain: tuple[str, ...], ways: list[_How]) -> RawUse:
-    """A name a function's own import binds: read as that import's binding where one line's import binds it alone."""
-    lines = {how[1] for how in ways}
-    return RawUse(*head, "import", chain, at=lines.pop()) if len(lines) == 1 else RawUse(*head, "local")
+    """A name a function's own import binds: read as that import's binding where one statement binds it alone."""
+    return RawUse(*head, "import", chain, at=at) if (at := _imported_at(ways)) else RawUse(*head, "local")
+
+
+def _imported_at(ways: list[_How]) -> int:
+    """The line of the import that binds a name, the last name of the one statement that binds it (`import p.a, \\`,
+    `p.b` on the next line, binds `p` at both); 0 where two statements do, as which runs last is not followed."""
+    return ways[-1][1] if len({how[2] for how in ways}) == 1 else 0
 
 
 def _requests(binder: _Scope, user: str, ways: list[_How], stored: Collection[str]) -> bool:

@@ -1737,7 +1737,8 @@ _IMPORTING = frozenset({"imports", "imported by", "tests"})
 
 def _unresolved_of(workspace: Workspace, subject: Subject) -> list[Finding]:
     """The calls no graph resolves, counted, never edges: those in the subject's code, which may call more than its
-    "calls" lists; and those outside it whose name as written ends in one of its definitions' names, which may call it.
+    "calls" lists; and those outside it whose name as written ends in one of its definitions' names, which may call it;
+    and, for a special method, that Python may run it where no code names it (`unwritten`), as `callers` says.
     Measured at HEAD on codegraph, adk-spec and adk-review, 33-42% of the call sites that can reach repository code
     resolve to none (codegraph's README)."""
     index = workspace.calls
@@ -1747,7 +1748,7 @@ def _unresolved_of(workspace: Workspace, subject: Subject) -> list[Finding]:
     if maybe:
         said = f"{len(maybe)} call(s) named {called_names(maybe)} resolve to no definition, e.g. {first_call(maybe)}"
         found.append(Finding("unresolved", subject.id, 0, f"{said}: any may call it"))
-    return found
+    return found + unwritten(index, [subject.definition] if subject.definition else [])
 
 
 def _unresolved_mine(index: UseIndex, subject: Subject, leave: frozenset[str] = frozenset()) -> list[Finding]:

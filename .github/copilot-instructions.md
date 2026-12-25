@@ -128,7 +128,8 @@ name `hasattr(x, "m")` asks for, or `getattr(x, "m", default)` reads, is no use 
 lacks it (0.5.6, amb #1583, #1585); a call of one, `getattr(x, "m", default)()`, is the call `x.m()`, a limit (review
 rounds 1 and 2 of 0.5.6). A `with`'s item is two calls the code does not write, `__enter__` and `__exit__` (`__aenter__`
 and `__aexit__`), read as if written (`uses._Walk._managed`, `RawUse.implied`, 0.5.6, amb #1583, #1585): only where a
-class here is known to be the item's, none outside the repository and none where nothing says what the item is, a limit;
+class here is known to be the item's, none outside the repository, none where nothing says what the item is, a limit (a
+module's name of no value read among them, 0.5.7), and none over a class itself, `super()` or a module (TypeError);
 no other special method Python runs by itself is read (an operator's, a loop's, a builtin's, a call of an object: a
 limit, which codegraph_rag's answers name, `calls.unwritten`). A `fixture` use is a
 pytest fixture a test or a fixture requests (a parameter, a `usefixtures` mark, or `request.getfixturevalue` of a
@@ -151,7 +152,10 @@ nothing in its place (`unresolved`, `external` for an import alone, as a use out
 outside, which raises where it lacks the name, or is a member a base outside may define, amb #1204, and an import
 outside whose module is the standard library's is none, review round 3 of 0.4.1, an install of the same name answering
 another not read: a named limit; or only the module it was looked up in, which binds its name no way, by no import or
-star that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1); `ambiguous` apart;
+star that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1); an import of a name
+its module only passes on is broken with that module (`_After.lost`), and behind a broken import that alone binds the
+name in the module it names, through every module that passes it on (`delta._behind`, 0.5.7, amb #1589), never where a
+fallback or another import binds it there; `ambiguous` apart;
 `possibly_broken`, the head's `possible_callers` of each removed definition, and each use `unresolved` in a file where a
 star import that runs may bind any name (`delta._open`: from outside, from a file not read, or through a module such a
 star binds names in; review round 1 of 0.4.1), its written name starting with the module's top name it lost (a star
@@ -224,7 +228,7 @@ end) come from uses.py (`_arguments`, `_Shape`, kept by place in the walk's load
 line are two records. The status `missing`: `from m import name` where m is a file here that binds the name no way by
 diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
 `FileFacts.dynamic`, a text naming `globals()`, `vars()`, `locals()`, `exec(`, `sys.modules`, enum's `global_enum` or
-`_convert_`, `FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
+`_convert_`, each a name of its own, never inside a longer one nor another object's method (0.5.7), `FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
 match capture's or a walrus's target and a function's or a class body's `global`, an imported `__getattr__`, or a
 dunder); never where m
 is a package's `__init__.py`, whose submodule a file not listed may be, or a stub, `.pyi`; never under
@@ -303,15 +307,18 @@ by patching it under CPython.
   its own (`a, b = A(), B()`, `uses._paired`, the walk and `_Flow` alike; the owner's approval of 2026-12-17), never the
   whole value's at a module's top (review round 1 of 0.5.2: `(x,) = [Repo()]` read `x` as the list), `self`, `cls`,
   `super()`, an attribute every declaration and `self.x =` of its classes agree on, a function's declared return and a
-  method's on `self`, `cls` or its class by name (not on another object: a limit), a module-level function's undeclared
+  method's on `self`, `cls` or its class by name (not on another object: a limit; `-> Self`, or the type variable of
+  its `self` or `cls`, `def m(self: T) -> T`, `uses._Walk._own_type`, 0.5.6, one imported not read, nor a plain
+  function's in a class body, `def field(v: T) -> T`), a module-level function's undeclared
   return where every `return` gives one class by these rules, or the class itself where it returns a class here or a
   type alias of one (`return Repo`, `link._Uses._named_value`, 0.5.3; a name outside not read, nor a variable whose
   value is one itself, `L = loads; return L`, review round 1 of 0.5.3) (`uses._Walk._undeclared`; no decorator but
   `staticmethod`, `classmethod`,
   `functools.cache`/`lru_cache`, no generator or coroutine, a name bound once; a method's not read, a limit), read with
   an explicit stack (`link._Uses._settle`), a function or a method defined several times only where each definition
-  gives the class, one not read `unknown`, never silent (`uses._Walk._every_return`, 0.5.6;
-  none where something but a definition binds the name too, `make = other`), a fixture's declared value
+  gives the class, one not read `unknown`, never silent (`uses._Walk._every_return`, 0.5.6; its `@overload` stubs, or
+  the one an `if TYPE_CHECKING:` holds, 0.5.7, declare the one that runs; none where something but a definition binds
+  the name too, a module's, a fixture's or, again in its class body, a method's, `make = other`), a fixture's declared value
   or, undeclared, what it returns or yields (none
   where pytest may pass a value not read: a `pytest_generate_tests` hook, a `parametrize` mark whose names are not read,
   review round 1 of 0.5.0), a module's object one constructor makes once at its top (Graphify's guards), a loop's

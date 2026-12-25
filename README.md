@@ -257,13 +257,12 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   `name` no way, so Python runs m and raises ImportError, `target` m's file and no `symbol`, its importers counting it
   as before. Never where m may bind the name otherwise: a star import, its own `__getattr__`, defined or imported, a
   folder of the name, a write to its globals (`globals()`, `vars()`, `exec(`, `sys.modules`, enum's `global_enum` and
-  `_convert_` named in its text), a loop's, a `with`'s, an exception's, a match capture's or a walrus's target at its
-  top, a function's or a class body's `global` of the name, or a dunder (`__file__`); never where m may answer more
-  than its file holds,
-  a package's `__init__.py` (Python then tries the name as its submodule, which a compiled or generated file the
-  caller does not list may be) or a stub, `.pyi`; and never under `TYPE_CHECKING` (review round 1 of 0.5.0: so the
-  standard library's, site-packages' and adk-spec's imports read `missing` before, each of a package's name, are
-  not).
+  `_convert_` named in its text, each as a name of its own: `_try_to_convert_date` and `db.exec(...)` are none, 0.5.7),
+  a loop's, a `with`'s, an exception's, a match capture's or a walrus's target at its top, a function's or a class
+  body's `global` of the name, or a dunder (`__file__`); never where m may answer more than its file holds, a package's
+  `__init__.py` (Python then tries the name as its submodule, which a compiled or generated file the caller does not
+  list may be) or a stub, `.pyi`; and never under `TYPE_CHECKING` (review round 1 of 0.5.0: so the standard library's,
+  site-packages' and adk-spec's imports read `missing` before, each of a package's name, are not).
 - `Inherit(symbol, line, base, target)`: a class's base as written (`namedtuple()` for a call, `<expression>` for
   anything else no name writes), `target` its definition's id where resolved.
 - `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
@@ -285,21 +284,22 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   target's last part is missing, as it then runs. A `with` statement's item gives the two calls Python makes (0.5.6):
   `lock.__enter__` with no arguments and `lock.__exit__` with three (`__aenter__` and `__aexit__` for `async with`), by
   the item as written, at its line, on its object; `unresolved` where the item's class is one here that lacks the
-  method, and no record where what runs is outside the repository or nothing says what the item is, a limit. A use through a `missing` import is `missing` too, reaching that file.
-  A call's `arguments` (0.5.0) are each as written, in order, `""` positional, the keyword's name, `*` for `*x`, `**`
-  for `**x` (`f(1, x, key=2, **opts)` gives `("", "", "key", "**")`), none on any other kind; `last`, the use's last
-  line, a call's to the end of its arguments, 0 only in a record a caller builds. Uses alike in every field at one place
-  are one record, as a graph's records are a set: `f(1) or f(2)` is one record, `f(1) + f(x=2)` two, each with its
-  arguments, so calls on a line are counted by distinct records, never as CPython makes them (amb #1281).
-  `on` (0.5.0, amb #1271), on a call reaching a definition alone: what its last name was looked up on, `class` (`C.m`,
-  `mod.C.m`, an alias, a class method's `cls.m` and `super()` in it, `__new__`'s, `__init_subclass__`'s and
-  `__class_getitem__`'s, a `type[C]` declaration's, a function's declared to return one, `obj.Inner.m`), so Python
-  passes a plain method no object, or `object` (a plain method's `self.m` and `super().m`, `obj.m` of `obj: C` or `obj =
-  C()`, `C().m`, a function's declared to return an instance, an attribute's or a variable's value's), so it does; empty
-  for a call looked up on no class or object (a function, a module's member, a class called), and where nothing settles
-  which: a method's receiver under a decorator not read (by its name as written: `property`, `classmethod`,
-  `abstractmethod`, `functools.cache`, a pytest mark and their kin are read), or bindings that disagree. `callers` and
-  every other field read as before.
+  method, and no record where what runs is outside the repository or nothing says what the item is, a limit, nor over
+  `super()` or a module, which Python refuses (0.5.7). A use through a `missing` import is `missing` too, reaching that
+  file. A call's `arguments` (0.5.0) are each as written, in order, `""` positional, the keyword's name, `*` for `*x`,
+  `**` for `**x` (`f(1, x, key=2, **opts)` gives `("", "", "key", "**")`), none on any other kind; `last`, the use's
+  last line, a call's to the end of its arguments, 0 only in a record a caller builds. Uses alike in every field at one
+  place are one record, as a graph's records are a set: `f(1) or f(2)` is one record, `f(1) + f(x=2)` two, each with its
+  arguments, so calls on a line are counted by distinct records, never as CPython makes them (amb #1281). `on` (0.5.0,
+  amb #1271), on a call reaching a definition alone: what its last name was looked up on, `class` (`C.m`, `mod.C.m`, an
+  alias, a class method's `cls.m` and `super()` in it, `__new__`'s, `__init_subclass__`'s and `__class_getitem__`'s, a
+  `type[C]` declaration's, a function's declared to return one, `obj.Inner.m`), so Python passes a plain method no
+  object, or `object` (a plain method's `self.m` and `super().m`, `obj.m` of `obj: C` or `obj = C()`, `C().m`, a
+  function's declared to return an instance, an attribute's or a variable's value's), so it does; empty for a call
+  looked up on no class or object (a function, a module's member, a class called), and where nothing settles which: a
+  method's receiver under a decorator not read (by its name as written: `property`, `classmethod`, `abstractmethod`,
+  `functools.cache`, a pytest mark and their kin are read), or bindings that disagree. `callers` and every other field
+  read as before.
 
 A definition is `signed`, checked against CPython 3.14's `inspect.signature` and pydantic 2.14 (sign.py says each rule):
 a function or a method with no decorator, or only `staticmethod`, `classmethod`, `abc.abstractmethod`,
@@ -403,20 +403,25 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   base's); or only the module `lost` was in, which binds the name no way (read, with no definition, import or star
   import of it that runs at its top: one under `if TYPE_CHECKING:` or in a function binds nothing for an importer).
   Python raises there: AttributeError, ImportError, NameError, or pytest's "fixture not found" for each test requesting
-  a renamed fixture. A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`, is no use once
-  it is gone, so never broken (0.5.6); called on the spot, `getattr(m, "old", default)()`, it is listed as `m.old()`
-  is, a limit. Another limit, named: an import a `try:` around it catches (`except ImportError:`) is
-  listed as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does.
-  A use of a member of a class the change removes, gone at its head path too, is none where a class
-  at the head defines a member of that name, or the removed class had a base outside, which may: the class renamed, an
-  object of it still holds its members, and the class's own name, where it is read (its import, a call, a class body's
-  annotation), is the break; such a use is a lead where `possible_callers` holds it. Where no class may hold the member,
-  the use stays broken: `Workspace` renamed and its `graphs` removed at once leaves `w.graphs()` raising AttributeError.
-  So does a member written through the class's name, `Workspace.make()` or `a.Workspace.make()`, which reads it
-  (NameError, AttributeError). Nor is a function's annotation: in its body CPython never evaluates a local variable's
-  (`y: T = v`, `z: T`, `self.x: T = v`), and in its signature 3.14 defers a parameter's and a return's, `def f(x: T) ->
-  T` defined and called with `T` gone; what reads a signature as the code runs, `functools.singledispatch`'s `register`
-  or a framework's handler, evaluates it, and is not followed, so such a break may be missed, never one added. Nor is a
+  a renamed fixture. An import of a name its module only passes on breaks with that module (`from .runtime import
+  concat`, runtime.py removed, `concat` in utils.py), its `lost` the module, and with the name's own: where core.py
+  loses `old`, which mid.py passes on, `from mid import old` is listed beside mid.py's own import, each `lost` that
+  definition, and so on through every module that passes it (0.5.7), but where mid.py binds the name otherwise too, a
+  fallback's `old = None` among them. An import of another name of mid.py, or of mid.py itself, fails with it and is not
+  listed: mid.py's own import says it. A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`,
+  is no use once it is gone, so never broken (0.5.6); called on the spot, `getattr(m, "old", default)()`, it is listed
+  as `m.old()` is, a limit. Another limit, named: an import a `try:` around it catches (`except ImportError:`) is listed
+  as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does. A use
+  of a member of a class the change removes, gone at its head path too, is none where a class at the head defines a
+  member of that name, or the removed class had a base outside, which may: the class renamed, an object of it still
+  holds its members, and the class's own name, where it is read (its import, a call, a class body's annotation), is the
+  break; such a use is a lead where `possible_callers` holds it. Where no class may hold the member, the use stays
+  broken: `Workspace` renamed and its `graphs` removed at once leaves `w.graphs()` raising AttributeError. So does a
+  member written through the class's name, `Workspace.make()` or `a.Workspace.make()`, which reads it (NameError,
+  AttributeError). Nor is a function's annotation: in its body CPython never evaluates a local variable's (`y: T = v`,
+  `z: T`, `self.x: T = v`), and in its signature 3.14 defers a parameter's and a return's, `def f(x: T) -> T` defined
+  and called with `T` gone; what reads a signature as the code runs, `functools.singledispatch`'s `register` or a
+  framework's handler, evaluates it, and is not followed, so such a break may be missed, never one added. Nor is a
   module's own variable's, `x: T = 1` or a bare `w: T` at its top: it raises only where the module's `__annotations__`
   are read (`typing.get_type_hints`); a class body's still is, as pydantic and others evaluate those.
 - `ambiguous`: such records whose base or head is ambiguous, a candidate (a file, or a definition an object of one of
@@ -829,10 +834,10 @@ where it returns a class here or a type alias of one (`def kind(): return Repo`,
 name the module binds again, a generator or a coroutine (a method's undeclared return is not read, a limit: an override
 may return another), a name defined several times only where each definition gives it (0.5.6: one whose return is not
 read leaves the call of no class, where an earlier one answered for it; `@overload` stubs declare the definition after
-them, one that returns only None says nothing, and `make = other` after a `def make` leaves its call of no class), a
-pytest fixture's declared return or yield for the test requesting
-it, or with no annotation what
-it returns or yields (`Iterator[Repo]`; pytest's own fixture's object is outside; none
+them, as the one an `if TYPE_CHECKING:` holds declares the one its `else:` runs, 0.5.7; one that returns only None says
+nothing, and `make = other` after a `def make`, or an import or a loop that binds a method's name again in its class
+body, leaves its call of no class), a pytest fixture's declared return or yield for the test requesting it, or with no
+annotation what it returns or yields (`Iterator[Repo]`; pytest's own fixture's object is outside; none
 where pytest may pass the parameter a value not read: a `pytest_generate_tests` hook in its file or a conftest.py above,
 a `parametrize` mark imported or given names that are no literal, and, for a fixture's parameter, any of these or a
 `parametrize` of its name in a file the fixture serves, each reaching its own by imports and each below a conftest.py
@@ -1262,8 +1267,8 @@ without calling it (`pool.map(chunk, rows)`: a callback passed on, a `key=`, a r
 no graph follows; never the read half of a call written past it (`chunk.cache_clear()`), which calls what it holds.
 Where the tests are left out and only they call it, the answer says so (`No caller outside the tests, 2 in them; ask
 with tests for theirs.`), counted in `Callers.test_callers`. Where the definition is a special method Python runs with
-no code naming it (`__len__` for `len(shop)`, `__eq__`, `__call__`), `callers` and `impact` by definition say so in what
-the answer is at least of (0.5.6), as codegraph reads such a run only for a call of a class and a `with`
+no code naming it (`__len__` for `len(shop)`, `__eq__`, `__call__`), `callers`, `impact` by definition and `connections`
+say so in what the answer is at least of (0.5.6, `connections` since 0.5.7), as codegraph reads such a run only for a call of a class and a `with`
 over an object whose class it knows; `__exit__` and its kin are said so too, for a `with` over any other object.
 
 `callees` answers the other way: what a definition's code (or a file's, a folder's, a repository's) calls, directly or

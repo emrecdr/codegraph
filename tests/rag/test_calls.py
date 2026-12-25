@@ -760,3 +760,4 @@ def test_a_special_method_python_runs_by_itself_says_so_where_no_code_names_it(t
         assert said(callers(workspace, f"one/shop.py::{read}").unknown) == []
     assert "Python may run __len__ where no code names it" in render.callers(callers(workspace, ends))
     assert said(impact(workspace, {"one": ["shop.py"]}, symbols=["shop.py::Shop.__len__"]).unknown) == [ends]
+    assert [said(connections(workspace, one).unknown) for one in (ends, "one/shop.py")] == [[ends], []]

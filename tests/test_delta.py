@@ -5,7 +5,10 @@ its prototype found are golden cases (tests/golden/resolution.json, `head` and `
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import types
+from pathlib import Path
 
 import pytest
 from conftest import graph
@@ -388,6 +391,132 @@ def test_a_name_asked_for_by_a_string_breaks_only_where_python_raises(asked: str
     assert ran == (["AttributeError"] if breaks else [])
     delta = diff(*changed({"lib.py": lib, "use.py": use}, {"lib.py": gone}))
     assert [one[:2] for one in uses_of(delta)] == ([("use.py", "run")] if breaks else [])
+
+
+@pytest.mark.parametrize("asked", ["hasattr({0}, 'old')", "getattr({0}, 'old', None)"], ids=["hasattr", "getattr"])
+@pytest.mark.parametrize("held", ["mod", "load()", "local"])
+def test_a_name_asked_of_a_module_an_object_holds_breaks_nothing_once_it_is_gone(asked: str, held: str) -> None:
+    """A fixture's module and one a function returns, asked as a module an import binds is: each was named broken (a
+    finding the reviews of 0.5.6 held back as older than the change). Read or called, it still is."""
+    files = {
+        "lib.py": "def old(): pass\n",
+        "conftest.py": "import importlib\nimport pytest\n@pytest.fixture\ndef mod():\n"
+        "    return importlib.import_module('lib')\n",
+        "test_a.py": "import importlib\ndef load(): return importlib.import_module('lib')\n"
+        f"def test_a(mod):\n    local = load()\n    {asked.format(held)}\n    {held}.old\n    {held}.old()\n",
+    }
+    delta = diff(*changed(files, {"lib.py": "def new(): pass\n"}))
+    assert [one.head.line for one in delta.broken_uses] == [6, 7]
+
+
+#: core.py's `old`, passed on by mid.py to use.py, and by use.py to far.py.
+PASSED = {
+    "core.py": "def old(): pass\ndef kept(): pass\n",
+    "mid.py": "from core import kept, old\n",
+    "use.py": "from mid import old\n",
+    "far.py": "from use import old as older\n",
+    "last.py": "from far import older\n",
+}
+#: The files before a change, the change, and each import it breaks: its file, its name and what the change took. Each
+#: file named, and no other, raises ImportError under CPython 3.14 once the change is made.
+BEHIND: dict[str, tuple[dict[str, str], dict[str, str | None], list[tuple[str, str, str]]]] = {
+    "the module that passes it on is gone": (
+        PASSED,
+        {"mid.py": None},
+        [("far.py", "old", "mid.py"), ("last.py", "older", "mid.py"), ("use.py", "old", "mid.py")],
+    ),
+    "the name is gone where it was defined": (
+        PASSED,
+        {"core.py": "def kept(): pass\n"},
+        [
+            ("far.py", "old", "core.py::old"),
+            ("last.py", "older", "core.py::old"),
+            ("mid.py", "old", "core.py::old"),
+            ("use.py", "old", "core.py::old"),
+        ],
+    ),
+    "a package passes it on": (
+        {
+            "pkg/__init__.py": "from .core import old\n",
+            "pkg/core.py": PASSED["core.py"],
+            "use.py": "from pkg import old\n",
+        },
+        {"pkg/core.py": "def kept(): pass\n"},
+        [("pkg/__init__.py", "old", "pkg/core.py::old"), ("use.py", "old", "pkg/core.py::old")],
+    ),
+    "a star import passes it on": (
+        {**PASSED, "mid.py": "from core import *\n", "far.py": "", "last.py": ""},
+        {"core.py": None},
+        [("mid.py", "*", "core.py"), ("use.py", "old", "core.py::old")],
+    ),
+    "the module that passes it on defines it now": (
+        PASSED,
+        {"core.py": "def kept(): pass\n", "mid.py": "from core import kept\ndef old(): pass\n"},
+        [],
+    ),
+    "the module that passes it on takes it from another": (
+        {**PASSED, "new.py": "def old(): pass\n"},
+        {"core.py": "def kept(): pass\n", "mid.py": "from new import old\n"},
+        [],
+    ),
+    "a function's own import of the name binds it for no importer": (
+        {
+            **PASSED,
+            "mid.py": "from core import old\ndef run():\n    from new import old\n    return old\n",
+            "new.py": "def old(): pass\n",
+        },
+        {"core.py": "def kept(): pass\n"},
+        [
+            ("far.py", "old", "core.py::old"),
+            ("last.py", "older", "core.py::old"),
+            ("mid.py", "old", "core.py::old"),
+            ("use.py", "old", "core.py::old"),
+        ],
+    ),
+    "a package takes the module's place": (
+        PASSED,
+        {"mid.py": None, "mid/__init__.py": PASSED["mid.py"]},
+        [],
+    ),
+}
+
+
+@pytest.mark.parametrize(("files", "head", "broken"), BEHIND.values(), ids=BEHIND)
+def test_an_import_of_a_name_another_module_passes_on_breaks_with_what_it_rests_on(
+    files: dict[str, str], head: dict[str, str | None], broken: list[tuple[str, str, str]], tmp_path: Path
+) -> None:
+    """adk-review's planted changes (amb #1589): jinja2's `ext.py` takes `concat` from `runtime.py`, which only passes
+    it on; `runtime.py` removed, that import went unnamed, and so did each behind a name its source lost."""
+    before, after = changed(files, head)
+    held = {path: text for path, text in {**files, **head}.items() if text is not None}
+    for path, text in held.items():
+        (tmp_path / path).parent.mkdir(exist_ok=True)
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    names = {path: path.removesuffix(".py").removesuffix("/__init__").replace("/", ".") for path in held}
+    code = "import importlib, sys\nfor name in sys.argv[1:]:\n    try: importlib.import_module(name)\n"
+    code += "    except ImportError: print(name)\n"
+    ran = subprocess.run(
+        [sys.executable, "-B", "-c", code, *names.values()], cwd=tmp_path, capture_output=True, text=True, check=True
+    )
+    assert set(ran.stdout.split()) == {names[path] for path, _name, _lost in broken}
+    found = diff(before, after)
+    assert [(one.head.path, one.head.name, one.lost) for one in found.broken_imports] == broken
+    assert (found.ambiguous, found.missing_imports) == ((), ())
+
+
+@pytest.mark.parametrize(
+    "fallback",
+    ["    old = None\n", "    from new import old\n", "    pass\ndef __getattr__(name): return name\n"],
+    ids=["a value", "another module's", "the module's own getattr"],
+)
+def test_an_import_behind_one_a_fallback_answers_is_not_broken(fallback: str, tmp_path: Path) -> None:
+    """mid.py's own import is listed, as any a `try:` catches is; the name use.py takes is the fallback's."""
+    mid = {"mid.py": f"try:\n    from core import old\nexcept ImportError:\n{fallback}"}
+    files, head = {**PASSED, **mid, "new.py": "def old(): pass\n"}, {"core.py": "def kept(): pass\n"}
+    for path, text in {**files, **head}.items():
+        (tmp_path / path).write_text(text, encoding="utf-8")
+    subprocess.run([sys.executable, "-B", "-c", "import last"], cwd=tmp_path, check=True)
+    assert [one.head.path for one in diff(*changed(files, head)).broken_imports] == ["mid.py"]
 
 
 def test_a_name_asked_of_another_module_s_value_reads_the_value_and_never_its_class() -> None:

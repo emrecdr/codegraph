@@ -130,6 +130,37 @@ def test_a_class_itself_managed_runs_none_of_its_own_methods() -> None:
     assert held.callers("lib.py::Client.__enter__") == ()
 
 
+@pytest.mark.parametrize("item", ["super()", "super(Sub, self)"])
+def test_a_with_over_super_runs_no_method_of_a_base(item: str) -> None:
+    """Python looks a `with`'s methods up on the type of the object, and `super` holds none (CPython 3.14: TypeError):
+    0.5.6 read a certain call of the base's."""
+    text = "class Base:\n    def __enter__(self): return self\n    def __exit__(self, *a): pass\n"
+    text += f"class Sub(Base):\n    def go(self):\n        with {item}: pass\n"
+    held: dict = {}
+    exec(text, held)
+    with pytest.raises(TypeError, match="context manager"):
+        held["Sub"]().go()
+    assert implied(graph({"use.py": text})) == []
+
+
+def test_a_with_over_an_object_of_one_of_two_classes_may_run_either_s_methods() -> None:
+    text = "class A:\n    def __enter__(self): return self\n    def __exit__(self, *a): pass\nclass B(A):\n"
+    text += "    def __enter__(self): return self\n    def __exit__(self, *a): pass\n"
+    text += "def go(flag):\n    if flag: held = A()\n    else: held = B()\n    with held: pass\n"
+    calls = [(one.status, one.candidates) for one in implied(graph({"use.py": text}))]
+    methods = ("__enter__", "__exit__")
+    assert calls == [("ambiguous", (f"use.py::A.{one}", f"use.py::B.{one}")) for one in methods]
+
+
+@pytest.mark.parametrize("item", ["lib.each", "lib.nope", "gone", "lib"])
+def test_a_with_that_reaches_a_module_s_file_alone_is_no_record(item: str) -> None:
+    """A name of a module here whose value is not read, one it lacks, and the module itself: 0.5.6 gave each `with` two
+    calls that reach the module's file, `local`, where nothing says what runs."""
+    lib = "import threading\nfor each in [threading.Lock()]: pass\n"
+    use = f"import lib\nfrom lib import gone\ndef go():\n    with {item}: pass\n"
+    assert implied(graph({"lib.py": lib, "use.py": use})) == []
+
+
 def test_the_item_s_own_reads_stand_once() -> None:
     use = "from lib import LOCK, Holder\nH = Holder()\ndef run():\n    with LOCK, H.client: pass\n"
     held = graph({"lib.py": LIB, "use.py": use})
@@ -234,6 +265,19 @@ def test_a_target_bound_to_what_it_names_is_read_once_at_each_line(line: str) ->
     began = time.process_time()
     graph({"a.py": text})
     assert time.process_time() - began < 1.0
+
+
+@pytest.mark.parametrize("line", ["with lock as lock: pass", "for lock in lock: lock.go()"])
+@pytest.mark.parametrize("around", ["while True", "if lock"])
+def test_a_target_bound_at_many_lines_that_all_reach_each_other_is_not_read_through_every_one(
+    line: str, around: str
+) -> None:
+    """Each such line's binding reaches each other line, so reading a target through them all took the square of the
+    lines, a level of depth at a time: this many took ten seconds (measured)."""
+    text = f"def run(lock):\n    {around}:\n" + f"        {line}\n" * 2000
+    began = time.process_time()
+    graph({"a.py": text})
+    assert time.process_time() - began < 5.0
 
 
 #: A function `contextlib` gives a context manager of its own, in place of the class `lock`, each way to write it; and

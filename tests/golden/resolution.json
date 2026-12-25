@@ -5274,10 +5274,6 @@
       "files": {
         "m.py": "class A:\n    def go(self):\n        return \"A\"\n\n\nclass B:\n    def go(self):\n        return \"B\"\n\n\ndef other() -> B:\n    return B()\n\n\ndef make() -> A:\n    return A()\n\n\nmake = other\n\n\ndef run():\n    return make().go()\n"
       },
-      "callers": {
-        "m.py::A.go": [],
-        "m.py::B.go": []
-      },
       "reads": {
         "m.py::run": {
           "make().go": [
@@ -5295,9 +5291,6 @@
       "files": {
         "m.py": "from typing import TypeVar\n\nT = TypeVar(\"T\")\n\n\nclass Store:\n    def save(self):\n        return \"Store\"\n\n\nclass Reg:\n    def save(self):\n        return \"Reg\"\n\n    def field(value: T) -> T:\n        return value\n\n    store = field(Store())\n\n    def go(self):\n        return self.store.save()\n\n\ndef run():\n    return Reg().go()\n"
       },
-      "callers": {
-        "m.py::Reg.save": []
-      },
       "reads": {
         "m.py::Reg.go": {
           "self.store.save": [
@@ -5311,6 +5304,122 @@
             ]
           ]
         }
+      }
+    },
+    {
+      "name": "an import of a name its module only passes on breaks with that module, as does each behind it",
+      "from": "adk-review's planted changes, amb #1589, 2026-12-25; against CPython 3.14, each of far.py, other.py and use.py raises ModuleNotFoundError: No module named 'mid'; it stands for adk-spec's tests/test_lock.py:13 at 0e9858b, `from adk_spec.workspace.lock import LOCK, TAKING, held`, whose `LOCK` lock.py takes from layout.py",
+      "files": {
+        "core.py": "def old():\n    pass\n\n\ndef kept():\n    pass\n",
+        "mid.py": "from core import kept, old\n",
+        "use.py": "from mid import old\n",
+        "far.py": "from use import old\n",
+        "other.py": "from mid import kept\n"
+      },
+      "head": {
+        "mid.py": null
+      },
+      "broken": {
+        "uses": [],
+        "imports": [
+          [
+            "far.py",
+            "use",
+            "old",
+            "old",
+            "mid.py"
+          ],
+          [
+            "other.py",
+            "mid",
+            "kept",
+            "kept",
+            "mid.py"
+          ],
+          [
+            "use.py",
+            "mid",
+            "old",
+            "old",
+            "mid.py"
+          ]
+        ],
+        "ambiguous": [],
+        "possibly": [],
+        "missing_imports": []
+      }
+    },
+    {
+      "name": "an import of a name another module passes on breaks where the name's own module loses it",
+      "from": "adk-review's planted changes, amb #1589, 2026-12-25; against CPython 3.14, each of mid.py, use.py and far.py raises ImportError: cannot import name 'old' from 'core'; so does other.py, whose name stands: mid.py's own import says it; it stands for adk-spec's tests/test_lock.py:13 at 0e9858b, `from adk_spec.workspace.lock import LOCK, TAKING, held`, whose `LOCK` lock.py takes from layout.py",
+      "files": {
+        "core.py": "def old():\n    pass\n\n\ndef kept():\n    pass\n",
+        "mid.py": "from core import kept, old\n",
+        "use.py": "from mid import old\n",
+        "far.py": "from use import old\n",
+        "other.py": "from mid import kept\n"
+      },
+      "head": {
+        "core.py": "def kept():\n    pass\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [
+          [
+            "far.py",
+            "use",
+            "old",
+            "old",
+            "core.py::old"
+          ],
+          [
+            "mid.py",
+            "core",
+            "old",
+            "old",
+            "core.py::old"
+          ],
+          [
+            "use.py",
+            "mid",
+            "old",
+            "old",
+            "core.py::old"
+          ]
+        ],
+        "ambiguous": [],
+        "possibly": [],
+        "missing_imports": []
+      }
+    },
+    {
+      "name": "an import behind one a fallback answers is not broken, and the one the fallback stands for is listed",
+      "from": "adk-review's planted changes, amb #1589, 2026-12-25; against CPython 3.14, use.py runs, and its `old` is None; it stands for adk-spec's tests/test_lock.py:13 at 0e9858b, `from adk_spec.workspace.lock import LOCK, TAKING, held`, whose `LOCK` lock.py takes from layout.py",
+      "files": {
+        "core.py": "def old():\n    pass\n\n\ndef kept():\n    pass\n",
+        "mid.py": "from core import kept, old\n",
+        "use.py": "from mid import old\n",
+        "far.py": "from use import old\n",
+        "other.py": "from mid import kept\n"
+      },
+      "head": {
+        "core.py": "def kept():\n    pass\n",
+        "mid.py": "from core import kept\n\ntry:\n    from core import old\nexcept ImportError:\n    old = None\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [
+          [
+            "mid.py",
+            "core",
+            "old",
+            "old",
+            "core.py::old"
+          ]
+        ],
+        "ambiguous": [],
+        "possibly": [],
+        "missing_imports": []
       }
     }
   ]
