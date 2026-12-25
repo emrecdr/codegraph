@@ -247,7 +247,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   `outer.<locals>.helper.<locals>.Deep` through a function inside a function. That function is none, nor is a
   function's own variable; nor a class whose name its function declares `global`, which CPython names `C` (a limit: 27
   of the standard library's and site-packages' 6,413 class statements in functions), its code its function's.
-- `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`: `status`
+- `Import(path, line, module, name, bound, status, target, symbol, packages, candidates, lazy, type_checking)`: `line`
+  is the imported name's own, in an import over several lines too (0.5.6; the statement's first line before); `status`
   is `local` (`target` the file it names), `external`, `ambiguous` (`candidates` each file that answers, or one behind a
   module of no package that keeps another from standing alone) or `unresolved`; `symbol` the definition a name reaches
   through re-exports, empty where unknown; `packages` the `__init__.py` files it runs on the way, an import outside's
@@ -399,7 +400,10 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   base's); or only the module `lost` was in, which binds the name no way (read, with no definition, import or star
   import of it that runs at its top: one under `if TYPE_CHECKING:` or in a function binds nothing for an importer).
   Python raises there: AttributeError, ImportError, NameError, or pytest's "fixture not found" for each test requesting
-  a renamed fixture. A use of a member of a class the change removes, gone at its head path too, is none where a class
+  a renamed fixture. A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`, is no use once
+  it is gone, so never broken (0.5.6). A limit, named: an import a `try:` around it catches (`except ImportError:`) is
+  listed as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does.
+  A use of a member of a class the change removes, gone at its head path too, is none where a class
   at the head defines a member of that name, or the removed class had a base outside, which may: the class renamed, an
   object of it still holds its members, and the class's own name, where it is read (its import, a call, a class body's
   annotation), is the break; such a use is a lead where `possible_callers` holds it. Where no class may hold the member,
@@ -697,7 +701,9 @@ These shapes hold from one release to the next:
   `Graph.importers(path, *, transitive=False, tests=False, candidates=False)` and `users(path, *, tests=False)`, each a
   sorted tuple of paths, `users` adding the files that take a definition of `path` through another file's re-export;
   `Graph.lookup(cls, name) -> tuple[str, ...]`, the ids that define `name` for the class `cls`: its own, else the
-  nearest up each base here, every one, a private `__x` the class's own alone; and
+  nearest up each base here, every one, a private `__x` the class's own alone;
+  `Graph.uses_of(target, *, tests=False) -> tuple[Use, ...]`, the records behind `used_by`, each saying how
+  (adk-review's); `Graph.definition(name) -> tuple[Symbol, ...]`, every definition a name could be (adk-spec's); and
   `Graph.open_bases(cls) -> tuple[str, ...]`, sorted, the bases up from `cls` that are no class here, each by the
   dotted name of the import that binds it, else as written, or by its id where another kind of definition stands
   there, never `object`.
@@ -816,7 +822,10 @@ where it returns a class here or a type alias of one (`def kind(): return Repo`,
 `TYPE_CHECKING` is read as bound, as every call and member read reads it, though CPython raises NameError, a limit), a
 `return` of None none, never through a decorator but `staticmethod`, `classmethod`, `functools.cache` or `lru_cache`, a
 name the module binds again, a generator or a coroutine (a method's undeclared return is not read, a limit: an override
-may return another), a pytest fixture's declared return or yield for the test requesting it, or with no annotation what
+may return another), a name defined several times only where each definition gives it (0.5.6: one whose return is not
+read leaves the call of no class, where an earlier one answered for it; `@overload` stubs declare the definition after
+them, and one that returns only None says nothing), a pytest fixture's declared return or yield for the test requesting
+it, or with no annotation what
 it returns or yields (`Iterator[Repo]`; pytest's own fixture's object is outside; none
 where pytest may pass the parameter a value not read: a `pytest_generate_tests` hook in its file or a conftest.py above,
 a `parametrize` mark imported or given names that are no literal, and, for a fixture's parameter, any of these or a
@@ -897,7 +906,9 @@ the object `typing.cast(T, x)` (declared a `T`),
 `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)` return, of `x`'s class, and the one `with
 contextlib.closing(x) as y` binds, `x` (as `with y as z` does, `y = closing(x)`), by the callee's dotted name as the
 file imports it, of no class known where a class here defines `__copy__` (`__deepcopy__`), `__reduce_ex__` or
-`__reduce__` or the argument is not read, never outside; a member `getattr(x, "m")` names; a patch's target, a `read` of
+`__reduce__` or the argument is not read, never outside; a member `getattr(x, "m")` names, and one `hasattr(x, "m")`
+asks for or `getattr(x, "m", default)` reads only where its module or its object's class may hold it, as Python answers
+False or gives the default (0.5.6); a patch's target, a `read` of
 what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
 `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members), or
 of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names, read

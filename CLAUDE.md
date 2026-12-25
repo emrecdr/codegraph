@@ -69,7 +69,9 @@ uv run ruff check . && uv run ruff format --check . \
    names it, `outer.<locals>.Cls`, `Cls.m.<locals>.Inner` (codegraph 0.5.0, item 5; the id agreed with adk-review in
    amb #1219; a function inside a function, a function's own variable, and a class whose name its function declares
    `global`, which CPython names `C`, none),
-   imports and bases as written, a literal `__all__`, the folders its `sys.path` edits add where
+   imports as written, each at its imported name's own line, the key a function's own import is found by in link.py
+   (codegraph 0.5.6: the statement's first line gave adk-review two findings for one break, amb #1585), bases as
+   written, a literal `__all__`, the folders its `sys.path` edits add where
    built from `__file__`, syspath.py, the names each definition's code uses, with where Python's scopes bind them, the
    classes it declares or makes its definitions' values of, and the pytest fixtures it defines and requests, uses.py).
    It depends on nothing but the path and text, so a caller may cache it by path, text and `VERSION`, never by text
@@ -131,7 +133,10 @@ callee by every import of it, or pytest passes its own `monkeypatch` or pytest-m
 a target a module binds no way, or a class here does not define, kept, `unresolved`, as patching it raises
 AttributeError and a comparison of two graphs looks for it (adk-review, amb #1180, #1187; the owner's approval of
 2026-12-09), but no use where the patch says `create=True` or `raising=False` (any value but the default's literal) and
-only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1). A `fixture` use is a
+only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1); by the same rule a name
+`hasattr(x, "m")` asks for, or `getattr(x, "m", default)` reads, is no use where its module or its object's class lacks
+it (codegraph 0.5.6, amb #1583, #1585: `diff` named `if hasattr(lib, "old")` broken once `old` was gone), a call of one
+on an object of no class known kept, a lead. A `fixture` use is a
 pytest fixture a test or a fixture requests (a parameter, a `usefixtures` mark, or `request.getfixturevalue` of a
 literal name where pytest passes its own `request`, bound nowhere else in its code: uses.py's `_fixture_values`, amb
 #1247), resolved as pytest 9.2 does, each rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`, from
@@ -236,7 +241,10 @@ does one written through that name (`Workspace.make()`, `delta._on_object`, revi
 annotation, in its body, as CPython never evaluates a local variable's, or in its signature, a parameter's or a
 return's, which 3.14 defers (`_After.unevaluated`, review round 3 of 0.4.1; a named limit: `functools.singledispatch`'s
 `register` and a framework that reads a signature evaluate it), nor a module's own variable's (`x: T = 1`), which raises
-only where the module's `__annotations__` are read, a class body's still broken (review round 2 of 0.4.1); and a file
+only where the module's `__annotations__` are read, a class body's still broken (review round 2 of 0.4.1); an import a
+`try:`
+around it catches (`except ImportError:`) is listed as any other, though Python runs the fallback (a limit, named:
+adk-review sets it aside by its own reading, and needs the record where it is, amb #1585); and a file
 the head lists unparsed removes nothing, nor one the base lists so adds any, at its head path where git moved it (review
 round 2 of 0.4.1).
 
@@ -389,7 +397,12 @@ empty): a patch's target, checked by patching it under CPython.
   return L`, a limit), a `return` of None or a bare one none, as `Optional` is read (`uses._Walk._undeclared`, the
   owner's approval of 2026-12-17: 118 calls of adk-spec and 311 of adk-review resolved, built with their configuration),
   never where a decorator but `staticmethod`, `classmethod`, `functools.cache` or `lru_cache` (by its name as written)
-  may change it, the module binds the name again, or its call gives a generator or a coroutine; a method's undeclared
+  may change it, the module binds the name again, or its call gives a generator or a coroutine; a function or a method
+  defined several times, only where each definition gives the class (`uses._Walk._every_return`, codegraph 0.5.6: one
+  whose return is not read is `unknown`, never silent, as click's `convert_type` read its first overload's class where
+  the last definition returned another, found by comparing the graph with the calls that ran in its tests; a definition
+  after its `@overload` stubs is declared by them, and one that gives only None is no evidence, `_gives_none`); a
+  method's undeclared
   return is not read (a limit: an override may return another, `return self` among them); a value's class read through
   another's, as deep as the code goes, with an explicit stack (`link._Uses._settle`: the prototype's recursion raised
   RecursionError at 500 helpers), a reading that waits on a value not read yet keeping nothing (`_once`); a builtin

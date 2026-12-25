@@ -123,7 +123,9 @@ binds the callee by every import of it, or pytest passes its own `monkeypatch` o
 (`link._Uses._patches`); a target a module binds no way, or a class here does not define, kept `unresolved`, as patching
 it raises AttributeError and a comparison of two graphs looks for it (adk-review, amb #1180, #1187; the owner's approval
 of 2026-12-09), but no use where the patch says `create=True` or `raising=False` (any value but the default's literal)
-and only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1). A `fixture` use is a
+and only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1); by the same rule a
+name `hasattr(x, "m")` asks for, or `getattr(x, "m", default)` reads, is no use where its module or its object's class
+lacks it (0.5.6, amb #1583, #1585), a call of one on an object of no class known kept, a lead. A `fixture` use is a
 pytest fixture a test or a fixture requests (a parameter, a `usefixtures` mark, or `request.getfixturevalue` of a
 literal name where pytest passes its own `request`, bound nowhere else in its code, amb #1247), resolved as pytest 9.2
 does, each rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`); an autouse fixture is one use by each
@@ -135,7 +137,9 @@ written, the closing LF written apart from the bytes (the read-only audit of 202
 delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181)
 compares two graphs of one
 repository, before and after a change, pure and outside the stored graph (`SCHEMA` holds): `removed` and `added` by id;
-uses and imports matched by what they are, lines ignored, a moved file at its head path where the caller's `moved` says
+uses and imports matched by what they are, lines ignored (an import's `line` its imported name's own, 0.5.6; one a
+`try:` around it catches listed as any other, a limit, amb #1585), a moved file at its head path where the caller's
+`moved` says
 so (git's rename detection, amb #1182), a base read the head lacks paired with the head's call written the same (a call
 past a definition is a read and a call), broken where the base reached what the head holds no more and the head reaches
 nothing in its place (`unresolved`, `external` for an import alone, as a use outside is bound by an import of a module
@@ -300,7 +304,9 @@ by patching it under CPython.
   value is one itself, `L = loads; return L`, review round 1 of 0.5.3) (`uses._Walk._undeclared`; no decorator but
   `staticmethod`, `classmethod`,
   `functools.cache`/`lru_cache`, no generator or coroutine, a name bound once; a method's not read, a limit), read with
-  an explicit stack (`link._Uses._settle`), a fixture's declared value or, undeclared, what it returns or yields (none
+  an explicit stack (`link._Uses._settle`), a function or a method defined several times only where each definition
+  gives the class, one not read `unknown`, never silent (`uses._Walk._every_return`, 0.5.6), a fixture's declared value
+  or, undeclared, what it returns or yields (none
   where pytest may pass a value not read: a `pytest_generate_tests` hook, a `parametrize` mark whose names are not read,
   review round 1 of 0.5.0), a module's object one constructor makes once at its top (Graphify's guards), a loop's
   element of a declared container, a

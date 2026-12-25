@@ -106,7 +106,10 @@ applyTo: "src/codegraph/**/*.py"
   itself where it returns a class here or a type alias of one (`return Repo`, `_Uses._named_value`, codegraph 0.5.3; a
   name outside not read, as it may be a function, nor a variable whose value is one itself, `L = loads; return L`,
   review round 1 of 0.5.3) (`uses._Walk._undeclared`; never through a decorator not read, a name
-  bound again, a generator or a coroutine; a method's not read, a limit); a value's class is read through another's
+  bound again, a generator or a coroutine; a method's not read, a limit); a function or a method defined several times
+  gives a class only where each definition does, one not read `unknown`, never silent (`uses._Walk._every_return`,
+  codegraph 0.5.6; `@overload` stubs declare the definition after them, one that gives only None no evidence); a
+  value's class is read through another's
   with an explicit stack (`link._Uses._settle`),
   never by recursion. A fixture request resolves as
   pytest 9.2 resolves it (`link._Fixtures`), checked with its `--fixtures-per-test`. A patch's target
@@ -117,7 +120,10 @@ applyTo: "src/codegraph/**/*.py"
   `mock.patch` reads it (`_Uses._patched`), and a target renamed stays an `unresolved` read, never dropped
   (`_walk`'s and `_object`'s `strict`), but where the patch says `create=True` or `raising=False` (`uses._lets_be`:
   any value but the default's literal, or `**` keywords) and only its last part is missing, as the patch then runs
-  (`_Uses._let_be`, review round 1 of 0.4.1, pytest 9.2).
+  (`_Uses._let_be`, review round 1 of 0.4.1, pytest 9.2). A name `hasattr(x, "m")` asks for, or `getattr(x, "m",
+  default)` reads, is `lenient` too (codegraph 0.5.6): no use where its module or its object's class lacks it.
+- An import's `line` is its imported name's own (codegraph 0.5.6), one key in three places: `extract._imported`,
+  `uses._Walk._import` and `uses._bound_by`, by which `link._Uses._imported` finds a function's own import.
 - codegraph_rag imports some private helpers from here, one rule for both packages (`extract._parsed` and `_blocks`,
   `link._packages_of`, `model._private`, `store._write` among them): a rename moves its imports too.
 - Every parse of a file's text is `extract._parsed`, codegraph_rag's too (records, words, copies): in a notebook kept
