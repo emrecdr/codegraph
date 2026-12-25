@@ -242,8 +242,8 @@ _Head = tuple[str, int, str, UseKind]
 #: Where a type's name is bound, as a use's root and chain, and its `at`: the line of the function's import binding
 #: it, or how many parts of a `dynamic` chain name the module.
 _TypeRoot = tuple[tuple[Root, tuple[str, ...]], int]
-_How = tuple  # how a function binds a name: ("import", line, the line its statement starts at), ("param",),
-# ("receiver",), ("def",), ("other",), ("class", parts) for a class it makes, `parts` the class's qualified name's,
+_How = tuple  # how a function binds a name: ("import", line), ("param",), ("receiver",), ("def",), ("other",),
+# ("class", parts) for a class it makes, `parts` the class's qualified name's,
 # ("typed", chain, scope, line) for a declared type, ("union", chains, scope, line, kind) for a declared union of two
 # classes or more (`_union`), `kind` "param" for a parameter's, ("made", chain, scope, line) for a constructor's object,
 # ("module", chain, scope, line, parts) for `import_module` of a literal, the module's dotted name's parts,
@@ -470,16 +470,19 @@ class _Walk:
         other`) is of a class not known, a fixture's value too, as what the code calls is then no `def`'s to say (the
         simplify pass of 0.5.6: `make().go()` read `A.go` where CPython runs `B.go`); so is `make = cache(make)`, a
         limit."""
-        fixture = any(_fixture(node, self.stored) for _body, node in defined)
-        owners = [qualname, f"{qualname}{FIXTURE_VALUE}"] if fixture else [qualname]
         valued = qualname in self.valued
-        found = [RawType(one, defined[0][1].lineno, *_UNKNOWN_TYPE) for one in owners] if valued else []
+        if len(defined) == 1 and not valued:  # as most are
+            return self._returned(*defined[0], qualname)
+        owners = (qualname, f"{qualname}{FIXTURE_VALUE}")  # `link` reads the second of a fixture alone
+        if valued:
+            return [RawType(one, defined[0][1].lineno, *_UNKNOWN_TYPE) for one in owners]
+        found: list[RawType] = []
         stubbed = False
         for body, node in sorted(defined, key=lambda one: one[1].lineno):  # the walk reads an `if`'s last one first
             said = self._returned(body, node, qualname)
             found += said
             stub = is_stub(node) or id(node) in self.declaring
-            if len(defined) > 1 and (stub or not stubbed) and not _gives_none(node, body.yields):
+            if (stub or not stubbed) and not _gives_none(node, body.yields):
                 known = {one.owner for one in said}
                 found += [RawType(one, node.lineno, *_UNKNOWN_TYPE) for one in owners if one not in known]
             stubbed = stub
@@ -844,11 +847,12 @@ class _Walk:
                     types.append(typed)
 
     def _bind(self, scope: _Scope, name: str, how: _How, line: int) -> None:
+        value = how[0] != "def" and how is not _DELETED
         if scope.kind == "module":
             if name in self.top:
                 self.again.add(name)
             self.top.add(name)
-            if how[0] != "def" and how is not _DELETED:
+            if value:
                 self.valued.add(name)
             (self.loose if how[0] == "other" else self.defined).add(name)
         elif scope.kind == "class" and scope.declared.get(name) == "global":
@@ -859,7 +863,7 @@ class _Walk:
             self.again.add(name)
             self.valued.add(name)
         elif scope.kind == "class":
-            if how[0] != "def" and name in scope.lines and scope.owner:  # bound again, by an import, a loop or a `with`
+            if value:
                 self.valued.add(f"{scope.owner}.{name}")
             scope.lines[name] = min(scope.lines.get(name, line), line)
         else:
@@ -1035,16 +1039,14 @@ class _Walk:
         self._one(node.value, self._parameters(node.type_params, scope, qualname), qualname, True)
 
     def _import(self, node: ast.Import | ast.ImportFrom, scope: _Scope, _user: str, _typed: bool) -> None:
-        for alias in node.names:
-            if alias.name == "*":
-                self.stars = True
-                continue
-            self._bind(scope, _bound_name(node, alias), ("import", alias.lineno, node.lineno), alias.lineno)
+        self.stars = self.stars or any(one.name == "*" for one in node.names)
+        for name, alias, how in _imports(node):
+            self._bind(scope, name, how, alias.lineno)
 
     def _if(self, node: ast.If, scope: _Scope, user: str, typed: bool) -> None:
         """An `if`, the functions an `if TYPE_CHECKING:` holds noted (`declaring`): a type checker reads each in place
         of the one that runs."""
-        if _last(node.test) == "TYPE_CHECKING":
+        if typing_only(node):
             self.declaring |= {id(one) for one in node.body}
         self._children(node, scope, user, typed)
 
@@ -1484,12 +1486,12 @@ class _Walk:
         return self._resolved(ways)
 
     def _resolved(self, ways: list[_How], depth: int = 0) -> list[_How]:
-        """`ways`, each of a loop's or a `with`'s target read for the class it gives (`_element`), of no class where
-        more than `_REACHING` bindings reach."""
+        """`ways`, each of a loop's or a `with`'s target read for the class it gives (`_element`); where more than
+        `_REACHING` bindings reach, such a target among them, of no class, as one of no class known makes them all."""
         if len(ways) == 1:  # as most are
             return [self._element(ways[0], depth)] if ways[0][0] == "item" else ways
-        if len(ways) > _REACHING:
-            return [_OTHER if how[0] == "item" else how for how in ways]
+        if len(ways) > _REACHING and any(how[0] == "item" for how in ways):
+            return [_OTHER]
         return [self._element(how, depth) if how[0] == "item" else how for how in ways]
 
     def _element(self, how: _How, depth: int) -> _How:
@@ -1605,8 +1607,8 @@ class _Walk:
         if len(chain) > 1 and (parts := _module_bound(ways)) is not None:
             return ("dynamic", (*parts, *chain[1:])[:PARTS]), len(parts)
         kinds = {how[0] for how in ways}
-        if kinds == {"import"} and (at := _imported_at(ways)):
-            return ("import", chain), at
+        if kinds == {"import"} and len({how[1] for how in ways}) == 1:
+            return ("import", chain), ways[0][1]
         if kinds - {"none"} == {"class"}:  # a class the function made (`_local`)
             return ("own", (*_made_here(ways), *chain[1:])[:PARTS]), 0
         if kinds == {"receiver"} and binder.owner and len(chain) > 1:  # `self.make()`: the method's class's member
@@ -1901,6 +1903,11 @@ def _keeps(decorator: ast.expr, fixture: bool, stored: Collection[str]) -> bool:
     if (chain := _chain(target)) in _KEEPING:
         return True
     return fixture and chain is not None and (chain[-1] == "fixture" or (len(chain) == 1 and chain[0] in stored))
+
+
+def typing_only(node: ast.If) -> bool:
+    """Whether an `if` is `if TYPE_CHECKING:`, by its test's last name as written: a body that never runs."""
+    return _dotted(node.test).rpartition(".")[2] == "TYPE_CHECKING"
 
 
 def is_stub(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> bool:
@@ -2465,8 +2472,7 @@ def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
         case ast.Delete():
             return [(one.id, one, _DELETED) for target in node.targets for one in _names(target)]
         case ast.Import() | ast.ImportFrom():
-            names = [one for one in node.names if one.name != "*"]
-            return [(_bound_name(node, one), one, ("import", one.lineno, node.lineno)) for one in names]
+            return [*_imports(node)]
         case ast.FunctionDef() | ast.AsyncFunctionDef():
             return [(node.name, node, ("def",))]
         case ast.ClassDef():
@@ -2913,13 +2919,16 @@ def _shaped(one: RawUse, shape: _Shape) -> RawUse:
 
 def _imported(head: _Head, chain: tuple[str, ...], ways: list[_How]) -> RawUse:
     """A name a function's own import binds: read as that import's binding where one statement binds it alone."""
-    return RawUse(*head, "import", chain, at=at) if (at := _imported_at(ways)) else RawUse(*head, "local")
+    lines = {how[1] for how in ways}
+    return RawUse(*head, "import", chain, at=lines.pop()) if len(lines) == 1 else RawUse(*head, "local")
 
 
-def _imported_at(ways: list[_How]) -> int:
-    """The line of the import that binds a name, the last name of the one statement that binds it (`import p.a, \\`,
-    `p.b` on the next line, binds `p` at both); 0 where two statements do, as which runs last is not followed."""
-    return ways[-1][1] if len({how[2] for how in ways}) == 1 else 0
+def _imports(node: ast.Import | ast.ImportFrom) -> list[tuple[str, ast.alias, _How]]:
+    """The names an import binds but a star's, each with its alias and its way: the line of the last alias that binds
+    the name, as one statement binds it once (`import p.a, \\`, `p.b` on the next line, binds `p` at both)."""
+    held = [(_bound_name(node, one), one) for one in node.names if one.name != "*"]
+    lines = {name: one.lineno for name, one in held}
+    return [(name, one, ("import", lines[name])) for name, one in held]
 
 
 def _requests(binder: _Scope, user: str, ways: list[_How], stored: Collection[str]) -> bool:

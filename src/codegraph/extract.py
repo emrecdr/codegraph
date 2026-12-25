@@ -50,6 +50,7 @@ from .uses import (
     is_stub,
     pytest_facts,
     quiet_parse,
+    typing_only,
     walk,
 )
 
@@ -87,13 +88,16 @@ _TOO_DEEP = "too deeply nested to read"
 #: name (CPython 3.14: `re`'s flags, `signal`'s, `socket`'s, `ssl`'s and `calendar`'s constants). Each a name of its
 #: own, never inside a longer one nor another object's method (`_try_to_convert_date`, `self.source_vars()`,
 #: `db.exec(...)`: adk-review's planted changes, amb #1589, an import of a name such a module lacks went unnamed), but
-#: `builtins`' and `sys` under another name (`_sys.modules`). A limit, named: a helper elsewhere that writes a module's
-#: names by its `__name__` otherwise is not read.
-_CALLS = r"globals\(\)|vars\(\)|locals\(\)|exec\("
-_DYNAMIC = re.compile(rf"(?:(?<![\w.])|\bbuiltins\.)(?:{_CALLS})|sys\.modules\b|\bglobal_enum\b|\b_convert_\b")
-#: What each text `_DYNAMIC` finds holds, asked first, as few do: that pattern looks behind every character, and alone
-#: took a tenth of site-packages' build (measured for 0.5.7).
-_MAY_WRITE = re.compile(rf"{_CALLS}|sys\.modules|global_enum|_convert_")
+#: `builtins`' and `sys` under another name (`_sys.modules`). What stands before a name is looked at once the name is
+#: found: a pattern that starts by looking behind tries every character, a tenth of site-packages' build (measured for
+#: 0.5.7). A limit, named: a helper elsewhere that writes a module's names by its `__name__` otherwise is not read.
+_DYNAMIC = re.compile(
+    "|".join(
+        rf"{one}(?:(?<![\w.]{one})|(?<=\bbuiltins\.{one}))"
+        for one in (r"globals\(\)", r"vars\(\)", r"locals\(\)", r"exec\(")
+    )
+    + r"|sys\.modules\b|global_enum\b(?<!\wglobal_enum)|_convert_\b(?<!\w_convert_)"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -227,7 +231,7 @@ def _facts(path: str, text: str, tree: ast.Module) -> FileFacts:
     used, typed, loose = walk(tree)
     uses = _by_definitions(used, walker.symbols, unique=True)
     pytest = "fixture" in text or "def test" in text or "parametrize" in text
-    dynamic = _MAY_WRITE.search(text) is not None and _DYNAMIC.search(text) is not None
+    dynamic = _DYNAMIC.search(text) is not None
     fixtures, requests, values, passed = pytest_facts(tree) if pytest else ([], [], [], [])
     return FileFacts(
         File(path, test=False, parsed=True, main=main),
@@ -526,7 +530,7 @@ class _Walker:
     def _if(self, node: ast.If, prefix: tuple[str, ...] | None, scope: Scope, typing: bool) -> list:
         if scope == "module" and _is_main(node.test):
             self.main = True
-        under = typing or _dotted(node.test).rsplit(".", 1)[-1] == "TYPE_CHECKING"
+        under = typing or typing_only(node)
         return [(one, prefix, scope, under) for one in node.body] + [
             (one, prefix, scope, typing) for one in node.orelse
         ]

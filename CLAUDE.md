@@ -582,7 +582,9 @@ empty): a patch's target, checked by patching it under CPython.
   an annotation's use where warnings are errors).
 - **No recursion over input**: extract.py walks statements, and uses.py statements and expressions, each with an
   explicit stack, and `_Flow` a function's blocks with a stack of steps, a loop's body once (the bindings it holds,
-  never a turn followed again, as 100 levels of loops parse); `link._Uses._on` reads a member chain past an attribute a
+  never a turn followed again, as 100 levels of loops parse), a loop's or a `with`'s target that more than
+  `uses._REACHING` bindings reach being of no class (codegraph 0.5.7: a thousand lines of `with lock as lock` in a loop
+  took the square of the lines); `link._Uses._on` reads a member chain past an attribute a
   step a part, `PARTS_READ` deep at most; a declared type and a callee are unwound with loops, a callee's written name
   from its last `uses.PARTS` parts; syspath.py, only for a file whose text names `sys.path`, unwinds an edit's folder
   one step at a time, `_STEPS` at most. What a call that may return its argument gives (`copy.copy(x)`,

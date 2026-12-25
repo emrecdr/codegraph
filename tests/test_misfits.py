@@ -5,15 +5,14 @@ import ImportError), or, where none is told, the head's runs."""
 
 from __future__ import annotations
 
-from conftest import graph
+from conftest import applied, graph
 
 from codegraph import Delta, Misfit, diff
 
 
 def delta_of(files: dict[str, str], head: dict[str, str | None] | None = None) -> Delta:
     """`diff` of `files` and the same files after `head`, a file's text by its path, None for one deleted."""
-    after = {**files, **(head or {})}
-    return diff(graph(files), graph({path: text for path, text in after.items() if text is not None}))
+    return diff(graph(files), graph(applied(files, head or {})))
 
 
 def misfits_of(delta: Delta) -> list[tuple[str, str, str, str, str]]:

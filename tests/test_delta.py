@@ -11,7 +11,7 @@ import types
 from pathlib import Path
 
 import pytest
-from conftest import graph
+from conftest import applied, graph, write
 
 from codegraph import BrokenImport, BrokenUse, Delta, Graph, build, diff
 from codegraph.extract import extract
@@ -19,8 +19,7 @@ from codegraph.extract import extract
 
 def changed(files: dict[str, str], head: dict[str, str | None]) -> tuple[Graph, Graph]:
     """The graphs of `files` and of the same files after `head`, a file's text by its path, None for one deleted."""
-    after = {**files, **{path: text for path, text in head.items() if text is not None}}
-    return graph(files), graph({path: text for path, text in after.items() if head.get(path, "") is not None})
+    return graph(files), graph(applied(files, head))
 
 
 def uses_of(delta: Delta) -> list[tuple[str, str, str, int, int, str]]:
@@ -487,11 +486,8 @@ def test_an_import_of_a_name_another_module_passes_on_breaks_with_what_it_rests_
 ) -> None:
     """adk-review's planted changes (amb #1589): jinja2's `ext.py` takes `concat` from `runtime.py`, which only passes
     it on; `runtime.py` removed, that import went unnamed, and so did each behind a name its source lost."""
-    before, after = changed(files, head)
-    held = {path: text for path, text in {**files, **head}.items() if text is not None}
-    for path, text in held.items():
-        (tmp_path / path).parent.mkdir(exist_ok=True)
-        (tmp_path / path).write_text(text, encoding="utf-8")
+    held = applied(files, head)
+    write(tmp_path, held)
     names = {path: path.removesuffix(".py").removesuffix("/__init__").replace("/", ".") for path in held}
     code = "import importlib, sys\nfor name in sys.argv[1:]:\n    try: importlib.import_module(name)\n"
     code += "    except ImportError: print(name)\n"
@@ -499,7 +495,7 @@ def test_an_import_of_a_name_another_module_passes_on_breaks_with_what_it_rests_
         [sys.executable, "-B", "-c", code, *names.values()], cwd=tmp_path, capture_output=True, text=True, check=True
     )
     assert set(ran.stdout.split()) == {names[path] for path, _name, _lost in broken}
-    found = diff(before, after)
+    found = diff(*changed(files, head))
     assert [(one.head.path, one.head.name, one.lost) for one in found.broken_imports] == broken
     assert (found.ambiguous, found.missing_imports) == ((), ())
 
@@ -513,8 +509,7 @@ def test_an_import_behind_one_a_fallback_answers_is_not_broken(fallback: str, tm
     """mid.py's own import is listed, as any a `try:` catches is; the name use.py takes is the fallback's."""
     mid = {"mid.py": f"try:\n    from core import old\nexcept ImportError:\n{fallback}"}
     files, head = {**PASSED, **mid, "new.py": "def old(): pass\n"}, {"core.py": "def kept(): pass\n"}
-    for path, text in {**files, **head}.items():
-        (tmp_path / path).write_text(text, encoding="utf-8")
+    write(tmp_path, {**files, **head})
     subprocess.run([sys.executable, "-B", "-c", "import last"], cwd=tmp_path, check=True)
     assert [one.head.path for one in diff(*changed(files, head)).broken_imports] == ["mid.py"]
 

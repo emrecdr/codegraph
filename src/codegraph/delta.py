@@ -80,7 +80,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Container, Hashable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
-from functools import cache, cached_property
+from functools import cache
 from itertools import chain
 from pathlib import PurePosixPath
 
@@ -260,7 +260,7 @@ class _After:
             return ""
         if was.symbol and self.gone(was.symbol, definition=True):
             return was.symbol
-        return was.target if was.target and self.gone(was.target, definition=False) else ""
+        return "" if was.target in self.files else was.target
 
     def nothing(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
         """Whether the head's record reaches nothing in place of `lost`: nowhere; outside the repository, for an
@@ -274,10 +274,10 @@ class _After:
         install of the same name may answer another (a vendored copy deleted for the installed package), and diff does
         not read what is installed, so it is broken, as a local module renamed or deleted that an importer still names
         raises ModuleNotFoundError where none is; and a name the library's module lacks, or a module the platform does
-        not build (`winreg`), raises and is missed. Another: a package whose `__init__.py` alone goes, its folder's other
-        files kept, is a namespace package, so `import pkg` and `from pkg import *` run and are listed all the same,
-        where what the file bound is what is lost (adk-review, amb #1618; measured for 0.5.7: none in the histories of 54
-        repositories, whose folder stayed at 10 of 872 such deletions)."""
+        not build (`winreg`), raises and is missed. Another: a package whose `__init__.py` alone goes, its folder's
+        other files kept, is a namespace package, so `import pkg` and `from pkg import *` run and are listed all the
+        same, where what the file bound is what is lost (adk-review, amb #1618; measured for 0.5.7: none in the
+        histories of 54 repositories, whose folder stayed at 10 of 872 such deletions)."""
         if now.status == "unresolved":
             return True
         if now.status == "external":
@@ -317,17 +317,9 @@ class _After:
         never where a definition binds it too, a fallback's among them, or its own `__getattr__` may answer it."""
         if f"{module}::{name}" in self.ids or f"{module}::__getattr__" in self.ids:
             return False
-        binds = [*self.binding.get((module, name), ()), *self.binding.get((module, "*"), ())]
+        held = self.head._bound_at_top
+        binds = [*held.get((module, name), ()), *held.get((module, "*"), ())]
         return bool(binds) and all(one in told for one in binds)
-
-    @cached_property
-    def binding(self) -> dict[tuple[str, str], list[Import]]:
-        """The head's imports that run as their module is imported, by the module and the name each binds there."""
-        held: dict[tuple[str, str], list[Import]] = defaultdict(list)
-        for one in self.head.imports:
-            if not (one.lazy or one.type_checking):
-                held[one.path, one.bound].append(one)
-        return held
 
     def unevaluated(self, now: Use | Import) -> bool:
         """Whether the head's record is an annotation CPython 3.14 evaluates only where something reads it, never as the
@@ -554,7 +546,11 @@ def _behind(
     while todo:
         one = todo.pop()
         held = waiting.get(one.path, {})
-        for name in [one.bound] if one.name != "*" else list(held):  # a star's, each name it may pass on
+        names = [one.bound]
+        if one.name == "*":  # each name it may pass on, once every star of its module is broken (`rests_on`)
+            stars = after.head._bound_at_top.get((one.path, "*"), ())
+            names = list(held) if all(star in told for star in stars) else []
+        for name in names:
             if name in held and after.rests_on(one.path, name, told):
                 for was, now in held.pop(name):
                     told[now] = after.lost(was) or told[one]

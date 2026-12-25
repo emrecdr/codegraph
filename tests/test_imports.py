@@ -931,8 +931,24 @@ def test_an_import_of_a_name_its_module_binds_no_way_is_missing_and_each_use_thr
         ("def init():\n    global gone\n    gone = 1\ninit()\n", {}),
         ("import enum\n@enum.global_enum\nclass F(enum.IntFlag):\n    gone = 1\n", {}),
         ("import sys\nsys.modules[__name__].gone = 1\n", {}),
+        ("import builtins\nbuiltins.globals()['gone'] = 1\n", {}),
+        ("import builtins\nbuiltins.exec('gone = 1')\n", {}),
+        ("import sys as _sys\n_sys.modules[__name__].gone = 1\n", {}),
+        ("import enum\nenum.IntEnum._convert_('Gone', 'lib', lambda name: name == 'gone')\n", {}),
     ],
-    ids=["a star", "its own getattr", "a folder of the name", "globals", "a global", "global_enum", "sys.modules"],
+    ids=[
+        "a star",
+        "its own getattr",
+        "a folder of the name",
+        "globals",
+        "a global",
+        "global_enum",
+        "sys.modules",
+        "builtins.globals",
+        "builtins.exec",
+        "an alias of sys",
+        "_convert_",
+    ],
 )
 def test_a_name_its_module_may_bind_after_all_is_never_missing(lib: str, extra: dict[str, str]) -> None:
     """CPython 3.14 runs each: a star may pass it on, `__getattr__` answers it (PEP 562), a folder of the name is a
@@ -940,21 +956,6 @@ def test_a_name_its_module_may_bind_after_all_is_never_missing(lib: str, extra: 
     2026-12-15: about 30 of the standard library's 35 imports read missing ran so)."""
     path = "lib/__init__.py" if extra else "lib.py"
     g = graph({path: lib, "user.py": "from lib import gone\n", **extra})
-    assert [one.status for one in _imports(g, "user.py")] == ["local"]
-
-
-@pytest.mark.parametrize(
-    "lib",
-    [
-        "import builtins\nbuiltins.globals()['gone'] = 1\n",
-        "import builtins\nbuiltins.exec('gone = 1')\n",
-        "import sys as _sys\n_sys.modules[__name__].gone = 1\n",
-        "import enum\nenum.IntEnum._convert_('Gone', 'lib', lambda name: name == 'gone')\n",
-    ],
-    ids=["builtins.globals", "builtins.exec", "an alias of sys", "_convert_"],
-)
-def test_a_module_s_own_names_written_through_a_module_s_are_still_read(lib: str) -> None:
-    g = graph({"lib.py": lib, "user.py": "from lib import gone\n"})
     assert [one.status for one in _imports(g, "user.py")] == ["local"]
 
 

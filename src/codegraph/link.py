@@ -1429,12 +1429,12 @@ class _Uses:
     def _told(self, row: tuple, on: str) -> str:
         """A row's `on`: what its call's last name was looked up on, where the call reaches a definition, `local` or
         among an object's several classes' members; empty on any other record."""
-        if not on or row[4] != "call":
-            return ""
-        status, symbol, candidates = row[5], row[7], row[8]
-        if status == "local":
-            return on if symbol else ""
-        return on if status == "ambiguous" and all(one in self.kinds for one in candidates) else ""
+        return on if on and row[4] == "call" and self._defined(row) else ""
+
+    def _defined(self, row: tuple) -> bool:
+        """Whether a row reaches a definition, or one of several: its candidates are all definitions then, an
+        ambiguous import's all files."""
+        return bool(row[7]) if row[5] == "local" else row[5] == "ambiguous" and row[8][0] in self.kinds
 
     def of(self, path: str, raw: RawUse) -> list[tuple]:
         """The fields of each `Use` a use's name makes, as `Use` takes them; where it stopped at a definition with
@@ -1513,7 +1513,8 @@ class _Uses:
         that whatever they are told, and Python reads it first, and raise AttributeError or ImportError (review round 1
         of 0.4.1, pytest 9.2 and CPython 3.14). Where the object is a module, a fixture's or one a function returns, its
         row is the module's file, and it is asked whether it binds the name at all, as a module an import binds is
-        (`_in_module`): `hasattr(mod, "old")` was named broken once `old` was gone."""
+        (`_in_module`): `hasattr(mod, "old")` was named broken once `old` was gone. A limit, named: a module
+        such a one holds, `hasattr(mod.sub, "old")`, is not asked, so it is listed as `mod.sub.old` is."""
         if len(raw.members) == 1:
             rows = [
                 one
@@ -1550,7 +1551,7 @@ class _Uses:
         calls = [one for one in rows if one[4] == "call"]
         if any(one[5] == "unresolved" for one in calls) and not self._lacking(path, raw):
             return []
-        found = [one for one in calls if one[5] == "unresolved" or one[7] or not self.kinds.keys().isdisjoint(one[8])]
+        found = [one for one in calls if one[5] == "unresolved" or self._defined(one)]
         return [(*one[:5], *_NOWHERE) for one in found] if on == "class" else found
 
     def _reach(self, path: str, raw: RawUse, *, read: bool = False) -> list[_Reach]:

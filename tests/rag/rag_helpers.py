@@ -9,6 +9,8 @@ import subprocess
 from pathlib import Path
 from types import ModuleType
 
+from conftest import write
+
 #: An author for test commits, so no machine's own configuration is needed (CI's runners have none).
 _AUTHOR = ("-c", "user.name=codegraph tests", "-c", "user.email=tests@codegraph.invalid", "-c", "commit.gpgsign=false")
 
@@ -28,13 +30,6 @@ def repo(workspace: Path, name: str, files: dict[str, str], *, commit: bool = Tr
         git(root, "add", "-A")
         git(root, "commit", "-q", "-m", "files")
     return root
-
-
-def write(root: Path, files: dict[str, str]) -> None:
-    for path, text in files.items():
-        target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(text.encode())
 
 
 def commit(root: Path, files: dict[str, str], message: str = "change") -> str:

@@ -1748,7 +1748,7 @@ def _unresolved_of(workspace: Workspace, subject: Subject) -> list[Finding]:
     if maybe:
         said = f"{len(maybe)} call(s) named {called_names(maybe)} resolve to no definition, e.g. {first_call(maybe)}"
         found.append(Finding("unresolved", subject.id, 0, f"{said}: any may call it"))
-    return found + unwritten(index, [subject.definition] if subject.definition else [])
+    return found + unwritten(index, [subject.definition])
 
 
 def _unresolved_mine(index: UseIndex, subject: Subject, leave: frozenset[str] = frozenset()) -> list[Finding]:

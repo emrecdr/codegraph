@@ -68,9 +68,9 @@ def main(root: Path, calls: Path, shown: int = 0) -> None:
         if (callee := f"{file}::{name}") not in ids:
             continue  # no definition of the graph's: a nested function, a lambda, a made method
         # CPython places a method's call at the line its name is on, the graph at the first line of the expression
-        said = next(
-            (held for by in (on, over) if (held := answer(graph, by[path, line], callee)) != "not said"), "not said"
-        )
+        said = answer(graph, on[path, line], callee)
+        if said == "not said":
+            said = answer(graph, over[path, line], callee)
         counts[path in tests][said] += 1
         examples[said].append(f"{path}:{line} in {user or 'the module'} ran {callee}")
     for tested, held in counts.items():

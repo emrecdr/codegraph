@@ -525,20 +525,14 @@ def test_a_function_defined_several_times_gives_a_class_only_where_each_definiti
     assert (call.symbol or None, call.status) == (said, "local" if said else "unresolved")
 
 
-def test_a_method_defined_again_with_no_annotation_leaves_its_call_of_no_class() -> None:
-    text = f"{MAKERS}class Shop:\n    def make(self) -> A: return A()\n    def make(self): return B()\n"
-    text += "    def run(self):\n        return self.make().go()\n"
-    ran: dict = {}
-    exec(compile(text, "m.py", "exec"), ran)
-    assert ran["Shop"]().run() == "B"
-    assert [one.status for one in graph({"m.py": text}).uses if one.name == "self.make().go"] == ["unresolved"]
-
-
 #: What binds a method's name again in its class body, after its definition, and what CPython 3.14 runs.
 REBOUND = {
+    "a definition with no annotation": "    def make(self): return B()\n",
     "an import": "    from other import make\n",
     "a loop": "    for make in [other]: pass\n",
     "a with": "    with nullcontext(other) as make: pass\n",
+    "an import under a condition": "    if A:\n        def make(self) -> A: return A()\n"
+    "        from other import make\n",
 }
 
 
@@ -556,6 +550,15 @@ def test_a_method_s_name_bound_again_in_its_class_body_leaves_its_call_of_no_cla
     exec(compile(text, "m.py", "exec"), ran)
     assert ran["Shop"]().run() == "B"
     assert [one.status for one in graph({"m.py": text}).uses if one.name == "self.make().go"] == ["unresolved"]
+
+
+def test_a_method_deleted_and_defined_again_gives_what_its_definitions_give() -> None:
+    make = "    def make(self) -> A: return A()\n"
+    text = f"{MAKERS}class Shop:\n{make}    del make\n{make}    def run(self): return self.make().go()\n"
+    ran: dict = {}
+    exec(compile(text, "m.py", "exec"), ran)
+    assert ran["Shop"]().run() == "A"
+    assert [one.symbol for one in graph({"m.py": text}).uses if one.name == "self.make().go"] == ["m.py::A.go"]
 
 
 def test_a_function_deleted_once_it_ran_keeps_the_class_it_gave() -> None:

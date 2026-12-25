@@ -8,7 +8,7 @@ import random
 import time
 
 import pytest
-from conftest import graph
+from conftest import applied, graph
 
 from codegraph import Changed, File, Graph, Impact, Override, Symbol, Touched, User, UseStep, impact
 from codegraph.reach import code_lines, innermost, within
@@ -26,8 +26,7 @@ H_FROM_G = UseStep("lib.py::h", 10, "lib.py::g", "g", "call")
 
 def changed(files: dict[str, str], head: dict[str, str | None]):
     """The graphs of `files` and of the same files after `head`, a file's text by its path, None for one deleted."""
-    after = {**files, **{path: text for path, text in head.items() if text is not None}}
-    return graph(files), graph({path: text for path, text in after.items() if head.get(path, "") is not None})
+    return graph(files), graph(applied(files, head))
 
 
 def test_a_changed_line_is_in_the_innermost_definition_on_its_own_side_and_outside_every_one_in_the_file() -> None:

@@ -811,11 +811,15 @@ class Graph:
         return held.name != "__init__.py" or str(held.parent / name) not in self._folders
 
     @cached_property
-    def _bound_at_top(self) -> frozenset[tuple[str, str]]:
-        """Each file and each name an import that runs as the module is imported binds, `*` a star import's: never one
-        under `TYPE_CHECKING`, nor a function's (review round 3 of 0.4.1, CPython 3.14: ImportError), as delta's `_open`
-        reads stars."""
-        return frozenset((one.path, one.bound) for one in self.imports if not (one.lazy or one.type_checking))
+    def _bound_at_top(self) -> dict[tuple[str, str], list[Import]]:
+        """Each import that runs as its module is imported, by the file and the name it binds, `*` a star import's:
+        never one under `TYPE_CHECKING`, nor a function's (review round 3 of 0.4.1, CPython 3.14: ImportError), as
+        delta's `_open` reads stars."""
+        held: dict[tuple[str, str], list[Import]] = {}
+        for one in self.imports:
+            if not (one.lazy or one.type_checking):
+                held.setdefault((one.path, one.bound), []).append(one)
+        return held
 
     @cached_property
     def _parsed(self) -> frozenset[str]:

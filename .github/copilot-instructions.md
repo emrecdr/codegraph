@@ -390,7 +390,8 @@ by patching it under CPython.
 - Thread-safe parsing: the warnings filter keyed to `<codegraph>` put first at every parse, a file's and a string
   annotation's alike, by one helper (`uses.quiet_parse`), as `facts_of` reads a tree its caller parsed (the read-only
   audit of 2026-12-23). No recursion over input: statements and expressions are walked with explicit stacks (extract.py,
-  uses.py; `_Flow` a function's blocks, a loop's body once), a declared type and a callee unwound with loops, and a
+  uses.py; `_Flow` a function's blocks, a loop's body once, a loop's or a `with`'s target more than `uses._REACHING`
+  bindings reach being of no class, 0.5.7), a declared type and a callee unwound with loops, and a
   `sys.path` edit's folder one step at a time (syspath.py); what a call that may return its argument gives reads one
   call, never one inside another, asked of the argument's bindings before any is read (`uses._Walk._argument_class`),
   and a module's fixtures are read through its star imports with a stack of generators (`link._Fixtures._bound`): each
