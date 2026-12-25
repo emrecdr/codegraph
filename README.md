@@ -282,7 +282,10 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   the name written up to it (`self.writer`) and the call reaches that class's member. A patch's target is a `read` by
   the name as written (`mock.patch("app.db.save")`, `patch.object(Repo, "save")`, `monkeypatch.setattr(Repo, "save",
   fake)`), `unresolved` where renamed, and no use where the patch says `create=True` or `raising=False` and only the
-  target's last part is missing, as it then runs. A use through a `missing` import is `missing` too, reaching that file.
+  target's last part is missing, as it then runs. A `with` statement's item gives the two calls Python makes (0.5.6):
+  `lock.__enter__` with no arguments and `lock.__exit__` with three (`__aenter__` and `__aexit__` for `async with`), by
+  the item as written, at its line, on its object; `unresolved` where nothing says what the item is, and no record
+  where what runs is outside the repository. A use through a `missing` import is `missing` too, reaching that file.
   A call's `arguments` (0.5.0) are each as written, in order, `""` positional, the keyword's name, `*` for `*x`, `**`
   for `**x` (`f(1, x, key=2, **opts)` gives `("", "", "key", "**")`), none on any other kind; `last`, the use's last
   line, a call's to the end of its arguments, 0 only in a record a caller builds. Uses alike in every field at one place
@@ -812,7 +815,8 @@ binds nothing; None is no class): declared (`r: Repo`, `Optional[Repo]`, `Repo |
 ...]`, a variable's annotation), made by the class (`r = Repo()`, `Repo().save()`, and each part of `r, o = Repo(),
 Other()`), an attribute every class-body declaration, dataclass
 field and `self.x = ...` of its classes agree on (`self.repo.save()`), a function's declared return, and a method's
-called on `self`, `cls` or its class by name (`make().save()`, `self.load().save()`, `Repo.load().save()`, `-> Self`;
+called on `self`, `cls` or its class by name (`make().save()`, `self.load().save()`, `Repo.load().save()`, `-> Self`,
+or the type variable its first parameter is declared by, `def m(self: T) -> T`, 0.5.6, one imported not read, a limit;
 never a generator's or a coroutine's call; a limit: a method's called on any other object, a declared or a constructed
 one's, is not read, so `b.step().go()` on `b: B` stays unresolved, 0-2 calls a repository, measured), a function at the
 module's top with no return annotation where every `return` gives one class by these rules (`def make(): return
@@ -918,8 +922,14 @@ module binds no way, or a class here does not define, is kept, `unresolved`, as 
 (CPython 3.14), unless the patch is told to make it or let it be (`create=True`, `raising=False`): it then runs, and is
 no use, where only the target's last part is missing. Past a function or a variable a name stops there where its value's
 class is not read as above, so a use reaches the deepest definition it can. A member no class here defines is outside
-the repository where a base is, as Python finds it there; unresolved otherwise. A call or a decorator whose name goes on
-past the definition it reaches (`f.cache_clear()`, `logger.info()`, `self.writer.run()`, `Model.model_validate()`,
+the repository where a base is, as Python finds it there; unresolved otherwise. Of the special methods Python runs where
+no code names them, a call of a class (`__init__`, `__new__`) and a `with` (`__enter__`, `__exit__` and their async kin)
+are read; a limit, named: an operator (`a == b`), a loop (`__iter__`), a builtin (`len(shop)`) and a call of an object
+(`shop(1)`, kept as a call no graph resolves) are not, so such a method's `callers` are only those that name it
+(measured
+on 2026-12-25 against the calls that ran in five projects' tests: 0 to 2 more calls in each of the owner's
+repositories). A call or a decorator whose name goes on past the definition it reaches (`f.cache_clear()`,
+`logger.info()`, `self.writer.run()`, `Model.model_validate()`,
 `@app.get("/")`) reads that definition and calls what no graph resolves, so it is never among the definition's callers,
 nor a call of a class's `__init__`. A call of what cannot be known (an untyped parameter's member, a local bound
 otherwise, a callee that is no name) is kept, `unresolved`, by its name as written, so `callees` is "at least"; a
