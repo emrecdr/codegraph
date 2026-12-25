@@ -1,0 +1,76 @@
+"""A pytest plugin that records which definition each call of a project's own code really ran (`SKILL.md`).
+
+usage: CALLS_ROOT=<project> CALLS_OUT=<calls.json> PYTHONPATH=<this folder> <project's python> -m pytest -p record_calls
+
+Each call instruction in a file under CALLS_ROOT is seen by CPython's `sys.monitoring`, a `with`'s calls of `__enter__`
+and `__exit__` among them, and written once for each thing it called: the caller's file, qualified name, first and last
+line, then the callee's file (empty where it is outside the project) and qualified name. Standard library alone, as it
+runs in the project's own environment."""
+
+from __future__ import annotations
+
+import atexit
+import json
+import os
+import sys
+import types
+from functools import cache
+from pathlib import Path
+
+ROOT = Path(os.environ["CALLS_ROOT"]).resolve()
+#: One of the tool ids `sys.monitoring` leaves free: a debugger, coverage and a profiler have their own.
+TOOL = 4
+_seen: set[tuple] = set()
+_calls: set[tuple[str, str, int, int, str, str]] = set()
+
+
+@cache
+def _inside(filename: str) -> str:
+    """A code object's file relative to the project; empty for one outside it, or in an environment under it."""
+    path = Path(filename)
+    if not path.is_absolute() or not path.resolve().is_relative_to(ROOT):
+        return ""
+    relative = path.resolve().relative_to(ROOT)
+    return "" if {".venv", "site-packages"} & set(relative.parts) else relative.as_posix()
+
+
+@cache
+def _lines(code: types.CodeType) -> list[tuple[int, int]]:
+    """Each instruction's first and last line, asked once a code object."""
+    return [(first or 0, last or first or 0) for first, last, _start, _end in code.co_positions()]
+
+
+def _callee(called: object) -> tuple[str, str]:
+    """The file and qualified name of the function or class called, past the method or descriptor around it."""
+    while isinstance(called, types.MethodType | staticmethod | classmethod):
+        called = called.__func__
+    if isinstance(called, type):
+        module = sys.modules.get(called.__module__)
+        return _inside(getattr(module, "__file__", None) or ""), called.__qualname__
+    code = getattr(called, "__code__", None)
+    if isinstance(code, types.CodeType):
+        return _inside(code.co_filename), code.co_qualname
+    return "", getattr(called, "__qualname__", "") or type(called).__qualname__
+
+
+def _called(code: types.CodeType, offset: int, called: object, _first: object) -> object:
+    caller = _inside(code.co_filename)
+    if not caller:
+        return sys.monitoring.DISABLE
+    held = called.__func__ if isinstance(called, types.MethodType) else called
+    key = (code, offset, id(getattr(held, "__code__", held)))
+    if key not in _seen:
+        _seen.add(key)
+        _calls.add((caller, code.co_qualname, *_lines(code)[offset // 2], *_callee(called)))
+    return None
+
+
+def _write() -> None:
+    sys.monitoring.set_events(TOOL, 0)
+    Path(os.environ["CALLS_OUT"]).write_text(json.dumps(sorted(_calls)), encoding="utf-8")
+
+
+sys.monitoring.use_tool_id(TOOL, "record_calls")
+sys.monitoring.register_callback(TOOL, sys.monitoring.events.CALL, _called)
+sys.monitoring.set_events(TOOL, sys.monitoring.events.CALL)
+atexit.register(_write)

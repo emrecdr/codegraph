@@ -940,6 +940,6 @@ word, shared with adk-spec and adk-review and changed in the three together.
 - GitHub Copilot is supported beside Claude Code: `.github/copilot-instructions.md` states this file's rules (change the
   two together), `.github/instructions/` holds path-specific rules (the two packages' source, tests, the golden file,
   workflows), `.github/agents/` a developer and a reviewer, `.github/skills/` the procedures (validate-change, with its
-  `corpus_diff.py`; rag-benchmark; add-golden-case; cpython-ground-truth; simplify; code-review; release; and
+  `corpus_diff.py`; rag-benchmark; real-calls; add-golden-case; cpython-ground-truth; simplify; code-review; release; and
   record-decision, record-problem and audit-records for `docs/project-records/`), and
   `.github/workflows/copilot-setup-steps.yml` the cloud agent's environment.

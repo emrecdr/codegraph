@@ -50,6 +50,9 @@ a change to codegraph_rag moves no record here, and is measured on its answers (
 of `git clone --shared` copies opened with `Workspace.open(folder, use_cache=False)`, and for ranking with
 `.github/skills/rag-benchmark`.
 
+The corpus says what moved, never which side is right. A change to how a call resolves is also set against the calls
+that ran in real projects' tests: `.github/skills/real-calls`, with the earlier code and the new.
+
 Pitfalls met before: comparing records by a key (path, line, name) collides where one line imports two modules;
 compare whole records, as the script does. A corpus that another session edits between the two builds moves on its
 own; the script builds both sides back to back.
