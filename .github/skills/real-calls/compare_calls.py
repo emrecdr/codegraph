@@ -17,7 +17,8 @@ from codegraph import Graph, Use, build, config
 
 #: What the graph says of a call that ran, the first that holds. `another definition` and `outside` are answers given
 #: for sure, so each is read by hand: the graph is wrong, or the definition ran under another name (a class whose
-#: `__module__` is set, a function replaced as the test ran). `not said` is a call the graph lists nothing for.
+#: `__module__` is set, a function replaced as the test ran, a class behind a `typing.Protocol`). `not said` is a call
+#: the graph lists nothing for.
 ANSWERS = ("found", "another definition", "outside", "unresolved", "not said")
 
 

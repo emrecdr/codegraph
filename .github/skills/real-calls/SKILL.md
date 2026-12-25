@@ -31,8 +31,9 @@ and the shape missed most often (`with x:`), which every review round before it 
    For a change, run it twice, the second time with the earlier `src` first on `PYTHONPATH`
    (`.github/skills/validate-change` unpacks one).
 5. **Read every `another definition` and `outside`.** Each is a wrong answer, or a definition that ran under another
-   name: a class whose `__module__` its package sets (httpx), a function a test replaced. Reproduce a wrong one with a
-   few lines under CPython (`.github/skills/cpython-ground-truth`) before calling it a bug.
+   name: a class whose `__module__` its package sets (httpx), a function a test replaced, a class behind a
+   `typing.Protocol`, whose method `Graph.protocol_callers` lists apart as a lead (`sign.py`'s `_Index`, here). Reproduce
+   a wrong one with a few lines under CPython (`.github/skills/cpython-ground-truth`) before calling it a bug.
 6. **Count `not said` by shape**, never one by one: a shape codegraph does not read is worth reading where many
    projects hold it, the ones that use codegraph among them. Name the shape as a limit where it is not.
 
