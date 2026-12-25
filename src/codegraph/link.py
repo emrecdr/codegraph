@@ -1483,6 +1483,7 @@ class _Uses:
         if passed:
             rows += [(*head[:3], _written_up_to(raw.name, left), *_READ, one, (), False) for one, left in passed]
         rows = self._let_be(path, raw, rows) if raw.lenient else rows
+        rows = _implied(rows, on) if raw.implied else rows
         self.told, self.marked = on, guarded
         return rows
 
@@ -2507,6 +2508,15 @@ def _past_rows(head: tuple, reached: list[_Reach]) -> list[tuple]:
         return [(*head, *_as_read(one)) for one in reached]
     reads = [(*head[:4], "read", *_as_read(one)) for one in reached]
     return reads + [(*head, one[0], "", "", (), False) for one in reached]
+
+
+def _implied(rows: list[tuple], on: str) -> list[tuple]:
+    """The rows of a call the code does not write (`RawUse.implied`): the calls alone, as the item a `with` manages is
+    read by its own record, and none outside the repository, which says nothing the code does (codegraph 0.5.6, amb
+    #1583, #1585). Python looks the method up on the object's class, so a class itself managed, `with Repo:`, runs none
+    of its own: unresolved (CPython 3.14: TypeError)."""
+    calls = [one for one in rows if one[4] == "call" and one[5] != "external"]
+    return [(*one[:5], *_NOWHERE) for one in calls[:1]] if on == "class" else calls
 
 
 def _placed(found: _Found, rest: tuple[str, ...]) -> _Place:

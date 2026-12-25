@@ -200,6 +200,9 @@ class RawUse:
     #: class method's `cls`, a `type[C]` declaration), empty where the bindings do not say, as `model.Use.on` writes it
     #: once `link` reads the members (codegraph 0.5.0, amb #1271).
     on: str = ""
+    #: A call the code does not write but Python runs, a `with`'s `__enter__` and `__exit__` (`_Walk._managed`): kept
+    #: only where a definition here may be what runs, or nothing says what does (`link._Uses.of`).
+    implied: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -232,8 +235,8 @@ class RawType:
 
 #: `RawType`'s root, chain, `at` and `exact`, as `_Walk` reads them for a value given.
 _Given = tuple[TypeRoot, tuple[str, ...], int, bool]
-#: A use's arguments, last line and whether it lets a missing last part be (`lenient`), as `RawUse` takes them.
-_Shape = tuple[tuple[str, ...], int, bool]
+#: A use's arguments, its last line, and which of `RawUse`'s marks it has: `lenient`, `implied`, or none.
+_Shape = tuple[tuple[str, ...], int, Literal["", "lenient", "implied"]]
 #: A use's user, line, name as written and kind: what each of a load's records starts with.
 _Head = tuple[str, int, str, UseKind]
 #: Where a type's name is bound, as a use's root and chain, and its `at`: the line of the function's import binding
@@ -315,6 +318,8 @@ class _Walk:
         #: The names the module's top binds to a `fixture(...)` call given no function (`_fixture_call`): a decorator of
         #: such a name makes a fixture (`_fixture`), as pytest_facts' `_marks` reads it.
         self.stored: set[str] = set()
+        #: The names the module's top binds to a `TypeVar(...)` call (`_own_type`).
+        self.variables: set[str] = set()
         self.nodes: list[ast.AST] = []
         self.scopes: list[_Scope] = []
         self.users: list[str] = []
@@ -585,7 +590,8 @@ class _Walk:
             return [] if "." in qualname else self._undeclared(body, node, qualname)
         scope, line = body.parent or body, node.lineno
         chain = _yielded(node.returns) if body.yields else _declared(node.returns) or _subscripted(node.returns)
-        if chain and _plain(chain)[-1:] == ("Self",) and "." in qualname:  # `-> type[Self]`: the class itself
+        itself = bool(chain) and "." in qualname and (_plain(chain)[-1:] == ("Self",) or self._own_type(node, chain))
+        if itself:  # `-> type[Self]`: the class itself
             held: _Given = ("own", (*qualname.split(".")[:-1], *chain[len(_plain(chain)) :]), 0, False)
         else:
             held = self._class_named(scope, chain, line, exact=False)
@@ -596,6 +602,17 @@ class _Walk:
         if _fixture(node, self.stored):
             found.append(RawType(f"{qualname}{FIXTURE_VALUE}", line, *held))
         return found + self._module_returned(body, node, qualname, chain, held)
+
+    def _own_type(self, node: ast.FunctionDef | ast.AsyncFunctionDef, chain: tuple[str, ...]) -> bool:
+        """Whether a method returns the type its first parameter is declared by, a type variable (`def __enter__(self:
+        T) -> T`, `def make(cls: type[T]) -> T`), as code older than typing's `Self` says it (PEP 673): one the method
+        declares, `[T]`, or the module's top binds once to a `TypeVar(...)` call. One imported is not read, a limit."""
+        first = [*node.args.posonlyargs, *node.args.args][:1]
+        name = _plain(chain)
+        if not first or len(name) != 1 or _plain(_declared(first[0].annotation) or ()) != name:
+            return False
+        own = any(isinstance(one, ast.TypeVar) and one.name == name[0] for one in node.type_params)
+        return own or (name[0] in self.variables and name[0] not in self.again)
 
     def _module_returned(
         self,
@@ -932,14 +949,22 @@ class _Walk:
                 self.given += (scope, _SINGLETON, ",".join(names), node, node.lineno)
             if id(node) in self.tops:
                 self._at_top(node, targets, names, scope)
-            if isinstance(node, ast.Assign) and (parts := _module_of(node.value)) is not None:
-                self.modules.update((one.id, parts) for one in targets if isinstance(one, ast.Name))
-            if isinstance(node, ast.Assign) and _fixture_call(node.value):
-                self.stored.update(one.id for one in targets if isinstance(one, ast.Name))
+            if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call):
+                self._called(node.value, {one.id for one in targets if isinstance(one, ast.Name)})
         users = dict.fromkeys(self._qualname(scope, one, user) for one in names) if names else {user: None}
         for one in users if len(users) <= SHARED else (user,):
             self._push([node.value], scope, one, False)
             self._push([annotation], scope, one, True)
+
+    def _called(self, value: ast.Call, names: set[str]) -> None:
+        """The module's `names` an assignment binds to a call whose result is read by its callee: `import_module` of a
+        literal (`modules`), a `fixture(...)` given no function (`stored`), a `TypeVar(...)` (`variables`)."""
+        if (parts := _module_of(value)) is not None:
+            self.modules.update((one, parts) for one in names)
+        if _fixture_call(value):
+            self.stored |= names
+        if _last(value.func) == "TypeVar":
+            self.variables |= names
 
     def _at_top(
         self, node: ast.Assign | ast.AnnAssign | ast.AugAssign, targets: list[ast.expr], names: list[str], scope: _Scope
@@ -1007,7 +1032,7 @@ class _Walk:
 
     def _attribute(self, node: ast.Attribute, scope: _Scope, user: str, typed: bool) -> None:
         if isinstance(node.ctx, ast.Load):
-            shape: _Shape = ((), node.end_lineno or node.lineno, False)
+            shape: _Shape = ((), node.end_lineno or node.lineno, "")
             self._reach(node, scope, user, "annotation" if typed else "read", shape)
             return
         if isinstance(node.ctx, ast.Store) and isinstance(node.value, ast.Name):  # unpacked, a loop's, a `with`'s
@@ -1019,20 +1044,10 @@ class _Walk:
         a call of a dotted name, `Cls().m`, a member of the object it makes. A call of anything else is unresolved, by
         its name as written; what it holds is walked on. `shape`, the use's arguments and last line (`_Shape`)."""
         members, root = _unwound(node)
-        written = ".".join(members)
-        if isinstance(root, ast.Name):
-            chain = (root.id, *members)
-            call = kind == "call"
-            self._load(scope, chain, node.lineno, kind, user, ".".join(chain), call=call, node=root, shape=shape)
-            return
-        if isinstance(root, ast.Call) and members and (callee := _chain(root.func)) is not None:
-            self._shape(self.load_shapes, len(self.loads), node.lineno, shape)
-            if callee == ("super",):
-                self.loads.append((0, scope, members, node.lineno, kind, user, f"super().{written}"))
+        if self._member(root, members, scope, user, kind, node.lineno, shape):
+            if isinstance(root, ast.Call) and _chain(root.func) == ("super",):
                 self._push([*root.args, *(one.value for one in root.keywords)], scope, user, False)
-            else:
-                name = f"{'.'.join(callee)}().{written}"
-                self.loads.append((1, scope, callee, members, node.lineno, kind, user, name, root))
+            elif isinstance(root, ast.Call):
                 self._one(root, scope, user, False)
             return
         if kind == "call" and not isinstance(root, _LITERALS):  # a literal's method is Python's own
@@ -1040,13 +1055,39 @@ class _Walk:
             self.uses.append(_shaped(held, shape) if shape[0] or shape[1] != node.lineno else held)
         self._one(root, scope, user, False)
 
+    def _member(
+        self,
+        root: ast.expr,
+        members: tuple[str, ...],
+        scope: _Scope,
+        user: str,
+        kind: UseKind,
+        line: int,
+        shape: _Shape,
+    ) -> bool:
+        """A member chain loaded from where it is read, by the name as written: a name's (none: the name itself),
+        `super()`'s, or a call of a dotted name's; False, nothing loaded, for any other."""
+        if isinstance(root, ast.Name):
+            chain = (root.id, *members)
+            self._load(scope, chain, line, kind, user, ".".join(chain), call=kind == "call", node=root, shape=shape)
+            return True
+        if not isinstance(root, ast.Call) or not members or (callee := _chain(root.func)) is None:
+            return False
+        self._shape(self.load_shapes, len(self.loads), line, shape)
+        written = ".".join(members)
+        if callee == ("super",):
+            self.loads.append((0, scope, members, line, kind, user, f"super().{written}"))
+        else:
+            self.loads.append((1, scope, callee, members, line, kind, user, f"{'.'.join(callee)}().{written}", root))
+        return True
+
     def _call(self, node: ast.Call, scope: _Scope, user: str, typed: bool) -> None:
         """A call: its callee reached, and where its callee's last name says so (asked once, as every call asks it),
         a member `getattr` reads, a module `import_module` imports, or a patch's target."""
         func, arguments = node.func, list(node.args)
         last = _last(func)
         end = node.end_lineno or node.lineno
-        shape: _Shape = (_arguments(node), end, False)
+        shape: _Shape = (_arguments(node), end, "")
         if type(func) is ast.Call and (held := _getattr(func)) is not None:  # `getattr(x, "m")(...)`, called
             chain, rest, lenient = held
             called: _Shape = (shape[0], end, lenient)
@@ -1110,9 +1151,25 @@ class _Walk:
         they set members of, and its body."""
         for name, how in _target_hows(node, scope):
             self._bind(scope, name.id, how, name.lineno)
+        runs = _AMANAGING if isinstance(node, ast.AsyncWith) else _MANAGING
+        for item in node.items:
+            self._managed(item.context_expr, runs, scope, user)
         targets = [one.optional_vars for one in node.items if one.optional_vars is not None]
         rest = [one for one in _leaves(targets) if not isinstance(one, ast.Name)]
         self._push([*(one.context_expr for one in node.items), *rest, *node.body], scope, user, False)
+
+    def _managed(self, item: ast.expr, runs: tuple[tuple[str, tuple[str, ...]], ...], scope: _Scope, user: str) -> None:
+        """What a `with` runs on an item's object, its `__enter__` and its `__exit__`, each read as the call Python
+        makes, `lock.__enter__()`, at the item's line, and `implied`, as the code does not write it (codegraph 0.5.6,
+        amb #1583, #1585: a changed `__exit__` had no caller, and the shape was the one missed most often of the calls
+        that ran in five projects' tests). What the item holds is walked by its own reading."""
+        members, root = _unwound(item)
+        for method, arguments in runs:
+            shape: _Shape = (arguments, item.end_lineno or item.lineno, "implied")
+            read = self._member(root, (*members, method), scope, user, "call", item.lineno, shape)
+            if not read and not isinstance(root, _LITERALS):
+                held = RawUse(user, item.lineno, f"{_written(item)}.{method}", "call", "expression")
+                self.uses.append(_shaped(held, shape))
 
     def _yield(self, node: ast.Yield | ast.YieldFrom, scope: _Scope, user: str, typed: bool) -> None:
         """A `yield` makes the function around it a generator's (`_Scope.yields`), and what it holds is read."""
@@ -1136,7 +1193,7 @@ class _Walk:
         if chain[0] != decorated:
             root = _unwound(target)[1]
             named = root if isinstance(root, ast.Name) else None
-            shape: _Shape = ((), node.end_lineno or node.lineno, False)
+            shape: _Shape = ((), node.end_lineno or node.lineno, "")
             self._load(
                 scope, chain, node.lineno, "decorator", user, ".".join(chain), call=True, node=named, shape=shape
             )
@@ -1155,7 +1212,7 @@ class _Walk:
         if (chain := _chain(node)) is not None:
             root = _unwound(node)[1]
             named = root if isinstance(root, ast.Name) else None
-            shape: _Shape = ((), node.end_lineno or node.lineno, False)
+            shape: _Shape = ((), node.end_lineno or node.lineno, "")
             self._load(scope, chain, node.lineno, "base", user, ".".join(chain), call=False, node=named, shape=shape)
         else:
             self._one(node, scope, user, False)
@@ -1911,6 +1968,10 @@ _MAPPINGS = frozenset({"dict", "Dict", "Mapping", "MutableMapping", "defaultdict
 _ENTERED = "__enter__()"
 _AENTERED = "__aenter__()"
 _ENTERING = frozenset({_ENTERED, _AENTERED})
+#: What a `with` and an `async with` run on an item's object, with the arguments CPython passes (`Use.arguments`): the
+#: exception's type, value and traceback, three Nones where none is raised.
+_MANAGING = (("__enter__", ()), ("__exit__", ("", "", "")))
+_AMANAGING = (("__aenter__", ()), ("__aexit__", ("", "", "")))
 #: What ends a type's chain whose value is the class itself, never its object (`type[C]`), and one whose bindings
 #: disagree on that (`_agreeing`), read by `link` for `Use.on`; no name is either.
 CLASS_OF, EITHER_OF = "<class>", "<class?>"
@@ -2781,11 +2842,12 @@ def _shaped(one: RawUse, shape: _Shape) -> RawUse:
         one.dispatch,
         one.at,
         one.patcher,
-        one.lenient or shape[2],
+        one.lenient or shape[2] == "lenient",
         one.classes,
         arguments,
         shape[1],
         one.on,
+        shape[2] == "implied",
     )
 
 
@@ -2917,10 +2979,11 @@ def _written(node: ast.expr) -> str:
     return EXPRESSION + "".join(reversed(parts))
 
 
-def _getattr(node: ast.expr) -> tuple[tuple[str, ...], list[ast.expr], bool] | None:
+def _getattr(node: ast.expr) -> tuple[tuple[str, ...], list[ast.expr], Literal["", "lenient"]] | None:
     """`getattr(x, "m")` or `hasattr`, `x` a dotted name and `"m"` a name: the member as a chain, the arguments left to
-    read (a default), and whether the call runs where the member is missing: `hasattr`, or `getattr` given a default
-    (never a star's, which may be empty). The graph holds no source text, so a string that is no name is never one."""
+    read (a default), and `lenient` where the call runs though the member is missing: `hasattr`, or `getattr` given a
+    default (never a star's, which may be empty). The graph holds no source text, so a string that is no name is never
+    one."""
     if not (isinstance(node, ast.Call) and _last(node.func) in _READERS and len(node.args) >= 2):
         return None
     held, name = _chain(node.args[0]), _identifier(node.args[1])
@@ -2928,7 +2991,7 @@ def _getattr(node: ast.expr) -> tuple[tuple[str, ...], list[ast.expr], bool] | N
         return None
     rest = node.args[2:]
     lenient = _last(node.func) == "hasattr" or (bool(rest) and type(rest[0]) is not ast.Starred)
-    return (*held, name), [*rest, *(one.value for one in node.keywords)], lenient
+    return (*held, name), [*rest, *(one.value for one in node.keywords)], "lenient" if lenient else ""
 
 
 def _patch_target(node: ast.Call) -> tuple[tuple[str, ...], tuple[str, ...], bool, bool] | None:
