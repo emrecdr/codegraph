@@ -828,7 +828,8 @@ where it returns a class here or a type alias of one (`def kind(): return Repo`,
 name the module binds again, a generator or a coroutine (a method's undeclared return is not read, a limit: an override
 may return another), a name defined several times only where each definition gives it (0.5.6: one whose return is not
 read leaves the call of no class, where an earlier one answered for it; `@overload` stubs declare the definition after
-them, one that returns only None says nothing, and `make = other` after a `def make` leaves its call of no class), a pytest fixture's declared return or yield for the test requesting
+them, one that returns only None says nothing, and `make = other` after a `def make` leaves its call of no class), a
+pytest fixture's declared return or yield for the test requesting
 it, or with no annotation what
 it returns or yields (`Iterator[Repo]`; pytest's own fixture's object is outside; none
 where pytest may pass the parameter a value not read: a `pytest_generate_tests` hook in its file or a conftest.py above,
