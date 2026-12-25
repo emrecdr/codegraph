@@ -122,7 +122,10 @@ applyTo: "src/codegraph/**/*.py"
   (`_walk`'s and `_object`'s `strict`), but where the patch says `create=True` or `raising=False` (`uses._lets_be`:
   any value but the default's literal, or `**` keywords) and only its last part is missing, as the patch then runs
   (`_Uses._let_be`, review round 1 of 0.4.1, pytest 9.2). A name `hasattr(x, "m")` asks for, or `getattr(x, "m",
-  default)` reads, is `lenient` too (codegraph 0.5.6): no use where its module or its object's class lacks it.
+  default)` reads, is `lenient` too (codegraph 0.5.6): no use where its module or its object's class lacks it; a
+  call of one stays a lead but where its object is known to lack it, asked as a patch's target is (`_Uses._lacks`).
+- A `with` over a call of a function `contextlib.contextmanager` decorates, by the file's imports, runs contextlib's
+  `__enter__` and `__exit__`, outside, and binds what the function yields, of no class known (`_Uses._generated`).
 - An import's `line` is its imported name's own (codegraph 0.5.6), one key in three places: `extract._imported`,
   `uses._Walk._import` and `uses._bound_by`, by which `link._Uses._imported` finds a function's own import.
 - codegraph_rag imports some private helpers from here, one rule for both packages (`extract._parsed` and `_blocks`,

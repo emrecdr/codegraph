@@ -135,15 +135,20 @@ AttributeError and a comparison of two graphs looks for it (adk-review, amb #118
 2026-12-09), but no use where the patch says `create=True` or `raising=False` (any value but the default's literal) and
 only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1); by the same rule a name
 `hasattr(x, "m")` asks for, or `getattr(x, "m", default)` reads, is no use where its module or its object's class lacks
-it (codegraph 0.5.6, amb #1583, #1585: `diff` named `if hasattr(lib, "old")` broken once `old` was gone), a call of one
-on an object of no class known kept, a lead. A `with`'s item is two calls the code does not write, `__enter__` with no
-arguments and `__exit__` with three, or an `async with`'s `__aenter__` and `__aexit__`, by the item as written, at its
-line, `on` its object (`uses._Walk._managed`, `RawUse.implied`, `link._implied`; codegraph 0.5.6, adk-review's yes on
-the shape, amb #1583, #1585): unresolved where nothing says what the item is, none outside the repository, and a class
-itself managed runs none of its own (CPython 3.14: TypeError). A limit, named: no other special method Python runs by
-itself is read, an operator's, a loop's, a builtin's or a call of an object (measured on 2026-12-25 against the calls
-that ran in five projects' tests: 0 to 2 more calls a home repository), and codegraph_rag's `callers` and `impact` say
-so of one asked about (`calls.unwritten`). A `fixture` use is a
+it (codegraph 0.5.6, amb #1583, #1585: `diff` named `if hasattr(lib, "old")` broken once `old` was gone), and one the
+module may bind as its code runs is a use of its file (`_binds_as_it_runs`); a call of one, `getattr(x, "m",
+default)()`, stays a lead but where `x` is known to lack `m`, as a patch's target is read (`_lacks`: never an object of
+no class known, a proxy with a `__getattr__`, nor a base whose subclass here defines the hook; review round 1 of 0.5.6;
+a limit: a member moved down to a subclass is then a broken use). A `with`'s item is two calls the code does not write,
+`__enter__` with no arguments and `__exit__` with three, or an `async with`'s `__aenter__` and `__aexit__`, by the item
+as written, at its line, `on` its object (`uses._Walk._managed`, `RawUse.implied`, `link._implied`; codegraph 0.5.6,
+adk-review's yes on the shape, amb #1583, #1585): unresolved where nothing says what the item is, none outside the
+repository, a call of a function `contextlib.contextmanager` decorates among them, whose object is contextlib's
+(`_Uses._generated`, what it yields of no class known; review round 1 of 0.5.6: a class made such a function left each
+`with` over it broken), and a class itself managed runs none of its own (CPython 3.14: TypeError). A limit, named: no
+other special method Python runs by itself is read, an operator's, a loop's, a builtin's or a call of an object
+(measured on 2026-12-25 against the calls that ran in five projects' tests: 0 to 2 more calls a home repository), and
+codegraph_rag's `callers` and `impact` say so of one asked about (`calls.unwritten`). A `fixture` use is a
 pytest fixture a test or a fixture requests (a parameter, a `usefixtures` mark, or `request.getfixturevalue` of a
 literal name where pytest passes its own `request`, bound nowhere else in its code: uses.py's `_fixture_values`, amb
 #1247), resolved as pytest 9.2 does, each rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`, from
@@ -394,8 +399,9 @@ empty): a patch's target, checked by patching it under CPython.
   class's constructor (one whose `__new__` is defined here may give a subclass's object), `self`/`cls`, `super()`; an
   attribute every declaration and `self.x =` of the class, the classes above it and, where a subclass's object may be
   it, those below agree on (`uses.RawType`, `link._Uses._attribute`); a function's declared return, and a method's
-  called on `self`, `cls` or its class by name (`-> T`, `-> Self`, or its first parameter's type variable, `def m(self:
-  T) -> T`, `uses._Walk._own_type`, codegraph 0.5.6, one imported not read), never a generator's or a coroutine's call
+  called on `self`, `cls` or its class by name (`-> T`, `-> Self`, or the type variable of its `self` or `cls`, `def
+  m(self: T) -> T`, `uses._Walk._own_type`, codegraph 0.5.6, one imported not read, nor a plain function's in a class
+  body, `def field(v: T) -> T`), never a generator's or a coroutine's call
   (a limit:
   a method's called on any other object, `b.step().go()` on `b: B`, is not read, 0-2 calls a repository, measured); a
   function at the module's top with no return annotation, the one class every `return` gives by these rules (a
@@ -695,7 +701,8 @@ empty): a patch's target, checked by patching it under CPython.
   P2), is linked again); a use its own graph answers stands, and
   two repositories that answer stay `ambiguous`. A call its own graph found outside that the build resolves nowhere (it
   went past what it reaches in another repository, `ORDER.total()` on its module object) replaces the consumer's as that
-  unresolved call, a possible call of the method there. Inside a repository, who may run or use a definition is what its
+  unresolved call, a possible call of the method there, and so is a `with` over it, of which its own graph keeps no
+  record (review round 1 of 0.5.6). Inside a repository, who may run or use a definition is what its
   graph's `uses_of` gives, each record saying how, never a reading of this package's (a kind the core adds flows in as
   it is); only what crosses is read here: a dispatching use's overrides and a class call's `__init__`, by `lookup` and
   `overrides` over the links' bases too, an override in a test file only where codegraph's rule (`model._Ways`) meets,

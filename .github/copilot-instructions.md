@@ -125,10 +125,13 @@ it raises AttributeError and a comparison of two graphs looks for it (adk-review
 of 2026-12-09), but no use where the patch says `create=True` or `raising=False` (any value but the default's literal)
 and only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1); by the same rule a
 name `hasattr(x, "m")` asks for, or `getattr(x, "m", default)` reads, is no use where its module or its object's class
-lacks it (0.5.6, amb #1583, #1585), a call of one on an object of no class known kept, a lead. A `with`'s item is two
+lacks it (0.5.6, amb #1583, #1585); a call of one, `getattr(x, "m", default)()`, stays a lead but where `x` is known to
+lack it (`link._Uses._lacks`: never an object of no class known, a proxy, nor a base whose subclass here defines it;
+review round 1 of 0.5.6). A `with`'s item is two
 calls the code does not write,
 `__enter__` and `__exit__` (`__aenter__` and `__aexit__`), read as if written (`uses._Walk._managed`, `RawUse.implied`,
-0.5.6, amb #1583, #1585): unresolved where nothing says what the item is, none outside the repository; no other special
+0.5.6, amb #1583, #1585): unresolved where nothing says what the item is, none outside the repository, a call of a
+function `contextlib.contextmanager` decorates among them (`link._Uses._generated`); no other special
 method Python runs by itself is read (an operator's, a loop's, a builtin's, a call of an object: a limit, which
 codegraph_rag's answers name, `calls.unwritten`). A `fixture` use is a
 pytest fixture a test or a fixture requests (a parameter, a `usefixtures` mark, or `request.getfixturevalue` of a

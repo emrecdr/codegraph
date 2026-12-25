@@ -609,3 +609,80 @@ def test_an_import_a_deleted_local_copy_answered_that_the_standard_library_now_a
     files = {"pkg/__init__.py": "", "pkg/old.py": "def f():\n    pass\n", "pkg/b.py": "from .old import f\n"}
     delta = diff(*changed(files, {"pkg/old.py": None}))
     assert [(one.head.module, one.lost) for one in delta.broken_imports] == [(".old", "pkg/old.py::f")]
+
+
+#: What a call by `getattr` with a default runs, where the object may hold the member, and the lead it stays: the text,
+#: the definition CPython 3.14 runs, and who may call it.
+HOOKS = {
+    "an attribute of no class known": (
+        "class Client:\n    def close(self): return 'ran'\n"
+        "class Svc:\n    def __init__(self, client): self.client = client\n"
+        "    def stop(self): return getattr(self.client, 'close', None)()\n"
+        "def run(): return Svc(Client()).stop()\n",
+        "Client.close",
+        "Svc.stop",
+    ),
+    "a module's variable of no class known": (
+        "class Client:\n    def close(self): return 'ran'\ndef pick(kinds): return kinds[0]()\n"
+        "CLIENT = pick([Client])\ndef run(): return getattr(CLIENT, 'close', None)()\n",
+        "Client.close",
+        "run",
+    ),
+    "a hook a subclass defines": (
+        "class Base:\n    def go(self): return getattr(self, 'setup', lambda: None)()\n"
+        "class Child(Base):\n    def setup(self): return 'ran'\n"
+        "def run(): return Child().go()\n",
+        "Child.setup",
+        "Base.go",
+    ),
+    "a hook a class of a class method's defines": (
+        "class Base:\n    @classmethod\n    def go(cls): return getattr(cls, 'setup', lambda: None)()\n"
+        "class Child(Base):\n    @classmethod\n    def setup(cls): return 'ran'\n"
+        "def run(): return Child.go()\n",
+        "Child.setup",
+        "Base.go",
+    ),
+    "a proxy, which answers by __getattr__": (
+        "class Repo:\n    def save(self): return 'ran'\n"
+        "class Proxy:\n    def __init__(self, inner): self._inner = inner\n"
+        "    def __getattr__(self, name): return getattr(self._inner, name)\n"
+        "def run():\n    proxy = Proxy(Repo())\n    return getattr(proxy, 'save', None)()\n",
+        "Repo.save",
+        "run",
+    ),
+    "a proxy a module holds": (
+        "class Repo:\n    def save(self): return 'ran'\n"
+        "class Proxy:\n    def __getattr__(self, name): return getattr(Repo(), name)\n"
+        "PROXY = Proxy()\ndef run(): return getattr(PROXY, 'save', None)()\n",
+        "Repo.save",
+        "run",
+    ),
+}
+
+
+@pytest.mark.parametrize(("text", "ran", "caller"), HOOKS.values(), ids=HOOKS)
+def test_a_call_asked_for_by_a_string_stays_a_lead_where_its_object_may_hold_the_member(
+    text: str, ran: str, caller: str
+) -> None:
+    """Review round 1 of 0.5.6: each lost its record, as if the object were known to lack the member."""
+    held: dict = {}
+    exec(text, held)
+    assert held["run"]() == "ran"
+    assert [one.user for one in graph({"m.py": text}).possible_callers(f"m.py::{ran}")] == [caller]
+
+
+#: What binds `name` in a module only as its code runs, in place of a `def name`.
+RUNNING = ["for name in [print]: pass\n", "for one in ['name']: globals()[one] = print\n"]
+
+
+@pytest.mark.parametrize("bound", RUNNING, ids=["a loop", "globals()"])
+def test_a_name_a_module_binds_as_its_code_runs_and_asked_for_by_a_string_is_a_use_of_the_module(bound: str) -> None:
+    module = types.ModuleType("lib")
+    exec(bound, module.__dict__)
+    assert module.name is print
+    use = "import lib\ndef run(): return hasattr(lib, 'name'), getattr(lib, 'name', None)()\n"
+    held = [one for one in graph({"lib.py": bound, "use.py": use}).uses if one.user == "run"]
+    assert {(one.name, one.kind, one.status, one.target) for one in held} == {
+        ("lib.name", "read", "local", "lib.py"),
+        ("lib.name", "call", "local", "lib.py"),
+    }

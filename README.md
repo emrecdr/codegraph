@@ -285,7 +285,7 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   target's last part is missing, as it then runs. A `with` statement's item gives the two calls Python makes (0.5.6):
   `lock.__enter__` with no arguments and `lock.__exit__` with three (`__aenter__` and `__aexit__` for `async with`), by
   the item as written, at its line, on its object; `unresolved` where nothing says what the item is, and no record
-  where what runs is outside the repository. A use through a `missing` import is `missing` too, reaching that file.
+  where what runs is outside the repository, as for a call of a function `contextlib.contextmanager` decorates. A use through a `missing` import is `missing` too, reaching that file.
   A call's `arguments` (0.5.0) are each as written, in order, `""` positional, the keyword's name, `*` for `*x`, `**`
   for `**x` (`f(1, x, key=2, **opts)` gives `("", "", "key", "**")`), none on any other kind; `last`, the use's last
   line, a call's to the end of its arguments, 0 only in a record a caller builds. Uses alike in every field at one place
@@ -404,7 +404,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   import of it that runs at its top: one under `if TYPE_CHECKING:` or in a function binds nothing for an importer).
   Python raises there: AttributeError, ImportError, NameError, or pytest's "fixture not found" for each test requesting
   a renamed fixture. A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`, is no use once
-  it is gone, so never broken (0.5.6). A limit, named: an import a `try:` around it catches (`except ImportError:`) is
+  it is gone, so never broken (0.5.6), nor is a call of one, `getattr(m, "old", default)()`, but where a subclass here
+  or a `__getattr__` may still answer it. A limit, named: an import a `try:` around it catches (`except ImportError:`) is
   listed as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does.
   A use of a member of a class the change removes, gone at its head path too, is none where a class
   at the head defines a member of that name, or the removed class had a base outside, which may: the class renamed, an
@@ -816,7 +817,7 @@ binds nothing; None is no class): declared (`r: Repo`, `Optional[Repo]`, `Repo |
 Other()`), an attribute every class-body declaration, dataclass
 field and `self.x = ...` of its classes agree on (`self.repo.save()`), a function's declared return, and a method's
 called on `self`, `cls` or its class by name (`make().save()`, `self.load().save()`, `Repo.load().save()`, `-> Self`,
-or the type variable its first parameter is declared by, `def m(self: T) -> T`, 0.5.6, one imported not read, a limit;
+or the type variable its `self` or `cls` is declared by, `def m(self: T) -> T`, 0.5.6, one imported not read, a limit;
 never a generator's or a coroutine's call; a limit: a method's called on any other object, a declared or a constructed
 one's, is not read, so `b.step().go()` on `b: B` stays unresolved, 0-2 calls a repository, measured), a function at the
 module's top with no return annotation where every `return` gives one class by these rules (`def make(): return
@@ -913,7 +914,7 @@ contextlib.closing(x) as y` binds, `x` (as `with y as z` does, `y = closing(x)`)
 file imports it, of no class known where a class here defines `__copy__` (`__deepcopy__`), `__reduce_ex__` or
 `__reduce__` or the argument is not read, never outside; a member `getattr(x, "m")` names, and one `hasattr(x, "m")`
 asks for or `getattr(x, "m", default)` reads only where its module or its object's class may hold it, as Python answers
-False or gives the default (0.5.6); a patch's target, a `read` of
+False or gives the default (0.5.6; called, a lead unless `x` is known to lack it); a patch's target, a `read` of
 what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
 `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members), or
 of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names, read

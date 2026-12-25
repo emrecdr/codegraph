@@ -393,18 +393,37 @@ def connections(found: Connections, page: Page = PAGE) -> str:
     lines += _at_least(found.unknown, "follow", page)
     for group in (one for one in found.groups if one.edges):
         whose = _ITS_FILE if (group.name, found.kind) == ("imports", "definition") else ""
-        edges = [f"  {_edge(*one, group.outward, found.subject, single)}" for one in _by_import(group.edges)]
+        edges = [f"  {_edge(one, group.outward, found.subject, single)}" for one in _by_import(group.edges)]
         lines += _listed(f"{group.name}{whose}", edges, page)
     return "\n".join(lines)
 
 
-def _by_import(edges: Sequence[Edge]) -> list[tuple[Edge, str]]:
-    """The edges one line each, but an import taking several names from one file at one line, said once with every
-    name it takes (`from .model import File, Graph`: nine lines of codegraph's `__init__.py:8` were one import)."""
-    found: dict[tuple[str, str, int, bool, str], tuple[Edge, list[str]]] = {}
+@dataclass(slots=True)
+class _Said:
+    """Edges said on one line: the first, the last one's line, and the names they take."""
+
+    edge: Edge
+    last: int
+    takes: list[str]
+
+
+def _by_import(edges: Sequence[Edge]) -> list[_Said]:
+    """The edges one line each, but an import taking several names from one file, said once with every name it takes
+    (`from .model import File, Graph`: nine lines of codegraph's `__init__.py:8` were one import), those on lines that
+    follow each other too: a name has its own line since codegraph 0.5.6, and an import of twelve names in brackets was
+    twelve lines (its review round 1)."""
+    found: list[_Said] = []
+    latest: dict[tuple[str, str, bool, str], _Said] = {}
     for one in edges:
-        found.setdefault((one.here, one.other, one.line, one.ambiguous, one.how), (one, []))[1].append(one.takes)
-    return [(one, ", ".join(name_of(taken) for taken in takes if taken)) for one, takes in found.values()]
+        key = (one.here, one.other, one.ambiguous, one.how)
+        held = latest.get(key)
+        if held is not None and (one.line == held.last or (one.takes and held.takes and one.line == held.last + 1)):
+            held.last = one.line
+        else:
+            held = latest[key] = _Said(one, one.line, [])
+            found.append(held)
+        held.takes += [one.takes] if one.takes else []
+    return found
 
 
 def path(source: str, target: str, steps: Sequence[Step] | None) -> str:
@@ -614,28 +633,31 @@ def _across(edges: Sequence[Edge]) -> str:
     return f" ({count} across repositories)" if count else ""
 
 
-def _edge(edge: Edge, takes: str, outward: bool, subject: str, single: str) -> str:
+def _edge(said: _Said, outward: bool, subject: str, single: str) -> str:
     """One edge: a group that goes out from the subject's end (`line 3 -> other`), one that comes in from the other's
     (`other.py:3`), naming the subject's end where the subject has several (a folder, a repository's files, a file's
     classes); then the names the import takes, anything more, and whether it is one of several answers."""
-    more = f", takes {takes}" if takes else ""
+    edge = said.edge
+    more = f", takes {', '.join(map(name_of, said.takes))}" if said.takes else ""
     more += f", {edge.how}" if edge.how else ""
     more += _maybe(edge.ambiguous)
     if outward:
-        here = "" if edge.here == subject and not edge.line else _place(edge.here, edge.line, single)
+        here = "" if edge.here == subject and not edge.line else _place(edge.here, edge.line, single, said.last)
         return f"{here} -> {edge.other}{more}" if here else f"{edge.other}{more}"
     mine = "" if edge.here in (subject, single) else f" -> {_place(edge.here, 0, single)}"
-    return f"{_place(edge.other, edge.line, single)}{mine}{more}"
+    return f"{_place(edge.other, edge.line, single, said.last)}{mine}{more}"
 
 
-def _place(identifier: str, line: int, single: str) -> str:
-    """Where an end is: `path:line`, or `line N` in the subject's own file, a definition's name after it; a
-    definition with no line, its id (its name alone in the subject's file)."""
+def _place(identifier: str, line: int, single: str, last: int = 0) -> str:
+    """Where an end is: `path:line`, or `line N` in the subject's own file, a definition's name after it, to its `last`
+    line where that is another (`path:2-13`, `lines 2-13`); a definition with no line, its id (its name alone in the
+    subject's file)."""
     defined = "::" in identifier and file_of(identifier).endswith(PYTHON)  # a file's name may hold `::` (F6)
     file, name = (file_of(identifier), name_of(identifier)) if defined else (identifier, "")
     if not line:
         return name if name and file == single else identifier
-    where = f"line {line}" if file == single else f"{file}:{line}"
+    lines = f"{line}-{last}" if last > line else f"{line}"
+    where = f"line{'s' if last > line else ''} {lines}" if file == single else f"{file}:{lines}"
     return f"{where} {name}" if name else where
 
 

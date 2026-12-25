@@ -5260,6 +5260,68 @@
           ]
         ]
       }
+    },
+    {
+      "name": "a context manager class made a function contextlib.contextmanager decorates breaks no with over it",
+      "from": "codegraph's review round 1 of 0.5.6, 2026-12-25, against CPython 3.14: `run()` gives 'held' on the base and on the head, whose `with` runs contextlib's own `__enter__` and `__exit__`, none of the repository's; it stands for httpx 0.29.0's httpx/_client.py:1013, `with request_context(request=request):`, a function so decorated",
+      "files": {
+        "lib.py": "class held:\n    def __enter__(self):\n        return self\n\n    def __exit__(self, *raised):\n        pass\n",
+        "use.py": "from lib import held\n\n\ndef run():\n    with held():\n        return \"held\"\n"
+      },
+      "head": {
+        "lib.py": "from contextlib import contextmanager\n\n\n@contextmanager\ndef held():\n    yield\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [],
+        "ambiguous": [],
+        "possibly": []
+      }
+    },
+    {
+      "name": "a function whose name an assignment binds again gives a call of it no class",
+      "from": "codegraph's simplify pass of 0.5.6, 2026-12-25, against CPython 3.14: `run()` gives 'B', as `make` is `other` once the module has run; no call of the code bases measured is of this shape (made up)",
+      "files": {
+        "m.py": "class A:\n    def go(self):\n        return \"A\"\n\n\nclass B:\n    def go(self):\n        return \"B\"\n\n\ndef other() -> B:\n    return B()\n\n\ndef make() -> A:\n    return A()\n\n\nmake = other\n\n\ndef run():\n    return make().go()\n"
+      },
+      "callers": {
+        "m.py::A.go": [],
+        "m.py::B.go": []
+      },
+      "reads": {
+        "m.py::run": {
+          "make().go": [
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
+    },
+    {
+      "name": "a plain function a class body calls, declared to return its parameter's type variable, gives what it is given",
+      "from": "codegraph's review round 1 of 0.5.6, 2026-12-25, against CPython 3.14: `run()` gives 'Store', as `field` returns the `Store` the class body gives it, never an object of the class that holds it, as `def __enter__(self: T) -> T` does; no call of the code bases measured is of this shape (made up)",
+      "files": {
+        "m.py": "from typing import TypeVar\n\nT = TypeVar(\"T\")\n\n\nclass Store:\n    def save(self):\n        return \"Store\"\n\n\nclass Reg:\n    def save(self):\n        return \"Reg\"\n\n    def field(value: T) -> T:\n        return value\n\n    store = field(Store())\n\n    def go(self):\n        return self.store.save()\n\n\ndef run():\n    return Reg().go()\n"
+      },
+      "callers": {
+        "m.py::Reg.save": []
+      },
+      "reads": {
+        "m.py::Reg.go": {
+          "self.store.save": [
+            [
+              "local",
+              "m.py::Reg.store"
+            ],
+            [
+              "unresolved",
+              ""
+            ]
+          ]
+        }
+      }
     }
   ]
 }

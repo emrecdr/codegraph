@@ -244,6 +244,21 @@ def test_an_import_taking_several_names_is_one_line_naming_each(tmp_path: Path) 
     assert "\n  r/a.py:1, takes f, g" in render.connections(found)
 
 
+def test_an_import_over_several_lines_is_one_line_and_runs_its_package_once(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.6: each name has its own line since then, and an import in brackets was a line a name, its
+    package run on the way as often; an import of another line stays its own."""
+    app = "from p.m import (\n    f,\n    g,\n)\nimport os\n\n\ndef late():\n    from p.m import f\n    return f\n"
+    files = {"p/__init__.py": "", "p/m.py": "def f(): pass\ndef g(): pass\n", "a.py": app}
+    repo(tmp_path, "r", files)
+    workspace = Workspace.open(tmp_path)
+    coming = render.connections(connections(workspace, "r/p/m.py"))
+    assert "\n  r/a.py:2-3, takes f, g\n  r/a.py:9, takes f" in coming
+    going = connections(workspace, "r/a.py")
+    assert [one.how for one in by_group(going)["imports"]].count(query.RAN) == 1
+    said = "\n  line 2 -> r/p/__init__.py, runs it on the way\n  lines 2-3 -> r/p/m.py, takes f, g\n  line 9 -> "
+    assert said in render.connections(going)
+
+
 def test_an_import_of_a_name_its_module_binds_no_way_says_so_both_ways(tmp_path: Path) -> None:
     """codegraph 0.5.0's `missing`: the import still connects the two files, as Python runs the module before it raises
     ImportError, and its edge says why in words, from either end."""

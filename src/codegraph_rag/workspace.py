@@ -15,7 +15,7 @@ from dataclasses import astuple, dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from codegraph import FileFacts, Graph, Use
+from codegraph import FileFacts, Graph, OffPath, Use
 from codegraph.model import _NAMING  # the fields of a record that name a file or a definition: from_json's own
 
 from . import cache, discover, link, records, search
@@ -496,12 +496,18 @@ def _off_path(graphs: Mapping[str, Graph], links: Iterable[Link]) -> list[Findin
     counted, the first named, as `unparsed`'s, which every answer about it that follows imports is at least of
     (`query.FOLLOWED`). A lead, never a link: the import stays outside. The principal audit of 2026-12-15, validated:
     with no configuration, `impact` of `src/pkg/mod.py` answered "0 test(s)" and nothing in "At least", and `findings`
-    "every import of a workspace repository was followed", where `tests/test_totals.py` imports it."""
+    "every import of a workspace repository was followed", where `tests/test_totals.py` imports it. A file's imports of
+    one module count once: each name has its own line since codegraph 0.5.6, and an import of three names in brackets
+    counted three (its review round 1)."""
     linked = {(one.source, one.line) for one in links if one.kind == "imports"}
     found = []
     for name, graph in sorted(graphs.items()):
-        if leads := [one for one in graph.off_path() if (f"{name}/{one.path}", one.line) not in linked]:
-            first = leads[0]
+        leads: dict[tuple[str, str], OffPath] = {}
+        for one in graph.off_path():
+            if (f"{name}/{one.path}", one.line) not in linked:
+                leads.setdefault((one.path, one.module), one)
+        if leads:
+            first = next(iter(leads.values()))
             files = first.files[0] + (f" (or {len(first.files) - 1} more)" if len(first.files) > 1 else "")
             said = f"{first.path}:{first.line} {first.module} -> {files}"
             found.append(Finding("off_path", name, 0, f"{len(leads)} {OFF_PATH}, e.g. {said}"))

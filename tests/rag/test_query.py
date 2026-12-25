@@ -215,6 +215,14 @@ def test_an_import_read_as_outside_that_a_file_here_would_answer_is_a_lead_every
     assert f"- off_path: alpha: {OFF_PATH.detail}" in render.findings(workspace)
 
 
+def test_an_import_outside_over_several_lines_counts_once(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.6: each name has its own line since then, and one import of three names counted three."""
+    test = "from pkg.mod import (\n    a,\n    b,\n    c,\n)\n"
+    repo(tmp_path, "alpha", {"src/pkg/__init__.py": "", "src/pkg/mod.py": "a = b = c = 1\n", "tests/test_a.py": test})
+    (found,) = [one.detail for one in Workspace.open(tmp_path).findings if one.kind == "off_path"]
+    assert found.startswith("1 import(s) ") and "tests/test_a.py:2 pkg.mod -> src/pkg/mod.py" in found
+
+
 def test_no_lead_is_said_where_configuration_puts_the_folder_on_the_path_or_a_link_follows_the_import(
     tmp_path: Path,
 ) -> None:

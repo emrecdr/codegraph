@@ -616,14 +616,17 @@ class _Walk:
         """Whether a method returns the type its first parameter is declared by, a type variable (`def __enter__(self:
         T) -> T`, `def make(cls: type[T]) -> T`), as code older than typing's `Self` says it (PEP 673): one the method
         declares, `[T]`, or the module's top binds once to a `TypeVar(...)` call. One imported is not read, a limit.
-        Only of a parameter that receives the method's object, or a class method's its class (`_receiver`): a static
-        method's `T` is its caller's to give (the simplify pass of 0.5.6: `Shop.same(Other()).go()` read `Shop.go`), and
-        a `cls: T` returned as `T` is the class, not an object of it."""
+        Only of a parameter that receives the method's object, or a class method's its class (`_receiver`), named as
+        Python's code names it (`_RECEIVED`): a static method's `T` is its caller's to give (the simplify pass of
+        0.5.6: `Shop.same(Other()).go()` read `Shop.go`), and so is a plain function's in a class body, `def field(v: T)
+        -> T`, which the body calls (review round 1 of 0.5.6: `store = field(Store())` read as the class's own object).
+        A `cls: T` returned as `T` is the class, not an object of it."""
         name = _plain(chain)
         if not body.owner or len(name) != 1:
             return False
-        first = _declared([*node.args.posonlyargs, *node.args.args][0].annotation) or ()
-        if _plain(first) != name or (CLASS_OF in first) != body.makes:
+        receiver = [*node.args.posonlyargs, *node.args.args][0]
+        first = _declared(receiver.annotation) or ()
+        if receiver.arg not in _RECEIVED or _plain(first) != name or (CLASS_OF in first) != body.makes:
             return False
         own = any(isinstance(one, ast.TypeVar) and one.name == name[0] for one in node.type_params)
         return own or (name[0] in self.variables and name[0] not in self.again)
@@ -1981,6 +1984,10 @@ _ENTERING = frozenset({_ENTERED, _AENTERED})
 #: exception's type, value and traceback, three Nones where none is raised.
 _MANAGING = (("__enter__", ()), ("__exit__", ("", "", "")))
 _AMANAGING = (("__aenter__", ()), ("__aexit__", ("", "", "")))
+#: Their names alone, for codegraph_rag.
+MANAGED = frozenset(name for name, _arguments in (*_MANAGING, *_AMANAGING))
+#: What a method names the parameter that receives its object, or its class (`_Walk._own_type`).
+_RECEIVED = frozenset({"self", "cls"})
 #: What ends a type's chain whose value is the class itself, never its object (`type[C]`), and one whose bindings
 #: disagree on that (`_agreeing`), read by `link` for `Use.on`; no name is either.
 CLASS_OF, EITHER_OF = "<class>", "<class?>"

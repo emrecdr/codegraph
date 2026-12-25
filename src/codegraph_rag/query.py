@@ -1413,10 +1413,20 @@ def _no_subject(workspace: Workspace, given: str) -> ValueError:
 
 def _ordered(edges: Iterable[Edge], outward: bool) -> tuple[Edge, ...]:
     """Each edge once, in the order its evidence reads: by the subject's end and its line for a group that goes out,
-    by the other end and its line for one that comes in."""
-    if outward:
-        return tuple(sorted(set(edges), key=lambda one: (one.here, one.line, one.other, one.takes, one.how)))
-    return tuple(sorted(set(edges), key=lambda one: (one.other, one.line, one.here, one.takes, one.how)))
+    by the other end and its line for one that comes in. A package run on the way is one edge a file, its first line's,
+    as Python runs it once: a name has its own line since codegraph 0.5.6, and an import of three names said
+    `__init__.py, runs it on the way` three times (its review round 1)."""
+
+    def outgoing(one: Edge) -> tuple[str, int, str, str, str]:
+        return one.here, one.line, one.other, one.takes, one.how
+
+    def incoming(one: Edge) -> tuple[str, int, str, str, str]:
+        return one.other, one.line, one.here, one.takes, one.how
+
+    found: dict[Edge | tuple[str, str], Edge] = {}
+    for one in sorted(edges, key=outgoing if outward else incoming):
+        found.setdefault((one.here, one.other) if one.how == RAN else one, one)
+    return tuple(found.values())
 
 
 def _imports(workspace: Workspace, subject: Subject) -> list[Edge]:

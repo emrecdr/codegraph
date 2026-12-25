@@ -233,3 +233,57 @@ def test_a_target_bound_to_what_it_names_is_read_once_at_each_line(line: str) ->
     began = time.process_time()
     graph({"a.py": text})
     assert time.process_time() - began < 1.0
+
+
+#: A class with `__enter__` and `__exit__` made a function `contextlib` gives a context manager of its own, each way to
+#: write it.
+GENERATED = {
+    "from contextlib import contextmanager\n@contextmanager\ndef lock():\n    yield Held()\n": "lock()",
+    "import contextlib as c\n@c.contextmanager\ndef lock():\n    yield Held()\n": "lock()",
+    "import contextlib\nclass Shop:\n    @staticmethod\n    @contextlib.contextmanager\n    def lock():\n"
+    "        yield Held()\n": "Shop.lock()",
+}
+
+
+@pytest.mark.parametrize(("head", "item"), GENERATED.items(), ids=["its name", "a module's alias", "a static method"])
+def test_a_with_over_a_function_contextlib_makes_a_context_manager_runs_none_of_the_repository_s(
+    head: str, item: str
+) -> None:
+    """Review round 1 of 0.5.6: such a `with` was named broken where the class before it was a context manager here, and
+    was a false lead to each `__exit__` near it. What it yields is of no class known, so its call stays a lead."""
+    held = "class Held:\n    def go(self): return 'went'\n"
+    kept = "class lock(Held):\n    def __enter__(self): return self\n    def __exit__(self, *a): pass\n"
+    base = f"{held}{kept}class Shop:\n    lock = lock\n"
+    use = f"def run():\n    with {item} as one:\n        return one.go()\n"
+    for text in (base + use, held + head + use):
+        ran: dict = {}
+        exec(text, ran)
+        assert ran["run"]() == "went"
+    after = graph({"a.py": held + head + use})
+    assert [(one.name, one.status) for one in after.uses if one.user == "run" and "__" in one.name] == []
+    assert [one.user for one in after.possible_callers("a.py::Held.go")] == ["run"]
+    assert diff(graph({"a.py": base + use}), after).broken_uses == ()
+
+
+def test_a_decorator_here_named_as_contextlib_s_leaves_the_with_a_lead() -> None:
+    text = "def contextmanager(f): return f\n@contextmanager\ndef lock(): return Lock()\nclass Lock:\n"
+    text += (
+        "    def __enter__(self): return self\n    def __exit__(self, *a): pass\ndef run():\n    with lock(): pass\n"
+    )
+    held: dict = {}
+    exec(text, held)
+    held["run"]()
+    assert [one.user for one in graph({"a.py": text}).possible_callers("a.py::Lock.__exit__")] == ["run"]
+
+
+def test_a_plain_function_a_class_body_calls_gives_what_it_is_given_never_the_class_s_object() -> None:
+    """Review round 1 of 0.5.6: `store = field(Store())` was read as the class's own object, a certain wrong caller."""
+    text = (
+        "from typing import TypeVar\nT = TypeVar('T')\nclass Store:\n    def save(self): return 'Store'\n"
+        "class Reg:\n    def save(self): return 'Reg'\n    def field(value: T) -> T: return value\n"
+        "    store = field(Store())\n    def run(self): return self.store.save()\n"
+    )
+    held: dict = {}
+    exec(text, held)
+    assert held["Reg"]().run() == "Store"
+    assert graph({"a.py": text}).callers("a.py::Reg.save") == ()

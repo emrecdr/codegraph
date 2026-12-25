@@ -39,7 +39,7 @@ from codegraph.model import (
 )
 from codegraph.reach import Ref, UseStep, as_step, dispatched, ref_of  # a use as a step, the walk, a fake's rule
 from codegraph.reach import walk as walked
-from codegraph.uses import _AMANAGING, _MANAGING  # the methods a `with` runs, each with its arguments
+from codegraph.uses import MANAGED  # the methods a `with` runs
 
 from .model import Finding, counted, file_of, name_of, repo_of
 from .once import Once
@@ -454,7 +454,7 @@ def elsewhere(refs: Sequence[Ref], where: str, then: str) -> list[Finding]:
 
 
 #: The special methods whose runs codegraph reads, though no code names them: a class's call's, and a `with`'s.
-_RUNS_READ = frozenset({*MAKERS, *(name for name, _arguments in (*_MANAGING, *_AMANAGING))})
+_RUNS_READ = MANAGED.union(MAKERS)
 
 
 def unwritten(index: UseIndex, asked: Iterable[str]) -> list[Finding]:

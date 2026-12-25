@@ -730,6 +730,22 @@ def test_a_with_in_a_consumer_calls_the_enter_and_exit_of_another_repository(tmp
     assert [one.definition for part in found.repos for one in part.definitions] == [held]
 
 
+def test_a_with_over_another_repository_s_object_of_no_class_known_is_counted_as_its_call_is(tmp_path: Path) -> None:
+    """Review round 1 of 0.5.6: the consumer's own graph keeps no record of such a `with`, which it finds outside, and
+    the answer about `Lock.__exit__` said nothing of it, where `HELD.go()` was counted."""
+    editable(tmp_path)
+    lock = (
+        "class Lock:\n    def __enter__(self): return self\n    def __exit__(self, *a): pass\n    def go(self): pass\n"
+    )
+    lock += "def pick(kinds): return kinds[0]()\nHELD = pick([Lock])\n"
+    hold = "from shared.lock import HELD\n\n\ndef hold():\n    with HELD:\n        HELD.go()\n"
+    write(tmp_path, {"shared/src/shared/lock.py": lock, "service/service/held.py": hold})
+    workspace = Workspace.open(tmp_path)
+    for name in ("__exit__", "go"):
+        unknown = callers(workspace, f"shared/src/shared/lock.py::Lock.{name}").unknown
+        assert [one.where for one in unknown if f"HELD.{name}" in one.detail] == ["service"]
+
+
 def test_a_special_method_python_runs_by_itself_says_so_where_no_code_names_it(tmp_path: Path) -> None:
     """`len(shop)` runs `__len__`, and codegraph reads no such call: "0 caller(s)" read as code nothing runs."""
     shop = "class Shop:\n    def __init__(self): self.items = []\n    def __len__(self): return 0\n"
