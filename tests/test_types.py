@@ -423,6 +423,71 @@ def test_a_function_s_declared_return_types_the_object_its_call_gives(code: str,
     assert bool(calling(g)) is called
 
 
+MAKERS = """class A:
+    def go(self): return "A"
+class B:
+    def go(self): return "B"
+class Box[T](B):
+    pass
+"""
+#: A module's function defined several times, what CPython 3.14 runs for `make(1).go()`, and what codegraph says of it:
+#: a class only where every definition whose return counts gives it.
+SEVERAL = {
+    "an overload whose return is not read": (
+        "@overload\ndef make(a: None) -> A: ...\n@overload\ndef make(a: int) -> Box[int]: ...\n"
+        "def make(a=None) -> Box[int]:\n    return Box()\n",
+        "B",
+        None,
+    ),
+    "a definition again, its return not read": (
+        "def make(a) -> A: return A()\ndef make(a) -> Box[int]: return Box()\n",
+        "B",
+        None,
+    ),
+    "a definition again, with no annotation": ("def make(a) -> A: return A()\ndef make(a): return B()\n", "B", None),
+    "one on each branch, one not read": (
+        "if len('ab') == 1:\n    def make(a) -> A: return A()\nelse:\n    def make(a) -> Box[int]: return Box()\n",
+        "B",
+        None,
+    ),
+    "overloads that agree, the last one saying nothing": (
+        "@overload\ndef make(a: None) -> A: ...\n@overload\ndef make(a: int) -> A: ...\ndef make(a=None): return A()\n",
+        "A",
+        "m.py::A.go",
+    ),
+    "a fallback that returns None": (
+        "try:\n    import json\n    def make(a) -> A: return A()\n"
+        "except ImportError:\n    def make(a) -> None: return None\n",
+        "A",
+        "m.py::A.go",
+    ),
+}
+
+
+@pytest.mark.parametrize(("code", "runs", "said"), SEVERAL.values(), ids=SEVERAL)
+def test_a_function_defined_several_times_gives_a_class_only_where_each_definition_that_counts_does(
+    code: str, runs: str, said: str | None
+) -> None:
+    """An earlier definition's return was kept where a later one's was not read, so a call was sure of a class Python
+    never made (found by comparing the graph with the calls that ran in click's tests, 2026-12-25:
+    `convert_type(dict).convert` read `StringParamType.convert`, where `FuncParamType.convert` ran)."""
+    text = f"from typing import overload\n{MAKERS}{code}\ndef use():\n    return make(1).go()\n"
+    ran: dict = {}
+    exec(compile(text, "m.py", "exec"), ran)
+    assert ran["use"]() == runs
+    (call,) = [one for one in graph({"m.py": text}).uses if one.name == "make().go"]
+    assert (call.symbol or None, call.status) == (said, "local" if said else "unresolved")
+
+
+def test_a_method_defined_again_with_no_annotation_leaves_its_call_of_no_class() -> None:
+    text = f"{MAKERS}class Shop:\n    def make(self) -> A: return A()\n    def make(self): return B()\n"
+    text += "    def run(self):\n        return self.make().go()\n"
+    ran: dict = {}
+    exec(compile(text, "m.py", "exec"), ran)
+    assert ran["Shop"]().run() == "B"
+    assert [one.status for one in graph({"m.py": text}).uses if one.name == "self.make().go"] == ["unresolved"]
+
+
 def test_a_return_declared_self_is_the_class_the_method_is_called_on_or_a_subclass_s() -> None:
     """`-> Self` (typing's) types the object as the method's class, a subclass's maybe, so `Sub.create()` runs
     `Sub.charge` through the dispatch: codegraph 0.5.0, item 1."""

@@ -415,11 +415,12 @@ class _Walk:
         """The class each value a definition is given is of (`given`): a class body's name's, and an attribute's a
         method sets on its object (`self.x = ...`, `cls.x = ...`); a value of None is none, as a call on it raises."""
         found: list[RawType] = []
+        returns: dict[str, list[tuple[_Scope, ast.FunctionDef | ast.AsyncFunctionDef]]] = {}
         held = self.given
         for scope, name, member, node, line in zip(*(held[at::5] for at in range(5)), strict=True):
             if name == _RETURNS:
                 if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                    found += self._returned(scope, node, member)
+                    returns.setdefault(member, []).append((scope, node))
                 continue
             if name == _SINGLETON:
                 found += self._singleton(scope, node, member)
@@ -437,7 +438,30 @@ class _Walk:
                 owner = f"{scope.owner}.{member}"
             if (held := self._given(scope, node, line, owner)) is not None:
                 found.append(held)
+        for qualname, defined in returns.items():
+            found += self._every_return(qualname, defined)
         return list(dict.fromkeys(found))
+
+    def _every_return(
+        self, qualname: str, defined: list[tuple[_Scope, ast.FunctionDef | ast.AsyncFunctionDef]]
+    ) -> list[RawType]:
+        """What each definition of one name returns (`_returned`). Where there are several, one whose return is not
+        read is of a class not known (`unknown`), so that an earlier one never answers for it: click's `convert_type`
+        read its first overload's class, where the last definition returned another (found on 2026-12-25 by comparing
+        the graph with the calls that ran in its tests). A definition after its `@overload` stubs is declared by them,
+        and one that gives no object a member could be read on is no evidence (`_gives_none`)."""
+        found: list[RawType] = []
+        stubbed = False
+        for body, node in defined:
+            said = self._returned(body, node, qualname)
+            found += said
+            stub = any(_last(_undecorated(one)) == "overload" for one in node.decorator_list)
+            if len(defined) > 1 and (stub or not stubbed) and not _gives_none(node, body.yields):
+                owners = (qualname, f"{qualname}{FIXTURE_VALUE}")[: 1 + _fixture(node, self.stored)]
+                held = {one.owner for one in said}
+                found += [RawType(one, node.lineno, *_UNKNOWN_TYPE) for one in owners if one not in held]
+            stubbed = stub
+        return found
 
     def _given(self, scope: _Scope, node: ast.stmt | None, line: int, owner: str) -> RawType | None:
         """The class of the value a statement gives `owner`: its declared type (`x: T = ...`), a constructor's object,
@@ -555,8 +579,8 @@ class _Walk:
         subclass's object maybe. None named, no evidence; a function with no annotation, at the module's top, gives what
         every `return` gives (`_undeclared`), and one declared by a name that too, apart, for `link` to read where the
         name is `ModuleType` or a type alias of it (`MODULE_TYPE`)."""
-        if node.returns is None:
-            return self._undeclared(body, node, qualname)
+        if node.returns is None:  # a method's undeclared return is not read (`_undeclared`)
+            return [] if "." in qualname else self._undeclared(body, node, qualname)
         scope, line = body.parent or body, node.lineno
         chain = _yielded(node.returns) if body.yields else _declared(node.returns) or _subscripted(node.returns)
         if chain and _plain(chain)[-1:] == ("Self",) and "." in qualname:  # `-> type[Self]`: the class itself
@@ -823,8 +847,9 @@ class _Walk:
         self._push(node.body, body, qualname, False)
         body.start = len(self.named)  # the body is walked next, its loads from here on (`_loads_of`)
         # the module's own, as `_qualname` names: its return's class, declared, or for a function at the module's top
-        # what each `return` gives (`_undeclared`)
-        if qualname != user and (node.returns is not None or scope.kind == "module"):
+        # what each `return` gives (`_undeclared`); every method, as one undeclared may be the one that runs
+        # (`_every_return`)
+        if qualname != user:
             self.given += (body, _RETURNS, qualname, node, node.lineno)
 
     def _receiver(self, node: ast.FunctionDef | ast.AsyncFunctionDef, scope: _Scope, body: _Scope) -> ast.arg | None:
@@ -1783,6 +1808,21 @@ def _keeps(decorator: ast.expr, fixture: bool, stored: Collection[str]) -> bool:
     if (chain := _chain(target)) in _KEEPING:
         return True
     return fixture and chain is not None and (chain[-1] == "fixture" or (len(chain) == 1 and chain[0] in stored))
+
+
+def _undecorated(decorator: ast.expr) -> ast.expr:
+    """What a decorator names, its call's arguments left out: `overload`, `functools.cache`."""
+    return decorator.func if isinstance(decorator, ast.Call) else decorator
+
+
+def _gives_none(node: ast.FunctionDef | ast.AsyncFunctionDef, yields: int) -> bool:
+    """Whether a definition gives no object its name's use could read a member on: declared to return None, or with no
+    annotation and only None returned, or nothing. A generator's and a coroutine's call gives an object of its own."""
+    if node.returns is not None:
+        return is_none(node.returns, quoted=True)
+    if yields or isinstance(node, ast.AsyncFunctionDef):
+        return False
+    return all(is_none(one, quoted=False) for one in _returned_by(node))
 
 
 def _returned_by(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[ast.expr]:
