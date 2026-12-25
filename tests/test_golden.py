@@ -75,10 +75,10 @@ def _written(one: Use | Import) -> list[str]:
 def test_a_cycle_of_three_thousand_imports_builds_in_time() -> None:
     """adk-review measured a cycle of 4,000 modules read again from each file: 9.3 s."""
     n = 3_000
-    started = time.perf_counter()
+    started = time.process_time()
     g = build({f"m{i}.py": f"import m{(i + 1) % n}\n" for i in range(n)}, commit="c")
     assert g.importers("m0.py") == ("m2999.py",) and len(g.importers("m0.py", transitive=True)) == n - 1
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
 
 
 def test_star_imports_that_pass_names_on_to_each_other_build_in_time() -> None:
@@ -94,28 +94,28 @@ def test_star_imports_that_pass_names_on_to_each_other_build_in_time() -> None:
     }
     files["p/__init__.py"] = "".join(f"from .l0_{j} import *\n" for j in range(n))
     files["m.py"] = "".join(f"from p import missing{i}\n" for i in range(20))
-    started = time.perf_counter()
+    started = time.process_time()
     g = build(files, commit="c")
     assert {one.symbol for one in g.imports if one.path == "m.py"} == {""}
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 1.0
 
 
 def test_a_deep_path_is_found_by_its_last_parts_and_indexed_by_no_more() -> None:
     """adk-review measured 100 files 1,000 folders deep: 20 s and 432 MB with every tail of every path a key."""
     deep = "/".join(["a"] * 1_000)
-    started = time.perf_counter()
+    started = time.process_time()
     g = build({f"{deep}/f{i}.py": "x = 1\n" for i in range(100)} | {f"{deep}/app/run.py": "import f7\n"}, commit="c")
     assert g.importers(f"{deep}/f7.py") == (f"{deep}/app/run.py",)
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
 
 
 def test_classes_named_as_their_bases_build_in_time() -> None:
     """adk-review (amb #776): each base named as its own class scanned the file's every definition, 6.3 s for
     20,000."""
     many = "".join(f"class C{i}(C{i}): pass\n" for i in range(30_000))
-    started = time.perf_counter()
+    started = time.process_time()
     build({"m.py": many}, commit="c")
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
 
 
 def test_classes_defined_over_plain_names_build_in_time() -> None:
@@ -123,9 +123,9 @@ def test_classes_defined_over_plain_names_build_in_time() -> None:
     name by scanning every definition, and 20,000 such took 10.9 s; a name no class statement defined goes alone."""
     names = "".join(f"A{i} = None\n" for i in range(20_000))
     classes = "".join(f"class A{i}:\n    def m(self): pass\n" for i in range(20_000))
-    start = time.perf_counter()
+    start = time.process_time()
     g = build({"m.py": names + classes}, commit="c")
-    assert time.perf_counter() - start < 5.0
+    assert time.process_time() - start < 5.0
     assert sum(one.kind == "class" for one in g.symbols) == 20_000
 
 
@@ -137,9 +137,9 @@ def test_a_module_of_many_imports_and_classes_builds_in_time() -> None:
     amb #1387)."""
     imports = "".join(f"import mod{i}\n" for i in range(40_000))
     classes = "".join(f"class C{i}(Base): pass\n" for i in range(40_000))
-    start = time.perf_counter()
+    start = time.process_time()
     g = build({"m.py": imports + "class Base: pass\n" + classes}, commit="c")
-    assert time.perf_counter() - start < 8.0
+    assert time.process_time() - start < 8.0
     assert g.parents("m.py::C0") == ("m.py::Base",)
 
 
@@ -149,9 +149,9 @@ def test_a_module_of_many_stars_and_classes_on_an_imported_base_builds_in_time()
     stars = "".join(f"from s{i} import *\n" for i in range(5_000))
     classes = "".join(f"class C{i}(Base): pass\n" for i in range(5_000))
     files = {"m.py": "from y import Base\n" + stars + classes, "y.py": "class Base: pass\n"}
-    start = time.perf_counter()
+    start = time.process_time()
     g = build({**files, **{f"s{i}.py": "x = 1\n" for i in range(5_000)}}, commit="c")
-    assert time.perf_counter() - start < 5.0
+    assert time.process_time() - start < 5.0
     assert g.parents("m.py::C0") == ("y.py::Base",)
 
 
@@ -164,10 +164,10 @@ def test_many_copies_of_a_deep_package_imported_ambiguously_build_in_time() -> N
     files |= {"/".join([f"copy{i}", *chain, "m.py"]): "X = 1\n" for i in range(100)}
     dotted = ".".join([*chain, "m"])
     text = f"import {dotted}\nfrom {'.'.join(chain)} import m\nfrom {dotted} import X\n"
-    start = time.perf_counter()
+    start = time.process_time()
     users = {f"user{j}.py": text for j in range(500)}
     g = build({**files, **users}, commit="c", installed=[f"copy{i}" for i in range(100)])
-    assert time.perf_counter() - start < 5.0
+    assert time.process_time() - start < 5.0
     assert {one.status for one in g.imports} == {"ambiguous"}
 
 
@@ -182,9 +182,9 @@ def test_many_copies_of_a_top_package_importing_its_own_modules_build_in_time() 
     files |= {
         f"sdk/p{i}/azure/m{i}_{k}.py": f"import azure.m{i}_{(k + 1) % 5}\n" for i in range(1_000) for k in range(5)
     }
-    start = time.perf_counter()
+    start = time.process_time()
     g = build(files, commit="c")
-    assert time.perf_counter() - start < 5.0
+    assert time.process_time() - start < 5.0
     assert g.importers("copy7/app/x.py") == tuple(f"copy7/app/m{k}.py" for k in range(3))
     assert g.importers("sdk/p7/azure/m7_0.py") == ("sdk/p7/azure/m7_4.py",)
 
@@ -212,9 +212,9 @@ def test_a_huge_expression_and_a_long_chain_of_calls_are_walked_in_time() -> Non
     Python's recursion limit, so a recursive walk fails at any depth this test takes."""
     names = "X = [" + ", ".join(f"f{i}" for i in range(50_000)) + "]\n"
     chain = next(text for depth in (20_000, 10_000, 5_000, 2_000) if _parses(text := _chain(depth)))
-    started = time.perf_counter()
+    started = time.process_time()
     g = build({"m.py": "def f7(): pass\n" + names, "c.py": chain}, commit="c")
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
     assert [(one.user, one.symbol) for one in g.uses if one.name == "f7"] == [("X", "m.py::f7")]
     assert {one.name for one in g.uses if one.path == "c.py"} >= {"y.a", "y.a().a"}
 
@@ -229,9 +229,9 @@ def test_many_calls_of_imported_names_and_methods_resolve_in_time() -> None:
         "util.py": "def helper(): pass\n",
         "m.py": f"from util import helper\nclass A:\n    def run(self):\n{body}",
     }
-    started = time.perf_counter()
+    started = time.process_time()
     g = build(files, commit="c")
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
     assert {one.symbol for one in g.uses} == {"util.py::helper", "m.py::A.run"} and len(g.uses) == 50_000
 
 
@@ -246,9 +246,9 @@ def test_fixtures_requested_under_a_chain_of_conftest_files_resolve_in_time() ->
             f"import pytest\n@pytest.fixture(autouse=True)\ndef f{depth}(top):\n    return top\n"
         )
         files[f"{folder}/test_m.py"] = "".join(f"def test_{k}(top, f{depth}):\n    pass\n" for k in range(20))
-    started = time.perf_counter()
+    started = time.process_time()
     g = build(files, commit="c")
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
     deepest = f"{folders[-1]}/test_m.py"
     assert {one.symbol for one in g.uses if one.path == deepest and one.user == ""} == {
         f"{folder}/conftest.py::f{depth}" for depth, folder in enumerate(folders)
@@ -267,9 +267,9 @@ def test_many_dispatching_calls_to_a_method_of_a_class_with_many_subclasses_inde
         "subs.py": f"from base import Base\n{subclasses}class Last(Base):\n    def m(self):\n        pass\n",
     }
     g = build(files, commit="c")
-    started = time.perf_counter()
+    started = time.process_time()
     found = g.callers("subs.py::Last.m")
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 1.0
     assert len(found) == 20_000 and all(one.dispatch and one.symbol == "base.py::Base.m" for one in found)
 
 
@@ -278,9 +278,9 @@ def test_a_chain_of_packages_1000_deep_finds_its_own_top_once() -> None:
     at the bottom of a chain 1,000 deep took 5.9 s; each package's top is found once now (0.28 s, measured)."""
     files = {"/".join(["p"] * depth + ["__init__.py"]): "" for depth in range(1, 1001)}
     files["/".join(["p"] * 1000 + ["m.py"])] = "".join(f"import p.x{n}\n" for n in range(3000))
-    started = time.perf_counter()
+    started = time.process_time()
     build(files, commit="c")
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
 
 
 def test_a_notebook_of_thousands_of_ipython_lines_is_unparsed_in_time() -> None:
@@ -288,9 +288,9 @@ def test_a_notebook_of_thousands_of_ipython_lines_is_unparsed_in_time() -> None:
     length (1,000 in 2,000 lines took 1.6 s): past `_ASIDE_CHARS` of parsing it is unparsed, with why, never read for
     longer; one of a few hundred is read."""
     lines = "".join(f"!echo {at}\nx{at} = {at}\n" for at in range(3_000))
-    started = time.perf_counter()
+    started = time.process_time()
     facts = extract("nb.py", f"# Databricks notebook source\n{lines}")
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
     assert (
         not facts.file.parsed
         and facts.file.why == "not parsed: a notebook with more lines IPython runs than are set aside"

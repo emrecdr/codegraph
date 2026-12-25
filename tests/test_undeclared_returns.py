@@ -284,9 +284,9 @@ def test_a_long_chain_of_helpers_is_read_without_recursion_and_a_cycle_gives_non
     chain = "".join(f"def f{i}():\n    return f{i - 1}()\n" for i in range(1, n))
     cycle = "def ping():\n    return pong()\ndef pong():\n    return ping()\n"
     use = f"def use():\n    f{n - 1}().save()\n    ping().save()\n"
-    started = time.perf_counter()
+    started = time.process_time()
     g = graph({"m.py": MODELS + "def f0():\n    return Repo()\n" + chain + cycle + use})
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
     assert reached(g, "use") == [(f"f{n - 1}().save", "m.py::Repo.save"), ("ping().save", "")]
 
 

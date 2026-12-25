@@ -140,9 +140,9 @@ def test_a_line_of_many_brackets_is_read_in_time() -> None:
     """The prototype's link pattern scanned to the line's end from each `[`: 2.8 s for a line of 80,000, growing with
     the square of the line. Each bracket is met once now."""
     lines = ["[" * 300_000, "](" * 200_000, '](a "' * 100_000, "[x](" * 100_000, "[see](pkg/store.py)"]
-    started = time.perf_counter()
+    started = time.process_time()
     found = cited({"big.md": "\n".join(lines)})
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
     assert found == {("big.md", 5, "pkg/store.py")}
 
 
@@ -151,9 +151,9 @@ def test_a_line_of_many_backticks_is_read_in_time_and_lines_end_as_markdown_ends
     a backreference, took 4 s for a line of 420 KB, growing faster than the line: runs no later run matches are read
     once each now. A line ends at LF, CRLF or a lone CR."""
     line = " ".join("`" * n for n in range(1, 1500)) + " " + "x" * 100_000
-    started = time.perf_counter()
+    started = time.process_time()
     found = cited({"big.md": f"{line}\r\n`Order`\r`make_order`\n"})
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
     assert found == {("big.md", 2, "pkg/models.py::Order"), ("big.md", 3, "pkg/models.py::make_order")}
 
 

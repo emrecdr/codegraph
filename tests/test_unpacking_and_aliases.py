@@ -466,7 +466,7 @@ def test_chains_of_aliases_build_in_time_and_an_alias_s_member_is_not_read() -> 
     for written, last in (("A{0} = A{1}", ("local", REPO)), ("A{0} = A{1}.x", ("unresolved", ""))):
         lines = [MODELS, "A0 = Repo\n", *(written.format(at, at - 1) + "\n" for at in range(1, 3000))]
         lines += ["\n\ndef use(r: A0, s: A2999):\n    r.save()\n    s.save()\n    A2999().save()\n"]
-        started = time.perf_counter()
+        started = time.process_time()
         g = graph({"m.py": "".join(lines)})
-        assert time.perf_counter() - started < 5.0
+        assert time.process_time() - started < 5.0
         assert (reached(g, "r.save"), reached(g, "s.save"), reached(g, "A2999().save")) == (("local", REPO), last, last)

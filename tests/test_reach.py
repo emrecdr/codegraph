@@ -441,9 +441,9 @@ def test_innermost_reads_a_whole_added_file_in_one_pass() -> None:
     """Review round 1 of 0.5.0 (finding 1): an added file of 18,000 lines and 6,000 definitions, its whole range
     changed, took 1.94 s in `innermost` alone, each line asked of every definition; twice as large, four times."""
     symbols = [Symbol("big.py", f"f{i}", "function", 3 * i + 1, 3 * i + 1, 3 * i + 2) for i in range(12000)]
-    started = time.perf_counter()
+    started = time.process_time()
     names, outside = innermost(symbols, range(1, 36001))
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
     assert len(names) == 12000 and outside == list(range(3, 36001, 3))
 
 
@@ -474,9 +474,9 @@ def test_within_reads_a_whole_added_file_in_one_pass() -> None:
     sixteen times as long."""
     symbols = tuple(Symbol("big.py", f"f{i}", "function", 3 * i + 1, 3 * i + 1, 3 * i + 2) for i in range(24000))
     g = Graph("c", (File("big.py", False, True),), symbols, (), (), ())
-    started = time.perf_counter()
+    started = time.process_time()
     found = within(g, (one.id for one in symbols))
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
     assert len(found) == 24000
 
 
