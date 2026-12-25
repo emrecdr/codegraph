@@ -587,12 +587,15 @@ class _Walker:
         self._add(Symbol(self.path, ".".join((*prefix, name)), "variable", node.lineno, node.lineno, last), node)
 
     def _imported(self, node: ast.Import | ast.ImportFrom, *, lazy: bool, typing: bool) -> None:
+        """Each name an import binds, at its own line, which may be below the statement's first: a reader is sent to
+        the name, never to the bracket above it. uses.py binds the name by the same line (`_Walk._import`,
+        `_bound_by`), and `link` finds a function's own import by it."""
         for alias in node.names:
             if isinstance(node, ast.Import):
                 held = (0, alias.name, "", alias.asname or alias.name.split(".")[0])
             else:
                 held = (node.level, node.module or "", alias.name, alias.asname or alias.name)
-            self.imports.append(RawImport(node.lineno, *held, lazy=lazy, type_checking=typing))
+            self.imports.append(RawImport(alias.lineno, *held, lazy=lazy, type_checking=typing))
 
     def _add(self, symbol: Symbol, node: ast.stmt, *, stub: bool = False) -> None:
         """A name defined again, as a property's setter, keeps its first definition; but an `@overload` stub gives way

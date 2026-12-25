@@ -5,7 +5,7 @@ from __future__ import annotations
 import pytest
 from conftest import graph
 
-from codegraph import Graph, build
+from codegraph import Graph, build, diff
 
 
 def _imports(g, path: str):
@@ -1016,3 +1016,37 @@ def test_a_name_a_module_may_bind_by_what_no_statement_here_reads_is_never_missi
     was, reaching its file and no definition."""
     statuses = [one.status for one in _imports(graph(files), importer)]
     assert statuses and set(statuses) == {"local"}
+
+
+def test_an_import_s_line_is_its_name_s_own() -> None:
+    """In an import over several lines each name stands on its own line, where a reader looks for it and where Python
+    marks it (adk-review keeps one finding a line, so a break on the statement's first line was told twice, beside the
+    name's own; found on 2026-12-25). The statement's line, for a name on it."""
+    lib = "class Repo:\n    def save(self): pass\ndef old(): pass\n"
+    use = "from lib import (\n    Repo,\n    old as gone,\n)\nimport os, \\\n    lib\nfrom lib \\\n    import *\n"
+    held = graph({"lib.py": lib, "use.py": use})
+    assert [(one.line, one.bound) for one in held.imports if one.path == "use.py"] == [
+        (2, "Repo"),
+        (3, "gone"),
+        (5, "os"),
+        (6, "lib"),
+        (8, "*"),
+    ]
+
+
+def test_a_name_a_function_s_own_import_binds_over_several_lines_is_followed() -> None:
+    """The line is the key a function's own import is found by: the three modules that read it must agree on it."""
+    lib = "class Repo:\n    def save(self): pass\ndef make(): return Repo()\n"
+    use = (
+        "def run():\n    from lib import (\n        Repo,\n        make,\n    )\n    Repo().save()\n    make().save()\n"
+    )
+    held = graph({"lib.py": lib, "use.py": use})
+    assert [one.line for one in held.callers("lib.py::Repo.save")] == [6, 7]
+    assert [one.line for one in held.callers("lib.py::make")] == [7]
+
+
+def test_a_broken_import_is_said_at_the_name_s_own_line() -> None:
+    use = "from lib import (\n    keep,\n    old,\n)\n"
+    base = graph({"lib.py": "def keep(): pass\ndef old(): pass\n", "use.py": use})
+    head = graph({"lib.py": "def keep(): pass\n", "use.py": use})
+    assert [one.head.line for one in diff(base, head).broken_imports] == [3]

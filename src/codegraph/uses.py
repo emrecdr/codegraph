@@ -982,7 +982,7 @@ class _Walk:
             if alias.name == "*":
                 self.stars = True
                 continue
-            self._bind(scope, _bound_name(node, alias), ("import", node.lineno), node.lineno)
+            self._bind(scope, _bound_name(node, alias), ("import", alias.lineno), alias.lineno)
 
     def _declare(self, node: ast.Global | ast.Nonlocal, scope: _Scope, _user: str, _typed: bool) -> None:
         for name in node.names:
@@ -2346,7 +2346,7 @@ def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
         case ast.Delete():
             return [(one.id, one, ("other",)) for target in node.targets for one in _names(target)]
         case ast.Import() | ast.ImportFrom():
-            return [(_bound_name(node, one), one, ("import", node.lineno)) for one in node.names if one.name != "*"]
+            return [(_bound_name(node, one), one, ("import", one.lineno)) for one in node.names if one.name != "*"]
         case ast.FunctionDef() | ast.AsyncFunctionDef():
             return [(node.name, node, ("def",))]
         case ast.ClassDef():

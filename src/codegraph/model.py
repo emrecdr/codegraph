@@ -84,7 +84,8 @@ class Symbol:
 
 @dataclass(frozen=True, slots=True, order=True)
 class Import:
-    """An import, as written (`module` with its leading dots), the name it binds, and where it resolved: `target` the
+    """An import, as written (`module` with its leading dots), the name it binds, at that name's own `line` (an import
+    over several lines gives each name its own, never the statement's first), and where it resolved: `target` the
     file it names, `symbol` the definition's id where the name is one (through re-exports, maybe in another file),
     `packages` the `__init__.py` files Python runs on the way: to a module outside the repository too, where its
     leading parts are packages here (0.4.1: `pkg.fast._native`, compiled, runs pkg's and pkg/fast's)."""
@@ -397,7 +398,7 @@ class Graph:
         which a copy elsewhere answers only as a regular package put before it on the path (CPython 3.14: a namespace
         copy never, and a run's order is not followed); never a file not parsed, nor one CPython passes over at its
         folder (`_answering`: `a/b.py` beside `a/b/__init__.py`, or beside `a.py`, which makes `a` no package). Each
-        import once, by its path, line and module as written (`from m import a, b` is one), sorted."""
+        import once, by its path, line and module as written (`from m import a, b` on one line is one), sorted."""
         found = {
             OffPath(one.path, one.line, one.module, files)
             for one in self.imports
