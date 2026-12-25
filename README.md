@@ -1259,7 +1259,9 @@ caller listed above it; the whole chain with `detailed` and in JSON), and apart,
 without calling it (`pool.map(chunk, rows)`: a callback passed on, a `key=`, a registry), which may run it later where
 no graph follows; never the read half of a call written past it (`chunk.cache_clear()`), which calls what it holds.
 Where the tests are left out and only they call it, the answer says so (`No caller outside the tests, 2 in them; ask
-with tests for theirs.`), counted in `Callers.test_callers`.
+with tests for theirs.`), counted in `Callers.test_callers`. Where the definition is a special method Python runs with
+no code naming it (`__len__` for `len(shop)`, `__eq__`, `__call__`), `callers` and `impact` by definition say so in what
+the answer is at least of (0.5.6), as codegraph reads such a run only for a call of a class and a `with`.
 
 `callees` answers the other way: what a definition's code (or a file's, a folder's, a repository's) calls, directly or
 on down (`transitive`, `max_depth`), across repositories, a call of a class running its `__init__`, and a dispatching
