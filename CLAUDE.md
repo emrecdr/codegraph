@@ -148,8 +148,8 @@ class made a function `contextlib.contextmanager` decorates left each `with` ove
 module's name of no value read, whose call reached the module's file as `local`), and a class itself managed, `super()`
 or a module runs none (CPython 3.14: TypeError). A limit, named: no other special method Python runs by itself is read,
 an operator's, a loop's, a builtin's or a call of an object (measured on 2026-12-25 against the calls that ran in five
-projects' tests: 0 to 2 more calls a home repository), and codegraph_rag's `callers` and `impact` say so of one asked
-about (`calls.unwritten`). A `fixture` use is a
+projects' tests: 0 to 2 more calls a home repository), and codegraph_rag's `callers`, `impact` and `connections` say so
+of one asked about (`calls.unwritten`). A `fixture` use is a
 pytest fixture a test or a fixture requests (a parameter, a `usefixtures` mark, or `request.getfixturevalue` of a
 literal name where pytest passes its own `request`, bound nowhere else in its code: uses.py's `_fixture_values`, amb
 #1247), resolved as pytest 9.2 does, each rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`, from
@@ -211,6 +211,7 @@ line are two records. The status `missing`: `from m import name` where m is a fi
 diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
 `FileFacts.dynamic`, a text naming `globals()`, `vars()`, `locals()`, `exec(`, `sys.modules`, enum's `global_enum` or
 `_convert_`, each a name of its own, never inside a longer one nor another object's method (codegraph 0.5.7, amb #1589),
+or a text that gives `builtins` or one of the four another name,
 `FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
 match capture's or a walrus's target and a function's or a class body's `global`, an imported `__getattr__`, or a
 dunder); never where m
@@ -234,17 +235,26 @@ the call stays alone); broken where the base reached `lost`, gone at the head, a
 place, `unresolved`, `external` for an import alone (a use outside is bound by an import of a module outside, which
 raises where it lacks the name, or is a member a base outside may define; amb #1204; an import outside is none where its
 module is the standard library's, `import json` with a local json.py deleted, `delta._standard`, review round 3 of
-0.4.1, a named limit: an install of the same name may answer another, which diff does not read), or only the module
-`lost` was looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of it
-that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1, no folder of the name);
-an import of a name its module only passes on
-is broken with that module too, its `lost` the module (`_After.lost`), and where the module it names binds the name by
-broken imports alone, `lost` what they lost, through every module that passes it on (`delta._behind`,
-`_After.rests_on`; codegraph 0.5.7, adk-review's planted changes, amb #1589: jinja2's `from .runtime import concat`,
-measured in nine packages: each of 109 newly named and run under CPython 3.14 raises), never where a fallback or
-another import binds it there; an import of another name of that module fails with it, a limit, as the module's own
-import says it; a limit too: `import pkg` and `from pkg import *`, `pkg/__init__.py` alone removed, are listed though
-CPython runs them, `pkg` a namespace package then (amb #1618: no such import in 54 repositories' histories, measured);
+0.4.1, a named limit: an install of the same name may answer another, which diff does not read), or, for a use, only the
+module `lost` was looked up in, which binds its name no way (`_After._binds_not`: read, no definition, import or star of
+it that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1, no folder of the name),
+`models.py` and `models/__init__.py` one module (`_After._forms`, adk-review, amb #1625); an import of a name is asked
+of the module it names, whatever module `lost` stood in (`delta._unbound`, one rule since review round 1 of 0.5.7;
+codegraph 0.5.7, adk-review's planted changes, amb #1589: jinja2's `from .runtime import concat`, `runtime.py` removed,
+its `lost` the module, `_After.lost`): broken where that module may bind the name no way as it runs (`_Names`: no
+definition, no submodule or folder of a package's, no import that reaches anything, each import and star that would bind
+it broken or asking its own module in turn, once a name, so a chain of modules costs its length), so a name removed with
+the `__init__.py`'s import that passed it on breaks each importer behind it, through stars too, and `from . import sub`
+breaks with `sub.py`; never where a fallback or another import binds it there, nor a name only a broken star may have
+brought that the base did not find (a loop's, `__name__`), nor the submodule itself (`from pkg import mod` asks `mod.py`
+for nothing, `_asks`); one a module's `__getattr__` on the way may answer in `ambiguous`; measured on 7,274 made-up
+projects, one change each, every import run alone under CPython 3.14: 2,437 named broken raise, 20 run, each of a folder
+of a package whose `__init__.py` alone went; limits, named: an import of another name of a module that fails, fails with
+it, as the module's own import says it; one behind an import whose name a module only dropped, the definition still
+standing, is in no list (that import is in `missing_imports`, a package's `__init__.py` giving none); a use through a
+module that passed the name on, `pkg.old()`, is not named, where the import that passed it on is; and `import pkg`,
+`from pkg import *` and `from pkg import folder`, `pkg/__init__.py` alone removed, are listed though CPython runs them,
+`pkg` a namespace package then (amb #1618: no such import in 54 repositories' histories, measured);
 `ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each removed
 definition, and each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`: one from
 outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1), its written
@@ -499,7 +509,8 @@ empty): a patch's target, checked by patching it under CPython.
   something here that is no class (a `TypeVar`, a variable), which `link` finds of no class after `uses` read it, so
   its fixture's value is not read (review round 2 of 0.5.1). A patch of a member none of an object's classes defines
   is kept, `unresolved`, as on one class's object, and is no use where told to let it be (`link._Uses._among`, review
-  rounds 1 and 2 of 0.5.1); so is one on a fixture's value (`_requested`). A class that lacks the member but defines
+  rounds 1 and 2 of 0.5.1); so is one on a fixture's value (`_requested`), and one of a name that the module a
+  fixture's or a function's object is lacks (`_on`, review round 1 of 0.5.7). A class that lacks the member but defines
   `__getattr__` or `__getattribute__` here, its own or a base's, may answer it as the code runs, never where the value
   is the class itself: an object of several classes is then of no class known, for a call and a patch alike, two
   branches too, and a patch of it on one class's object runs, no use (`_late`, review rounds 3 to 5 of 0.5.1). Named
@@ -583,8 +594,9 @@ empty): a patch's target, checked by patching it under CPython.
 - **No recursion over input**: extract.py walks statements, and uses.py statements and expressions, each with an
   explicit stack, and `_Flow` a function's blocks with a stack of steps, a loop's body once (the bindings it holds,
   never a turn followed again, as 100 levels of loops parse), a loop's or a `with`'s target that more than
-  `uses._REACHING` bindings reach being of no class (codegraph 0.5.7: a thousand lines of `with lock as lock` in a loop
-  took the square of the lines); `link._Uses._on` reads a member chain past an attribute a
+  `uses._REACHING` bindings reach being of no class, as is any name that many bind two ways, one they bind one way read
+  by one of each kind (codegraph 0.5.7: a thousand lines of `with lock as lock`, or of `x = x.y`, in a loop took the
+  square of the lines); `link._Uses._on` reads a member chain past an attribute a
   step a part, `PARTS_READ` deep at most; a declared type and a callee are unwound with loops, a callee's written name
   from its last `uses.PARTS` parts; syspath.py, only for a file whose text names `sys.path`, unwinds an edit's folder
   one step at a time, `_STEPS` at most. What a call that may return its argument gives (`copy.copy(x)`,

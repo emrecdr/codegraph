@@ -265,7 +265,9 @@ def test_a_name_bound_to_import_module_of_a_literal_reaches_the_module_it_names(
     at the module's top it read as the variable's. CPython 3.14 calls `app.plugins.handler` both ways, and
     `app.plugins.Thing.run` on the object `mod.Thing()` makes. A name bound once so is the module, read on as an
     import's binding of it: its member, the module's file where the module binds none, a package's submodule; past a
-    definition, as any call past one. At the module's top it is a variable too, which each such use reads."""
+    definition, as any call past one. At the module's top it is a variable too, which each such use reads, by the name
+    written up to it, as any definition a name passes is (review round 1 of 0.5.7: by the whole name, `diff` paired
+    that read with the head's other record of it)."""
     g = graph(LOADED)
     assert sites(g, "run.py::go", "call") == [
         (3, "importlib.import_module", "call", "external", ""),
@@ -277,12 +279,12 @@ def test_a_name_bound_to_import_module_of_a_literal_reaches_the_module_it_names(
     ]
     assert (7, "mod.handler.cache_clear", "read", "local", "app/plugins.py::handler") in sites(g, "run.py::go")
     assert sites(g, "run.py") == [
+        (9, "plugins", "read", "local", "run.py::plugins"),
         (9, "plugins.handler", "call", "local", "app/plugins.py::handler"),
-        (9, "plugins.handler", "read", "local", "run.py::plugins"),
     ]
     assert sites(g, "run.py::typed") == [
+        (10, "plugins", "read", "local", "run.py::plugins"),
         (10, "plugins.Thing", "annotation", "local", "app/plugins.py::Thing"),
-        (10, "plugins.Thing", "read", "local", "run.py::plugins"),
         (11, "x.run", "call", "local", "app/plugins.py::Thing.run"),
     ]
     assert (14, "app.plugins.handler", "call", "local", "app/plugins.py::handler") in sites(g, "run.py::package")

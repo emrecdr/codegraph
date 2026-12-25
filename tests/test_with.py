@@ -267,6 +267,20 @@ def test_a_target_bound_to_what_it_names_is_read_once_at_each_line(line: str) ->
     assert time.process_time() - began < 1.0
 
 
+@pytest.mark.parametrize(
+    "line", ["lock = lock.y; lock.go()", "lock = lock.y or lock; lock.go()", "lock += 1; lock.go()"]
+)
+@pytest.mark.parametrize("around", ["while True", "if lock"])
+def test_a_name_bound_again_at_many_lines_is_not_read_through_every_binding(line: str, around: str) -> None:
+    """Review round 1 of 0.5.7: where no binding says what the name is, each load read them all, the square of the
+    lines: this many took twenty seconds (measured)."""
+    text = f"def run(lock):\n    {around}:\n" + f"        {line}\n" * 6000
+    began = time.process_time()
+    g = graph({"a.py": text})
+    assert time.process_time() - began < 5.0
+    assert {(one.name, one.status) for one in g.uses if one.kind == "call"} == {("lock.go", "unresolved")}
+
+
 @pytest.mark.parametrize("line", ["with lock as lock: pass", "for lock in lock: lock.go()"])
 @pytest.mark.parametrize("around", ["while True", "if lock"])
 def test_a_target_bound_at_many_lines_that_all_reach_each_other_is_not_read_through_every_one(

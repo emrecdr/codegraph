@@ -1512,15 +1512,13 @@ class _Uses:
         `unresolved` dropped; kept where a part before it, its owner, is missing too, as mock and pytest import or read
         that whatever they are told, and Python reads it first, and raise AttributeError or ImportError (review round 1
         of 0.4.1, pytest 9.2 and CPython 3.14). Where the object is a module, a fixture's or one a function returns, its
-        row is the module's file, and it is asked whether it binds the name at all, as a module an import binds is
-        (`_in_module`): `hasattr(mod, "old")` was named broken once `old` was gone. A limit, named: a module
-        such a one holds, `hasattr(mod.sub, "old")`, is not asked, so it is listed as `mod.sub.old` is."""
-        if len(raw.members) == 1:
-            rows = [
-                one
-                for one in rows
-                if one[5] != "local" or one[7] or self._in_module(one[6], raw.members, strict=True) != _NOWHERE
-            ]
+        row is the module's file, and none where that module binds the name no way (`_lacked_by`), as where an import
+        binds the module (`_in_module`): `hasattr(mod, "old")` was named broken once `old` was gone. A limit, named: a
+        module such a one holds, `hasattr(mod.sub, "old")`, is not asked, so it is listed as `mod.sub.old` is."""
+        if len(raw.members or raw.chain[1:]) == 1 and not self.index.facts.keys().isdisjoint(
+            self._lacked_by(path, raw)
+        ):
+            return []
         if not any(one[5] == "unresolved" for one in rows) or not (raw.members or len(raw.chain) > 1):
             return rows
         # the owner is the object, which exists (review rounds 2 and 4 of 0.5.1; `passed`, `cast(Repo, x)`'s object,
@@ -1535,8 +1533,12 @@ class _Uses:
         """Whether a use names a member that the class of its object lacks, a class here known to be the object's, read
         as a patch's target is (`strict`); not where nothing says what the object is, or where it may answer the member
         as the code runs (`_late`)."""
-        asked = self._reach(path, replace(raw, patcher=("",)), read=True)
-        return any(_past(one) and self.kinds.get(one[2]) == "class" for one in asked)
+        return any(self.kinds.get(one) == "class" for one in self._lacked_by(path, raw))
+
+    def _lacked_by(self, path: str, raw: RawUse) -> set[str]:
+        """The definitions and modules here a use's reading stops at with parts of its name left, read as a patch's
+        target is (`strict`): a class or a module among them lacks the name asked of it."""
+        return {one[2] for one in self._reach(path, replace(raw, patcher=("",)), read=True) if _past(one)}
 
     def _implied(self, path: str, raw: RawUse, rows: list[tuple], on: str) -> list[tuple]:
         """The rows of a call the code does not write (`RawUse.implied`): the calls alone, as the item a `with` manages
@@ -2056,7 +2058,10 @@ class _Uses:
             return [_OUTSIDE]
         if cls.startswith(_MODULE):  # a module's names, as an import's binding of it reads them
             self.on = ""
-            return self._walk(("module", cls[1:], members), strict=strict, read=read)
+            reached = self._walk(("module", cls[1:], members), strict=strict, read=read)
+            # strict, a name it lacks is a stop at the module, as one at a class is, which `of` keeps (review round 1 of
+            # 0.5.7: `monkeypatch.setattr(mod, "old", 1)`, `mod` a fixture's module, left no record, so no break)
+            return [("unresolved", "", cls[1:], (), False)] if reached == [_NOWHERE] and strict else reached
         if cls.startswith(_PYTHON_CLASS):
             return self._python(tuple(cls[1:].split("|")), members, declared=dispatch, read=read)
         if (
@@ -2426,9 +2431,11 @@ class _Uses:
     def _target(self, one: _Reach) -> _Reach:
         """A patch's target where its walk stopped at a definition with parts left (`_stop`): past a class that defines
         no such member here, nothing, outside the repository where a base is (`_outside`), as patching it raises
-        AttributeError (CPython 3.14); past a function or a variable, whose value's type is not followed, a read of it,
-        as any read past one is (`_as_read`)."""
-        return (one[0], "", "", (), False) if self.kinds.get(one[2]) == "class" else _as_read(one)
+        AttributeError (CPython 3.14), and past a module an object holds, which lacks the name (`_on`), alike; past a
+        function or a variable, whose value's type is not followed, a read of it, as any read past one is
+        (`_as_read`)."""
+        lacks = self.kinds.get(one[2]) == "class" or one[2] in self.index.facts
+        return (one[0], "", "", (), False) if lacks else _as_read(one)
 
     def _patches(self, path: str, raw: RawUse) -> bool:
         """Whether a patch's callee is a patch (amb #1180, #1187): `monkeypatch` or `mocker` where pytest passes its

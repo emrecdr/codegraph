@@ -274,8 +274,10 @@ class _Scope:
     yields: int = 0
     #: `owner`'s parts, made once a method's scope asks (`_Walk._received`): `self.m` is a load in most methods.
     parts: tuple[str, ...] = ()
-    #: The names whose bindings no flow reads, as none of them may give a class another does not (`_Walk._reaching`).
-    settled: set[str] | None = None
+    #: The bindings of each name no flow reads, as none may give a class another does not (`_Walk._reaching`): one of
+    #: each kind past `_REACHING` of them, as read whole at each load, a thousand lines of `x = x.y; x.go()` took the
+    #: square of the lines (review round 1 of 0.5.7).
+    settled: dict[str, list[_How]] | None = None
     #: Where a function's body's loads start in `_Walk.named`: they follow one another, its nested definitions' among
     #: them, as the walk takes the body whole once its statement is read.
     start: int = 0
@@ -1284,7 +1286,7 @@ class _Walk:
             if chain[0] in self.loose:
                 return RawUse(*head, "local") if call else None
             if len(chain) > 1 and (parts := self._loaded(chain[0])) is not None:
-                self.uses.append(RawUse(user, line, name, "read", "module", chain[:1]))  # the variable, read
+                self.uses.append(RawUse(user, line, chain[0], "read", "module", chain[:1]))  # the variable, read
                 return RawUse(*head, "dynamic", (*parts, *chain[1:])[:PARTS], at=len(parts))
             if chain[0] in self.top or chain[0] not in BUILTIN:
                 return RawUse(*head, "module", chain)
@@ -1486,11 +1488,11 @@ class _Walk:
         return self._resolved(ways)
 
     def _resolved(self, ways: list[_How], depth: int = 0) -> list[_How]:
-        """`ways`, each of a loop's or a `with`'s target read for the class it gives (`_element`); where more than
-        `_REACHING` bindings reach, such a target among them, of no class, as one of no class known makes them all."""
+        """`ways`, each of a loop's or a `with`'s target read for the class it gives (`_element`); more than `_REACHING`
+        that may say two things, of no class, as one of no class known makes them all."""
         if len(ways) == 1:  # as most are
             return [self._element(ways[0], depth)] if ways[0][0] == "item" else ways
-        if len(ways) > _REACHING and any(how[0] == "item" for how in ways):
+        if len(ways) > _REACHING:
             return [_OTHER]
         return [self._element(how, depth) if how[0] == "item" else how for how in ways]
 
@@ -1532,12 +1534,16 @@ class _Walk:
         """The ways of `binder`'s bindings of `name` that may reach the load at `node` (`_Flow`), where the function
         binds it two ways that may say two things; every way where the load is none `_Flow` reads (a closure's, which
         runs after any binding; a lambda's; an annotation's), or the name is one it cannot read alike (`_Flow.sure`)."""
+        if binder.settled is not None and name in binder.settled:
+            return binder.settled[name]
         ways = binder.names[name]
-        if node is None or binder.node is None or (binder.settled is not None and name in binder.settled):
+        if node is None or binder.node is None:
             return ways
         if binder.flow is None:
             if not _may_differ([_OTHER if self._hopeless(how) else how for how in ways]):
-                binder.settled = (binder.settled or set()) | {name}
+                if len(ways) > _REACHING:  # all that say what a value is say the same, so one of each kind says it
+                    ways = list({how[0]: how for how in reversed(ways)}.values())
+                binder.settled = {**(binder.settled or {}), name: ways}
                 return ways
             binder.flow = _Flow(binder.node, binder, self._loads_of(binder))
         found = binder.flow.reaching(name, node)
@@ -2035,8 +2041,8 @@ _RECEIVING = frozenset(
 )
 #: How deep a loop's target is read through loops over loops' targets (`_Walk._element`).
 _ITEMS = 8
-#: The most bindings that may reach a use of a name and have a loop's or a `with`'s target among them read for its class
-#: (`_Walk._resolved`): a thousand lines of `with lock as lock` in a loop reach each other, and took the square of the
+#: The most bindings that may reach a use of a name and say two things read for its class (`_Walk._resolved`,
+#: `_Flow.reaching`): a thousand lines of `with lock as lock` in a loop reach each other, and took the square of the
 #: lines, a level of `_ITEMS` at a time, 2.7 s (measured for 0.5.7).
 _REACHING = 64
 _OTHER: _How = ("other",)
@@ -2166,6 +2172,9 @@ class _Flow:
             return held
         hows, found = self.hows[name], []
         self.held[name] = (mask, found)
+        if mask.bit_count() > _REACHING:  # of no class, whatever each says (`_Walk._resolved`)
+            found.append(_OTHER)
+            return found
         while mask:  # each binding that reaches, never each there is: a name bound again at each of 4,000 lines
             low = mask & -mask
             found.append(hows[low.bit_length() - 1])

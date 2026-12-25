@@ -257,7 +257,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   `name` no way, so Python runs m and raises ImportError, `target` m's file and no `symbol`, its importers counting it
   as before. Never where m may bind the name otherwise: a star import, its own `__getattr__`, defined or imported, a
   folder of the name, a write to its globals (`globals()`, `vars()`, `exec(`, `sys.modules`, enum's `global_enum` and
-  `_convert_` named in its text, each as a name of its own: `_try_to_convert_date` and `db.exec(...)` are none, 0.5.7),
+  `_convert_` named in its text, each as a name of its own: `_try_to_convert_date` and `db.exec(...)` are none, 0.5.7; or
+  `builtins` or one of the four given another name),
   a loop's, a `with`'s, an exception's, a match capture's or a walrus's target at its top, a function's or a class
   body's `global` of the name, or a dunder (`__file__`); never where m may answer more than its file holds, a package's
   `__init__.py` (Python then tries the name as its submodule, which a compiled or generated file the caller does not
@@ -401,16 +402,22 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   where the module lacks the name, never the use, `def cache` replaced by `from functools import cache`; or is a member
   a base outside may define, a renamed override of `dict.get` or Django's `Model.save` leaving `self.get()` running the
   base's); or only the module `lost` was in, which binds the name no way (read, with no definition, import or star
-  import of it that runs at its top: one under `if TYPE_CHECKING:` or in a function binds nothing for an importer).
+  import of it that runs at its top: one under `if TYPE_CHECKING:` or in a function binds nothing for an importer),
+  `models.py` and the `models/` it was split into one module.
   Python raises there: AttributeError, ImportError, NameError, or pytest's "fixture not found" for each test requesting
-  a renamed fixture. An import of a name its module only passes on breaks with that module (`from .runtime import
-  concat`, runtime.py removed, `concat` in utils.py), its `lost` the module, and with the name's own: where core.py
-  loses `old`, which mid.py passes on, `from mid import old` is listed beside mid.py's own import, each `lost` that
-  definition, and so on through every module that passes it (0.5.7), but where mid.py binds the name otherwise too, a
-  fallback's `old = None` among them. An import of another name of mid.py, or of mid.py itself, fails with it and is not
-  listed: mid.py's own import says it. A limit, named: a package whose `__init__.py` alone goes is a namespace package,
-  so `import pkg` and `from pkg import *` run, and are listed all the same. A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`,
-  is no use once it is gone, so never broken (0.5.6); called on the spot, `getattr(m, "old", default)()`, it is listed
+  a renamed fixture. An import of a name is asked of the module it names, whatever module defined it (0.5.7): where
+  core.py loses `old`, which mid.py passes on, `from mid import old` is listed, `lost` that definition, whether mid.py
+  still imports `old`, a star import brought it, or mid.py's import went with it, and so on through every module that
+  passes it; `from .runtime import concat`, runtime.py removed and `concat` in utils.py, is listed with the module as its
+  `lost`, and so is each import behind it; and `from . import sub` in a package's `__init__.py`, sub.py removed. It is
+  none where mid.py binds the name otherwise too (a fallback's `old = None`), where a submodule or a folder of the
+  package answers, or for a name the base never found through a star import that broke. An import of another name of
+  mid.py, or of mid.py itself, fails with it and is not listed: mid.py's own import says it. Limits, named: where mid.py
+  only drops `old` and its definition stands, `from mid import old` is in `missing_imports`, or in no list where mid is
+  a package, and an import behind it is in none; a use through a module that passed the name on, `mid.old()`, is not
+  listed; and a package whose `__init__.py` alone goes is a namespace package, so `import pkg`, `from pkg import *` and
+  `from pkg import folder` run, and are listed all the same. A name asked for by `hasattr(m, "old")`, or read by
+  `getattr(m, "old", default)`, is no use once it is gone, so never broken (0.5.6); called on the spot, `getattr(m, "old", default)()`, it is listed
   as `m.old()` is, a limit. Another limit, named: an import a `try:` around it catches (`except ImportError:`) is listed
   as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does. A use
   of a member of a class the change removes, gone at its head path too, is none where a class at the head defines a
@@ -427,8 +434,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   are read (`typing.get_type_hints`); a class body's still is, as pydantic and others evaluate those.
 - `ambiguous`: such records whose base or head is ambiguous, a candidate (a file, or a definition an object of one of
   several classes may run) or the reach gone, uses first: apart, never broken, as which a run takes turns on how the
-  code runs; and an import of a name the module it lost holds no
-  more where that module's own `__getattr__` (PEP 562) may answer it, as what it returns is not read.
+  code runs; and an import of a name its module holds no more where that module's own `__getattr__` (PEP 562), or that of
+  a module it takes the name from, may answer it, as what it returns is not read.
 - `possibly_broken`: the head's calls no graph resolves named like a removed definition (`possible_callers`), and each
   use that lost its definition in a file where a star import may bind any name (one from outside the repository, from
   a file not read, or through a module such a star binds names in): leads. `def join` removed under
@@ -683,7 +690,8 @@ These shapes hold from one release to the next:
   import X` after it, review round 3 of 0.5.0), as the graph keeps no record of an attribute stored on a module; diff's
   broken-import rule, read from the two graphs alone, keeps the blind spot the guard closes for `missing` (a module that
   binds the name through `globals()`, `exec(`, `sys.modules`, a function's or a class body's `global` or a dunder, its
-  definition removed, is read as breaking an import of it), a limit; a name re-exported through a module here is no
+  definition removed, or by a loop's target that stands in for a broken import, is read as breaking an import of it), a
+  limit; a name re-exported through a module here is no
   mark, and a top-level file here named as a standard-library module (the standard library's own graph) answers for it,
   so its decorators make none.
 - The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch,
@@ -885,7 +893,8 @@ dict`), takes its fixture's value as an undeclared one does. Limits, named: a de
 module variable's or a container element's union (a union alias's in a
 return or an attribute too; one a container's element names is read), and `type[A] | type[B]`, give no class, and a
 test's parameter whose union names a `TypeVar` or a variable here takes no fixture's value. A patch of a member no class
-of the object defines is kept, `unresolved`, as on one class's object, and so is one on a fixture's value. A class that
+of the object defines is kept, `unresolved`, as on one class's object, and so is one on a fixture's value,
+  or of a name the module a fixture's or a function's object is lacks (0.5.7). A class that
 lacks the member but defines `__getattr__` here may answer it, so the object is of no class known and a patch of it runs
 (a subclass that defines it is not weighed). A variable declared `x: Billing | Card = Billing()` holds a `Billing`, as
 `x: Billing = Billing()` does. A member of an object of a type of Python's own is no use, never outside, as `",

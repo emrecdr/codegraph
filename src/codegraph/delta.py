@@ -20,17 +20,18 @@ and a call resolved nowhere), and where that definition is gone the head keeps t
 would have no counterpart (`_reads_called`).
 
 Broken: the base's record was `local` and reached `lost` (its definition, else its file); the head holds `lost` no more;
-and the head's reaches nothing in its place: `unresolved`; for an import, `external`; or only the module `lost` was
-looked up in (a definition's file, a module's package), which binds the name no way: a file read, with no definition,
-import or star import of it that runs at its top (none under `TYPE_CHECKING`, nor a function's: review round 3 of 0.4.1,
-CPython 3.14: ImportError), and for a package no folder of the name. Python then raises where the code runs it,
+and the head's reaches nothing in its place: `unresolved`; for an import, `external`; or only the module the name is
+looked up in (for a use, `lost`'s: a definition's file, a module's package; for an import, the module it names,
+`_unbound`), which binds the name no way: a file read, with no definition, import or star import of it that runs at its
+top (none under `TYPE_CHECKING`, nor a function's: review round 3 of 0.4.1, CPython 3.14: ImportError), and for a
+package no folder of the name. Python then raises where the code runs it,
 AttributeError, ImportError or NameError, each case checked against CPython 3.14 (an annotation, under 3.14's deferred
 annotations, raises only where it is read). An import whose head reaches outside the repository, where a local copy
 answered it, is broken but where its module is the standard library's, which answers it (review round 3 of 0.4.1,
 CPython 3.14: `import json`, a local json.py deleted, runs); a limit: an install of the same name may answer another,
 and diff does not read what is installed (`_After.nothing`). An import of a name its module only passes on is broken
-with that module, and one behind a broken import, which alone binds the name in the module it names, with that import
-(`_After.lost`, `_behind`; codegraph 0.5.7, amb #1589). Never guessed: a head record that reaches a definition that
+with that module, and one behind a broken import, or behind one that went with the definition, with what it lost
+(`_After.lost`, `_unbound`; codegraph 0.5.7, amb #1589). Never guessed: a head record that reaches a definition that
 still exists is not broken, as Python may run that one; nor is a use `external`, bound by an import of a module outside
 the repository, where that import raises if the module lacks the name, never the use (amb #1204: adk_spec replaced its
 own `PYTHON` with `from codegraph.extract import PYTHON`; CPython 3.14: `def cache` replaced by `from functools import
@@ -42,26 +43,27 @@ round 1 of 0.4.1, CPython 3.14: `def join` removed under `from os.path import *`
 name starts with the module's top name `lost` was bound by: a star binds no object's attribute, so `self.go()`, `go`
 renamed, stays broken (`_After.starred`, review round 2 of 0.4.1); where the module `lost` was looked up in holds its
 own `__getattr__` (PEP 562), which Python asks for a name the module binds no way read from outside it (`from m import
-old`, `m.old()`, or `old()` bound by that import), an import there is listed apart and a use is a lead, as what it
-returns is not read, but one inside the module, a bare `old()`, which never asks it, stays broken (`_After.asked`,
-review round 3 of 0.4.1, CPython 3.14: NameError); a use whose `lost` is a member of a class the change removes (gone at
-its head path too, where git moved its file) is left out where a class at the head defines a member of that name, or the
-removed class had a base outside, which may: the object may be that class under a new name and its members run, and the
-class's own name, where it is read, is the break (amb #1204: `class Workspace` renamed alone listed 32 of the 45 false
-records, each `workspace.graphs` on a parameter declared `Workspace`); left out, it is a lead where `possible_callers`
-holds it, and where no class may hold the member it stays broken (review round 3 of 0.4.1, CPython 3.14: `Workspace`
-renamed and its `graphs` removed at once, AttributeError), as does one written through that name, `Workspace.make()` or
-`a.Workspace.make()`, which reads it (`_on_object`, review round 2 of 0.4.1); a function's annotation is never broken,
-in its body, as CPython never evaluates a local variable's, nor in its signature, a parameter's or a return's, which
-3.14 defers (`_After.unevaluated`, review round 3 of 0.4.1, CPython 3.14: `def f(x: Missing)` is defined and called; a
-limit: `functools.singledispatch`'s `register` and a framework that reads a signature evaluate it, and are not
-followed), nor a module's own, `x: T = 1` at its top, which raises only where its `__annotations__` are read (review
-round 2 of 0.4.1, CPython 3.14), a class body's still broken, as pydantic evaluates those; and a file the head lists
-unparsed is not known, so none of its definitions is removed and nothing that reached one broken, every answer "at
-least" (`head.unparsed()`), nor one the base lists unparsed added, each at its head path where git moved it (review
-round 2 of 0.4.1). A limit: the broken-import rule reads the two graphs alone, so a module that binds the name through
-`globals()`, `exec(`, `sys.modules`, a function's `global` or a dunder, which link's guard reads from the files' facts
-for `missing` (codegraph 0.5.0), its definition removed, is read as breaking an import of it.
+old`, `m.old()`, or `old()` bound by that import), an import there, and each behind it, is listed apart and a use is a
+lead, as what it returns is not read, but one inside the module, a bare `old()`, which never asks it, stays broken
+(`_After.asked`, review round 3 of 0.4.1, CPython 3.14: NameError); a use whose `lost` is a member of a class the change
+removes (gone at its head path too, where git moved its file) is left out where a class at the head defines a member of
+that name, or the removed class had a base outside, which may: the object may be that class under a new name and its
+members run, and the class's own name, where it is read, is the break (amb #1204: `class Workspace` renamed alone listed
+32 of the 45 false records, each `workspace.graphs` on a parameter declared `Workspace`); left out, it is a lead where
+`possible_callers` holds it, and where no class may hold the member it stays broken (review round 3 of 0.4.1, CPython
+3.14: `Workspace` renamed and its `graphs` removed at once, AttributeError), as does one written through that name,
+`Workspace.make()` or `a.Workspace.make()`, which reads it (`_on_object`, review round 2 of 0.4.1); a function's
+annotation is never broken, in its body, as CPython never evaluates a local variable's, nor in its signature, a
+parameter's or a return's, which 3.14 defers (`_After.unevaluated`, review round 3 of 0.4.1, CPython 3.14: `def f(x:
+Missing)` is defined and called; a limit: `functools.singledispatch`'s `register` and a framework that reads a signature
+evaluate it, and are not followed), nor a module's own, `x: T = 1` at its top, which raises only where its
+`__annotations__` are read (review round 2 of 0.4.1, CPython 3.14), a class body's still broken, as pydantic evaluates
+those; and a file the head lists unparsed is not known, so none of its definitions is removed and nothing that reached
+one broken, every answer "at least" (`head.unparsed()`), nor one the base lists unparsed added, each at its head path
+where git moved it (review round 2 of 0.4.1). A limit: the broken-import rule reads the two graphs alone, so a module
+that binds the name through `globals()`, `exec(`, `sys.modules`, a function's `global` or a dunder, which link's guard
+reads from the files' facts for `missing` (codegraph 0.5.0), its definition removed, is read as breaking an import of
+it, and so is one whose loop's target stands in for an import that broke.
 
 Since codegraph 0.5.0 (amb #1247, #1249, #1251, #1252, #1248): the head's calls that cannot run what they reach
 (`misfits`, `_Fits`), each signed definition's parameters (`Symbol.params`) against the call's arguments
@@ -78,7 +80,7 @@ fake`, a definition replaced from outside its module, which no graph records (a 
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Callable, Container, Hashable, Iterable, Iterator, Mapping, Sequence, Set
+from collections.abc import Callable, Hashable, Iterable, Iterator, Mapping, Sequence, Set
 from dataclasses import dataclass
 from functools import cache
 from itertools import chain
@@ -159,7 +161,8 @@ def diff(base: Graph, head: Graph, moved: Mapping[str, str] | None = None) -> De
     uses, maybe_uses, starred = _judged(pairs, after, BrokenUse)
     taken = list(_paired(base.imports, head.imports, _import_key, where))
     imports, maybe_imports, _ = _judged(taken, after, BrokenImport)
-    imports += _behind(taken, imports, after)
+    unbound, answered = _unbound(taken, {one.head: one.lost for one in imports}, after)
+    imports, maybe_imports = imports + unbound, maybe_imports + answered
     if gone := [one for one in removed if one.kind == "class" and not after.moved_here(one)]:
         classes = {cls.id: (cls.qualname.rpartition(".")[2], bool(base.open_bases(cls.id))) for cls in gone}
         members = _members(head)
@@ -267,24 +270,24 @@ class _After:
         import alone: a use outside is bound by an import of a module outside, which raises where the module lacks the
         name, or is a member a base outside may define, the graph reading it so where a base of the object's class is
         outside (`link._Uses._object`: a renamed override of Django's `Model.save` leaves `self.save()` running the
-        base's), and Python may run either (amb #1204); or only the module `lost` was looked up in, which binds its
-        name no way (`_binds_not`), a record `missing` among them (codegraph 0.5.0). An import outside, where a local
-        copy answered it, reaches nothing where no module of the standard library answers it (`_standard`): the
-        library's runs (review round 3 of 0.4.1, CPython 3.14: `import json`, a local json.py deleted). A limit: an
-        install of the same name may answer another (a vendored copy deleted for the installed package), and diff does
-        not read what is installed, so it is broken, as a local module renamed or deleted that an importer still names
-        raises ModuleNotFoundError where none is; and a name the library's module lacks, or a module the platform does
-        not build (`winreg`), raises and is missed. Another: a package whose `__init__.py` alone goes, its folder's
-        other files kept, is a namespace package, so `import pkg` and `from pkg import *` run and are listed all the
-        same, where what the file bound is what is lost (adk-review, amb #1618; measured for 0.5.7: none in the
-        histories of 54 repositories, whose folder stayed at 10 of 872 such deletions)."""
+        base's), and Python may run either (amb #1204); or, a use, only the module `lost` was looked up in, which binds
+        its name no way (`_binds_not`), a record `missing` among them (codegraph 0.5.0); an import of a name a module
+        here binds no way is `_unbound`'s to weigh. An import outside, where a local copy answered it, reaches nothing
+        where no module of the standard library answers it (`_standard`): the library's runs (review round 3 of 0.4.1,
+        CPython 3.14: `import json`, a local json.py deleted). A limit: an install of the same name may answer another
+        (a vendored copy deleted for the installed package), and diff does not read what is installed, so it is broken,
+        as a local module renamed or deleted that an importer still names raises ModuleNotFoundError where none is; and
+        a name the library's module lacks, or a module the platform does not build (`winreg`), raises and is missed.
+        Another: a package whose `__init__.py` alone goes, its folder's other files kept, is a namespace package, so
+        `import pkg`, `from pkg import *` and `from pkg import folder` run and are listed all the same, where what the
+        file bound is what is lost (adk-review, amb #1618; measured for 0.5.7: none in the histories of 54 repositories,
+        whose folder stayed at 10 of 872 such deletions)."""
         if now.status == "unresolved":
             return True
-        if now.status == "external":
-            return isinstance(now, Import) and not _standard(now)
-        if now.status == "missing":  # its module binds the name no way, by this rule (`link._missing`)
-            return self._binds_not(now.target, lost, definition=definition)
-        return now.status == "local" and not now.symbol and self._binds_not(now.target, lost, definition=definition)
+        if isinstance(now, Import):
+            return now.status == "external" and not _standard(now)
+        held = now.status in ("local", "missing") and not now.symbol
+        return held and self._binds_not(now.target, lost, definition=definition)
 
     def verdict(self, now: Use | Import, lost: str, *, definition: bool) -> str:
         """Where the head's record goes, its base having reached `lost`, gone: nowhere (`""`) where it may reach
@@ -298,28 +301,41 @@ class _After:
         return "lead" if self.starred(now, lost, definition=definition) else "broken"
 
     def asked(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
-        """Whether the head's record, reaching nothing, reads its name from outside the module `lost` was looked up in,
-        at its head path, which holds its own `__getattr__` (PEP 562, the test `link._Uses._in_module` makes for a
-        patch's target): Python asks it for a name the module binds no way, read as the module's attribute, `from m
-        import old` or `m.old()`, the record reaching only the module, or through such an import, `old()`, the record
-        unresolved and its first written name one an import that may run binds to the module. What it returns is not
-        read, so the name may be bound. A name read inside the module never asks it, a bare `old()` (NameError), nor an
-        object's attribute, `self.go()` (AttributeError): broken (review round 3 of 0.4.1, CPython 3.14)."""
+        """Whether the head's use, reaching nothing, reads its name from outside the module `lost` was looked up in, at
+        its head path (`_forms`), which holds its own `__getattr__` (`late`): Python asks it for a name the module
+        binds no way, read as the module's attribute, `m.old()`, the use reaching only the module, or through an import
+        of it, `old()`, the use unresolved and its first written name one an import that may run binds to the module.
+        What it returns is not read, so the name may be bound; an import of the name itself is weighed by `_unbound`. A
+        name read inside the module never asks it, a bare `old()` (NameError), nor an object's attribute, `self.go()`
+        (AttributeError): broken (review round 3 of 0.4.1, CPython 3.14)."""
         held = _looked_up_in(lost, definition=definition)
-        if held is None or f"{(module := self.moved.get(held[0], held[0]))}::__getattr__" not in self.ids:
+        if held is None or isinstance(now, Import):
             return False
+        modules = {one for one in self._forms(held[0]) if self.late(one)}
         if now.status == "local":
-            return now.target == module
-        return isinstance(now, Use) and (now.path, now.name.partition(".")[0], module) in self.through
+            return now.target in modules
+        read = now.name.partition(".")[0]
+        return any((now.path, read, one) in self.through for one in modules)
 
-    def rests_on(self, module: str, name: str, told: Container[Import]) -> bool:
-        """Whether the head's `module` binds `name` by imports in `told` alone, of those that run as it is imported:
-        never where a definition binds it too, a fallback's among them, or its own `__getattr__` may answer it."""
-        if f"{module}::{name}" in self.ids or f"{module}::__getattr__" in self.ids:
-            return False
+    def binding(self, module: str, name: str) -> list[Import]:
+        """The imports that may bind `name` at a module's top as it runs: each of the name, and each star import."""
         held = self.head._bound_at_top
-        binds = [*held.get((module, name), ()), *held.get((module, "*"), ())]
-        return bool(binds) and all(one in told for one in binds)
+        return [*held.get((module, name), ()), *held.get((module, "*"), ())]
+
+    def answers(self, module: str, name: str) -> bool:
+        """Whether a module holds `name` by no import, or may, as it was not read: a definition of it, or a package's
+        submodule or folder, which Python tries once the package's own code binds no such name."""
+        if module not in self.head._parsed or f"{module}::{name}" in self.ids:
+            return True
+        held = PurePosixPath(module)
+        if held.stem != "__init__":
+            return False
+        inside = str(held.parent / name)
+        return inside in self.head._folders or not self.files.keys().isdisjoint((f"{inside}.py", f"{inside}.pyi"))
+
+    def late(self, module: str) -> bool:
+        """Whether a module's own `__getattr__` (PEP 562), defined or imported, may answer a name it does not bind."""
+        return f"{module}::__getattr__" in self.ids or (module, "__getattr__") in self.head._bound_at_top
 
     def unevaluated(self, now: Use | Import) -> bool:
         """Whether the head's record is an annotation CPython 3.14 evaluates only where something reads it, never as the
@@ -366,11 +382,22 @@ class _After:
 
     def _binds_not(self, module: str, lost: str, *, definition: bool) -> bool:
         """Whether `module` is the one `lost` was looked up in, its definition's file or, for a module, its package's
-        `__init__.py`, at its head path where the change moved it, and binds its name no way (`Graph._binds_not`)."""
+        `__init__.py`, as it stands at the head (`_forms`), and binds its name no way (`Graph._binds_not`)."""
         held = _looked_up_in(lost, definition=definition)
-        if held is None or self.moved.get(held[0], held[0]) != module:
-            return False
-        return self.head._binds_not(module, held[1])
+        return held is not None and module in self._forms(held[0]) and self.head._binds_not(module, held[1])
+
+    def _forms(self, module: str) -> set[str]:
+        """The files that may be at the head the module a base file was: that file, or where git moved it, each as a
+        module and as a package, `models.py` split into `models/__init__.py`, one module to Python (adk-review's
+        finding, amb #1625: a name the new package forgot to pass on went unnamed)."""
+        held = {module, self.moved.get(module, module)}
+        return held | {_other_form(one) for one in held}
+
+
+def _other_form(path: str) -> str:
+    """The path of the same module as a package, or of the package as a module: `a/b.py`, `a/b/__init__.py`."""
+    held = PurePosixPath(path)
+    return f"{held.parent}.py" if held.stem == "__init__" else str(held.with_suffix("") / "__init__.py")
 
 
 def _standard(one: Import) -> bool:
@@ -530,32 +557,116 @@ def _written_past(one: Use) -> list[str]:
     return [one.name, *past] if one.kind in _CALLED else past
 
 
-def _behind(
-    pairs: Iterable[tuple[Import, Import]], broken: Iterable[BrokenImport], after: _After
-) -> Iterator[BrokenImport]:
-    """Each import of a name that the module it names binds by broken imports alone, that import broken itself or
-    behind another in turn, with what its base reached, gone, else what the import it rests on lost: Python runs that
-    module first, and raises ImportError there (CPython 3.14; codegraph 0.5.7, adk-review's planted changes, amb #1589:
-    `core.py` loses `old`, which `mid.py` passes on, and `from mid import old` in a third module went unnamed)."""
-    told = {one.head: one.lost for one in broken}
-    waiting: dict[str, dict[str, list[tuple[Import, Import]]]] = defaultdict(dict)
+def _unbound(
+    pairs: Iterable[tuple[Import, Import]], told: Mapping[Import, str], after: _After
+) -> tuple[list[BrokenImport], list[BrokenImport]]:
+    """The head's imports of a name the module they ask binds no way since the change, and apart, those a module's own
+    `__getattr__` may answer: Python runs the module, looks for the name in it, then raises ImportError (CPython 3.14).
+    `lost` is what the base reached, gone, whatever modules passed it on, and dropped with them or not (`core.py` and
+    `pkg/__init__.py` both lose `old`); else what an import that alone bound the name there lost (`told`, by head
+    record: jinja2's `from .runtime import concat`, `runtime.py` removed, `concat` in `utils.py`), so an import behind
+    a broken one is broken with it (codegraph 0.5.7, adk-review's planted changes, amb #1589; one rule for both since
+    review round 1 of 0.5.7, where a name was asked of the module `lost` stood in, never of the one the import names).
+    A limit: where a module only drops a name it passed on and the definition stands, nothing is lost; such an import
+    is `missing_imports`' where its status says so, a package's `__init__.py` gives none, and one behind it is in no
+    list."""
+    asking: dict[Import, tuple[Import, bool]] = {}  # each head import once, the first pair's
     for was, now in pairs:
-        if now.status == "local" and not now.symbol and now.name:
-            waiting[now.target].setdefault(now.name, []).append((was, now))
-    todo = list(told)
-    while todo:
-        one = todo.pop()
-        held = waiting.get(one.path, {})
-        names = [one.bound]
-        if one.name == "*":  # each name it may pass on, once every star of its module is broken (`rests_on`)
-            stars = after.head._bound_at_top.get((one.path, "*"), ())
-            names = list(held) if all(star in told for star in stars) else []
-        for name in names:
-            if name in held and after.rests_on(one.path, name, told):
-                for was, now in held.pop(name):
-                    told[now] = after.lost(was) or told[one]
-                    todo.append(now)
-                    yield BrokenImport(was, now, told[now])
+        asks = now.status in ("local", "missing") and not now.symbol and now.name != "*" and _asks(now)
+        if asks and was.status == "local":  # with whether the base read what the name was
+            asking.setdefault(now, (was, bool(was.symbol) or not _asks(was)))
+    gone = {now: lost for now, (was, found) in asking.items() if found and (lost := after.lost(was))}
+    names = _Names(((now.target, now.name) for now in asking), told, gone, after)
+    broken, answered = [], []
+    for now, (was, found) in asking.items():
+        asked = now.target, now.name
+        if asked in names.bound or (asked in names.starred and not found):
+            continue
+        if lost := gone.get(now) or names.lost.get(asked, ""):
+            (answered if asked in names.late else broken).append(BrokenImport(was, now, lost))
+    return broken, answered
+
+
+class _Names:
+    """What the head's modules bind the names asked of them by, each a module and a name, through every import that
+    binds it there and every star import, each asking its own module in turn: read once each, with an explicit stack,
+    then each mark passed back to whoever asked, so a chain of modules costs its length (review round 1 of 0.5.7:
+    walked from each import anew, 2,000 modules each passing on the one before's name took 15 s, measured). `bound`,
+    the names something may bind: a definition, a package's submodule or folder, a file not read, an import that reaches
+    a definition, a module or a file outside. `lost`, what an import that bound the name lost, broken before (`told`) or
+    one that asks for what is gone (`gone`). `starred`, those a star of `told` may have bound, which says so only of a
+    name the base found: what a loop binds, or `__name__`, was never the star's (CPython 3.14). `late`, those a module's
+    `__getattr__` may answer. `from . import sub` asks its own package, which asks itself: nothing binds it."""
+
+    def __init__(
+        self, asked: Iterable[tuple[str, str]], told: Mapping[Import, str], gone: Mapping[Import, str], after: _After
+    ) -> None:
+        self.told, self.gone, self.after = told, gone, after
+        self.askers: dict[tuple[str, str], list[tuple[str, str]]] = {}
+        self.bound: dict[tuple[str, str], str] = {}
+        self.lost: dict[tuple[str, str], str] = {}
+        self.starred: dict[tuple[str, str], str] = {}
+        self.late: dict[tuple[str, str], str] = {}
+        stack = list(dict.fromkeys(asked))
+        self.askers.update((one, []) for one in stack)
+        while stack:
+            stack += self._ask(stack.pop())
+        for held in (self.bound, self.lost, self.starred, self.late):
+            self._pass_back(held)
+
+    def _ask(self, asked: tuple[str, str]) -> list[tuple[str, str]]:
+        """What binds one name, noted; the names it rests on not asked before."""
+        module, name = asked
+        if self.after.answers(module, name):
+            self.bound[asked] = module
+            return []
+        if self.after.late(module):
+            self.late[asked] = module
+        fresh = []
+        for one in self.after.binding(module, name):
+            if one in self.told:
+                self.lost.setdefault(asked, self.told[one])
+                if one.name == "*":
+                    self.starred[asked] = module
+                continue
+            if one.symbol or one.status not in ("local", "missing") or not _asks(one):
+                self.bound[asked] = module
+                continue
+            if one in self.gone:
+                self.lost.setdefault(asked, self.gone[one])
+            rests = one.target, name if one.name == "*" else one.name
+            if rests not in self.askers:
+                self.askers[rests] = []
+                fresh.append(rests)
+            self.askers[rests].append(asked)
+        return fresh
+
+    def _pass_back(self, held: dict[tuple[str, str], str]) -> None:
+        """Each name's mark given to every name that rests on it, however far, one marked already keeping its own."""
+        stack = list(held)
+        while stack:
+            one = stack.pop()
+            for asker in self.askers[one]:
+                if asker not in held:
+                    held[asker] = held[one]
+                    stack.append(asker)
+
+
+def _asks(one: Import) -> bool:
+    """Whether an import of a name, or a star import, reached the file of the module it names, asked for the name,
+    never that package's submodule of the name nor a module the name was bound to: `from pkg import mod` reaches
+    `pkg/mod.py`, which is asked for nothing (review round 1 of 0.5.7: it was asked for `mod`). Of an absolute import
+    whose names repeat, `from x import x` reaching `x/x.py`, the submodule."""
+    if not one.name:
+        return False
+    written = one.module.lstrip(".")
+    level, parts = len(one.module) - len(written), tuple(written.split(".")) if written else ()
+    held = PurePosixPath(one.target)
+    module = held.parent if held.stem == "__init__" else held.with_suffix("")
+    if level:
+        above = PurePosixPath(one.path).parents
+        return level <= len(above) and module == above[level - 1].joinpath(*parts)
+    return module.parts[-len(parts) :] == parts and module.parts[-len(parts) - 1 :] != (*parts, one.name)
 
 
 def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](

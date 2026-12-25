@@ -88,15 +88,18 @@ _TOO_DEEP = "too deeply nested to read"
 #: name (CPython 3.14: `re`'s flags, `signal`'s, `socket`'s, `ssl`'s and `calendar`'s constants). Each a name of its
 #: own, never inside a longer one nor another object's method (`_try_to_convert_date`, `self.source_vars()`,
 #: `db.exec(...)`: adk-review's planted changes, amb #1589, an import of a name such a module lacks went unnamed), but
-#: `builtins`' and `sys` under another name (`_sys.modules`). What stands before a name is looked at once the name is
-#: found: a pattern that starts by looking behind tries every character, a tenth of site-packages' build (measured for
-#: 0.5.7). A limit, named: a helper elsewhere that writes a module's names by its `__name__` otherwise is not read.
+#: `builtins`' and `sys` under another name (`_sys.modules`). A text that gives `builtins` or one of the four another
+#: name, `import builtins as b`, `_exec = exec`, may write by it (review round 1 of 0.5.7, CPython 3.14). What stands
+#: before a name is looked at once the name is found: a pattern that starts by looking behind tries every character, a
+#: tenth of site-packages' build (measured for 0.5.7). A limit, named: a helper elsewhere that writes a module's names
+#: by its `__name__` otherwise is not read.
 _DYNAMIC = re.compile(
     "|".join(
         rf"{one}(?:(?<![\w.]{one})|(?<=\bbuiltins\.{one}))"
         for one in (r"globals\(\)", r"vars\(\)", r"locals\(\)", r"exec\(")
     )
     + r"|sys\.modules\b|global_enum\b(?<!\wglobal_enum)|_convert_\b(?<!\w_convert_)"
+    + r"|builtins as\b|= *(?:globals|vars|locals|exec)\b(?!\()"
 )
 
 

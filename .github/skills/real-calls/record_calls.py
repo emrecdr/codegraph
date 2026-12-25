@@ -43,11 +43,16 @@ def _lines(code: types.CodeType) -> list[int]:
     return [first or 0 for first, *_ in code.co_positions()]
 
 
-def _callee(called: object) -> tuple[str, str]:
-    """The file and qualified name of the function or class called, past the method or descriptor around it; the file
-    empty where it is outside the project."""
+def _under(called: object) -> object:
+    """The function or class called, past the method or descriptor around it."""
     while isinstance(called, types.MethodType | staticmethod | classmethod):
         called = called.__func__
+    return called
+
+
+def _callee(called: object) -> tuple[str, str]:
+    """The file and qualified name of the function or class called (`_under`); the file empty where it is outside the
+    project."""
     if isinstance(called, type):
         module = sys.modules.get(called.__module__)
         return _inside(getattr(module, "__file__", None) or ""), called.__qualname__
@@ -61,7 +66,8 @@ def _called(code: types.CodeType, offset: int, called: object, _first: object) -
     caller = _inside(code.co_filename)
     if not caller:
         return sys.monitoring.DISABLE
-    run = getattr(called.__func__ if isinstance(called, types.MethodType) else called, "__code__", None)
+    called = _under(called)  # told apart by what runs: a class's `__dict__` gives a static method itself
+    run = getattr(called, "__code__", None)
     run = run if isinstance(run, types.CodeType) else None
     named = f"{called.__module__}.{called.__qualname__}" if isinstance(called, type) else ""
     key = (id(code), offset, id(run) if run is not None else named)

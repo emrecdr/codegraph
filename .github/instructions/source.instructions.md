@@ -161,9 +161,9 @@ applyTo: "src/codegraph/**/*.py"
   Python's own is no use only where every binding shows it (codegraph 0.5.0, amb #1258): a builtin function's result
   that may be any object (`next`, `getattr`, `type(o)`) is of no class known, never Python's own. `diff` (delta.py)
   calls a record broken only where Python raises, each rule a golden case run in CPython at both sides; what may not
-  raise is `ambiguous` or a lead. An import of a name its module only passes on breaks with that module, and behind a
-  broken import that alone binds the name there (`delta._behind`, `_After.rests_on`, 0.5.7): never where a fallback or
-  another import binds it.
+  raise is `ambiguous` or a lead. An import of a name is asked of the module it names, never of the one its definition
+  stood in (`delta._unbound`, `_Names`, 0.5.7): broken where nothing there may bind the name as the module runs, each
+  import and star that would bind it broken or asking its own module in turn.
 - `impact` (reach.py, codegraph 0.5.0, item 2, amb #1214/#1215) holds no text: a changed line is mapped to the
   innermost definition holding it on its own side's graph, a line outside every one to its file, so a comment or a
   blank line reads as code (more, never less); a variable bound again (in an `if` and its `else`, or a loop) is one

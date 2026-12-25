@@ -67,10 +67,10 @@ def main(root: Path, calls: Path, shown: int = 0) -> None:
     for path, user, line, file, name in json.loads(calls.read_text(encoding="utf-8")):
         if (callee := f"{file}::{name}") not in ids:
             continue  # no definition of the graph's: a nested function, a lambda, a made method
-        # CPython places a method's call at the line its name is on, the graph at the first line of the expression
-        said = answer(graph, on[path, line], callee)
-        if said == "not said":
-            said = answer(graph, over[path, line], callee)
+        # CPython places a method's call at the line its name is on, the graph at the first line of the expression, so
+        # a use over the line that finds the call answers before another call on it (review round 1 of 0.5.7)
+        said, around = answer(graph, on[path, line], callee), answer(graph, over[path, line], callee)
+        said = around if around == "found" or said == "not said" else said
         counts[path in tests][said] += 1
         examples[said].append(f"{path}:{line} in {user or 'the module'} ran {callee}")
     for tested, held in counts.items():

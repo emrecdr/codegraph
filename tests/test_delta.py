@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -477,6 +478,41 @@ BEHIND: dict[str, tuple[dict[str, str], dict[str, str | None], list[tuple[str, s
         {"mid.py": None, "mid/__init__.py": PASSED["mid.py"]},
         [],
     ),
+    "a package that takes the module's place passes it on no more": (
+        PASSED,
+        {"mid.py": None, "mid/__init__.py": "from core import kept\n"},
+        [("far.py", "old", "mid.py"), ("last.py", "older", "mid.py"), ("use.py", "old", "mid.py")],
+    ),
+    "the module that passes it on drops it too": (
+        PASSED,
+        {"core.py": "def kept(): pass\n", "mid.py": "from core import kept\n"},
+        [("far.py", "old", "core.py::old"), ("last.py", "older", "core.py::old"), ("use.py", "old", "core.py::old")],
+    ),
+    "a package that passes it on drops it too": (
+        {
+            "pkg/__init__.py": "from .core import kept, old\n",
+            "pkg/core.py": PASSED["core.py"],
+            "use.py": "from pkg import old\n",
+            "other.py": "from pkg import kept\n",
+        },
+        {"pkg/core.py": "def kept(): pass\n", "pkg/__init__.py": "from .core import kept\n"},
+        [("use.py", "old", "pkg/core.py::old")],
+    ),
+    "the name is gone where a star import took it from": (
+        {**PASSED, "mid.py": "from core import *\n"},
+        {"core.py": "def kept(): pass\n"},
+        [("far.py", "old", "core.py::old"), ("last.py", "older", "core.py::old"), ("use.py", "old", "core.py::old")],
+    ),
+    "a package's own submodule is gone": (
+        {
+            "pkg/__init__.py": "from . import sub\n",
+            "pkg/sub.py": "",
+            "use.py": "from pkg import sub\n",
+            "far.py": "from use import sub\n",
+        },
+        {"pkg/sub.py": None},
+        [("far.py", "sub", "pkg/sub.py"), ("pkg/__init__.py", "sub", "pkg/sub.py"), ("use.py", "sub", "pkg/sub.py")],
+    ),
 }
 
 
@@ -498,6 +534,151 @@ def test_an_import_of_a_name_another_module_passes_on_breaks_with_what_it_rests_
     found = diff(*changed(files, head))
     assert [(one.head.path, one.head.name, one.lost) for one in found.broken_imports] == broken
     assert (found.ambiguous, found.missing_imports) == ((), ())
+
+
+GUARDED = "try:\n    from ._speed import {0}\nexcept ImportError:\n    pass\n"
+SPEED = {"pkg/_speed.py": "def fast(): pass\ndef mod(): pass\ndef util(): pass\n"}
+
+
+@pytest.mark.parametrize(
+    ("files", "use"),
+    [
+        ({"pkg/__init__.py": GUARDED.format("*"), "pkg/other.py": ""}, "from pkg import other"),
+        ({"pkg/__init__.py": GUARDED.format("*"), "pkg/folder/a.py": ""}, "from pkg import folder"),
+        ({"pkg/__init__.py": GUARDED.format("util"), "pkg/util.py": ""}, "from pkg import util"),
+        ({"pkg/__init__.py": "", "pkg/mod.py": GUARDED.format("*")}, "from pkg import mod"),
+        ({"pkg/__init__.py": "", "pkg/mod.py": GUARDED.format("mod")}, "from pkg import mod"),
+        ({"pkg/__init__.py": "for each in [1]: pass\n" + GUARDED.format("*")}, "from pkg import each"),
+        ({"pkg/__init__.py": GUARDED.format("*")}, "from pkg import __name__"),
+    ],
+    ids=[
+        "a submodule beside a star",
+        "a folder beside a star",
+        "a submodule of the name",
+        "a submodule that holds a star",
+        "a submodule that guards its own name",
+        "a loop's name",
+        "a module's own name",
+    ],
+)
+def test_an_import_that_never_rested_on_a_guarded_import_is_not_broken_with_it(
+    files: dict[str, str], use: str, tmp_path: Path
+) -> None:
+    """Review round 1 of 0.5.7: each was named broken once `_speed.py` was gone, though CPython 3.14 runs it. Python
+    tries a package's submodule once the package binds no such name, and asks a submodule for nothing; and a star
+    brought neither a loop's name nor `__name__`. A name the star did bring is broken."""
+    files = {**SPEED, **files, "use.py": f"{use}\n"}
+    write(tmp_path, applied(files, {"pkg/_speed.py": None}))
+    subprocess.run([sys.executable, "-B", "-c", "import use"], cwd=tmp_path, check=True)
+    holds = next(path for path, text in files.items() if "_speed" in text)
+    files["fast.py"] = f"from {holds.removesuffix('.py').removesuffix('/__init__').replace('/', '.')} import fast\n"
+    broken = [one.head.path for one in diff(*changed(files, {"pkg/_speed.py": None})).broken_imports]
+    assert broken == (["fast.py", holds] if "*" in files[holds] else [holds])
+
+
+def test_an_import_behind_a_module_s_own_getattr_is_listed_apart_however_far() -> None:
+    """The module answers what it does not bind (PEP 562), by what it returns: `use.py` and `far.py` may run."""
+    getattr_ = "def __getattr__(name): return name\n"
+    files = {**PASSED, "mid.py": f"{PASSED['mid.py']}{getattr_}"}
+    delta = diff(*changed(files, {"core.py": "def kept(): pass\n", "mid.py": f"from core import kept\n{getattr_}"}))
+    assert (delta.broken_imports, delta.missing_imports) == ((), ())
+    assert [(one.head.path, one.lost) for one in delta.ambiguous] == [
+        (path, "core.py::old") for path in ("far.py", "last.py", "use.py")
+    ]
+
+
+def test_an_import_two_files_answered_is_listed_once() -> None:
+    """Review round 1 of 0.5.7: `b/mid.py` gone and `core.old` with it, the import was both broken and ambiguous."""
+    files = {
+        "core.py": "def old(): pass\n",
+        "a/mid.py": "from core import old\n",
+        "b/mid.py": "def old(): pass\n",
+        "tests/test_u.py": "import sys\nfrom pathlib import Path\nroot = Path(__file__).parents[1]\n"
+        "sys.path.append(str(root / 'a'))\nsys.path.append(str(root / 'b'))\nfrom mid import old\n",
+    }
+    base, head = changed(files, {"b/mid.py": None, "core.py": ""})
+    assert [one.status for one in base.imports if one.module == "mid"] == ["ambiguous"]
+    delta = diff(base, head)
+    listed = [one.head.path for one in (*delta.broken_imports, *delta.ambiguous)]
+    assert listed.count("tests/test_u.py") == 1
+
+
+def test_a_long_chain_of_modules_passing_a_name_on_is_judged_in_time() -> None:
+    """Walked from each import anew, 2,000 modules took 15 s (measured in review round 1 of 0.5.7)."""
+    files = {"m0.py": "def old(): pass\n"} | {f"m{i}.py": f"from m{i - 1} import old\n" for i in range(1, 3000)}
+    base, head = changed(files, {"m0.py": ""})
+    began = time.process_time()
+    delta = diff(base, head)
+    assert time.process_time() - began < 5.0
+    assert len(delta.broken_imports) == len(files) - 1
+
+
+#: A module `x` that defines `old` and `kept`, and one that lost `old`, each as a file and as a package.
+WHOLE, LESS = "def old(): pass\ndef kept(): pass\n", "def kept(): pass\n"
+
+
+@pytest.mark.parametrize(
+    ("base", "head", "moved"),
+    [
+        ({"x.py": WHOLE}, {"x.py": None, "x/__init__.py": LESS}, {}),
+        ({"x.py": WHOLE}, {"x.py": None, "x/__init__.py": LESS, "x/rest.py": WHOLE}, {"x.py": "x/rest.py"}),
+        ({"x/__init__.py": WHOLE}, {"x/__init__.py": None, "x.py": LESS}, {}),
+        ({"x.py": WHOLE}, {"x.py": LESS, "y.py": WHOLE}, {"x.py": "y.py"}),
+    ],
+    ids=["a module split", "split and moved into it", "a package made a module", "a new file at a moved one's name"],
+)
+def test_a_module_and_a_package_of_its_name_are_one_module(
+    base: dict[str, str], head: dict[str, str | None], moved: dict[str, str], tmp_path: Path
+) -> None:
+    """adk-review's finding (amb #1625): `models.py` split into `models/`, whose `__init__.py` forgot a name, and `diff`
+    named none of what broke. Each user but the last raises under CPython 3.14."""
+    users = {
+        "named.py": "from x import old\n",
+        "behind.py": "from named import old\n",
+        "whole.py": "import x\nx.old()\n",
+        "fine.py": "from x import kept\nkept()\n",
+    }
+    write(tmp_path, applied({**users, **base}, head))
+    raised = [
+        path
+        for path in sorted(users)
+        if subprocess.run([sys.executable, "-B", path], cwd=tmp_path, capture_output=True, check=False).returncode
+    ]
+    assert raised == ["behind.py", "named.py", "whole.py"]
+    delta = diff(*changed({**users, **base}, head), moved)
+    assert sorted({one.head.path for one in (*delta.broken_imports, *delta.broken_uses)}) == raised
+    answers = {path: f"{text}def __getattr__(name): return kept\n" for path, text in head.items() if text == LESS}
+    delta = diff(*changed({**users, **base}, {**head, **answers}), moved)
+    assert (delta.broken_imports, delta.broken_uses) == ((), ())
+    assert [one.head.path for one in delta.ambiguous] == ["behind.py", "named.py"]
+    assert [one.path for one in delta.possibly_broken] == ["whole.py"]
+
+
+@pytest.mark.parametrize("held", ["mod", "local", "TOP"])
+@pytest.mark.parametrize("patched", ["monkeypatch.setattr({0}, 'old', 1)", "mock.patch.object({0}, 'old').start()"])
+def test_a_patch_of_a_name_the_module_an_object_holds_lost_is_broken(patched: str, held: str, tmp_path: Path) -> None:
+    """Review round 1 of 0.5.7: a fixture's module and one a function returns left no record of a name they lack, and a
+    module's own name bound to one was read by the whole name, so `diff` paired the read of it with the patch. Told to
+    let it be, the patch runs, and a submodule it names is read as any (pytest 9.2: AttributeError for each)."""
+    line = patched.format(held)
+    files = {
+        "lib/__init__.py": "def old(): pass\n",
+        "lib/sub.py": "",
+        "conftest.py": "import importlib\nimport pytest\n@pytest.fixture\ndef mod():\n"
+        "    return importlib.import_module('lib')\n",
+        "test_a.py": "import importlib\nfrom unittest import mock\n"
+        "def load(): return importlib.import_module('lib')\nTOP = importlib.import_module('lib')\n"
+        f"def test_a(mod, monkeypatch):\n    local = load()\n    {line}\n"
+        f"def test_b(mod, monkeypatch):\n    local = load()\n    monkeypatch.setattr({held}, 'old', 1, raising=False)\n"
+        f"    monkeypatch.setattr({held}, 'sub', 1, raising=False)\n",
+    }
+    base, head = changed(files, {"lib/__init__.py": ""})
+    write(tmp_path, applied(files, {"lib/__init__.py": ""}))
+    run = [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    ran = subprocess.run(run, cwd=tmp_path, capture_output=True, text=True, check=False).stdout
+    assert ("AttributeError" in ran, "1 failed, 1 passed" in ran) == (True, True)
+    assert [(one.head.user, one.head.line) for one in diff(base, head).broken_uses] == [("test_a", 7)]
+    assert {one.user_id for one in head.uses_of("lib/sub.py", tests=True)} == {"test_a.py::test_b"}
 
 
 @pytest.mark.parametrize(

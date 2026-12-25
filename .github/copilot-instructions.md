@@ -131,7 +131,7 @@ and `__aexit__`), read as if written (`uses._Walk._managed`, `RawUse.implied`, 0
 class here is known to be the item's, none outside the repository, none where nothing says what the item is, a limit (a
 module's name of no value read among them, 0.5.7), and none over a class itself, `super()` or a module (TypeError);
 no other special method Python runs by itself is read (an operator's, a loop's, a builtin's, a call of an object: a
-limit, which codegraph_rag's answers name, `calls.unwritten`). A `fixture` use is a
+limit, which codegraph_rag's `callers`, `impact` and `connections` name, `calls.unwritten`). A `fixture` use is a
 pytest fixture a test or a fixture requests (a parameter, a `usefixtures` mark, or `request.getfixturevalue` of a
 literal name where pytest passes its own `request`, bound nowhere else in its code, amb #1247), resolved as pytest 9.2
 does, each rule checked with its `--fixtures-per-test` (link.py's `_Fixtures`); an autouse fixture is one use by each
@@ -151,12 +151,17 @@ past a definition is a read and a call), broken where the base reached what the 
 nothing in its place (`unresolved`, `external` for an import alone, as a use outside is bound by an import of a module
 outside, which raises where it lacks the name, or is a member a base outside may define, amb #1204, and an import
 outside whose module is the standard library's is none, review round 3 of 0.4.1, an install of the same name answering
-another not read: a named limit; or only the module it was looked up in, which binds its name no way, by no import or
-star that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1); an import of a name
-its module only passes on is broken with that module (`_After.lost`), and behind a broken import that alone binds the
-name in the module it names, through every module that passes it on (`delta._behind`, 0.5.7, amb #1589), never where a
-fallback or another import binds it there; `import pkg`, `pkg/__init__.py` alone removed, is listed though it runs as a
-namespace package, a limit (amb #1618); `ambiguous` apart;
+another not read: a named limit; or, for a use, only the module it was looked up in, which binds its name no way, by no
+import or star that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1, `models.py`
+and `models/__init__.py` one module, `_After._forms`, amb #1625); an import of a name is asked of the module it names,
+whatever module what it lost stood in (`delta._unbound`, `_Names`, `_asks`, one rule since review round 1 of 0.5.7, amb
+#1589): broken where that module may bind the name no way as it runs, each import and star that would bind it broken or
+asking its own module in turn, so through every module that passes it on or drops it with the definition; never where a
+definition, a fallback, another import, or a package's submodule or folder answers, nor for a name only a broken star
+may have brought that the base did not find, nor the submodule itself; one a module's `__getattr__` on the way may
+answer in `ambiguous`; limits: an import behind one whose name a module only dropped, the definition still standing, a
+use through a module that passed the name on, `pkg.old()`, and `import pkg` and `from pkg import folder`,
+`pkg/__init__.py` alone removed, listed though they run, `pkg` a namespace package (amb #1618); `ambiguous` apart;
 `possibly_broken`, the head's `possible_callers` of each removed definition, and each use `unresolved` in a file where a
 star import that runs may bind any name (`delta._open`: from outside, from a file not read, or through a module such a
 star binds names in; review round 1 of 0.4.1), its written name starting with the module's top name it lost (a star
@@ -229,8 +234,9 @@ end) come from uses.py (`_arguments`, `_Shape`, kept by place in the walk's load
 line are two records. The status `missing`: `from m import name` where m is a file here that binds the name no way by
 diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
 `FileFacts.dynamic`, a text naming `globals()`, `vars()`, `locals()`, `exec(`, `sys.modules`, enum's `global_enum` or
-`_convert_`, each a name of its own, never inside a longer one nor another object's method (0.5.7), `FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
-match capture's or a walrus's target and a function's or a class body's `global`, an imported `__getattr__`, or a
+`_convert_`, each a name of its own, never inside a longer one nor another object's method (0.5.7), or a text that gives
+`builtins` or one of the four another name, `FileFacts.loose`, the names its top binds only as its code runs, a loop's,
+a `with`'s, an exception's, a match capture's or a walrus's target and a function's or a class body's `global`, an imported `__getattr__`, or a
 dunder); never where m
 is a package's `__init__.py`, whose submodule a file not listed may be, or a stub, `.pyi`; never under
 `TYPE_CHECKING`; `target` m's file and no `symbol`, counted by `importers` (`Import.local`), a use through it `missing`
@@ -391,7 +397,7 @@ by patching it under CPython.
   annotation's alike, by one helper (`uses.quiet_parse`), as `facts_of` reads a tree its caller parsed (the read-only
   audit of 2026-12-23). No recursion over input: statements and expressions are walked with explicit stacks (extract.py,
   uses.py; `_Flow` a function's blocks, a loop's body once, a loop's or a `with`'s target more than `uses._REACHING`
-  bindings reach being of no class, 0.5.7), a declared type and a callee unwound with loops, and a
+  bindings reach being of no class, as is any name so bound two ways, 0.5.7), a declared type and a callee unwound with loops, and a
   `sys.path` edit's folder one step at a time (syspath.py); what a call that may return its argument gives reads one
   call, never one inside another, asked of the argument's bindings before any is read (`uses._Walk._argument_class`),
   and a module's fixtures are read through its star imports with a stack of generators (`link._Fixtures._bound`): each
