@@ -274,7 +274,10 @@ class _After:
         install of the same name may answer another (a vendored copy deleted for the installed package), and diff does
         not read what is installed, so it is broken, as a local module renamed or deleted that an importer still names
         raises ModuleNotFoundError where none is; and a name the library's module lacks, or a module the platform does
-        not build (`winreg`), raises and is missed."""
+        not build (`winreg`), raises and is missed. Another: a package whose `__init__.py` alone goes, its folder's other
+        files kept, is a namespace package, so `import pkg` and `from pkg import *` run and are listed all the same,
+        where what the file bound is what is lost (adk-review, amb #1618; measured for 0.5.7: none in the histories of 54
+        repositories, whose folder stayed at 10 of 872 such deletions)."""
         if now.status == "unresolved":
             return True
         if now.status == "external":

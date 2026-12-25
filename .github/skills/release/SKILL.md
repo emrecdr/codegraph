@@ -47,8 +47,9 @@ description: Cut a codegraph release - bump VERSION, regenerate uv.lock, commit 
    `develop:main` (another session may commit on the local `develop` meanwhile: on 2026-12-22 one such commit reached
    `main` before its CI), and fast-forward the local `main` to it.
    Then tag it, an annotated tag on that commit, pushed once `main` holds it: `git tag -a vX.Y.Z -m "codegraph X.Y.Z"
-   <sha>`, `git push origin vX.Y.Z` (every release from 0.4.1 on: adk-review pins a commit and its tag, README's "The
-   API adk-review and adk-spec rely on").
+   -m "Last review round: <the commit the last round ran on>" <sha>`, `git push origin vX.Y.Z` (every release from 0.4.1 on: adk-review pins a commit and its tag, README's "The
+   API adk-review and adk-spec rely on"). The next release's review starts from the commit that last line names
+   (`.github/skills/code-review`); a release with no round repeats the line of the one before.
 6. **Clean up** as the rule's step 7 says, once `main` holds the work: delete each merged feature branch, locally and on
    origin (`git push origin --delete <branch>`), with its worktree (`git worktree remove`), and the temporary files the
    work made; `git fetch --prune`. Then check the clean state (`git status`, `git stash list`, `git branch -a`,

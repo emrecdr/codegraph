@@ -408,7 +408,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   loses `old`, which mid.py passes on, `from mid import old` is listed beside mid.py's own import, each `lost` that
   definition, and so on through every module that passes it (0.5.7), but where mid.py binds the name otherwise too, a
   fallback's `old = None` among them. An import of another name of mid.py, or of mid.py itself, fails with it and is not
-  listed: mid.py's own import says it. A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`,
+  listed: mid.py's own import says it. A limit, named: a package whose `__init__.py` alone goes is a namespace package,
+  so `import pkg` and `from pkg import *` run, and are listed all the same. A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`,
   is no use once it is gone, so never broken (0.5.6); called on the spot, `getattr(m, "old", default)()`, it is listed
   as `m.old()` is, a limit. Another limit, named: an import a `try:` around it catches (`except ImportError:`) is listed
   as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does. A use

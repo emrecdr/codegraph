@@ -155,7 +155,8 @@ another not read: a named limit; or only the module it was looked up in, which b
 star that runs at its top, none under `TYPE_CHECKING` nor a function's, review round 3 of 0.4.1); an import of a name
 its module only passes on is broken with that module (`_After.lost`), and behind a broken import that alone binds the
 name in the module it names, through every module that passes it on (`delta._behind`, 0.5.7, amb #1589), never where a
-fallback or another import binds it there; `ambiguous` apart;
+fallback or another import binds it there; `import pkg`, `pkg/__init__.py` alone removed, is listed though it runs as a
+namespace package, a limit (amb #1618); `ambiguous` apart;
 `possibly_broken`, the head's `possible_callers` of each removed definition, and each use `unresolved` in a file where a
 star import that runs may bind any name (`delta._open`: from outside, from a file not read, or through a module such a
 star binds names in; review round 1 of 0.4.1), its written name starting with the module's top name it lost (a star
@@ -606,7 +607,9 @@ guide naming the limit, and each declined finding named with its reason, the sam
 branch's change and every case that reproduces fixed at once, a fix that changes what the code accepts or finds checked
 by running the code before it and after it over the same inputs, made-up ones among them, each difference explained,
 and, where two rounds in a row find a major in the same place, a simpler design, the code taken out or the limit named
-before another patch, made only where none of these fits, saying why; (5) the first round at `xhigh` and any later
+before another patch, made only where none of these fits, saying why; (5) every round with `--include-nits
+--include-pre-existing`, as the command leaves those findings out, from the commit the last review round ran on, a
+finding's severity by this repository's own definition, the first round at `xhigh` and any later
 one at `high`: a second round only if the first found a major (a real defect at major severity or above), a third only
 if the second found two or more, a fourth and then a fifth only if the round before found a major the previous round's
 own fixes caused, code review alone over those fixes at `high`, never a sixth; (6) lint, the type check and the full
