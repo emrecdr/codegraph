@@ -47,6 +47,7 @@ from .uses import (
     _leaves,
     _names,
     declared_global,
+    is_stub,
     pytest_facts,
     quiet_parse,
     walk,
@@ -526,10 +527,9 @@ class _Walker:
     def _define(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef, prefix: tuple, kind: Kind) -> str:
         qualname = ".".join((*prefix, node.name))
         first = min([node.lineno, *(one.lineno for one in node.decorator_list)])
-        stub = any(_dotted(one).rsplit(".", 1)[-1] == "overload" for one in node.decorator_list)
         params = () if isinstance(node, ast.ClassDef) else params_of(node.args)
         symbol = Symbol(self.path, qualname, kind, first, self._head(node), node.end_lineno or node.lineno, params)
-        self._add(symbol, node, stub=stub)
+        self._add(symbol, node, stub=is_stub(node))
         if self.symbols[qualname] is symbol:  # kept: what it says of how it is called
             if (shape := shape_of(node, qualname)) is not None:
                 self.shaped[qualname] = shape

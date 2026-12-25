@@ -35,17 +35,11 @@ def graph_of(root: Path) -> Graph:
     return build(sources, commit="", config=configured)
 
 
-def reached(graph: Graph, use: Use) -> set[str]:
-    """Each definition a use may run: what it reaches, its candidates, and each override where it dispatches."""
-    direct = {one for one in (use.symbol, *use.candidates) if one}
-    return direct | ({other for one in direct for other in graph.overrides(one)} if use.dispatch else set())
-
-
-def answer(graph: Graph, here: list[Use], callee: str) -> str:
+def answer(graph: Graph, here: set[Use], callee: str) -> str:
     """What the uses on the call's line say of `callee`, the definition that ran (`ANSWERS`): found by any use, a getter
     by its read; else what the calls say. A read never speaks for a call: `self.url.join()` is a read of `url` by that
     name, resolved, beside the call, unresolved."""
-    if any(callee in reached(graph, one) for one in here):
+    if not here.isdisjoint(graph.uses_of(callee, tests=True)):  # what `callers` reads, its rule for a test's override
         return "found"
     last = callee.rpartition("::")[2].rpartition(".")[2]
     calls = [one for one in here if one.kind in ("call", "decorator")]
@@ -60,10 +54,10 @@ def answer(graph: Graph, here: list[Use], callee: str) -> str:
 def main(root: Path, calls: Path, shown: int = 0) -> None:
     graph = graph_of(root)
     ids, tests = {one.id for one in graph.symbols}, {one.path for one in graph.files if one.test}
-    on: dict[tuple[str, int], list[Use]] = defaultdict(list)
+    on: dict[tuple[str, int], set[Use]] = defaultdict(set)
     for use in graph.uses:
         if use.kind != "annotation":
-            on[use.path, use.line].append(use)
+            on[use.path, use.line].add(use)
     counts: dict[bool, Counter[str]] = {False: Counter(), True: Counter()}
     examples: dict[str, list[str]] = defaultdict(list)
     for path, user, first, _last, file, name in json.loads(calls.read_text(encoding="utf-8")):

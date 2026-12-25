@@ -6,9 +6,21 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from rag_helpers import SHARED, commit, repo, service, write
+from rag_helpers import SHARED, commit, editable, git, repo, service, write
 
-from codegraph_rag import Workspace, callees, callers, context, impact, impact_of_diff
+from codegraph_rag import (
+    Workspace,
+    bump,
+    cache,
+    callees,
+    callers,
+    context,
+    dependents,
+    discover,
+    impact,
+    impact_of_diff,
+    render,
+)
 from codegraph_rag.query import CANDIDATES
 
 PROJECT = '[project]\nname = "{0}"\ndependencies = [{1}]\n[build-system]\nrequires = ["hatchling"]\n'
@@ -96,14 +108,15 @@ def test_a_fixture_of_another_repository_leaves_no_way_unknown(tmp_path: Path) -
     """The consumer's own graph finds no fixture `order`, which may lead anywhere; the link finds it in shared. So no
     way leads `Fake`, which `test_fake.py` alone holds, to `summary`'s call."""
     fixture = "import pytest\n\nfrom .models import Order\n\n\n@pytest.fixture\ndef order():\n    return Order()\n"
-    repo(tmp_path, "shared", {**SHARED, "src/shared/fixtures.py": fixture})
-    files = service("shared-lib")
-    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
-    files["service/report.py"] = "from shared import Order\n\n\ndef summary(one: Order):\n    return one.total()\n"
-    files["tests/conftest.py"] = "from shared.fixtures import order\n"
     fake = "from shared import Order\n\n\nclass Fake(Order):\n    def total(self):\n        return 1\n\n\n"
-    files["tests/test_fake.py"] = f"{fake}def test_it(order):\n    Fake().total()\n"
-    repo(tmp_path, "service", files)
+    editable(tmp_path)
+    files = {
+        "shared/src/shared/fixtures.py": fixture,
+        "service/service/report.py": "from shared import Order\n\n\ndef summary(one: Order):\n    return one.total()\n",
+        "service/tests/conftest.py": "from shared.fixtures import order\n",
+        "service/tests/test_fake.py": f"{fake}def test_it(order):\n    Fake().total()\n",
+    }
+    write(tmp_path, files)
     found = callers(Workspace.open(tmp_path), "service/tests/test_fake.py::Fake.total", tests=True)
     assert [one.definition for one in found.callers] == ["service/tests/test_fake.py::test_it"]
 
@@ -114,3 +127,42 @@ def test_a_refusal_counts_only_the_names_it_leaves_out(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="did you mean") as refused:
         callers(Workspace.open(tmp_path), "one/a.py::order_")
     assert "more)" not in str(refused.value)
+
+
+def test_a_manifest_entry_with_no_path_is_said(tmp_path: Path) -> None:
+    repo(tmp_path, "one", {"a.py": "x = 1\n"})
+    write(tmp_path, {discover.MANIFEST: '[[repo]]\nname = "lost"\n'})
+    said = [one.detail for one in Workspace.open(tmp_path).findings if one.where == "lost"]
+    assert said == ["its workspace manifest entry gives no path"]
+
+
+def test_a_workspace_opened_with_no_cache_says_nothing_of_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo(tmp_path, "one", {"a.py": "x = 1\n"})
+    Workspace.open(tmp_path)
+    monkeypatch.setattr(cache, "LOAD_MAX_BYTES", 1)
+    said = [[one.kind for one in Workspace.open(tmp_path, use_cache=one).findings] for one in (True, False)]
+    assert said == [["cache"], []]
+
+
+def test_a_bump_says_where_git_cannot_place_the_pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    shared = repo(tmp_path, "shared", SHARED)
+    pinned = git(shared, "rev-parse", "HEAD")
+    commit(shared, {"src/shared/models.py": "class Order:\n    pass\n"})
+    repo(tmp_path, "service", service(f"shared-lib @ git+https://example.invalid/shared@{pinned}"))
+    workspace = Workspace.open(tmp_path)
+    text = render.bump(bump(workspace, "service"))
+    assert "git cannot tell" not in text
+    monkeypatch.setattr(discover, "contains", lambda *_: None)
+    assert "git cannot tell whether HEAD holds the pin's commit" in render.bump(bump(workspace, "service"))
+
+
+def test_a_pin_a_lock_alone_holds_is_said_to_come_through_another_dependency(tmp_path: Path) -> None:
+    pinned = git(repo(tmp_path, "shared", SHARED), "rev-parse", "HEAD")
+    source = f'source = {{ git = "https://example.invalid/shared?rev=main#{pinned}" }}'
+    lock = f'[[package]]\nname = "shared-lib"\nversion = "1"\n{source}\n'
+    mid = '[tool.uv.sources]\nmid = { path = "../mid" }\n'
+    repo(tmp_path, "mid", {"pyproject.toml": '[project]\nname = "mid"\n', "mid.py": ""})
+    top = {"pyproject.toml": f'[project]\nname = "top"\ndependencies = ["mid"]\n{mid}', "uv.lock": lock}
+    repo(tmp_path, "top", {**top, "app.py": ""})
+    text = render.dependents("shared", *dependents(Workspace.open(tmp_path), "shared"))
+    assert "(through another dependency, as its lock pins it)" in text

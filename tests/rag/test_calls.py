@@ -719,12 +719,10 @@ def test_a_read_of_a_property_is_a_caller_of_its_getter_never_a_value(tmp_path: 
 
 def test_a_with_in_a_consumer_calls_the_enter_and_exit_of_another_repository(tmp_path: Path) -> None:
     """codegraph 0.5.6: nothing said who runs an `__exit__` a change breaks."""
-    files = service("shared-lib")
-    files["pyproject.toml"] += '[tool.uv.sources]\nshared-lib = { path = "../shared", editable = true }\n'
+    editable(tmp_path)
     lock = "class Lock:\n    def __enter__(self): return self\n    def __exit__(self, *a): pass\n"
-    files["service/held.py"] = "from shared.lock import Lock\n\n\ndef hold():\n    with Lock():\n        pass\n"
-    repo(tmp_path, "shared", {**SHARED, "src/shared/lock.py": lock})
-    repo(tmp_path, "service", files)
+    hold = "from shared.lock import Lock\n\n\ndef hold():\n    with Lock():\n        pass\n"
+    write(tmp_path, {"shared/src/shared/lock.py": lock, "service/service/held.py": hold})
     workspace = Workspace.open(tmp_path)
     ends, held = "shared/src/shared/lock.py::Lock.__exit__", "service/service/held.py::hold"
     assert [one.definition for one in callers(workspace, ends).callers] == [held]

@@ -462,7 +462,7 @@ class _Walk:
         for body, node in defined:
             said = self._returned(body, node, qualname)
             found += said
-            stub = any(_last(_undecorated(one)) == "overload" for one in node.decorator_list)
+            stub = is_stub(node)
             if len(defined) > 1 and (stub or not stubbed) and not _gives_none(node, body.yields):
                 owners = (qualname, f"{qualname}{FIXTURE_VALUE}")[: 1 + _fixture(node, self.stored)]
                 held = {one.owner for one in said}
@@ -590,7 +590,8 @@ class _Walk:
             return [] if "." in qualname else self._undeclared(body, node, qualname)
         scope, line = body.parent or body, node.lineno
         chain = _yielded(node.returns) if body.yields else _declared(node.returns) or _subscripted(node.returns)
-        itself = bool(chain) and "." in qualname and (_plain(chain)[-1:] == ("Self",) or self._own_type(node, chain))
+        own = bool(chain) and (_plain(chain)[-1:] == ("Self",) or self._own_type(body, node, chain))
+        itself = own and "." in qualname
         if itself:  # `-> type[Self]`: the class itself
             held: _Given = ("own", (*qualname.split(".")[:-1], *chain[len(_plain(chain)) :]), 0, False)
         else:
@@ -603,13 +604,18 @@ class _Walk:
             found.append(RawType(f"{qualname}{FIXTURE_VALUE}", line, *held))
         return found + self._module_returned(body, node, qualname, chain, held)
 
-    def _own_type(self, node: ast.FunctionDef | ast.AsyncFunctionDef, chain: tuple[str, ...]) -> bool:
+    def _own_type(self, body: _Scope, node: ast.FunctionDef | ast.AsyncFunctionDef, chain: tuple[str, ...]) -> bool:
         """Whether a method returns the type its first parameter is declared by, a type variable (`def __enter__(self:
         T) -> T`, `def make(cls: type[T]) -> T`), as code older than typing's `Self` says it (PEP 673): one the method
-        declares, `[T]`, or the module's top binds once to a `TypeVar(...)` call. One imported is not read, a limit."""
-        first = [*node.args.posonlyargs, *node.args.args][:1]
+        declares, `[T]`, or the module's top binds once to a `TypeVar(...)` call. One imported is not read, a limit.
+        Only of a parameter that receives the method's object, or a class method's its class (`_receiver`): a static
+        method's `T` is its caller's to give (the simplify pass of 0.5.6: `Shop.same(Other()).go()` read `Shop.go`), and
+        a `cls: T` returned as `T` is the class, not an object of it."""
         name = _plain(chain)
-        if not first or len(name) != 1 or _plain(_declared(first[0].annotation) or ()) != name:
+        if not body.owner or len(name) != 1:
+            return False
+        first = _declared([*node.args.posonlyargs, *node.args.args][0].annotation) or ()
+        if _plain(first) != name or (CLASS_OF in first) != body.makes:
             return False
         own = any(isinstance(one, ast.TypeVar) and one.name == name[0] for one in node.type_params)
         return own or (name[0] in self.variables and name[0] not in self.again)
@@ -1871,9 +1877,10 @@ def _keeps(decorator: ast.expr, fixture: bool, stored: Collection[str]) -> bool:
     return fixture and chain is not None and (chain[-1] == "fixture" or (len(chain) == 1 and chain[0] in stored))
 
 
-def _undecorated(decorator: ast.expr) -> ast.expr:
-    """What a decorator names, its call's arguments left out: `overload`, `functools.cache`."""
-    return decorator.func if isinstance(decorator, ast.Call) else decorator
+def is_stub(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> bool:
+    """Whether a definition is an `@overload` stub, by its decorator's name as written: extract.py keeps the definition
+    after it, whose return its stubs declare (`_Walk._every_return`)."""
+    return any(_last(one) == "overload" for one in node.decorator_list)
 
 
 def _gives_none(node: ast.FunctionDef | ast.AsyncFunctionDef, yields: int) -> bool:

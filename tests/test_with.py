@@ -194,3 +194,29 @@ def test_a_method_declared_to_return_its_first_parameter_s_type_variable_returns
     assert held["run"]() == "went"
     g = graph({"lib.py": lib, "use.py": "from lib import Client\n" + use})
     assert [one.line for one in g.callers("lib.py::Client.go")] == ([4] if own else [])
+
+
+#: A method that returns its first parameter's type variable, how it is called, and what the graph says of the call of
+#: `go` on what it gives: the status, and what the member was looked up on.
+FIRST = {
+    "@classmethod\n    def make[T](cls: type[T]) -> T: return cls()": ("Shop.make().go()", "local", "object"),
+    "@classmethod\n    def make[T](cls: T) -> T: return cls": ("Shop.make()().go()", "unresolved", ""),
+    "@staticmethod\n    def make[T](x: T) -> T: return x": ("Shop.make(Other()).go()", "unresolved", ""),
+}
+
+
+@pytest.mark.parametrize(("method", "said"), FIRST.items(), ids=["its class's object", "the class", "a static method"])
+def test_a_first_parameter_s_type_variable_is_the_method_s_class_only_where_python_gives_it_the_object(
+    method: str, said: tuple[str, str, str]
+) -> None:
+    """The simplify pass of 0.5.6: a static method's `T` is its caller's to give, and it was read as its class."""
+    call, status, on = said
+    lib = "class Other:\n    def go(self): return 'Other'\nclass Shop:\n    def go(self): return 'Shop'\n"
+    text = f"{lib}    {method}\ndef run(): return {call}\n"
+    held: dict = {}
+    exec(text, held)
+    assert held["run"]() == ("Other" if "Other()" in call else "Shop")
+    uses = [one for one in graph({"a.py": text}).uses if one.kind == "call" and one.name.endswith(".go")]
+    assert [(one.status, one.symbol, one.on) for one in uses] == [
+        (status, "a.py::Shop.go" if status == "local" else "", on)
+    ]

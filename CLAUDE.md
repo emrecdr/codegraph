@@ -921,7 +921,7 @@ word, shared with adk-spec and adk-review and changed in the three together.
   `from conftest import graph`). There are no fixture trees on disk. tests/test_invariants.py checks what every graph
   holds over seeded random trees of colliding names (`SEEDS`); a change must keep those properties, and a new rule may
   add one there. A timed test asserts on the process's CPU time, never the wall clock, which a busy machine stretches;
-  tests/test_guards.py and tests/rag/test_guards.py hold rules a wrong edit broke with every other test passing.
+  tests/test_guards.py and tests/rag/test_rag_guards.py hold rules a wrong edit broke with every other test passing.
 - Docstrings and comments say *why*, and cite where a rule or limit was measured or which review found it.
 - No static number that describes the current state (a count of tests, cases, files, checks or lines, a run time) in a
   comment, a docstring or a doc where the text works without it: it goes stale at the next change. Name the thing, or

@@ -39,6 +39,7 @@ from codegraph.model import (
 )
 from codegraph.reach import Ref, UseStep, as_step, dispatched, ref_of  # a use as a step, the walk, a fake's rule
 from codegraph.reach import walk as walked
+from codegraph.uses import _AMANAGING, _MANAGING  # the methods a `with` runs, each with its arguments
 
 from .model import Finding, counted, file_of, name_of, repo_of
 from .once import Once
@@ -453,7 +454,7 @@ def elsewhere(refs: Sequence[Ref], where: str, then: str) -> list[Finding]:
 
 
 #: The special methods whose runs codegraph reads, though no code names them: a class's call's, and a `with`'s.
-_RUNS_READ = frozenset({"__init__", "__new__", "__enter__", "__exit__", "__aenter__", "__aexit__"})
+_RUNS_READ = frozenset({*MAKERS, *(name for name, _arguments in (*_MANAGING, *_AMANAGING))})
 
 
 def unwritten(index: UseIndex, asked: Iterable[str]) -> list[Finding]:
@@ -462,7 +463,7 @@ def unwritten(index: UseIndex, asked: Iterable[str]) -> list[Finding]:
     2 more calls a home repository), so "0 caller(s)" read as code nothing runs."""
     found = []
     for one in sorted(asked):
-        name = one.rpartition("::")[2].rpartition(".")[2]
+        name = name_of(one).rpartition(".")[2]
         special = len(name) > 4 and name.startswith("__") and name.endswith("__") and name not in _RUNS_READ
         if special and index.kinds.get(one) in ("method", "function"):
             how = "an operator, a loop, a builtin or a call of the object"

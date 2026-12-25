@@ -23,7 +23,7 @@ applyTo: "tests/**/*.py"
   stretches: given an eighth of a CPU, two that take about 1 s took 7 and 10 s by the wall clock, 1.1 and 1.5 s by CPU
   time (measured). The parser's depth follows the C stack, 20,000 calls on macOS and Linux, 5,000 on Windows: a test that needs one input on
   every system asks the parser first.
-- tests/test_guards.py and tests/rag/test_guards.py hold rules a wrong edit broke with every other test passing: a line
+- tests/test_guards.py and tests/rag/test_rag_guards.py hold rules a wrong edit broke with every other test passing: a line
   a test runs is not a line a test checks. For a new guard, make the wrong edit in a scratch copy of `src` (drop it, or
   swap its `and` and `or`) and see a test fail.
 - tests/ is not type-checked by pyrefly, but ruff checks and formats it.
