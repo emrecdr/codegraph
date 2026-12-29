@@ -166,12 +166,13 @@ class FileFacts:
     #: (codegraph 0.5.0, item 3): only those that say anything, by qualified name, in the order of `symbols`.
     shapes: tuple[RawShape, ...] = ()
     #: Whether the module may bind names at its top as it runs, by no statement read (its text names one of `_DYNAMIC`),
-    #: and the names its top binds only as its code runs (uses.py's walk: a loop's, a `with`'s, an exception's, a match
-    #: capture's or a walrus's target, a function's or a class body's `global`): `link` reads an import of a name such a
-    #: module may bind as never `missing` (codegraph 0.5.0, item 11: CPython 3.14 runs `from re import IGNORECASE`,
-    #: which `@enum.global_enum` binds, `from mimetypes import types_map`, set by `init()` through `global`, and, review
-    #: round 1 of 0.5.0, a loop's `VALUE`). A mention in a comment or a string costs an answer, never makes a wrong one;
-    #: an exception's name, deleted as its handler ends, costs one too.
+    #: and the names its top binds only as its code runs (uses.py's walk: a loop's, a `with`'s, a match capture's or a
+    #: walrus's target, a function's or a class body's `global`): `link` reads an import of a name such a module may
+    #: bind as never `missing` (codegraph 0.5.0, item 11: CPython 3.14 runs `from re import IGNORECASE`, which
+    #: `@enum.global_enum` binds, `from mimetypes import types_map`, set by `init()` through `global`, and, review round
+    #: 1 of 0.5.0, a loop's `VALUE`). A mention in a comment or a string costs an answer, never makes a wrong one, and
+    #: so does a loop's name a `del` takes away after it. An exception's name is none, deleted as its handler ends
+    #: (codegraph 0.5.8): only an import that runs inside the handler would find it, a limit.
     dynamic: bool = False
     loose: tuple[str, ...] = ()
 

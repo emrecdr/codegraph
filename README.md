@@ -260,8 +260,9 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   or kept under another name, or its text names one of them beside `builtins`, or `sys.modules`, by another name of
   either too, enum's `global_enum` or
   `_convert_`: `_try_to_convert_date`, `db.exec(...)` and a parameter named `vars` are none, 0.5.7), a loop's, a
-  `with`'s, an exception's, a match capture's or a walrus's target at its top, a function's or a class body's `global`
-  of the name, or a dunder (`__file__`); never where m may answer more than its file holds, a package's `__init__.py`
+  `with`'s, a match capture's or a walrus's target at its top, a function's or a class body's `global` of the name, or a
+  dunder (`__file__`); an exception's name, `except ValueError as old:`, is none, as Python deletes it when the handler
+  ends (0.5.8); never where m may answer more than its file holds, a package's `__init__.py`
   (Python then tries the name as its submodule, which a compiled or generated file the caller does not list may be) or a
   stub, `.pyi`; and never under `TYPE_CHECKING` (review round 1 of 0.5.0: so the standard library's, site-packages' and
   adk-spec's imports read `missing` before, each of a package's name, are not).
@@ -698,11 +699,11 @@ These shapes hold from one release to the next:
   read from the two graphs alone, reads a module that binds a name only so (`globals()`, `exec(`, `sys.modules`, a
   loop's target, a function's or a class body's `global`, a dunder), its definition removed, as breaking an import and a
   use of it, a limit; one that bound it so before the change too breaks no import behind it (0.5.7), but where it is a
-  package's `__init__.py`, asked by a star alone, or holds an import of the name that broke; a name re-exported through
-  a module
-  here is no
-  mark, and a top-level file here named as a standard-library module (the standard library's own graph) answers for it,
-  so its decorators make none.
+  package's `__init__.py`, asked by a star alone, or holds an import of the name that broke; a loop's name that a `del`
+  after it takes away is still read as one the module may bind, and an exception's name as one no import finds, though
+  one that runs inside its handler does, and past its handler, in its own module, as the exception still; a name
+  re-exported through a module here is no mark, and a top-level file here named as a standard-library module (the
+  standard library's own graph) answers for it, so its decorators make none.
 - The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch,
   arguments, last, on)`, with `user_id`, a `fixture` use a request by a parameter, a `usefixtures` mark or (0.5.0, amb
   #1247, #1249) `request.getfixturevalue` of a literal name, a use's `candidates` each a file the graph lists or else a

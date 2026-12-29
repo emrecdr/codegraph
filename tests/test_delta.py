@@ -685,6 +685,40 @@ def test_an_import_of_a_name_its_module_binds_as_its_code_runs_is_not_broken(lat
     assert (delta.ambiguous, delta.missing_imports) == ((), ())
 
 
+#: A module's statement that binds `old` and takes it away again as it ends.
+CAUGHT = "try:\n    raise ValueError\nexcept ValueError as old:\n    pass\n"
+
+
+def test_an_import_of_a_name_python_deletes_as_its_handler_ends_is_broken(tmp_path: Path) -> None:
+    """Codegraph 0.5.8, adk-review's planted changes (amb #1672): read as a name `kept.py` may bind as its code runs,
+    `except ValueError as old:` hid each import behind the fallback (CPython 3.14: ImportError)."""
+    files = {
+        "core.py": "def old(): pass\n",
+        "kept.py": CAUGHT,
+        "front.py": "try:\n    from core import old\nexcept ImportError:\n    from kept import old\n",
+        "use.py": "from front import old\n",
+    }
+    head = {"core.py": ""}
+    write(tmp_path, applied(files, head))
+    ran = subprocess.run([sys.executable, "-B", "-c", "import use"], cwd=tmp_path, capture_output=True, text=True)
+    assert "ImportError: cannot import name 'old' from 'kept'" in ran.stderr
+    delta = diff(*changed(files, head))
+    assert [one.head.path for one in delta.broken_imports] == ["front.py", "use.py"]
+    assert delta.ambiguous == ()
+
+
+def test_a_patch_of_a_name_python_deletes_as_its_handler_ends_is_broken(tmp_path: Path) -> None:
+    """Pytest 9.2: the patch finds no attribute and raises AttributeError (codegraph 0.5.8)."""
+    test = "import lib\ndef test_named(monkeypatch): monkeypatch.setattr(lib, 'old', 2)\n"
+    files = {"lib.py": "def old(): pass\n", "test_a.py": test}
+    write(tmp_path, applied(files, {"lib.py": CAUGHT}))
+    command = [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    ran = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert "AttributeError" in ran.stdout and "1 failed" in ran.stdout
+    broken = diff(*changed(files, {"lib.py": CAUGHT})).broken_uses
+    assert [(one.head.user, one.lost) for one in broken] == [("test_named", "lib.py::old")]
+
+
 @pytest.mark.parametrize(
     ("name", "kept", "asked", "beside"),
     [

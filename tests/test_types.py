@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import sys
 import types
+from textwrap import indent
 
 import pytest
 from conftest import graph
@@ -552,18 +553,24 @@ def test_a_method_s_name_bound_again_in_its_class_body_leaves_its_call_of_no_cla
     assert [one.status for one in graph({"m.py": text}).uses if one.name == "self.make().go"] == ["unresolved"]
 
 
-def test_a_method_deleted_and_defined_again_gives_what_its_definitions_give() -> None:
+#: What takes the name `make` away: a statement of its own, or Python as an exception's handler ends (0.5.8).
+AWAY = {"a del": "del make\n", "an exception's name": "try: raise ValueError\nexcept ValueError as make: pass\n"}
+
+
+@pytest.mark.parametrize("away", AWAY.values(), ids=AWAY)
+def test_a_method_deleted_and_defined_again_gives_what_its_definitions_give(away: str) -> None:
     make = "    def make(self) -> A: return A()\n"
-    text = f"{MAKERS}class Shop:\n{make}    del make\n{make}    def run(self): return self.make().go()\n"
+    text = f"{MAKERS}class Shop:\n{make}{indent(away, '    ')}{make}    def run(self): return self.make().go()\n"
     ran: dict = {}
     exec(compile(text, "m.py", "exec"), ran)
     assert ran["Shop"]().run() == "A"
     assert [one.symbol for one in graph({"m.py": text}).uses if one.name == "self.make().go"] == ["m.py::A.go"]
 
 
-def test_a_function_deleted_once_it_ran_keeps_the_class_it_gave() -> None:
+@pytest.mark.parametrize("away", AWAY.values(), ids=AWAY)
+def test_a_function_deleted_once_it_ran_keeps_the_class_it_gave(away: str) -> None:
     """0.5.6 read a `del` as binding the name to another value, so a call before it was of no class."""
-    text = f"{MAKERS}def make() -> A: return A()\nran = make().go()\ndel make\n"
+    text = f"{MAKERS}def make() -> A: return A()\nran = make().go()\n{away}"
     ran: dict = {}
     exec(compile(text, "m.py", "exec"), ran)
     assert ran["ran"] == "A"

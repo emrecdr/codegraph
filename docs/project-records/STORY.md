@@ -76,3 +76,9 @@ Format:
 - What changed our mind: the first fix of the last round passed every test, and hid 18 real breaks in nine packages, as a comment that names `sys.modules` was enough to call a module's names unknown. Planted removals in real packages showed it; it is a test now.
 - What we left out, with what was measured: `import pkg` where `pkg/__init__.py` alone goes is still listed as broken though Python runs it (no such import in the histories of 54 repositories); a use through a module that drops a re-export while the definition stays, `mid.old()`, is not named, an option for later.
 - Where we stand now: adk-spec and adk-review both pin v0.5.5's commit; adk-review's next release takes v0.5.7.
+
+## 2026-12-29: a name Python deletes is no name to import (v0.5.8)
+- Where we stood: 0.5.7 released; adk-review's run of it had found one break `diff` did not name.
+- What we set out to do: name it, by the owner's word of 2026-12-29.
+- What happened: `except ValueError as old:` was read as a name its module may keep. Python deletes it when the handler ends, so an import or a patch of it now counts as broken. Inside the handler nothing changed. No record of the standard library, site-packages, adk-spec or adk-review changed.
+- Where we stand now: adk-spec pins v0.5.5's commit; adk-review's next release takes v0.5.8.

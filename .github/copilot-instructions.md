@@ -241,8 +241,9 @@ diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (
 name, by Python's scopes (`uses._Walk._writes`, 0.5.7), a text naming one of the four beside `builtins`, or
 `sys.modules`, by another name of either too, enum's `global_enum` or `_convert_`, none inside a longer name,
 `FileFacts.loose`, the names its top
-binds only as its code runs, a loop's, a `with`'s, an exception's, a match capture's or a walrus's target and a
-function's or a class body's `global`, an imported `__getattr__`, or a dunder); never where m
+binds only as its code runs, a loop's, a `with`'s, a match capture's or a walrus's target and a function's or a class
+body's `global`, never an exception's name, which Python deletes as its handler ends, nor one a `del` alone names
+(`uses._Walk.lasting`, 0.5.8), an imported `__getattr__`, or a dunder); never where m
 is a package's `__init__.py`, whose submodule a file not listed may be, or a stub, `.pyi`; never under
 `TYPE_CHECKING`; `target` m's file and no `symbol`, counted by `importers` (`Import.local`), a use through it `missing`
 too, a base through it unresolved. Measured against CPython 3.14: by `_binds_not` alone about 30 of the standard

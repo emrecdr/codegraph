@@ -311,8 +311,13 @@ class _Walk:
         self.module = _Scope("module", None)
         self.top: set[str] = set()
         #: The module's names bound only as its code runs, a loop's, a `with`'s, an exception's, never by a definition,
-        #: an assignment or an import: a value of the module's code, as a function's local is of the function's.
+        #: an assignment or an import: a value of the module's code, as a function's local is of the function's. An
+        #: exception's name is read so past its handler too, where Python has deleted it, a limit: a use of a definition
+        #: removed from a module that names an exception so stays unsaid in that module alone.
         self.loose: set[str] = set()
+        #: Those something binds to stay, never a `del` or an exception's name alone, which Python deletes as its
+        #: handler ends: what an import of the module may find (`FileFacts.loose`; codegraph 0.5.8, amb #1672).
+        self.lasting: set[str] = set()
         self.defined: set[str] = set()
         #: The module's names bound more than once at its top, or again by a function's `global`; and those an
         #: assignment binds to `importlib.import_module` of a literal, with the module's parts (`_loaded`).
@@ -875,6 +880,8 @@ class _Walk:
 
     def _bind(self, scope: _Scope, name: str, how: _How, line: int) -> None:
         value = how[0] != "def" and how is not _DELETED
+        if how is not _DELETED and (scope.kind == "module" or scope.declared.get(name) == "global"):
+            self.lasting.add(name)  # Python refuses a `global` after the binding
         if scope.kind == "module":
             if name in self.top:
                 self.again.add(name)
@@ -1084,7 +1091,8 @@ class _Walk:
     def _capture(self, node: ast.AST, scope: _Scope, user: str, typed: bool) -> None:
         """An exception's name or a pattern's capture (`_captured`), bound where it stands, and what it holds."""
         if name := node.name if isinstance(node, ast.ExceptHandler) else _captured(node):
-            self._bind(scope, name, ("other",), getattr(node, "lineno", 0))
+            how = _DELETED if isinstance(node, ast.ExceptHandler) else _OTHER
+            self._bind(scope, name, how, getattr(node, "lineno", 0))
         self._children(node, scope, user, typed)
 
     # Expressions
@@ -1739,12 +1747,13 @@ class _Walk:
 def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType], tuple[str, ...], bool]:
     """The uses of a parsed file, each by the definition whose code it stands in, the classes its definitions' values
     are of (`RawType`), the names the module's top binds only as its code runs, sorted (`FileFacts.loose`): a
-    loop's, a `with`'s, an exception's, a match capture's or a walrus's target, and a name a function or a class body
-    (review round 3 of 0.5.0) declares `global` and binds, none by a definition, an assignment or an import; and
-    whether its code reads a builtin that may bind others (`_Walk._writes`, `FileFacts.dynamic`)."""
+    loop's, a `with`'s, a match capture's or a walrus's target, and a name a function or a class body (review round 3
+    of 0.5.0) declares `global` and binds, none by a definition, an assignment or an import, nor one only an exception
+    or a `del` names (`_Walk.lasting`); and whether its code reads a builtin that may bind others (`_Walk._writes`,
+    `FileFacts.dynamic`)."""
     walker = _Walk()
     found = walker.walk(tree)
-    return found, walker.types, tuple(sorted(walker.loose)), walker.writes
+    return found, walker.types, tuple(sorted(walker.loose & walker.lasting)), walker.writes
 
 
 #: What `_Walk._classed` gives where no binding's class, nor several, is read: no `RawUse`, and never one a walk makes.
@@ -2072,7 +2081,8 @@ _ITEMS = 8
 #: lines, a level of `_ITEMS` at a time, 2.7 s (measured for 0.5.7).
 _REACHING = 64
 _OTHER: _How = ("other",)
-#: A name deleted: bound no more, and never to another value (`_Walk.valued`).
+#: A name deleted, by a `del` or, an exception's, as its handler ends: bound no more once the statement has run, so
+#: never to another value (`_Walk.valued`), nor to one an import may find (`_Walk.lasting`).
 _DELETED: _How = ("other", "deleted")
 #: How a function binds a name to None: no class, so a call on it raises (`_typed` reads past it).
 _NONE: _How = ("none",)
@@ -2497,8 +2507,8 @@ _STATEMENTS: dict[type, Callable[[_Flow, Any], None]] = {
 
 def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
     """The names a statement binds itself, not those of the statements it holds, each with its node and its way, as
-    `_Walk` binds them: an assignment's names its value's way, a name unpacked or a loop's, a `with`'s, an exception's,
-    a capture's or one deleted `other`; an import's; a definition's."""
+    `_Walk` binds them: an assignment's names its value's way, a name unpacked or a loop's, a `with`'s or a capture's
+    `other`, and so one deleted, an exception's name among them (`_DELETED`); an import's; a definition's."""
     match node:
         case ast.Assign() | ast.AnnAssign() | ast.AugAssign():
             return _assigned_names(node, scope)
@@ -2516,7 +2526,7 @@ def _bound_by(node: ast.AST, scope: _Scope) -> list[tuple[str, ast.AST, _How]]:
         case ast.TypeAlias():
             return [(node.name.id, node, ("def",))]
         case ast.ExceptHandler(name=str() as name):
-            return [(name, node, ("other",))]
+            return [(name, node, _DELETED)]
         case ast.match_case():
             return [(name, one, ("other",)) for one in ast.walk(node.pattern) if (name := _captured(one))]
     return []

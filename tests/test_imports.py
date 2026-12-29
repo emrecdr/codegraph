@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import types
+from textwrap import indent
 
 import pytest
 from conftest import graph
@@ -1107,6 +1108,49 @@ def test_a_name_a_module_may_bind_by_what_no_statement_here_reads_is_never_missi
     was, reaching its file and no definition."""
     statuses = [one.status for one in _imports(graph(files), importer)]
     assert statuses and set(statuses) == {"local"}
+
+
+#: A module that binds `gone` by a statement that also takes it away, and whether something else there binds it to stay.
+CAUGHT = "try: raise ValueError\nexcept ValueError as gone: pass\n"
+TAKEN = {
+    "an exception's name": (CAUGHT, False),
+    "a group's exception's name": ("try: raise ValueError\nexcept* ValueError as gone: pass\n", False),
+    "a function's global": (f"def go():\n    global gone\n{indent(CAUGHT, '    ')}go()\n", False),
+    "a class body's global": (f"class C:\n    global gone\n{indent(CAUGHT, '    ')}", False),
+    "a deletion that never runs": ("if False: del gone\n", False),
+    "a function's global deleted": ("def go():\n    global gone\n    del gone\n", False),
+    "an exception's name, then a loop": (f"{CAUGHT}for gone in (1,): pass\n", True),
+    "a loop, then an exception's name that never binds": (
+        "for gone in (1,): pass\n" + CAUGHT.replace("raise ", ""),
+        True,
+    ),
+    "a function's global by both": (
+        f"def go():\n    global gone\n{indent(CAUGHT, '    ')}    for gone in (1,): pass\ngo()\n",
+        True,
+    ),
+    "a class body's global by both": (
+        f"class C:\n    global gone\n{indent(CAUGHT, '    ')}    def gone(): pass\n",
+        True,
+    ),
+}
+
+
+@pytest.mark.parametrize(("lib", "stays"), TAKEN.values(), ids=TAKEN)
+def test_a_name_python_deletes_as_its_handler_ends_binds_nothing_to_import(lib: str, stays: bool) -> None:
+    """Python deletes an exception's name as its handler ends, so no import finds it (adk-review's set of planted
+    changes, amb #1672; codegraph 0.5.8), nor one a `del` alone names; one bound another way too may stay."""
+    held = types.ModuleType("lib")
+    exec(lib, held.__dict__)
+    assert hasattr(held, "gone") == stays
+    g = graph({"lib.py": lib, "user.py": "from lib import gone\n"})
+    assert [one.status for one in _imports(g, "user.py")] == ["local" if stays else "missing"]
+
+
+def test_an_exception_s_name_is_its_value_inside_its_handler() -> None:
+    """The handler's own code holds the exception, as a function holds a local, though no import finds the name: its
+    call is of no class known, and a read of it is no use of the module's."""
+    lib = "try: raise ValueError\nexcept ValueError as gone:\n    print(gone.args)\n    gone.add_note('x')\n"
+    assert [(one.name, one.status) for one in graph({"lib.py": lib}).uses] == [("gone.add_note", "unresolved")]
 
 
 def test_an_import_s_line_is_its_name_s_own() -> None:

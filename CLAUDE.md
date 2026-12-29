@@ -216,10 +216,13 @@ name, by Python's scopes (`uses._Walk._writes`, never a parameter or another obj
 a row found a way to them that a pattern over the text lacked, codegraph 0.5.7), a text naming one of the four beside
 `builtins`, or `sys.modules`, by another name of either too, enum's `global_enum` or `_convert_`, none inside a longer
 name (amb #1589),
-`FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
-match capture's or a walrus's target and a function's or a class body's `global`, an imported `__getattr__`, or a
-dunder); never where m
-is a package's `__init__.py`, whose submodule a file not listed may be, or a stub, `.pyi`; never under
+`FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, a match capture's or a walrus's
+target and a function's or a class body's `global`, never an exception's name, which Python deletes as its handler ends,
+nor one a `del` alone names (`uses._Walk.lasting`, codegraph 0.5.8, adk-review's planted changes, amb #1672: it hid each
+import behind a fallback on such a module; limits: a loop's name a later `del` takes away, an import that runs inside
+the handler, and a read of the name past the handler in its own module, still read as the exception's), an imported
+`__getattr__`, or a dunder); never where m is a package's `__init__.py`, whose submodule a file not listed may be, or a
+stub, `.pyi`; never under
 `TYPE_CHECKING`; `target` m's file and no `symbol`, counted by `importers` (`Import.local`), a use through it `missing`
 too, a base through it unresolved. Measured against CPython 3.14: by `_binds_not` alone about 30 of the standard
 library's 35 ran; review round 1 of 0.5.0 found four more shapes that run (a compiled submodule, a stub's compiled
@@ -454,7 +457,7 @@ empty): a patch's target, checked by patching it under CPython.
   after its `@overload` stubs, or the one that runs beside one an `if TYPE_CHECKING:` holds, is declared by them, and one
   that gives only None is no evidence, `_gives_none`), and none where something but a definition binds the name too, a
   module's, a fixture's or, bound again in its class body, a method's (`make = other`; so is `make = cache(make)`, a
-  limit; a `del` binds it to nothing else, codegraph 0.5.7); a method's undeclared
+  limit; a `del`, codegraph 0.5.7, or an exception's name, 0.5.8, binds it to nothing else); a method's undeclared
   return is not read (a limit: an override may return another, `return self` among them); a value's class read through
   another's, as deep as the code goes, with an explicit stack (`link._Uses._settle`: the prototype's recursion raised
   RecursionError at 500 helpers), a reading that waits on a value not read yet keeping nothing (`_once`); a builtin
