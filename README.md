@@ -18,15 +18,20 @@ command line need nothing more.
 ```bash
 pip install "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"         # in a Python 3.14 environment
 uv add "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"              # in a project on Python 3.14
-uv tool install --python 3.14 "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"  # the commands, on PATH
+# the commands, on PATH:
+uv tool install --python 3.14 --exclude-newer P10D "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph"
 ```
+
+`--exclude-newer P10D` takes no package younger than ten days, the wait this repository's own lock keeps:
+`uv tool install` and `uvx` read no lock.
 
 To pin a commit, end the URL with `@<sha>`. Two commands come with it: `codegraph-rag`, the command line (the same as
 `python -m codegraph_rag`), and `codegraph-mcp`, the MCP server (`python -m codegraph_rag.mcp_server`), which, installed
 without the extra or a module it needs, says how to install it and exits 2. `uvx` runs either with nothing installed:
 
 ```bash
-uvx --python 3.14 --from "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph" codegraph-rag -C ~/work repos
+uvx --python 3.14 --exclude-newer P10D --from "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph" \
+  codegraph-rag -C ~/work repos
 ```
 
 ## MCP setup for Claude Code
@@ -40,7 +45,8 @@ to every project; leave it out to add it to the current one only. With nothing i
 
 ```bash
 claude mcp add --scope user codegraph -- \
-  uvx --python 3.14 --from "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph" codegraph-mcp --root ~/work
+  uvx --python 3.14 --exclude-newer P10D --from "codegraph-ast[mcp] @ git+https://github.com/emrecdr/codegraph" \
+  codegraph-mcp --root ~/work
 ```
 
 In JSON, as a project's `.mcp.json` or another client's configuration holds it, with `codegraph-mcp` on PATH and the

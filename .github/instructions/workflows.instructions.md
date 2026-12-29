@@ -11,6 +11,7 @@ applyTo: ".github/workflows/**"
   server gives. adk-spec and adk-review pin the same uv; the three move together.
 - `.github/dependabot.yml` proposes the actions' and the packages' moves weekly, each release ten days old at least,
   as `[tool.uv]`'s `exclude-newer = "P10D"` does for the lock, and as adk-spec and adk-review keep theirs.
+  README's `uv tool install` and `uvx` commands name the same wait, `--exclude-newer P10D`, as neither reads a lock.
 - The gate is `ci.yml`: `uv sync --locked --all-extras` (the `mcp` extra, which the type check and its tests need),
   `ruff check`, `ruff format --check`, `pyrefly check` for the host and for `--python-platform windows`, then
   `pytest -q`, on Windows, Ubuntu and macOS. A new step keeps that order. `copilot-setup-steps.yml` syncs the same.

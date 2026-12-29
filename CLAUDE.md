@@ -57,6 +57,8 @@ uv run ruff check . && uv run ruff format --check . \
 - pyrefly skips `tests/`, and runs a second time against the Windows target.
 - ruff: line length 120, McCabe complexity ≤ 10. Split a function rather than raise the limit.
 - `[tool.uv] exclude-newer = "P10D"`: uv takes no release younger than ten days. Keep it when bumping dev deps.
+  Dependabot's `default-days` and the `--exclude-newer` of README's install commands name the same wait: move them
+  together.
 - `--all-extras` installs `mcp`, which the type check of `codegraph_rag/mcp_server.py` needs, and `tests/rag/test_mcp.py`
   to run (pyrefly skips `tests/`; without the extra the test file is skipped).
 
