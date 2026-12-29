@@ -38,8 +38,8 @@ testpaths = ["tests"]
 filterwarnings = ["error"] # a warning is a fault: parsing must silence its own
 
 [tool.uv]
-# A release is taken three days after it is published, never sooner.
-exclude-newer = "P3D"
+# A release is taken ten days after it is published, never sooner (the owner's choice of 2026-12-29).
+exclude-newer = "P10D"
 required-version = ">=0.12"
 
 [tool.ruff]

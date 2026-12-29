@@ -9,8 +9,8 @@ applyTo: ".github/workflows/**"
 - uv is pinned (`version:` on `astral-sh/setup-uv`), as `required-version` alone takes the newest uv each run, to a
   release the pinned setup-uv holds a checksum for: one it does not know is checked only against the checksum its
   server gives. adk-spec and adk-review pin the same uv; the three move together.
-- `.github/dependabot.yml` proposes the actions' and the packages' moves weekly, each release three days old at least,
-  as `[tool.uv]`'s `exclude-newer = "P3D"` does for the lock, and as adk-spec and adk-review keep theirs.
+- `.github/dependabot.yml` proposes the actions' and the packages' moves weekly, each release ten days old at least,
+  as `[tool.uv]`'s `exclude-newer = "P10D"` does for the lock, and as adk-spec and adk-review keep theirs.
 - The gate is `ci.yml`: `uv sync --locked --all-extras` (the `mcp` extra, which the type check and its tests need),
   `ruff check`, `ruff format --check`, `pyrefly check` for the host and for `--python-platform windows`, then
   `pytest -q`, on Windows, Ubuntu and macOS. A new step keeps that order. `copilot-setup-steps.yml` syncs the same.

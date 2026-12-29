@@ -56,7 +56,7 @@ uv run ruff check . && uv run ruff format --check . \
 - pytest runs with `filterwarnings = ["error"]`: any warning fails the suite.
 - pyrefly skips `tests/`, and runs a second time against the Windows target.
 - ruff: line length 120, McCabe complexity ≤ 10. Split a function rather than raise the limit.
-- `[tool.uv] exclude-newer = "P3D"`: uv takes no release younger than three days. Keep it when bumping dev deps.
+- `[tool.uv] exclude-newer = "P10D"`: uv takes no release younger than ten days. Keep it when bumping dev deps.
 - `--all-extras` installs `mcp`, which the type check of `codegraph_rag/mcp_server.py` needs, and `tests/rag/test_mcp.py`
   to run (pyrefly skips `tests/`; without the extra the test file is skipped).
 
@@ -991,7 +991,7 @@ word, shared with adk-spec and adk-review and changed in the three together.
 - CI actions are pinned by commit SHA with the tag in a comment, under `permissions: contents: read` and
   `persist-credentials: false`; uv at a release the pinned setup-uv holds a checksum for. Python, uv, the cooldown and
   every tool or package the three share stay at one version in codegraph, adk-spec and adk-review (the owner's rule):
-  a move is agreed on amb and made in all three. Dependabot proposes moves weekly, three days after a release.
+  a move is agreed on amb and made in all three. Dependabot proposes moves weekly, ten days after a release.
 - GitHub Copilot is supported beside Claude Code: `.github/copilot-instructions.md` states this file's rules (change the
   two together), `.github/instructions/` holds path-specific rules (the two packages' source, tests, the golden file,
   workflows), `.github/agents/` a developer and a reviewer, `.github/skills/` the procedures (validate-change, with its
