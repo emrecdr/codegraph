@@ -281,6 +281,43 @@ def test_a_name_bound_again_at_many_lines_is_not_read_through_every_binding(line
     assert {(one.name, one.status) for one in g.uses if one.kind == "call"} == {("lock.go", "unresolved")}
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "    if f: held = make()\n    held.go()\n" * 6000,
+        "    held = make()\n" * 3000 + "    def inner():\n" + "        held.go()\n" * 3000,
+    ],
+    ids=["each line's read by the next", "all read by a closure"],
+)
+def test_a_name_many_lines_bind_two_ways_is_read_in_time(text: str) -> None:
+    """Each load read every binding that reaches it: the first took ten seconds, the second minutes (measured in review
+    round 1 of 0.5.7)."""
+    held = "class Held:\n    def go(self): pass\ndef make() -> Held: return Held()\ndef run(f):\n    held = Held()\n"
+    began = time.process_time()
+    graph({"a.py": held + text})
+    assert time.process_time() - began < 5.0
+
+
+@pytest.mark.parametrize(
+    ("text", "status"),
+    [
+        ("def run(f):\n" + "    held: Held = f()\n    held.go()\n" * 100, "local"),
+        ("def run(f):\n" + "    if f: held = Held()\n" * 100 + "    held.go()\n", "local"),
+        ("def run(f):\n" + "    held = Held()\n" * 100 + "    def inner(): held.go()\n", "local"),
+        ("def test_a(held, f):\n" + "    held = held.strip()\n" * 100 + "    held.go()\n", "unresolved"),
+    ],
+    ids=["declared at each", "made at each", "made at each, read by a closure", "a fixture's name bound again"],
+)
+def test_a_name_bound_at_many_lines_is_read_by_what_they_all_say(text: str, status: str) -> None:
+    """One binding of each kind stands for them all, never the first alone: a parameter bound again is no more the
+    fixture's object (no other test held it: wrong edits made on purpose, in review round 1 of 0.5.7)."""
+    held = "import pytest\nclass Held:\n    def go(self): pass\n@pytest.fixture\ndef held(): return Held()\n"
+    calls = [one for one in graph({"test_a.py": held + text}).uses if one.name == "held.go"]
+    assert calls and {(one.status, one.symbol) for one in calls} == {
+        (status, "test_a.py::Held.go" if status == "local" else "")
+    }
+
+
 @pytest.mark.parametrize("line", ["with lock as lock: pass", "for lock in lock: lock.go()"])
 @pytest.mark.parametrize("around", ["while True", "if lock"])
 def test_a_target_bound_at_many_lines_that_all_reach_each_other_is_not_read_through_every_one(

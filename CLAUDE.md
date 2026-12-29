@@ -209,9 +209,10 @@ a field under a statement, an annotation or keyword not read, a call default tha
 end) come from uses.py (`_arguments`, `_Shape`, kept by place in the walk's loads), so two calls of one name on one
 line are two records. The status `missing`: `from m import name` where m is a file here that binds the name no way by
 diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
-`FileFacts.dynamic`, a text naming `globals()`, `vars()`, `locals()`, `exec(`, `sys.modules`, enum's `global_enum` or
-`_convert_`, each a name of its own, never inside a longer one nor another object's method (codegraph 0.5.7, amb #1589),
-or a text that gives `builtins` or one of the four another name,
+`FileFacts.dynamic`, code that reads the builtin `globals`, `vars()`, `locals` or `exec`, called or kept under another
+name, by Python's scopes (`uses._Walk._writes`, never a parameter or another object's method of the name: two reviews in
+a row found a way to them that a pattern over the text lacked, codegraph 0.5.7), a text naming one of the four beside
+`builtins`, or `sys.modules`, enum's `global_enum` or `_convert_`, none inside a longer name (amb #1589),
 `FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
 match capture's or a walrus's target and a function's or a class body's `global`, an imported `__getattr__`, or a
 dunder); never where m
@@ -247,22 +248,24 @@ it broken or asking its own module in turn, once a name, so a chain of modules c
 the `__init__.py`'s import that passed it on breaks each importer behind it, through stars too, and `from . import sub`
 breaks with `sub.py`; never where a fallback or another import binds it there, nor a name only a broken star may have
 brought that the base did not find (a loop's, `__name__`), nor the submodule itself (`from pkg import mod` asks `mod.py`
-for nothing, `_asks`); one a module's `__getattr__` on the way may answer in `ambiguous`; measured on 7,274 made-up
-projects, one change each, every import run alone under CPython 3.14: 2,437 named broken raise, 20 run, each of a folder
-of a package whose `__init__.py` alone went; limits, named: an import of another name of a module that fails, fails with
-it, as the module's own import says it; one behind an import whose name a module only dropped, the definition still
-standing, is in no list (that import is in `missing_imports`, a package's `__init__.py` giving none); a use through a
-module that passed the name on, `pkg.old()`, is not named, where the import that passed it on is; and `import pkg`,
-`from pkg import *` and `from pkg import folder`, `pkg/__init__.py` alone removed, are listed though CPython runs them,
-`pkg` a namespace package then (amb #1618: no such import in 54 repositories' histories, measured);
-`ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's `possible_callers` of each removed
-definition, and each use `unresolved` in a file where a star import that runs may bind any name (`delta._open`: one from
-outside, from a file not read, or through a module such a star binds names in; review round 1 of 0.4.1), its written
-name starting with the module's top name it lost (a star binds no attribute: `self.go()` stays broken,
-`_After.starred`, review round 2 of 0.4.1; nor a function's local: a class a function made is lost by its name there
-only once the head's function binds it no more, `_After._at_top`, codegraph 0.5.0); where the module `lost` was looked
-up in holds its own `__getattr__` (PEP 562), a name read from outside it, `from m import old` or `m.old()`, may be
-answered: such an import goes in `ambiguous` and such a use in
+for nothing; `from x import x` reaching `x/x.py` may be either by its path, the module `x` in a folder `x` or the
+submodule `x.x`, so it asks that module only where the base found the name there, `_asks`, review round 2 of 0.5.7); one
+a module's `__getattr__` on the way may answer in `ambiguous`, though that module's own import of it breaks, as a `try:`
+may catch that; measured on 7,274 made-up projects, one change each, every import run alone under CPython 3.14: 2,437
+named broken raise, 20 run, each of a folder of a package whose `__init__.py` alone went; limits, named: an import of
+another name of a module that fails, fails with it, as the module's own import says it; one behind an import whose name
+a module only dropped, the definition still standing, is in no list (that import is in `missing_imports`, a package's
+`__init__.py` giving none); a use through a module that passed the name on, `pkg.old()`, is not named, where the import
+that passed it on is; and `import pkg`, `from pkg import *` and `from pkg import folder`, `pkg/__init__.py` alone
+removed, are listed though CPython runs them, `pkg` a namespace package then (amb #1618: no such import in 54
+repositories' histories, measured); `ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's
+`possible_callers` of each removed definition, and each use `unresolved` in a file where a star import that runs may
+bind any name (`delta._open`: one from outside, from a file not read, or through a module such a star binds names in;
+review round 1 of 0.4.1), its written name starting with the module's top name it lost (a star binds no attribute:
+`self.go()` stays broken, `_After.starred`, review round 2 of 0.4.1; nor a function's local: a class a function made is
+lost by its name there only once the head's function binds it no more, `_After._at_top`, codegraph 0.5.0); where the
+module `lost` was looked up in holds its own `__getattr__` (PEP 562), a name read from outside it, `from m import old`
+or `m.old()`, may be answered: such an import goes in `ambiguous` and such a use in
 `possibly_broken`, a bare `old()` inside the module, which never asks it, still broken (`_After.asked`, review round 3
 of 0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a class the change
 removes (gone at its head path too) where a class at the head defines a member of that name or the removed class had a
@@ -274,9 +277,11 @@ annotation, in its body, as CPython never evaluates a local variable's, or in it
 return's, which 3.14 defers (`_After.unevaluated`, review round 3 of 0.4.1; a named limit: `functools.singledispatch`'s
 `register` and a framework that reads a signature evaluate it), nor a module's own variable's (`x: T = 1`), which raises
 only where the module's `__annotations__` are read, a class body's still broken (review round 2 of 0.4.1); an import a
-`try:`
-around it catches (`except ImportError:`) is listed as any other, though Python runs the fallback (a limit, named:
-adk-review sets it aside by its own reading, and needs the record where it is, amb #1585); and a file
+`try:` around it catches (`except ImportError:`) is listed as any other, though Python runs the fallback (a limit,
+named: adk-review sets it aside by its own reading, and needs the record where it is, amb #1585), and so is one under
+`if TYPE_CHECKING:`, which Python never runs and a type checker fails on (a limit, named: its `type_checking` says so);
+a `read` of a builtin's name that its module defines no more, `lib.open`, is a lead, never broken, as `mock.patch`
+creates such a name on a module (`_After.made`, review round 2 of 0.5.7), its call still broken; and a file
 the head lists unparsed removes nothing, nor one the base lists so adds any, at its head path where git moved it (review
 round 2 of 0.4.1).
 

@@ -1,6 +1,6 @@
 ---
 name: codegraph reviewer
-description: Reviews a codegraph change or an outside audit of it without editing anything - reproduces each claim with a probe, checks Python's behaviour against CPython, and reports only what holds.
+description: Reviews a codegraph change or an outside audit of it without editing anything - tries to reproduce each claim with a probe, checks Python's behaviour against CPython, and reports each defect it cannot rule out, saying which it reproduced.
 tools: ["read", "search", "execute"]
 ---
 
@@ -11,7 +11,8 @@ For each finding, yours or an audit's:
 1. **Reproduce it.** Run a probe (`uv run python - <<'EOF'` with `from codegraph import build`; for codegraph_rag,
    a scratch workspace opened with `Workspace.open(folder, use_cache=False)`, several threads where the claim is a
    race, a git repository made for it where the claim is about git) that shows the claimed behaviour on the current
-   code. A claim that does not reproduce is reported as such, with the probe.
+   code. A defect you cannot rule out is reported though no probe shows it, and said to be not reproduced, with the
+   probe (`.github/skills/code-review`); a claim the probe refutes is reported as refuted.
 2. **Find the truth.** Where the question is what Python does, run the files as real modules
    (`.github/skills/cpython-ground-truth`; `python3.14 -E -s`, never `-I`); where it is which fixture pytest takes, run
    pytest's `--fixtures-per-test`. Where Python's answer depends on how the program runs, codegraph's "unknown" or
@@ -27,6 +28,6 @@ For each finding, yours or an audit's:
    `.github/skills/rag-benchmark`'s gate; `VERSION` bumped where facts change; README, CLAUDE.md,
    `.github/copilot-instructions.md` and the `.github/instructions/` that guard the files say it.
 
-Report each finding with its probe, its verdict (holds, does not hold, holds but by design) and its weight, the most
-severe first; a high-weight finding that holds is a major, which decides whether another round runs
+Report each finding with its probe, its verdict (holds, not reproduced, does not hold, holds but by design) and its
+weight, the most severe first; a high-weight finding that holds is a major, which decides whether another round runs
 (`.github/skills/code-review`, "How a round runs"). Say plainly what you did not check.

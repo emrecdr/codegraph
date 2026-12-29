@@ -36,6 +36,7 @@ from .syspath import PathEdit, path_edits
 # the second.
 from .uses import (
     EXPRESSION,
+    WRITING,
     RawFixture,
     RawRequest,
     RawType,
@@ -83,24 +84,19 @@ _TOO_MANY = "not parsed: a notebook with more lines IPython runs than are set as
 #: Why a file that parses is listed unparsed all the same: its reading after the parse passed the stack or the memory
 #: (`facts_of`), said as the parser's own `RecursionError` is (`_parse`).
 _TOO_DEEP = "too deeply nested to read"
-#: What a module's text names where it may bind names at its top by no statement read (`FileFacts.dynamic`): a write
-#: to its own globals, and enum's `global_enum` and `_convert_`, which write a class's members into the module by its
-#: name (CPython 3.14: `re`'s flags, `signal`'s, `socket`'s, `ssl`'s and `calendar`'s constants). Each a name of its
-#: own, never inside a longer one nor another object's method (`_try_to_convert_date`, `self.source_vars()`,
-#: `db.exec(...)`: adk-review's planted changes, amb #1589, an import of a name such a module lacks went unnamed), but
-#: `builtins`' and `sys` under another name (`_sys.modules`). A text that gives `builtins` or one of the four another
-#: name, `import builtins as b`, `_exec = exec`, may write by it (review round 1 of 0.5.7, CPython 3.14). What stands
-#: before a name is looked at once the name is found: a pattern that starts by looking behind tries every character, a
-#: tenth of site-packages' build (measured for 0.5.7). A limit, named: a helper elsewhere that writes a module's names
-#: by its `__name__` otherwise is not read.
-_DYNAMIC = re.compile(
-    "|".join(
-        rf"{one}(?:(?<![\w.]{one})|(?<=\bbuiltins\.{one}))"
-        for one in (r"globals\(\)", r"vars\(\)", r"locals\(\)", r"exec\(")
-    )
-    + r"|sys\.modules\b|global_enum\b(?<!\wglobal_enum)|_convert_\b(?<!\w_convert_)"
-    + r"|builtins as\b|= *(?:globals|vars|locals|exec)\b(?!\()"
-)
+#: What a module's text names where it may bind names at its top by no statement read (`FileFacts.dynamic`), beside the
+#: builtins its code reads (`uses.WRITING`): `sys.modules`, `sys` under another name too, and enum's `global_enum` and
+#: `_convert_`, which write a class's members into the module by its name (CPython 3.14: `re`'s flags, `signal`'s,
+#: `socket`'s, `ssl`'s and `calendar`'s constants), each a name of its own, never inside a longer one
+#: (`_try_to_convert_date`: adk-review's planted changes, amb #1589, an import of a name such a module lacks went
+#: unnamed). What stands before a name is looked at once the name is found: a pattern that starts by looking behind
+#: tries every character, a tenth of site-packages' build (measured for 0.5.7). A limit, named: a helper elsewhere that
+#: writes a module's names by its `__name__` otherwise is not read.
+_DYNAMIC = re.compile(r"sys\.modules\b|global_enum\b(?<!\wglobal_enum)|_convert_\b(?<!\w_convert_)")
+#: One of `uses.WRITING`, looked for in a text that names the module `builtins`, which may give it in any way:
+#: `builtins.exec`, `from builtins import exec as run`, `getattr(builtins, "exec")`, `__builtins__`.
+_BUILTINS = re.compile(r"\b(?:builtins|__builtins__)\b")
+_WRITING = re.compile(rf"\b(?:{'|'.join(sorted(WRITING))})\b")
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,10 +227,12 @@ def _facts(path: str, text: str, tree: ast.Module) -> FileFacts:
     held = (tuple(walker.symbols.values()), tuple(walker.imports), tuple(walker.bases), walker.exports)
     extends = stem_of(path) == "__init__" and ("__path__" in text or "declare_namespace" in text)
     edits = path_edits(path, tree) if "sys.path" in text else ()
-    used, typed, loose = walk(tree)
+    used, typed, loose, writes = walk(tree)
     uses = _by_definitions(used, walker.symbols, unique=True)
     pytest = "fixture" in text or "def test" in text or "parametrize" in text
-    dynamic = _DYNAMIC.search(text) is not None
+    dynamic = writes or bool(
+        _DYNAMIC.search(text) or ("builtins" in text and _BUILTINS.search(text) and _WRITING.search(text))
+    )
     fixtures, requests, values, passed = pytest_facts(tree) if pytest else ([], [], [], [])
     return FileFacts(
         File(path, test=False, parsed=True, main=main),

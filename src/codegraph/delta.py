@@ -63,7 +63,9 @@ one broken, every answer "at least" (`head.unparsed()`), nor one the base lists 
 where git moved it (review round 2 of 0.4.1). A limit: the broken-import rule reads the two graphs alone, so a module
 that binds the name through `globals()`, `exec(`, `sys.modules`, a function's `global` or a dunder, which link's guard
 reads from the files' facts for `missing` (codegraph 0.5.0), its definition removed, is read as breaking an import of
-it, and so is one whose loop's target stands in for an import that broke.
+it, and so is one whose loop's target stands in for an import that broke. Two more: an import a `try:` around it catches
+is listed as any other, as no graph says that one does, and so is one under `if TYPE_CHECKING:`, which Python never runs
+and a type checker fails on, `Import.type_checking` saying so (review round 2 of 0.5.7).
 
 Since codegraph 0.5.0 (amb #1247, #1249, #1251, #1252, #1248): the head's calls that cannot run what they reach
 (`misfits`, `_Fits`), each signed definition's parameters (`Symbol.params`) against the call's arguments
@@ -87,6 +89,7 @@ from itertools import chain
 from pathlib import PurePosixPath
 
 from .model import _EVERY_CLASS, _MAKER_MARKS, _STDLIB, LOCALS, Graph, Import, Symbol, Use, _file_of, _owner
+from .uses import BUILTIN
 
 
 @dataclass(frozen=True, slots=True, order=True)
@@ -291,16 +294,27 @@ class _After:
 
     def verdict(self, now: Use | Import, lost: str, *, definition: bool) -> str:
         """Where the head's record goes, its base having reached `lost`, gone: nowhere (`""`) where it may reach
-        something in its place (`nothing`); else a lead (`"lead"`) where the name may be bound after all, by a module's
-        `__getattr__` (`asked`), or by a star import (`starred`), or, for an import asked of such a module, listed apart
-        (`"ambiguous"`); else `"broken"`."""
+        something in its place (`nothing`); else a lead (`"lead"`), a use alone, where the name may be bound after all,
+        by a module's `__getattr__` (`asked`), by a star import (`starred`) or by the patch the use may be (`made`);
+        else `"broken"`."""
         if not self.nothing(now, lost, definition=definition):
             return ""
-        if self.asked(now, lost, definition=definition):
-            return "ambiguous" if isinstance(now, Import) else "lead"
-        return "lead" if self.starred(now, lost, definition=definition) else "broken"
+        if isinstance(now, Import):
+            return "broken"
+        may = self.asked(now, lost, definition=definition) or self.starred(now, lost, definition=definition)
+        return "lead" if may or self.made(now) else "broken"
 
-    def asked(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
+    @staticmethod
+    def made(now: Use) -> bool:
+        """Whether a use that reaches nothing may be a patch that makes the name it lost: `mock.patch("lib.open")`
+        creates a builtin's name on a module that lacks it (CPython 3.14), and `hasattr(lib, "open")` answers False.
+        A graph keeps each as the read it is, as it keeps `lib.open`, which raises, so none is broken (review round 2 of
+        0.5.7: once lib.py defined its own `open` no more, each patch of it was). Never a call, a bare `open`, which an
+        import that fails bound, nor an object's member, `repo.filter`, `unresolved`, which no patch makes."""
+        _, dotted, name = now.name.rpartition(".")
+        return now.kind == "read" and now.status == "local" and bool(dotted) and name in BUILTIN
+
+    def asked(self, now: Use, lost: str, *, definition: bool) -> bool:
         """Whether the head's use, reaching nothing, reads its name from outside the module `lost` was looked up in, at
         its head path (`_forms`), which holds its own `__getattr__` (`late`): Python asks it for a name the module
         binds no way, read as the module's attribute, `m.old()`, the use reaching only the module, or through an import
@@ -309,7 +323,7 @@ class _After:
         name read inside the module never asks it, a bare `old()` (NameError), nor an object's attribute, `self.go()`
         (AttributeError): broken (review round 3 of 0.4.1, CPython 3.14)."""
         held = _looked_up_in(lost, definition=definition)
-        if held is None or isinstance(now, Import):
+        if held is None:
             return False
         modules = {one for one in self._forms(held[0]) if self.late(one)}
         if now.status == "local":
@@ -355,17 +369,17 @@ class _After:
         kind = self.ids.get(now.user_id)
         return not now.user or kind in ("function", "method") or (kind == "variable" and "." not in now.user)
 
-    def starred(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
+    def starred(self, now: Use, lost: str, *, definition: bool) -> bool:
         """Whether the head's use, reaching nothing, is in a file where a star import may bind any name (`_open`), and
         its written name starts with the name of the module's top `lost` was bound by, the first part of a definition's
         qualified name (`join`, `Box.make`): looked up there, it may be that module's, so a lead, never a break. A star
         binds names at the module's top alone, never an object's attribute: `self.go()`, `go` renamed, raises
         AttributeError as it does without one, and stays broken (review round 2 of 0.4.1, CPython 3.14). A limit: a
         class body's name, looked up in the class and then at the module's top, is broken where the star may bind it.
-        An import's module is no name a star binds. A class a function made (`outer.<locals>.Local.n`) is bound by its
+        A class a function made (`outer.<locals>.Local.n`) is bound by its
         name in the function, which no star binds: only once the head's function binds it no more is the name read at
         the module's top (`_at_top`; codegraph 0.5.0, item 5, CPython 3.14)."""
-        if not (isinstance(now, Use) and now.status == "unresolved" and now.path in self.open):
+        if now.status != "unresolved" or now.path not in self.open:
             return False
         return not definition or now.name.partition(".")[0] == self._at_top(lost)
 
@@ -572,11 +586,12 @@ def _unbound(
     list."""
     asking: dict[Import, tuple[Import, bool]] = {}  # each head import once, the first pair's
     for was, now in pairs:
-        asks = now.status in ("local", "missing") and not now.symbol and now.name != "*" and _asks(now)
-        if asks and was.status == "local":  # with whether the base read what the name was
-            asking.setdefault(now, (was, bool(was.symbol) or not _asks(was)))
+        asks = now.status in ("local", "missing") and not now.symbol and now.name != "*"
+        if asks and was.status == "local" and _asks(now, was):
+            # with whether the base read what the name was, a module it may be the submodule of among them
+            asking.setdefault(now, (was, bool(was.symbol) or not _asked(was)))
     gone = {now: lost for now, (was, found) in asking.items() if found and (lost := after.lost(was))}
-    names = _Names(((now.target, now.name) for now in asking), told, gone, after)
+    names = _Names(asking, told, gone, after)
     broken, answered = [], []
     for now, (was, found) in asking.items():
         asked = now.target, now.name
@@ -596,18 +611,20 @@ class _Names:
     a definition, a module or a file outside. `lost`, what an import that bound the name lost, broken before (`told`) or
     one that asks for what is gone (`gone`). `starred`, those a star of `told` may have bound, which says so only of a
     name the base found: what a loop binds, or `__name__`, was never the star's (CPython 3.14). `late`, those a module's
-    `__getattr__` may answer. `from . import sub` asks its own package, which asks itself: nothing binds it."""
+    `__getattr__` may answer, one whose own import of the name breaks among them: it runs where a `try:` catches that
+    import, which no graph says (review round 2 of 0.5.7), and raises itself where none does. `from . import sub` asks
+    its own package, which asks itself: nothing binds it."""
 
     def __init__(
-        self, asked: Iterable[tuple[str, str]], told: Mapping[Import, str], gone: Mapping[Import, str], after: _After
+        self, asking: Mapping[Import, object], told: Mapping[Import, str], gone: Mapping[Import, str], after: _After
     ) -> None:
-        self.told, self.gone, self.after = told, gone, after
+        self.asking, self.told, self.gone, self.after = asking, told, gone, after
         self.askers: dict[tuple[str, str], list[tuple[str, str]]] = {}
         self.bound: dict[tuple[str, str], str] = {}
         self.lost: dict[tuple[str, str], str] = {}
         self.starred: dict[tuple[str, str], str] = {}
         self.late: dict[tuple[str, str], str] = {}
-        stack = list(dict.fromkeys(asked))
+        stack = list(dict.fromkeys((one.target, one.name) for one in asking))
         self.askers.update((one, []) for one in stack)
         while stack:
             stack += self._ask(stack.pop())
@@ -629,7 +646,7 @@ class _Names:
                 if one.name == "*":
                     self.starred[asked] = module
                 continue
-            if one.symbol or one.status not in ("local", "missing") or not _asks(one):
+            if one.symbol or one.status not in ("local", "missing") or not (one in self.asking or _asked(one)):
                 self.bound[asked] = module
                 continue
             if one in self.gone:
@@ -652,11 +669,12 @@ class _Names:
                     stack.append(asker)
 
 
-def _asks(one: Import) -> bool:
+def _asked(one: Import) -> bool | None:
     """Whether an import of a name, or a star import, reached the file of the module it names, asked for the name,
     never that package's submodule of the name nor a module the name was bound to: `from pkg import mod` reaches
-    `pkg/mod.py`, which is asked for nothing (review round 1 of 0.5.7: it was asked for `mod`). Of an absolute import
-    whose names repeat, `from x import x` reaching `x/x.py`, the submodule."""
+    `pkg/mod.py`, which is asked for nothing (review round 1 of 0.5.7: it was asked for `mod`). An absolute import whose
+    names repeat, `from x import x` reaching `x/x.py`, may be either by its path (review round 2 of 0.5.7: a module or
+    a package in a folder of its name, `tab/tab/__init__.py`, was never asked): None."""
     if not one.name:
         return False
     written = one.module.lstrip(".")
@@ -666,16 +684,29 @@ def _asks(one: Import) -> bool:
     if level:
         above = PurePosixPath(one.path).parents
         return level <= len(above) and module == above[level - 1].joinpath(*parts)
-    return module.parts[-len(parts) :] == parts and module.parts[-len(parts) - 1 :] != (*parts, one.name)
+    held, asked = module.parts, len(module.parts) - len(parts)
+    if held[asked:] != parts or held[asked - 1 :] != (*parts, one.name):
+        return held[asked:] == parts
+    return None
+
+
+def _asks(now: Import, was: Import) -> bool:
+    """Whether the head's import asked the module it reached for the name (`_asked`). Where its path leaves that open,
+    only where the base's record `was` left it open too and found the name in the module: both run from one folder. Else
+    it may be the submodule, never guessed: `x` a namespace package once `x/__init__.py` alone is gone, or once `x.py`
+    became `x/x.py`."""
+    if (asked := _asked(now)) is None:
+        return bool(was.symbol) and _asked(was) is None
+    return asked
 
 
 def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
     pairs: Iterable[tuple[R, R]], after: _After, make: Callable[[R, R, str], B]
 ) -> tuple[list[B], list[B], list[R]]:
     """The broken records among `pairs`, each head record once, the first pair's, and apart, the ambiguous: a base
-    `ambiguous` with a candidate gone, once a candidate; a base reaching `lost`, gone, whose head is `ambiguous`, or an
-    import a module's `__getattr__` may answer; and the head's uses a star import or a module's `__getattr__` may bind
-    in place of `lost`, leads (`_After.verdict`). An annotation Python never evaluates is none of them
+    `ambiguous` with a candidate gone, once a candidate, and a base reaching `lost`, gone, whose head is `ambiguous`;
+    and the head's uses whose name something else may bind in place of `lost`, leads (`_After.verdict`). An import of a
+    name a module here binds no way is `_unbound`'s. An annotation Python never evaluates is none of them
     (`_After.unevaluated`)."""
     broken: list[B] = []
     ambiguous: list[B] = []
@@ -698,7 +729,7 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
             if verdict == "lead":
                 leads.append(now)
             else:
-                (broken if verdict == "broken" else ambiguous).append(make(was, now, lost))
+                broken.append(make(was, now, lost))
     return broken, ambiguous, leads
 
 

@@ -5424,16 +5424,29 @@
     },
     {
       "name": "a with over super() runs no method of a base, and one over the object itself runs its class's",
-      "from": "codegraph 0.5.7's review round 1 (2026-12-25), which asked for a case of each changed answer beside its unit test; against CPython 3.14: `Sub().go()` raises TypeError, as Python looks `__enter__` up on the type of the object and `super` holds none; `Sub().run()` runs Base's two. No real call named",
+      "from": "codegraph 0.5.7's review round 1 (2026-12-25), which asked for a case of each changed answer beside its unit test; against CPython 3.14: `Sub().go()` raises TypeError, as Python looks `__enter__` up on the type of the object and `super` holds none; `Sub().run()` runs Base's two",
       "files": {
         "use.py": "class Base:\n    def __enter__(self): return self\n    def __exit__(self, *a): pass\n\n\nclass Sub(Base):\n    def go(self):\n        with super(): pass\n\n    def run(self):\n        with self: pass\n"
       },
-      "callees": {
-        "use.py::Sub.go": [],
-        "use.py::Sub.run": [
-          "use.py::Base.__enter__",
-          "use.py::Base.__exit__"
-        ]
+      "reads": {
+        "use.py::Sub.go": {
+          "super().__enter__": [],
+          "super().__exit__": []
+        },
+        "use.py::Sub.run": {
+          "self.__enter__": [
+            [
+              "local",
+              "use.py::Base.__enter__"
+            ]
+          ],
+          "self.__exit__": [
+            [
+              "local",
+              "use.py::Base.__exit__"
+            ]
+          ]
+        }
       }
     },
     {
@@ -5489,32 +5502,45 @@
     },
     {
       "name": "a function's import statement written over two lines binds its package once, so an object made through it has its class",
-      "from": "codegraph 0.5.7's review round 1 (2026-12-25), which asked for a case of each changed answer beside its unit test; against CPython 3.14: `use()` runs Repo.save. No real call named",
+      "from": "codegraph 0.5.7's review round 1 (2026-12-25), which asked for a case of each changed answer beside its unit test; against CPython 3.14: `use()` runs Repo.save",
       "files": {
         "p/__init__.py": "",
         "p/a.py": "class Repo:\n    def save(self): return 'saved'\n",
         "p/b.py": "",
         "m.py": "def use():\n    import p.a, \\\n        p.b\n    r = p.a.Repo()\n    return r.save()\n"
       },
-      "callees": {
-        "m.py::use": [
-          "p/a.py::Repo",
-          "p/a.py::Repo.save"
-        ]
+      "reads": {
+        "m.py::use": {
+          "p.a.Repo": [
+            [
+              "local",
+              "p/a.py::Repo"
+            ]
+          ],
+          "r.save": [
+            [
+              "local",
+              "p/a.py::Repo.save"
+            ]
+          ]
+        }
       }
     },
     {
-      "name": "an import of a name its module lacks is missing beside a method and a longer name that hold a builtin's, never where the module writes its globals by builtins under another name",
-      "from": "adk-review's planted changes, amb #1589 (`from click.types import nope`, beside `_try_to_convert_date`), and codegraph 0.5.7's review round 1, against CPython 3.14: use.py raises ImportError and late.py runs",
+      "name": "an import of a name its module lacks is missing beside a method, a longer name and a parameter that hold a builtin's, never where the module writes its globals by the builtin under another name",
+      "from": "adk-review's planted changes, amb #1589 (`from click.types import nope`, beside `_try_to_convert_date`), and codegraph 0.5.7's review rounds 1 and 2, against CPython 3.14: use.py raises ImportError; late.py and later.py run",
       "files": {
-        "lib.py": "def _try_to_convert_date(x): return x\n\n\ndef run(db): return db.exec('select 1')\n",
+        "lib.py": "def _try_to_convert_date(x): return x\n\n\ndef run(db): return db.exec('select 1')\n\n\nclass Held:\n    def __init__(self, vars): self.vars = vars\n",
         "bound.py": "import builtins as b\n\nb.exec('gone = 1')\n",
+        "other.py": "from builtins import exec as run\n\nrun('gone = 1')\n",
         "use.py": "from lib import run\n",
-        "late.py": "import bound\n"
+        "late.py": "import bound\n",
+        "later.py": "import other\n"
       },
       "head": {
         "use.py": "from lib import gone, run\n",
-        "late.py": "from bound import gone\n"
+        "late.py": "from bound import gone\n",
+        "later.py": "from other import gone\n"
       },
       "broken": {
         "uses": [],
@@ -5653,6 +5679,96 @@
         "ambiguous": [],
         "possibly": [],
         "missing_imports": []
+      }
+    },
+    {
+      "name": "a module in a folder of its name that loses a name breaks an import of it, and each behind that; a submodule named as its package is asked for nothing",
+      "from": "codegraph 0.5.7's review round 2, against CPython 3.14: tab/run.py and tab/far.py, each run from tab/, raise ImportError; use.py runs, as `from x import x` gives the submodule x/x.py, whose own import is guarded",
+      "files": {
+        "tab/tab/__init__.py": "def tab(): pass\n",
+        "tab/run.py": "from tab import tab\n",
+        "tab/far.py": "from run import tab\n",
+        "core.py": "def x(): pass\n",
+        "x/__init__.py": "",
+        "x/x.py": "try:\n    from core import x\nexcept ImportError:\n    pass\n",
+        "use.py": "from x import x\n"
+      },
+      "head": {
+        "tab/tab/__init__.py": "def tab2(): pass\n",
+        "core.py": ""
+      },
+      "broken": {
+        "uses": [],
+        "imports": [
+          [
+            "tab/far.py",
+            "run",
+            "tab",
+            "tab",
+            "tab/tab/__init__.py::tab"
+          ],
+          [
+            "tab/run.py",
+            "tab",
+            "tab",
+            "tab",
+            "tab/tab/__init__.py::tab"
+          ],
+          [
+            "x/x.py",
+            "core",
+            "x",
+            "x",
+            "core.py::x"
+          ]
+        ],
+        "ambiguous": [],
+        "possibly": [],
+        "missing_imports": []
+      }
+    },
+    {
+      "name": "a module's own open removed breaks a call of it, never a patch of it, which creates a builtin's name",
+      "from": "codegraph 0.5.7's review round 2, against CPython 3.14 and pytest 9.2: `mock.patch` creates a builtin's name on a module that lacks it, so test_patch passes, and test_call raises AttributeError",
+      "files": {
+        "lib.py": "def open(): pass\n",
+        "test_lib.py": "import lib\nfrom unittest import mock\n\n\ndef test_patch():\n    with mock.patch('lib.open'): pass\n    with mock.patch.object(lib, 'open'): pass\n    assert not hasattr(lib, 'open') or lib\n\n\ndef test_call(): lib.open()\n"
+      },
+      "head": {
+        "lib.py": ""
+      },
+      "broken": {
+        "uses": [
+          [
+            "test_lib.py",
+            "test_call",
+            "lib.open",
+            "call",
+            "lib.py::open"
+          ]
+        ],
+        "imports": [],
+        "ambiguous": [],
+        "possibly": [
+          [
+            "test_lib.py",
+            "test_patch",
+            "lib.open",
+            6
+          ],
+          [
+            "test_lib.py",
+            "test_patch",
+            "lib.open",
+            7
+          ],
+          [
+            "test_lib.py",
+            "test_patch",
+            "lib.open",
+            8
+          ]
+        ]
       }
     }
   ]

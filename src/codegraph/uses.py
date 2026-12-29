@@ -105,6 +105,9 @@ SHARED = 32
 #: How a base or a callee that is no name is written: a base that is a call by its callee's name, `namedtuple()`
 #: (`extract._base_written`); anything else by this, `extract.EXPRESSION` too.
 EXPRESSION = "<expression>"
+#: The builtins that may bind a name in the module whose code reads them, by no statement: `exec`, and those that give
+#: the module's own dictionary (`_Walk._writes`).
+WRITING = frozenset({"exec", "globals", "locals", "vars"})
 #: The names every module holds that no statement binds: Python's builtins, and the module's own attributes.
 BUILTIN = frozenset(dir(builtins)) | {
     "__annotate__",
@@ -324,6 +327,8 @@ class _Walk:
         #: The names a function declares `global` and binds: the module's, once the function runs (`walk`).
         self.modules: dict[str, tuple[str, ...]] = {}
         self.stars = False
+        #: Whether the code reads a builtin that may bind the module's names (`_writes`).
+        self.writes = False
         #: The names the module's top binds to a `fixture(...)` call given no function (`_fixture_call`): a decorator of
         #: such a name makes a fixture (`_fixture`), as pytest_facts' `_marks` reads it.
         self.stored: set[str] = set()
@@ -426,8 +431,25 @@ class _Walk:
             if (one := resolve[tag](*rest)) is not None
         ]
         self.types = self._types()
+        self.writes = self._writes()
         self._release()
         return list(dict.fromkeys([*found, *self.uses]))
+
+    def _writes(self) -> bool:
+        """Whether the code reads a builtin that may write its module's names (`WRITING`), called, or kept or passed on
+        under another name: by Python's scopes, never a function's parameter or local of the name, nor an object's
+        member, `self.vars`, `db.exec(...)`; `vars(o)` gives an object's names, not the module's. Read by a pattern over
+        the text, two reviews of 0.5.7 in a row found a way to the builtin it lacked (`_exec = exec`, then `from
+        builtins import exec as _exec`), each calling an import CPython runs `missing`, and the second `self.vars =
+        vars`, a parameter's, read as one."""
+        held = self.named
+        for at, chain in enumerate(held[1::8]):
+            if chain[0] not in WRITING or self._where(held[at * 8], chain[0], held[at * 8 + 2])[0] != "module":
+                continue
+            given = held[at * 8 + 6] and at * 8 in self.shapes and self.shapes[at * 8][0]
+            if not given or chain[0] == "exec":
+                return True
+        return False
 
     def _types(self) -> list[RawType]:
         """The class each value a definition is given is of (`given`): a class body's name's, and an attribute's a
@@ -471,7 +493,8 @@ class _Walk:
         member could be read on is no evidence (`_gives_none`). A name something else binds too (`valued`: `make =
         other`) is of a class not known, a fixture's value too, as what the code calls is then no `def`'s to say (the
         simplify pass of 0.5.6: `make().go()` read `A.go` where CPython runs `B.go`); so is `make = cache(make)`, a
-        limit."""
+        limit, and so is a name its body declares beside the `def`, `make: object`, a limit too (four in the standard
+        library's tests, none in site-packages, adk-spec, adk-review or codegraph, measured for 0.5.7)."""
         valued = qualname in self.valued
         if len(defined) == 1 and not valued:  # as most are
             return self._returned(*defined[0], qualname)
@@ -1711,14 +1734,15 @@ class _Walk:
         return "module", self.module
 
 
-def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType], tuple[str, ...]]:
+def walk(tree: ast.Module) -> tuple[list[RawUse], list[RawType], tuple[str, ...], bool]:
     """The uses of a parsed file, each by the definition whose code it stands in, the classes its definitions' values
-    are of (`RawType`), and the names the module's top binds only as its code runs, sorted (`FileFacts.loose`): a
+    are of (`RawType`), the names the module's top binds only as its code runs, sorted (`FileFacts.loose`): a
     loop's, a `with`'s, an exception's, a match capture's or a walrus's target, and a name a function or a class body
-    (review round 3 of 0.5.0) declares `global` and binds, none by a definition, an assignment or an import."""
+    (review round 3 of 0.5.0) declares `global` and binds, none by a definition, an assignment or an import; and
+    whether its code reads a builtin that may bind others (`_Walk._writes`, `FileFacts.dynamic`)."""
     walker = _Walk()
     found = walker.walk(tree)
-    return found, walker.types, tuple(sorted(walker.loose))
+    return found, walker.types, tuple(sorted(walker.loose)), walker.writes
 
 
 #: What `_Walk._classed` gives where no binding's class, nor several, is read: no `RawUse`, and never one a walk makes.

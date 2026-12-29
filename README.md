@@ -256,14 +256,14 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   `type_checking` under `TYPE_CHECKING`; or `missing` (0.5.0): `from m import name` where m is a file here that binds
   `name` no way, so Python runs m and raises ImportError, `target` m's file and no `symbol`, its importers counting it
   as before. Never where m may bind the name otherwise: a star import, its own `__getattr__`, defined or imported, a
-  folder of the name, a write to its globals (`globals()`, `vars()`, `exec(`, `sys.modules`, enum's `global_enum` and
-  `_convert_` named in its text, each as a name of its own: `_try_to_convert_date` and `db.exec(...)` are none, 0.5.7; or
-  `builtins` or one of the four given another name),
-  a loop's, a `with`'s, an exception's, a match capture's or a walrus's target at its top, a function's or a class
-  body's `global` of the name, or a dunder (`__file__`); never where m may answer more than its file holds, a package's
-  `__init__.py` (Python then tries the name as its submodule, which a compiled or generated file the caller does not
-  list may be) or a stub, `.pyi`; and never under `TYPE_CHECKING` (review round 1 of 0.5.0: so the standard library's,
-  site-packages' and adk-spec's imports read `missing` before, each of a package's name, are not).
+  folder of the name, a write to its globals (its code reads the builtin `globals`, `vars()`, `locals` or `exec`, called
+  or kept under another name, or its text names one of them beside `builtins`, or `sys.modules`, enum's `global_enum` or
+  `_convert_`: `_try_to_convert_date`, `db.exec(...)` and a parameter named `vars` are none, 0.5.7), a loop's, a
+  `with`'s, an exception's, a match capture's or a walrus's target at its top, a function's or a class body's `global`
+  of the name, or a dunder (`__file__`); never where m may answer more than its file holds, a package's `__init__.py`
+  (Python then tries the name as its submodule, which a compiled or generated file the caller does not list may be) or a
+  stub, `.pyi`; and never under `TYPE_CHECKING` (review round 1 of 0.5.0: so the standard library's, site-packages' and
+  adk-spec's imports read `missing` before, each of a package's name, are not).
 - `Inherit(symbol, line, base, target)`: a class's base as written (`namedtuple()` for a call, `<expression>` for
   anything else no name writes), `target` its definition's id where resolved.
 - `Covers(test, target, via)`: a test file that reaches a file, `via` `imports` or `name` (`test_x.py` for `x.py`).
@@ -419,9 +419,10 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   `from pkg import folder` run, and are listed all the same. A name asked for by `hasattr(m, "old")`, or read by
   `getattr(m, "old", default)`, is no use once it is gone, so never broken (0.5.6); called on the spot, `getattr(m, "old", default)()`, it is listed
   as `m.old()` is, a limit. Another limit, named: an import a `try:` around it catches (`except ImportError:`) is listed
-  as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does. A use
-  of a member of a class the change removes, gone at its head path too, is none where a class at the head defines a
-  member of that name, or the removed class had a base outside, which may: the class renamed, an object of it still
+  as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does. So is
+  one under `if TYPE_CHECKING:`, which Python never runs, but on which a type checker fails; its `type_checking` says
+  so. A use of a member of a class the change removes, gone at its head path too, is none where a class at the head
+  defines a member of that name, or the removed class had a base outside, which may: the class renamed, an object of it still
   holds its members, and the class's own name, where it is read (its import, a call, a class body's annotation), is the
   break; such a use is a lead where `possible_callers` holds it. Where no class may hold the member, the use stays
   broken: `Workspace` renamed and its `graphs` removed at once leaves `w.graphs()` raising AttributeError. So does a
@@ -443,7 +444,9 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   name the star may bind is so, the first of the use's written name: a star binds no object's attribute, so `self.go()`,
   `go` renamed, stays broken (AttributeError). And each use read from outside a module whose own `__getattr__` may
   answer the name it lost, `m.old()` or `old()` bound by `from m import old`, as `calendar.January` still answers after
-  its rename to `JANUARY`; a bare `old()` inside that module never asks it, and stays broken (NameError).
+  its rename to `JANUARY`; a bare `old()` inside that module never asks it, and stays broken (NameError). And each read
+  of a builtin's name that its module defines no more, `lib.open`, as `mock.patch("lib.open")` creates such a name on a
+  module (0.5.7); a call of it, `lib.open()`, is broken.
 - `misfits` (0.5.0): `Misfit(use, symbol, why, name)`, each head call whose arguments no signed definition it may run
   takes (`Symbol.params`), so CPython raises TypeError: `use` the head's call, `symbol` the definition it misfits (a
   function, a method, a plain class's `__init__` or `__new__`, the class itself where Python makes its `__init__` or

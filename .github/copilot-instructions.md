@@ -144,8 +144,8 @@ delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181)
 compares two graphs of one
 repository, before and after a change, pure and outside the stored graph (`SCHEMA` holds): `removed` and `added` by id;
 uses and imports matched by what they are, lines ignored (an import's `line` its imported name's own, 0.5.6; one a
-`try:` around it catches listed as any other, a limit, amb #1585), a moved file at its head path where the caller's
-`moved` says
+`try:` around it catches, or one under `if TYPE_CHECKING:`, listed as any other, a limit, amb #1585), a moved file at
+its head path where the caller's `moved` says
 so (git's rename detection, amb #1182), a base read the head lacks paired with the head's call written the same (a call
 past a definition is a read and a call), broken where the base reached what the head holds no more and the head reaches
 nothing in its place (`unresolved`, `external` for an import alone, as a use outside is bound by an import of a module
@@ -158,7 +158,8 @@ whatever module what it lost stood in (`delta._unbound`, `_Names`, `_asks`, one 
 #1589): broken where that module may bind the name no way as it runs, each import and star that would bind it broken or
 asking its own module in turn, so through every module that passes it on or drops it with the definition; never where a
 definition, a fallback, another import, or a package's submodule or folder answers, nor for a name only a broken star
-may have brought that the base did not find, nor the submodule itself; one a module's `__getattr__` on the way may
+may have brought that the base did not find, nor the submodule itself (`from x import x` reaching `x/x.py` asks it only
+where the base found the name there, `_asks`); one a module's `__getattr__` on the way may
 answer in `ambiguous`; limits: an import behind one whose name a module only dropped, the definition still standing, a
 use through a module that passed the name on, `pkg.old()`, and `import pkg` and `from pkg import folder`,
 `pkg/__init__.py` alone removed, listed though they run, `pkg` a namespace package (amb #1618); `ambiguous` apart;
@@ -168,7 +169,8 @@ star binds names in; review round 1 of 0.4.1), its written name starting with th
 binds no attribute: `self.go()` stays broken, review round 2 of 0.4.1; nor a function's local: a class a function made
 is lost by its name there only once the head's function binds it no more, `_After._at_top`, codegraph 0.5.0); where
 the module it lost was looked up in holds its own `__getattr__` (PEP 562), an import of the name from outside it goes in
-`ambiguous` and a use read so in `possibly_broken`, a bare name inside the module, which never asks it, still broken
+`ambiguous` and a use read so in `possibly_broken`, as is a `read` of a builtin's name its module defines no more, which
+`mock.patch` creates (`_After.made`), a bare name inside the module, which never asks it, still broken
 (`_After.asked`, review round 3 of
 0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a class the change
 removes (gone at its head path too) where a class at the head defines a member of that name or the removed class had a
@@ -233,11 +235,11 @@ a field under a statement, an annotation or keyword not read, a call default tha
 end) come from uses.py (`_arguments`, `_Shape`, kept by place in the walk's loads), so two calls of one name on one
 line are two records. The status `missing`: `from m import name` where m is a file here that binds the name no way by
 diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
-`FileFacts.dynamic`, a text naming `globals()`, `vars()`, `locals()`, `exec(`, `sys.modules`, enum's `global_enum` or
-`_convert_`, each a name of its own, never inside a longer one nor another object's method (0.5.7), or a text that gives
-`builtins` or one of the four another name, `FileFacts.loose`, the names its top binds only as its code runs, a loop's,
-a `with`'s, an exception's, a match capture's or a walrus's target and a function's or a class body's `global`, an imported `__getattr__`, or a
-dunder); never where m
+`FileFacts.dynamic`, code that reads the builtin `globals`, `vars()`, `locals` or `exec`, called or kept under another
+name, by Python's scopes (`uses._Walk._writes`, 0.5.7), a text naming one of the four beside `builtins`, or
+`sys.modules`, enum's `global_enum` or `_convert_`, none inside a longer name, `FileFacts.loose`, the names its top
+binds only as its code runs, a loop's, a `with`'s, an exception's, a match capture's or a walrus's target and a
+function's or a class body's `global`, an imported `__getattr__`, or a dunder); never where m
 is a package's `__init__.py`, whose submodule a file not listed may be, or a stub, `.pyi`; never under
 `TYPE_CHECKING`; `target` m's file and no `symbol`, counted by `importers` (`Import.local`), a use through it `missing`
 too, a base through it unresolved. Measured against CPython 3.14: by `_binds_not` alone about 30 of the standard
