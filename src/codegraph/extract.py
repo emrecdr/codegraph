@@ -85,14 +85,18 @@ _TOO_MANY = "not parsed: a notebook with more lines IPython runs than are set as
 #: (`facts_of`), said as the parser's own `RecursionError` is (`_parse`).
 _TOO_DEEP = "too deeply nested to read"
 #: What a module's text names where it may bind names at its top by no statement read (`FileFacts.dynamic`), beside the
-#: builtins its code reads (`uses.WRITING`): `sys.modules`, `sys` under another name too, and enum's `global_enum` and
+#: builtins its code reads (`uses.WRITING`): `sys.modules`, by another name of either too (`import sys as s`, `from sys
+#: import modules`, review round 3 of 0.5.7), and enum's `global_enum` and
 #: `_convert_`, which write a class's members into the module by its name (CPython 3.14: `re`'s flags, `signal`'s,
 #: `socket`'s, `ssl`'s and `calendar`'s constants), each a name of its own, never inside a longer one
 #: (`_try_to_convert_date`: adk-review's planted changes, amb #1589, an import of a name such a module lacks went
 #: unnamed). What stands before a name is looked at once the name is found: a pattern that starts by looking behind
 #: tries every character, a tenth of site-packages' build (measured for 0.5.7). A limit, named: a helper elsewhere that
 #: writes a module's names by its `__name__` otherwise is not read.
-_DYNAMIC = re.compile(r"sys\.modules\b|global_enum\b(?<!\wglobal_enum)|_convert_\b(?<!\w_convert_)")
+_DYNAMIC = re.compile(
+    r"sys\.modules\b|sys as \w(?s:.*)\.modules\b|from sys import[^\n(]*(?:\([^)]*)?\bmodules\b"
+    r"|global_enum\b(?<!\wglobal_enum)|_convert_\b(?<!\w_convert_)"
+)
 #: One of `uses.WRITING`, looked for in a text that names the module `builtins`, which may give it in any way:
 #: `builtins.exec`, `from builtins import exec as run`, `getattr(builtins, "exec")`, `__builtins__`.
 _BUILTINS = re.compile(r"\b(?:builtins|__builtins__)\b")

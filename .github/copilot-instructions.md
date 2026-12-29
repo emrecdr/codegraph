@@ -144,7 +144,8 @@ delta.py's `diff(base, head) -> Delta` (adk-review, amb #1179-#1181)
 compares two graphs of one
 repository, before and after a change, pure and outside the stored graph (`SCHEMA` holds): `removed` and `added` by id;
 uses and imports matched by what they are, lines ignored (an import's `line` its imported name's own, 0.5.6; one a
-`try:` around it catches, or one under `if TYPE_CHECKING:`, listed as any other, a limit, amb #1585), a moved file at
+`try:` around it catches, or one under `if TYPE_CHECKING:`, asked of its module's imports under it too, listed as any
+other, a limit, amb #1585), a moved file at
 its head path where the caller's `moved` says
 so (git's rename detection, amb #1182), a base read the head lacks paired with the head's call written the same (a call
 past a definition is a read and a call), broken where the base reached what the head holds no more and the head reaches
@@ -159,7 +160,8 @@ whatever module what it lost stood in (`delta._unbound`, `_Names`, `_asks`, one 
 asking its own module in turn, so through every module that passes it on or drops it with the definition; never where a
 definition, a fallback, another import, or a package's submodule or folder answers, nor for a name only a broken star
 may have brought that the base did not find, nor the submodule itself (`from x import x` reaching `x/x.py` asks it only
-where the base found the name there, `_asks`); one a module's `__getattr__` on the way may
+where the base found the name there, `_asks`), nor behind a module that may bind the name only as its code runs, by its
+import's status, and held it no other way at the base (`_Names._left_open`); one a module's `__getattr__` on the way may
 answer in `ambiguous`; limits: an import behind one whose name a module only dropped, the definition still standing, a
 use through a module that passed the name on, `pkg.old()`, and `import pkg` and `from pkg import folder`,
 `pkg/__init__.py` alone removed, listed though they run, `pkg` a namespace package (amb #1618); `ambiguous` apart;
@@ -237,7 +239,8 @@ line are two records. The status `missing`: `from m import name` where m is a fi
 diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (`link._may_bind`: its `__getattr__`,
 `FileFacts.dynamic`, code that reads the builtin `globals`, `vars()`, `locals` or `exec`, called or kept under another
 name, by Python's scopes (`uses._Walk._writes`, 0.5.7), a text naming one of the four beside `builtins`, or
-`sys.modules`, enum's `global_enum` or `_convert_`, none inside a longer name, `FileFacts.loose`, the names its top
+`sys.modules`, by another name of either too, enum's `global_enum` or `_convert_`, none inside a longer name,
+`FileFacts.loose`, the names its top
 binds only as its code runs, a loop's, a `with`'s, an exception's, a match capture's or a walrus's target and a
 function's or a class body's `global`, an imported `__getattr__`, or a dunder); never where m
 is a package's `__init__.py`, whose submodule a file not listed may be, or a stub, `.pyi`; never under

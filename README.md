@@ -257,7 +257,8 @@ A graph holds six kinds of record, each a frozen dataclass, every tuple sorted:
   `name` no way, so Python runs m and raises ImportError, `target` m's file and no `symbol`, its importers counting it
   as before. Never where m may bind the name otherwise: a star import, its own `__getattr__`, defined or imported, a
   folder of the name, a write to its globals (its code reads the builtin `globals`, `vars()`, `locals` or `exec`, called
-  or kept under another name, or its text names one of them beside `builtins`, or `sys.modules`, enum's `global_enum` or
+  or kept under another name, or its text names one of them beside `builtins`, or `sys.modules`, by another name of
+  either too, enum's `global_enum` or
   `_convert_`: `_try_to_convert_date`, `db.exec(...)` and a parameter named `vars` are none, 0.5.7), a loop's, a
   `with`'s, an exception's, a match capture's or a walrus's target at its top, a function's or a class body's `global`
   of the name, or a dunder (`__file__`); never where m may answer more than its file holds, a package's `__init__.py`
@@ -421,7 +422,9 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   as `m.old()` is, a limit. Another limit, named: an import a `try:` around it catches (`except ImportError:`) is listed
   as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does. So is
   one under `if TYPE_CHECKING:`, which Python never runs, but on which a type checker fails; its `type_checking` says
-  so. A use of a member of a class the change removes, gone at its head path too, is none where a class at the head
+  so, and it is in no list where its module still finds the name by an import under `TYPE_CHECKING` too (0.5.7). A use
+  of a member of a class
+  the change removes, gone at its head path too, is none where a class at the head
   defines a member of that name, or the removed class had a base outside, which may: the class renamed, an object of it still
   holds its members, and the class's own name, where it is read (its import, a call, a class body's annotation), is the
   break; such a use is a lead where `possible_callers` holds it. Where no class may hold the member, the use stays
@@ -446,7 +449,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   answer the name it lost, `m.old()` or `old()` bound by `from m import old`, as `calendar.January` still answers after
   its rename to `JANUARY`; a bare `old()` inside that module never asks it, and stays broken (NameError). And each read
   of a builtin's name that its module defines no more, `lib.open`, as `mock.patch("lib.open")` creates such a name on a
-  module (0.5.7); a call of it, `lib.open()`, is broken.
+  module (0.5.7), and no graph tells the patch from a read or from `monkeypatch`'s patch, which raise; a call of it,
+  `lib.open()`, is broken.
 - `misfits` (0.5.0): `Misfit(use, symbol, why, name)`, each head call whose arguments no signed definition it may run
   takes (`Symbol.params`), so CPython raises TypeError: `use` the head's call, `symbol` the definition it misfits (a
   function, a method, a plain class's `__init__` or `__new__`, the class itself where Python makes its `__init__` or
@@ -690,11 +694,13 @@ These shapes hold from one release to the next:
   `Server.handle_exit = ...` of uvicorn's), are not read; `missing` reads a module's names by its own statements and
   text alone, so a helper elsewhere that writes them by its `__name__` (but enum's) is not read, nor another module that
   sets the name on it before the import runs (`import m; m.X = 1`, `setattr(m, "X", 1)`: CPython 3.14 runs `from m
-  import X` after it, review round 3 of 0.5.0), as the graph keeps no record of an attribute stored on a module; diff's
-  broken-import rule, read from the two graphs alone, keeps the blind spot the guard closes for `missing` (a module that
-  binds the name through `globals()`, `exec(`, `sys.modules`, a function's or a class body's `global` or a dunder, its
-  definition removed, or by a loop's target that stands in for a broken import, is read as breaking an import of it), a
-  limit; a name re-exported through a module here is no
+  import X` after it, review round 3 of 0.5.0), as the graph keeps no record of an attribute stored on a module; `diff`,
+  read from the two graphs alone, reads a module that binds a name only so (`globals()`, `exec(`, `sys.modules`, a
+  loop's target, a function's or a class body's `global`, a dunder), its definition removed, as breaking an import and a
+  use of it, a limit; one that bound it so before the change too breaks no import behind it (0.5.7), but where it is a
+  package's `__init__.py`, asked by a star alone, or holds an import of the name that broke; a name re-exported through
+  a module
+  here is no
   mark, and a top-level file here named as a standard-library module (the standard library's own graph) answers for it,
   so its decorators make none.
 - The records' fields, in order: `Use(path, user, line, name, kind, status, target, symbol, candidates, dispatch,

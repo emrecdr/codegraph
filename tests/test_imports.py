@@ -944,6 +944,10 @@ def test_an_import_of_a_name_its_module_binds_no_way_is_missing_and_each_use_thr
         ("names = vars\nnames()['gone'] = 1\n", {}),
         ("class Held: locals\ndef run(held=globals): held()['gone'] = 1\nrun()\n", {}),
         ("import sys as _sys\n_sys.modules[__name__].gone = 1\n", {}),
+        ("import sys as s\ns.modules[__name__].gone = 1\n", {}),
+        ("from sys import modules\nmodules[__name__].gone = 1\n", {}),
+        ("from sys import path, modules as held\nheld[__name__].gone = 1\n", {}),
+        ("from sys import (\n    modules,\n)\nmodules[__name__].gone = 1\n", {}),
         ("import enum\nenum.IntEnum._convert_('gone', 'lib', lambda name: False)\n", {}),
     ],
     ids=[
@@ -967,6 +971,10 @@ def test_an_import_of_a_name_its_module_binds_no_way_is_missing_and_each_use_thr
         "an alias of vars",
         "a default of globals",
         "an alias of sys",
+        "another alias of sys",
+        "modules imported from sys",
+        "modules imported under another name",
+        "modules imported over several lines",
         "_convert_",
     ],
 )
@@ -994,6 +1002,8 @@ def test_a_name_its_module_may_bind_after_all_is_never_missing(lib: str, extra: 
         "import builtins\ndef go(): return builtins.open\n",
         "import builtins\ndef source_vars(): return builtins.open\n",
         "def php_builtins(vars): return vars\n",
+        "from sys import path\ndef modules(): return path\n",
+        "import sys as s\ndef go(): return s.path\n",
     ],
     ids=[
         "a longer name with _convert_",
@@ -1008,6 +1018,8 @@ def test_a_name_its_module_may_bind_after_all_is_never_missing(lib: str, extra: 
         "another builtin",
         "another builtin beside a longer name",
         "a longer name than builtins",
+        "another name of sys",
+        "another member of sys under an alias",
     ],
 )
 def test_a_longer_name_or_a_method_that_holds_a_builtin_s_name_writes_no_module(lib: str) -> None:

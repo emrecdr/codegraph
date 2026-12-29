@@ -537,6 +537,7 @@ def test_an_import_of_a_name_another_module_passes_on_breaks_with_what_it_rests_
     assert (found.ambiguous, found.missing_imports) == ((), ())
 
 
+#: A module that defines `old` and `kept`, and one that lost `old`, read as a file and as a package.
 WHOLE, LESS = "def old(): pass\ndef kept(): pass\n", "def kept(): pass\n"
 GUARDED = "try:\n    from ._speed import {0}\nexcept ImportError:\n    pass\n"
 SPEED = {"pkg/_speed.py": "def fast(): pass\ndef mod(): pass\ndef util(): pass\n"}
@@ -651,6 +652,176 @@ def test_an_import_of_a_module_whose_getattr_may_answer_what_its_own_import_lost
     delta = diff(*changed(files, {"core.py": ""}))
     assert [one.head.path for one in delta.broken_imports] == ["mid.py"]
     assert [one.head.path for one in delta.ambiguous] == ["use.py"]
+
+
+#: Each way a module's own statement binds `old` only as its code runs, and those no statement names it by.
+LOOSE = {
+    "a loop": "for old in (1,): pass\n",
+    "a with": "import contextlib\nwith contextlib.nullcontext(1) as old: pass\n",
+    "a function's global": "def make():\n    global old\n    old = 1\nmake()\n",
+}
+LATE = {
+    **LOOSE,
+    "globals": "globals()['old'] = 1\n",
+    "sys.modules": "import sys\nsys.modules[__name__].old = 1\n",
+}
+
+
+@pytest.mark.parametrize("late", LATE.values(), ids=LATE)
+def test_an_import_of_a_name_its_module_binds_as_its_code_runs_is_not_broken(late: str, tmp_path: Path) -> None:
+    """Review round 3 of 0.5.7: the head's import is `local`, never `missing`, where `link` says the module may bind the
+    name so; read as a module that binds it no way, it broke each import behind a fallback that runs (CPython 3.14)."""
+    files = {
+        "core.py": "def old(): pass\n",
+        "kept.py": late,
+        "front.py": "try:\n    from core import old\nexcept ImportError:\n    from kept import old\n",
+        "use.py": "from front import old\n",
+    }
+    head = {"core.py": ""}
+    write(tmp_path, applied(files, head))
+    subprocess.run([sys.executable, "-B", "-c", "import use"], cwd=tmp_path, check=True)
+    delta = diff(*changed(files, head))
+    assert [one.head.path for one in delta.broken_imports] == ["front.py"]  # the import its own `try:` catches
+    assert (delta.ambiguous, delta.missing_imports) == ((), ())
+
+
+@pytest.mark.parametrize(
+    ("name", "kept", "asked", "beside"),
+    [
+        ("old", "kept/__init__.py", "kept", "x = 1\n"),
+        ("__version__", "kept.py", "kept", "x = 1\n"),
+        ("old", "kept.py", "kept", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from kept import old\n"),
+        ("held", "pkg/held.py", "pkg.held", "from pkg import held\n"),
+    ],
+    ids=["a package", "a dunder", "a type-only import", "an import of the submodule"],
+)
+def test_an_import_local_for_another_reason_says_nothing_of_a_name_its_module_lacks(
+    name: str, kept: str, asked: str, beside: str, tmp_path: Path
+) -> None:
+    """`link` gives each of these `local` whatever the module binds, so none hides that a fallback finds nothing there
+    (review round 3 of 0.5.7, CPython 3.14: each import behind it raises ImportError)."""
+    files = {
+        "core.py": f"def {name}(): pass\n",
+        kept: "",
+        "front.py": f"try:\n    from core import {name}\nexcept ImportError:\n    from {asked} import {name}\n",
+        "use.py": f"from front import {name}\n",
+        "beside.py": beside,
+    }
+    write(tmp_path, applied(files, {"core.py": ""}))
+    ran = subprocess.run(
+        [sys.executable, "-B", "-c", "import beside, use"], cwd=tmp_path, capture_output=True, text=True
+    )
+    assert "ImportError: cannot import name" in ran.stderr
+    found = diff(*changed(files, {"core.py": ""})).broken_imports
+    assert [one.head.path for one in found] == ["front.py", "use.py"]
+
+
+@pytest.mark.parametrize("named", ["# as sys.modules holds it\n", "import sys\nHELD = sys.modules.get('mock')\n"])
+def test_what_a_module_that_only_names_sys_modules_lost_is_broken(named: str) -> None:
+    """Such a module's import is `local` too, as it might write the name: enough to claim no `missing`, never to leave
+    out what the change took from it (review round 3 of 0.5.7: its first fix lost 18 of the breaks planted in anyio,
+    attrs, pytest and OpenTelemetry, measured)."""
+    files = {
+        "lib.py": f"{named}def old(): pass\n",
+        "use.py": "from lib import old\n",
+        "behind.py": "from use import old\n",
+        "test_a.py": "import lib\ndef test_a(monkeypatch): monkeypatch.setattr(lib, 'old', 1)\n",
+    }
+    delta = diff(*changed(files, {"lib.py": named}))
+    assert [one.head.path for one in delta.broken_imports] == ["behind.py", "use.py"]
+    assert [one.head.name for one in delta.broken_uses] == ["lib.old"]
+
+
+@pytest.mark.parametrize(
+    ("lib", "name"),
+    [("lib.pyi", "old"), ("lib/__init__.py", "old"), ("lib.py", "__version__")],
+    ids=["a stub", "a package", "a dunder"],
+)
+def test_an_import_whose_status_never_says_missing_is_broken_once_its_name_is_gone(lib: str, name: str) -> None:
+    """`link` leaves an import of a stub, of a package's `__init__.py` and of a dunder `local` whatever they bind, which
+    says nothing of the name (review round 3 of 0.5.7)."""
+    files = {lib: f"def {name}(): ...\n", "use.py": f"from lib import {name}\n"}
+    assert [one.head.path for one in diff(*changed(files, {lib: ""})).broken_imports] == ["use.py"]
+    fallback = f"try:\n    from core import {name}\nexcept ImportError:\n    from lib import {name}\n"
+    files = {"core.py": f"def {name}(): ...\n", lib: "", "front.py": fallback, "use.py": f"from front import {name}\n"}
+    found = diff(*changed(files, {"core.py": ""})).broken_imports
+    assert [one.head.path for one in found] == ["front.py", "use.py"]
+
+
+def test_an_import_of_a_submodule_says_nothing_of_a_name_the_submodule_lost() -> None:
+    """`from pkg import mod` is `local` and asks `pkg/mod.py` for nothing, so it hides no break of `from pkg.mod import
+    mod` (review round 3 of 0.5.7)."""
+    files = {
+        "pkg/__init__.py": "",
+        "pkg/mod.py": "def mod(): pass\n",
+        "whole.py": "from pkg import mod\n",
+        "part.py": "from pkg.mod import mod\n",
+        "behind.py": "from part import mod\n",
+    }
+    found = diff(*changed(files, {"pkg/mod.py": ""})).broken_imports
+    assert [one.head.path for one in found] == ["behind.py", "part.py"]
+
+
+UNRUN = "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    "
+
+
+@pytest.mark.parametrize(
+    ("web", "broken"),
+    [
+        (f"{UNRUN}from starlette.requests import Request\n", []),
+        (f"{UNRUN}from other import Request\n", []),
+        (f"{UNRUN}from starlette.requests import *\n", []),
+        (f"{UNRUN}class Request: pass\n", []),
+        ("def f():\n    from other import Request\n", ["use.py"]),
+        (f"{UNRUN}def f():\n        from other import Request\n", ["use.py"]),
+        ("", ["use.py"]),
+        (f"{UNRUN}from core import Request\n", ["use.py", "web.py"]),
+        (f"{UNRUN}from core import *\n", ["use.py"]),
+    ],
+    ids=[
+        "from outside",
+        "from a module here",
+        "a star",
+        "a class",
+        "a function's own import",
+        "a type-only function's own import",
+        "nothing",
+        "an import broken too",
+        "a star that brings it no more",
+    ],
+)
+def test_a_type_only_import_is_broken_only_where_no_type_only_import_binds_its_name(
+    web: str, broken: list[str]
+) -> None:
+    """Review round 3 of 0.5.7: Python never runs `use.py`'s import, and a type checker finds the name in web.py by an
+    import under `TYPE_CHECKING` too; where nothing binds it there, the type checker fails, and it is listed."""
+    files = {
+        "core.py": "class Request: pass\n",
+        "other.py": "class Request: pass\n",
+        "web.py": f"{UNRUN}from core import Request\n",
+        "use.py": f"{UNRUN}from web import Request\n",
+    }
+    delta = diff(*changed(files, {"core.py": "", "web.py": web}))
+    assert [(one.head.path, one.head.type_checking) for one in delta.broken_imports] == [(one, True) for one in broken]
+
+
+@pytest.mark.parametrize("late", [*LOOSE.values(), "from other import __getattr__\n"], ids=[*LOOSE, "a getattr"])
+def test_a_patch_of_a_name_its_module_binds_as_its_code_runs_is_no_break(late: str, tmp_path: Path) -> None:
+    """Review round 3 of 0.5.7, each run under pytest 9.2: the patch finds the attribute, whether an import binds the
+    module or a fixture gives it; one of a name nothing binds raises AttributeError, and is broken."""
+    test = (
+        "import importlib, lib, pytest\n"
+        "@pytest.fixture\ndef mod(): return importlib.import_module('lib')\n"
+        "def test_given(mod, monkeypatch): monkeypatch.setattr(mod, 'old', 2)\n"
+        "def test_named(monkeypatch): monkeypatch.setattr(lib, 'old', 2)\n"
+        "def test_told(monkeypatch): monkeypatch.setattr('lib.old', 2)\n"
+    )
+    files = {"lib.py": "def old(): pass\n", "other.py": "def __getattr__(name): return name\n", "test_a.py": test}
+    write(tmp_path, applied(files, {"lib.py": late}))
+    subprocess.run([sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"], cwd=tmp_path, check=True)
+    assert diff(*changed(files, {"lib.py": late})).broken_uses == ()
+    lost = diff(*changed(files, {"lib.py": "for kept in (1,): pass\n"})).broken_uses
+    assert [one.head.user for one in lost] == ["test_given", "test_named", "test_told"]
 
 
 #: A module in a folder of its name, or a submodule named as its package: the folder a run starts in, the file it
@@ -801,9 +972,6 @@ def test_a_long_chain_of_modules_passing_a_name_on_is_judged_in_time() -> None:
     delta = diff(base, head)
     assert time.process_time() - began < 5.0
     assert len(delta.broken_imports) == len(files) - 1
-
-
-#: A module `x` that defines `old` and `kept`, and one that lost `old`, each as a file and as a package.
 
 
 @pytest.mark.parametrize(

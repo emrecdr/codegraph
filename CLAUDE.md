@@ -136,7 +136,9 @@ AttributeError and a comparison of two graphs looks for it (adk-review, amb #118
 only its last part is missing, as it then runs (`link._Uses._let_be`, review round 1 of 0.4.1); by the same rule a name
 `hasattr(x, "m")` asks for, or `getattr(x, "m", default)` reads, is no use where its module or its object's class lacks
 it (codegraph 0.5.6, amb #1583, #1585: `diff` named `if hasattr(lib, "old")` broken once `old` was gone), nor one the
-module may bind only as its code runs, a limit; a call of what a `getattr` given a default gives, `getattr(x, "m",
+module may bind only as its code runs, a limit, as a patch is none of a name a statement there binds so, a loop's or a
+`global`'s (`FileFacts.loose`, review round 3 of 0.5.7; one `globals()` binds in place of a definition removed is read
+as broken, a limit); a call of what a `getattr` given a default gives, `getattr(x, "m",
 default)()`, is the call `x.m()`, a lead, and broken in `diff` once `m` is gone, a limit (measured on 2026-12-25: one
 such call in eleven code bases; review rounds 1 and 2 of 0.5.6). A `with`'s item is two calls the code does not write,
 `__enter__` with no arguments and `__exit__` with three, or an `async with`'s `__aenter__` and `__aexit__`, by the item
@@ -212,7 +214,8 @@ diff's own rule (`Graph._binds_not`, delta's too) and nothing else may bind it (
 `FileFacts.dynamic`, code that reads the builtin `globals`, `vars()`, `locals` or `exec`, called or kept under another
 name, by Python's scopes (`uses._Walk._writes`, never a parameter or another object's method of the name: two reviews in
 a row found a way to them that a pattern over the text lacked, codegraph 0.5.7), a text naming one of the four beside
-`builtins`, or `sys.modules`, enum's `global_enum` or `_convert_`, none inside a longer name (amb #1589),
+`builtins`, or `sys.modules`, by another name of either too, enum's `global_enum` or `_convert_`, none inside a longer
+name (amb #1589),
 `FileFacts.loose`, the names its top binds only as its code runs, a loop's, a `with`'s, an exception's, a
 match capture's or a walrus's target and a function's or a class body's `global`, an imported `__getattr__`, or a
 dunder); never where m
@@ -251,7 +254,11 @@ brought that the base did not find (a loop's, `__name__`), nor the submodule its
 for nothing; `from x import x` reaching `x/x.py` may be either by its path, the module `x` in a folder `x` or the
 submodule `x.x`, so it asks that module only where the base found the name there, `_asks`, review round 2 of 0.5.7); one
 a module's `__getattr__` on the way may answer in `ambiguous`, though that module's own import of it breaks, as a `try:`
-may catch that; measured on 7,274 made-up projects, one change each, every import run alone under CPython 3.14: 2,437
+may catch that; none behind a module that may bind the name only as its code runs, as the status of the head's import of
+it says, `local` where a name bound no way is `missing`, and the base found no other binding of it there
+(`_Names._left_open`, review round 3 of 0.5.7: read without the base, a module that only names `sys.modules` hid each
+import of what it lost, 18 of the breaks planted in nine packages, measured); measured on 7,274 made-up
+projects, one change each, every import run alone under CPython 3.14: 2,437
 named broken raise, 20 run, each of a folder of a package whose `__init__.py` alone went; limits, named: an import of
 another name of a module that fails, fails with it, as the module's own import says it; one behind an import whose name
 a module only dropped, the definition still standing, is in no list (that import is in `missing_imports`, a package's
@@ -279,9 +286,12 @@ return's, which 3.14 defers (`_After.unevaluated`, review round 3 of 0.4.1; a na
 only where the module's `__annotations__` are read, a class body's still broken (review round 2 of 0.4.1); an import a
 `try:` around it catches (`except ImportError:`) is listed as any other, though Python runs the fallback (a limit,
 named: adk-review sets it aside by its own reading, and needs the record where it is, amb #1585), and so is one under
-`if TYPE_CHECKING:`, which Python never runs and a type checker fails on (a limit, named: its `type_checking` says so);
-a `read` of a builtin's name that its module defines no more, `lib.open`, is a lead, never broken, as `mock.patch`
-creates such a name on a module (`_After.made`, review round 2 of 0.5.7), its call still broken; and a file
+`if TYPE_CHECKING:`, which Python never runs and a type checker fails on (a limit, named: its `type_checking` says so),
+asked of its module's imports under `TYPE_CHECKING` too, as a type checker reads them (`_Names.typed`, review round 3 of
+0.5.7); a `read` of a builtin's name
+that its module defines no more, `lib.open`, is a lead, never broken, as `mock.patch`
+creates such a name on a module (`_After.made`, review round 2 of 0.5.7; a plain read and `monkeypatch`'s patch, which
+raise, are such leads too, a limit), its call still broken; and a file
 the head lists unparsed removes nothing, nor one the base lists so adds any, at its head path where git moved it (review
 round 2 of 0.4.1).
 

@@ -60,12 +60,15 @@ evaluate it, and are not followed), nor a module's own, `x: T = 1` at its top, w
 `__annotations__` are read (review round 2 of 0.4.1, CPython 3.14), a class body's still broken, as pydantic evaluates
 those; and a file the head lists unparsed is not known, so none of its definitions is removed and nothing that reached
 one broken, every answer "at least" (`head.unparsed()`), nor one the base lists unparsed added, each at its head path
-where git moved it (review round 2 of 0.4.1). A limit: the broken-import rule reads the two graphs alone, so a module
-that binds the name through `globals()`, `exec(`, `sys.modules`, a function's `global` or a dunder, which link's guard
-reads from the files' facts for `missing` (codegraph 0.5.0), its definition removed, is read as breaking an import of
-it, and so is one whose loop's target stands in for an import that broke. Two more: an import a `try:` around it catches
+where git moved it (review round 2 of 0.4.1). A limit: the two graphs alone are read, so a module that binds a name only
+as its code runs, by `globals()`, `exec(`, `sys.modules`, a loop's target or a function's `global`, in place of the
+definition removed, is read as breaking an import of it and a use, `m.old()`. One that bound it so before the change too
+breaks no import behind it, by the status of the import that asks it (`_Names._left_open`, review round 3 of 0.5.7), but
+where it is a package's `__init__.py`, asked by a star alone, or holds an import of the name that broke, and for a
+dunder. Two more: an import a `try:` around it catches
 is listed as any other, as no graph says that one does, and so is one under `if TYPE_CHECKING:`, which Python never runs
-and a type checker fails on, `Import.type_checking` saying so (review round 2 of 0.5.7).
+and a type checker fails on, `Import.type_checking` saying so (review round 2 of 0.5.7), read with the imports its
+module holds under it.
 
 Since codegraph 0.5.0 (amb #1247, #1249, #1251, #1252, #1248): the head's calls that cannot run what they reach
 (`misfits`, `_Fits`), each signed definition's parameters (`Symbol.params`) against the call's arguments
@@ -308,8 +311,9 @@ class _After:
     def made(now: Use) -> bool:
         """Whether a use that reaches nothing may be a patch that makes the name it lost: `mock.patch("lib.open")`
         creates a builtin's name on a module that lacks it (CPython 3.14), and `hasattr(lib, "open")` answers False.
-        A graph keeps each as the read it is, as it keeps `lib.open`, which raises, so none is broken (review round 2 of
-        0.5.7: once lib.py defined its own `open` no more, each patch of it was). Never a call, a bare `open`, which an
+        A graph keeps each as the read it is, as it keeps `lib.open` and `monkeypatch.setattr("lib.open", v)`, which
+        raise, so none is broken, a limit for those two (review round 2 of 0.5.7: once lib.py defined its own `open` no
+        more, each patch of it was). Never a call, a bare `open`, which an
         import that fails bound, nor an object's member, `repo.filter`, `unresolved`, which no patch makes."""
         _, dotted, name = now.name.rpartition(".")
         return now.kind == "read" and now.status == "local" and bool(dotted) and name in BUILTIN
@@ -581,9 +585,11 @@ def _unbound(
     record: jinja2's `from .runtime import concat`, `runtime.py` removed, `concat` in `utils.py`), so an import behind
     a broken one is broken with it (codegraph 0.5.7, adk-review's planted changes, amb #1589; one rule for both since
     review round 1 of 0.5.7, where a name was asked of the module `lost` stood in, never of the one the import names).
-    A limit: where a module only drops a name it passed on and the definition stands, nothing is lost; such an import
-    is `missing_imports`' where its status says so, a package's `__init__.py` gives none, and one behind it is in no
-    list."""
+    One under `TYPE_CHECKING`, which Python never runs, is a type checker's, which reads the imports under it in the
+    module asked too (`_Names.typed`, review round 3 of 0.5.7). A limit: where a module only drops a name it passed on
+    and the definition stands, nothing is lost; such an import is `missing_imports`' where its status says so,
+    a package's `__init__.py` gives none, and one behind it is in no list. Another: a star import is read as passing on
+    any name, one that starts with `_` too, which it leaves out unless an `__all__` lists it."""
     asking: dict[Import, tuple[Import, bool]] = {}  # each head import once, the first pair's
     for was, now in pairs:
         asks = now.status in ("local", "missing") and not now.symbol and now.name != "*"
@@ -591,10 +597,10 @@ def _unbound(
             # with whether the base read what the name was, a module it may be the submodule of among them
             asking.setdefault(now, (was, bool(was.symbol) or not _asked(was)))
     gone = {now: lost for now, (was, found) in asking.items() if found and (lost := after.lost(was))}
-    names = _Names(asking, told, gone, after)
+    ran, typed = (_Names(asking, told, gone, after, typed=typed) for typed in (False, True))
     broken, answered = [], []
     for now, (was, found) in asking.items():
-        asked = now.target, now.name
+        asked, names = (now.target, now.name), typed if now.type_checking else ran
         if asked in names.bound or (asked in names.starred and not found):
             continue
         if lost := gone.get(now) or names.lost.get(asked, ""):
@@ -608,39 +614,69 @@ class _Names:
     then each mark passed back to whoever asked, so a chain of modules costs its length (review round 1 of 0.5.7:
     walked from each import anew, 2,000 modules each passing on the one before's name took 15 s, measured). `bound`,
     the names something may bind: a definition, a package's submodule or folder, a file not read, an import that reaches
-    a definition, a module or a file outside. `lost`, what an import that bound the name lost, broken before (`told`) or
-    one that asks for what is gone (`gone`). `starred`, those a star of `told` may have bound, which says so only of a
-    name the base found: what a loop binds, or `__name__`, was never the star's (CPython 3.14). `late`, those a module's
+    a definition, a module or a file outside, or the module's code as it runs (`open`). `lost`, what an import that
+    bound the name lost, broken before (`told`) or one that asks for what is gone (`gone`). `starred`, those a star of
+    `told` may have bound, which says so only of a name the base found: what a loop binds, or `__name__`, was never the
+    star's (CPython 3.14). `late`, those a module's
     `__getattr__` may answer, one whose own import of the name breaks among them: it runs where a `try:` catches that
     import, which no graph says (review round 2 of 0.5.7), and raises itself where none does. `from . import sub` asks
-    its own package, which asks itself: nothing binds it."""
+    its own package, which asks itself: nothing binds it. `typed`, as a type checker reads them for the imports under
+    `TYPE_CHECKING`, every import under it among those that bind a name."""
 
     def __init__(
-        self, asking: Mapping[Import, object], told: Mapping[Import, str], gone: Mapping[Import, str], after: _After
+        self,
+        asking: Mapping[Import, tuple[Import, bool]],
+        told: Mapping[Import, str],
+        gone: Mapping[Import, str],
+        after: _After,
+        *,
+        typed: bool,
     ) -> None:
         self.asking, self.told, self.gone, self.after = asking, told, gone, after
+        self.typed: dict[tuple[str, str], list[Import]] = {}
+        for one in after.head.imports if typed else ():
+            if one.type_checking and not one.lazy:
+                self.typed.setdefault((one.path, one.bound), []).append(one)
         self.askers: dict[tuple[str, str], list[tuple[str, str]]] = {}
         self.bound: dict[tuple[str, str], str] = {}
         self.lost: dict[tuple[str, str], str] = {}
         self.starred: dict[tuple[str, str], str] = {}
         self.late: dict[tuple[str, str], str] = {}
-        stack = list(dict.fromkeys((one.target, one.name) for one in asking))
+        self.open = {(one.target, one.name) for one in after.head.imports if self._left_open(one)}
+        self.open -= {(one.target, one.name) for one, (_, found) in asking.items() if found}
+        stack = list(dict.fromkeys((one.target, one.name) for one in asking if one.type_checking == typed))
         self.askers.update((one, []) for one in stack)
         while stack:
             stack += self._ask(stack.pop())
         for held in (self.bound, self.lost, self.starred, self.late):
             self._pass_back(held)
 
+    def _left_open(self, one: Import) -> bool:
+        """Whether `link`, which reads each file's facts, says that the module an import asked for a name may bind it
+        only as its code runs, a loop's or `globals()["old"] = 1`'s: `local` and no definition, where a module that
+        binds it no way gives `missing` (`link._may_bind`; review round 3 of 0.5.7: `try: from core import old`,
+        `except ImportError: from k import old`, `k.py` binding it so, broke each import behind it). Never a name the
+        base found there: a module that only names `sys.modules` is `local` too, and each import of what it lost would
+        go unsaid (18 of the breaks planted in nine packages, measured). Never of a package's `__init__.py`, a stub, a
+        dunder or an import under `TYPE_CHECKING`, which are `local` whatever they bind, a limit."""
+        if one.status != "local" or one.symbol or one.type_checking or one.name in ("", "*"):
+            return False
+        whatever = one.target.endswith(("__init__.py", ".pyi")) or one.name.startswith("__")
+        return not whatever and bool(_asked(one))
+
     def _ask(self, asked: tuple[str, str]) -> list[tuple[str, str]]:
         """What binds one name, noted; the names it rests on not asked before."""
         module, name = asked
+        held = [*self.after.binding(module, name), *self.typed.get(asked, ()), *self.typed.get((module, "*"), ())]
+        if self.after.late(module):
+            self.late[asked] = module
+        elif not held and asked in self.open:
+            self.bound[asked] = module
         if self.after.answers(module, name):
             self.bound[asked] = module
             return []
-        if self.after.late(module):
-            self.late[asked] = module
         fresh = []
-        for one in self.after.binding(module, name):
+        for one in held:
             if one in self.told:
                 self.lost.setdefault(asked, self.told[one])
                 if one.name == "*":

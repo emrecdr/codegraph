@@ -441,7 +441,9 @@ class _Walk:
         member, `self.vars`, `db.exec(...)`; `vars(o)` gives an object's names, not the module's. Read by a pattern over
         the text, two reviews of 0.5.7 in a row found a way to the builtin it lacked (`_exec = exec`, then `from
         builtins import exec as _exec`), each calling an import CPython runs `missing`, and the second `self.vars =
-        vars`, a parameter's, read as one."""
+        vars`, a parameter's, read as one. A limit: a module that binds one of the names itself, `vars = {}`, is read so
+        too, as what binds it may not have run (no such module in the standard library, site-packages, adk-spec,
+        adk-review or codegraph, measured for 0.5.7)."""
         held = self.named
         for at, chain in enumerate(held[1::8]):
             if chain[0] not in WRITING or self._where(held[at * 8], chain[0], held[at * 8 + 2])[0] != "module":

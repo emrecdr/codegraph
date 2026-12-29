@@ -5770,6 +5770,40 @@
           ]
         ]
       }
+    },
+    {
+      "name": "a name a module binds only as its code runs breaks no import and no patch of it, nor a type-only import a type-only import answers",
+      "from": "codegraph 0.5.7's review round 3, against CPython 3.14 and pytest 9.2: use.py runs, as front.py's fallback imports what kept.py's `globals()` binds, front.py's first import, which its `try:` catches, listed as any other; test_lib.py's patch finds lib.py's loop's target; typed.py's import never runs, and a type checker finds web.py's",
+      "files": {
+        "core.py": "def old(): pass\n\n\nclass Request: pass\n",
+        "kept.py": "globals()['old'] = 1\n",
+        "front.py": "try:\n    from core import old\nexcept ImportError:\n    from kept import old\n",
+        "use.py": "from front import old\n",
+        "lib.py": "def old(): pass\n",
+        "test_lib.py": "import lib\n\n\ndef test_old(monkeypatch): monkeypatch.setattr(lib, 'old', 1)\n",
+        "web.py": "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from core import Request\n",
+        "typed.py": "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from web import Request\n"
+      },
+      "head": {
+        "core.py": "",
+        "lib.py": "for old in (1,): pass\n",
+        "web.py": "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n    from starlette.requests import Request\n"
+      },
+      "broken": {
+        "uses": [],
+        "imports": [
+          [
+            "front.py",
+            "core",
+            "old",
+            "old",
+            "core.py::old"
+          ]
+        ],
+        "ambiguous": [],
+        "possibly": [],
+        "missing_imports": []
+      }
     }
   ]
 }

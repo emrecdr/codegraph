@@ -239,9 +239,12 @@ def _may_bind(index: _Index, one: Import, graph: Graph) -> bool:
     held = index.facts[one.target]
     if (one.name.startswith("__") and one.name.endswith("__")) or held.dynamic or one.name in held.loose:
         return True
-    if one.target.endswith(".pyi") or stem_of(one.target) == "__init__":
-        return True
-    return f"{one.target}::__getattr__" in graph._kinds or (one.target, "__getattr__") in graph._bound_at_top
+    return one.target.endswith(".pyi") or stem_of(one.target) == "__init__" or _answers_late(graph, one.target)
+
+
+def _answers_late(graph: Graph, path: str) -> bool:
+    """Whether a module's own `__getattr__` (PEP 562), defined or imported, may answer a name it binds no way."""
+    return f"{path}::__getattr__" in graph._kinds or (path, "__getattr__") in graph._bound_at_top
 
 
 def _settled(graph: Graph, rows: set[tuple], held: set[tuple], ways: Iterable[tuple]) -> set[tuple]:
@@ -1915,15 +1918,20 @@ class _Uses:
                 return self._members(here, rest, strict=strict, read=read)
             if not rest or not self.index.facts[here].file.parsed:
                 return [("local", here, "", (), False)]
-            place = self._in_module(here, rest, strict=strict or lenient)
+            if (held := self._in_module(here, rest, strict=strict or lenient)) is None:
+                return []
+            place = held
         return [_NOWHERE]
 
-    def _in_module(self, path: str, rest: tuple[str, ...], *, strict: bool = False) -> _Place | _Reach:
+    def _in_module(self, path: str, rest: tuple[str, ...], *, strict: bool = False) -> _Place | _Reach | None:
         """A module's name, as an importer of it reads it (`_follow`), else its package's submodule of that name; else
         the module's file, where it binds the name two ways, or not at all. With `strict`, a patch's target, a name the
         module binds no way, that its own `__getattr__` (PEP 562) could not answer and that is no builtin's, which
         `mock.patch` creates on a module, reaches nothing: patching it raises AttributeError as the patch starts
-        (CPython 3.14), what a comparison of two graphs looks for (amb #1180)."""
+        (CPython 3.14), what a comparison of two graphs looks for (amb #1180); one a statement of the module binds only
+        as its code runs (`FileFacts.loose`), a loop's target or a function's `global`, is no use (None), as the patch
+        may run (review round 3 of 0.5.7). Never by `FileFacts.dynamic`, a limit: a module that only names `sys.modules`
+        holds it, and each patch of what such a module lost would go unsaid."""
         found = self.index._follow(path, rest[0], 1)
         if found is not None and found != _UNKNOWN:
             return _placed(found, rest[1:])
@@ -1931,8 +1939,8 @@ class _Uses:
         package = found is None and parts is not None and stem_of(path) == "__init__"
         if package and parts is not None and (sub := self.index.exact.get((*parts, rest[0]), "")) and sub != path:
             return ("module", sub, rest[1:])
-        if strict and found is None and rest[0] not in BUILTIN and f"{path}::__getattr__" not in self.kinds:
-            return _NOWHERE  # `mock.patch` creates a builtin's name on a module, `"pkg.mod.open"`
+        if strict and found is None and rest[0] not in BUILTIN and not _answers_late(self.graph, path):
+            return None if rest[0] in self.index.facts[path].loose else _NOWHERE
         return ("local", path, "", (), False)
 
     def _members(
