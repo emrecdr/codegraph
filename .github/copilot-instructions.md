@@ -172,12 +172,14 @@ binds no attribute: `self.go()` stays broken, review round 2 of 0.4.1; nor a fun
 is lost by its name there only once the head's function binds it no more, `_After._at_top`, codegraph 0.5.0); where
 the module it lost was looked up in holds its own `__getattr__` (PEP 562), an import of the name from outside it goes in
 `ambiguous` and a use read so in `possibly_broken`, as is a `read` of a builtin's name its module defines no more, which
-`mock.patch` creates (`_After.made`), a bare name inside the module, which never asks it, still broken
-(`_After.asked`, review round 3 of
-0.4.1). A head record reaching a definition still there is never broken, nor a use of a member of a class the change
-removes (gone at its head path too) where a class at the head defines a member of that name or the removed class had a
-base outside: its own name, where read, is the break (amb #1204), and the use is a lead where `possible_callers` holds
-it; where no class may hold the member, it stays broken (review round 3 of 0.4.1), as does one written through that name
+`mock.patch` creates (`_After.made`), a bare name inside the module, which never asks it, still broken (`_After.asked`,
+review round 3 of 0.4.1). Where the class that lost a member defines a `__getattr__` or `__getattribute__` here, its own
+or a base's, a use of the member on an object goes in `possibly_broken` too, and one through the class or `super()`
+stays broken (`_After.answered`, 0.5.9, amb #1703). A head record reaching a definition still there is never broken, nor
+a use of a member of a class the change removes (gone at its head path too) where a class at the head defines a member
+of that name or the removed class had a base outside: its own name, where read, is the break (amb #1204), and the use is
+a lead where `possible_callers` holds it; where no class may hold the member, it stays broken (review round 3 of 0.4.1),
+as does one written through that name
 (`Workspace.make()`, review round 2 of 0.4.1), nor a function's annotation, in its body, as CPython never evaluates a
 local variable's, or in its signature, which 3.14 defers (review round 3 of 0.4.1; a named limit:
 `functools.singledispatch`'s `register` and a framework that reads a signature evaluate it), nor a module's own

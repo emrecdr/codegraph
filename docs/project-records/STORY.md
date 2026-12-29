@@ -82,3 +82,10 @@ Format:
 - What we set out to do: name it, by the owner's word of 2026-12-29.
 - What happened: `except ValueError as old:` was read as a name its module may keep. Python deletes it when the handler ends, so an import or a patch of it now counts as broken. Inside the handler nothing changed. No record of the standard library, site-packages, adk-spec or adk-review changed.
 - Where we stand now: adk-spec pins v0.5.5's commit; adk-review's next release takes v0.5.8.
+
+## 2026-12-29: a class that answers a removed member itself (v0.5.9)
+- Where we stood: 0.5.8 released; adk-review's release review found one use `diff` named broken that still ran.
+- What we set out to do: measure how often real code holds the shape, then fix it if it does.
+- What happened: a class lost a method, and its own `__getattr__` still answered the name. The histories of 27 repositories held two such commits; one, werkzeug's, had 27 uses named broken, and each still ran. Such a use on an object is now a lead in `possibly_broken`. A use through the class or `super()` stays broken, as Python never asks `__getattr__` there.
+- What we left out: a `__getattr__` that a subclass alone defines, as no commit measured held it.
+- Where we stand now: adk-review 2.7.0 pins v0.5.8, and names the shape as a limit in its guide until it takes this version.

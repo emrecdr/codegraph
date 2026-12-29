@@ -454,10 +454,12 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   name the star may bind is so, the first of the use's written name: a star binds no object's attribute, so `self.go()`,
   `go` renamed, stays broken (AttributeError). And each use read from outside a module whose own `__getattr__` may
   answer the name it lost, `m.old()` or `old()` bound by `from m import old`, as `calendar.January` still answers after
-  its rename to `JANUARY`; a bare `old()` inside that module never asks it, and stays broken (NameError). And each read
-  of a builtin's name that its module defines no more, `lib.open`, as `mock.patch("lib.open")` creates such a name on a
-  module (0.5.7), and no graph tells the patch from a read or from `monkeypatch`'s patch, which raise; a call of it,
-  `lib.open()`, is broken.
+  its rename to `JANUARY`; a bare `old()` inside that module never asks it, and stays broken (NameError). So may a
+  class's own `__getattr__` or `__getattribute__`, or a base's here, answer a member the class lost (0.5.9):
+  `client.old()` on an object is a lead, as what it returns is not read; `Client.old(client)`, `super().old()` and a
+  patch of the class never ask it, and stay broken (AttributeError). And each read of a builtin's name that its module
+  defines no more, `lib.open`, as `mock.patch("lib.open")` creates such a name on a module (0.5.7), and no graph tells
+  the patch from a read or from `monkeypatch`'s patch, which raise; a call of it, `lib.open()`, is broken.
 - `misfits` (0.5.0): `Misfit(use, symbol, why, name)`, each head call whose arguments no signed definition it may run
   takes (`Symbol.params`), so CPython raises TypeError: `use` the head's call, `symbol` the definition it misfits (a
   function, a method, a plain class's `__init__` or `__new__`, the class itself where Python makes its `__init__` or

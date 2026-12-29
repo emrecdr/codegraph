@@ -1402,3 +1402,79 @@ def test_a_name_asked_for_by_a_string_is_never_broken_where_its_module_may_bind_
     )
     assert diff(before, after).broken_uses == ()
     assert [one.name for one in after.uses if one.user == "run"] == []
+
+
+#: `old`, a method of `Client` in the base, and the ways a class may answer it at the head once it is gone.
+OLD = "class Client:\n    def old(self, *given): return 'ran'\n"
+_LATE = (
+    "    def {}(self, name):\n        if name != 'old': return object.__getattribute__(self, name)\n"
+    "        return lambda *given: 'ran'\n"
+)
+ANSWERED = {
+    "its own __getattr__": f"class Client:\n{_LATE.format('__getattr__')}",
+    "its own __getattribute__": f"class Client:\n{_LATE.format('__getattribute__')}",
+    "a base's __getattr__": f"class Kind:\n{_LATE.format('__getattr__')}class Client(Kind): pass\n",
+}
+#: Uses of `old` on an object, which ask the class's `__getattr__`.
+ON_AN_OBJECT = {
+    "a call": "def run(): return Client().old()\n",
+    "a read": "def run():\n    client = Client()\n    kept = client.old\n    return kept()\n",
+    "a parameter's": "def go(client: Client): return client.old()\ndef run(): return go(Client())\n",
+    "a method's own": "class Sub(Client):\n    def go(self): return self.old()\ndef run(): return Sub().go()\n",
+}
+#: Uses of `old` that never ask it, and raise.
+ON_THE_CLASS = {
+    "a call": "def run(): return Client.old(Client())\n",
+    "a call by another name": "Kept = Client\ndef run(): return Kept.old(Client())\n",
+    "a subclass's": "class Sub(Client): pass\ndef run(): return Sub.old(Sub())\n",
+    "super()'s": "class Sub(Client):\n    def go(self): return super().old()\ndef run(): return Sub().go()\n",
+    "a patch": "from unittest import mock\ndef run():\n    with mock.patch.object(Client, 'old'): return 'ran'\n",
+    "a patch by a string": "from unittest import mock\ndef run():\n    with mock.patch('m.Client.old'): return 'ran'\n",
+}
+
+
+def ran(monkeypatch: pytest.MonkeyPatch, text: str) -> str:
+    """What `run()` of a module `m` of this text returns under the running Python."""
+    monkeypatch.setitem(sys.modules, "m", module := types.ModuleType("m"))
+    exec(text, module.__dict__)
+    return module.run()
+
+
+@pytest.mark.parametrize("use", ON_AN_OBJECT.values(), ids=ON_AN_OBJECT)
+@pytest.mark.parametrize("late", ANSWERED.values(), ids=ANSWERED)
+def test_a_member_its_object_s_class_may_answer_as_the_code_runs_is_a_lead(
+    monkeypatch: pytest.MonkeyPatch, late: str, use: str
+) -> None:
+    """adk-review's finding (amb #1703), and werkzeug's 0bdf9bac, which put a `__getattr__` in place of the properties
+    of `Authorization`: each use of one still ran, and each was named broken. What it returns is not read."""
+    assert (ran(monkeypatch, OLD + use), ran(monkeypatch, late + use)) == ("ran", "ran")
+    delta = diff(graph({"m.py": OLD + use}), graph({"m.py": late + use}))
+    assert (delta.broken_uses, [one.name.rpartition(".")[2] for one in delta.possibly_broken]) == ((), ["old"])
+    moved = diff(graph({"m.py": OLD + use}), graph({"n.py": late + use}), {"m.py": "n.py"})
+    assert (moved.broken_uses, len(moved.possibly_broken)) == ((), 1)
+
+
+@pytest.mark.parametrize("use", ON_THE_CLASS.values(), ids=ON_THE_CLASS)
+@pytest.mark.parametrize("late", ANSWERED.values(), ids=ANSWERED)
+def test_a_member_read_past_the_object_stays_broken_whatever_its_class_answers(
+    monkeypatch: pytest.MonkeyPatch, late: str, use: str
+) -> None:
+    """Python asks a class's `__getattr__` for an object's attribute alone, never for the class's own or `super()`'s."""
+    assert ran(monkeypatch, OLD + use) == "ran"
+    with pytest.raises(AttributeError):
+        ran(monkeypatch, late + use)
+    delta = diff(graph({"m.py": OLD + use}), graph({"m.py": late + use}))
+    assert ([one.lost for one in delta.broken_uses], delta.possibly_broken) == (["m.py::Client.old"], ())
+
+
+def test_a_name_its_class_s_own_body_reads_stays_broken_whatever_the_class_answers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bare name in a class's body is no attribute (NameError)."""
+    use = "    kept = old\ndef run(): return Client().kept()\n"
+    assert ran(monkeypatch, OLD + use) == "ran"
+    late = ANSWERED["its own __getattr__"]
+    with pytest.raises(NameError):
+        ran(monkeypatch, late + use)
+    delta = diff(graph({"m.py": OLD + use}), graph({"m.py": late + use}))
+    assert [one.head.name for one in delta.broken_uses] == ["old"]

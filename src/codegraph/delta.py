@@ -45,10 +45,13 @@ renamed, stays broken (`_After.starred`, review round 2 of 0.4.1); where the mod
 own `__getattr__` (PEP 562), which Python asks for a name the module binds no way read from outside it (`from m import
 old`, `m.old()`, or `old()` bound by that import), an import there, and each behind it, is listed apart and a use is a
 lead, as what it returns is not read, but one inside the module, a bare `old()`, which never asks it, stays broken
-(`_After.asked`, review round 3 of 0.4.1, CPython 3.14: NameError); a use whose `lost` is a member of a class the change
-removes (gone at its head path too, where git moved its file) is left out where a class at the head defines a member of
-that name, or the removed class had a base outside, which may: the object may be that class under a new name and its
-members run, and the class's own name, where it is read, is the break (amb #1204: `class Workspace` renamed alone listed
+(`_After.asked`, review round 3 of 0.4.1, CPython 3.14: NameError); where the class that lost a member defines a
+`__getattr__` or `__getattribute__` here, its own or a base's, a use of it on an object is a lead too, and one through
+the class or `super()` stays broken (`_After.answered`, codegraph 0.5.9, CPython 3.14: AttributeError); a use whose
+`lost` is a member of a class the change removes (gone at its head path too, where git moved its file) is left out where
+a class at the head defines a member of that name, or the removed class had a base outside, which may: the object may be
+that class under a new name and its members run, and the class's own name, where it is read, is the break (amb #1204:
+`class Workspace` renamed alone listed
 32 of the 45 false records, each `workspace.graphs` on a parameter declared `Workspace`); left out, it is a lead where
 `possible_callers` holds it, and where no class may hold the member it stays broken (review round 3 of 0.4.1, CPython
 3.14: `Workspace` renamed and its `graphs` removed at once, AttributeError), as does one written through that name,
@@ -138,10 +141,11 @@ class Delta:
     the uses and imports `broken`; those `ambiguous`, uses first, a candidate or the reach gone where Python's answer
     turns on how the code runs, and an import of a name a module's own `__getattr__` may answer, apart; and
     `possibly_broken`, the head's calls no graph resolves named like a removed definition (`Graph.possible_callers`),
-    and its uses that lost their definition where a star import or a module's own `__getattr__` may bind the name in
-    its place (`_open`, `_After.asked`), apart again: leads, never breaks. Since codegraph 0.5.0 (amb #1247, #1248):
-    `misfits`, the head's calls whose arguments cannot fit what they run (`Misfit`, `_Fits`), and `missing_imports`,
-    the head's imports of a name their module binds no way (status `missing`), each the base did not hold so."""
+    and its uses that lost their definition where a star import, a module's own `__getattr__` or its object's class's
+    may answer the name in its place (`_open`, `_After.asked`, `_After.answered`), apart again: leads, never breaks.
+    Since codegraph 0.5.0 (amb #1247, #1248): `misfits`, the head's calls whose arguments cannot fit what they run
+    (`Misfit`, `_Fits`), and `missing_imports`, the head's imports of a name their module binds no way (status
+    `missing`), each the base did not hold so."""
 
     removed: tuple[Symbol, ...] = ()
     added: tuple[Symbol, ...] = ()
@@ -244,6 +248,8 @@ class _After:
             if one.status == "local" and not one.symbol and one.name != "*" and not one.type_checking
         }
         self.open = _open(head)
+        #: The name of each class at the head: a member written after one is read through the class (`answered`).
+        self.classes = {one.qualname.rpartition(".")[2] for one in head.symbols if one.kind == "class"}
 
     def moved_here(self, symbol: Symbol) -> bool:
         """Whether a definition the change removed by id is held at its file's head path, where git moved the file: a
@@ -295,17 +301,36 @@ class _After:
         held = now.status in ("local", "missing") and not now.symbol
         return held and self._binds_not(now.target, lost, definition=definition)
 
-    def verdict(self, now: Use | Import, lost: str, *, definition: bool) -> str:
+    def verdict(self, was: Use | Import, now: Use | Import, lost: str, *, definition: bool) -> str:
         """Where the head's record goes, its base having reached `lost`, gone: nowhere (`""`) where it may reach
         something in its place (`nothing`); else a lead (`"lead"`), a use alone, where the name may be bound after all,
-        by a module's `__getattr__` (`asked`), by a star import (`starred`) or by the patch the use may be (`made`);
-        else `"broken"`."""
+        by a module's `__getattr__` (`asked`), by its object's class's (`answered`), by a star import (`starred`) or by
+        the patch the use may be (`made`); else `"broken"`."""
         if not self.nothing(now, lost, definition=definition):
             return ""
-        if isinstance(now, Import):
+        if isinstance(was, Import) or isinstance(now, Import):
             return "broken"
         may = self.asked(now, lost, definition=definition) or self.starred(now, lost, definition=definition)
-        return "lead" if may or self.made(now) else "broken"
+        return "lead" if may or self.answered(was, now, lost) or self.made(now) else "broken"
+
+    def answered(self, was: Use, now: Use, lost: str) -> bool:
+        """Whether the class that lost the member `lost`, at its head path, may answer it on an object as the code runs,
+        by a `__getattr__` or `__getattribute__` here, its own or a base's (`Graph._late`): what that returns is not
+        read, and it may raise (codegraph 0.5.9, adk-review, amb #1703; measured on the histories of 27 repositories:
+        two commits, one of them werkzeug's 0bdf9bac, whose `__getattr__` took the place of properties, each use of
+        which still ran). Python asks it for an object's attribute alone (CPython 3.14), so one read through the class
+        stays broken, by the base's `on`, a call's, or the class's name before the member's, a patch's
+        (`patch.object(Client, "old")`), and so do `super().old()` and a bare name in the class's body. Limits: a read
+        through another name of the class, or a class method's `cls`, is a lead, as no record says it is the class; and
+        a `__getattr__` a subclass alone defines is not weighed, so a use on its object is broken."""
+        path, _, qualname = _owner(lost).partition("::")
+        if was.on == "class" or not self.head._late(f"{self.moved.get(path, path)}::{qualname}"):
+            return False
+        parts, name = now.name.split("."), lost.rpartition(".")[2]
+        if name not in parts[1:]:
+            return False
+        holder = parts[parts.index(name, 1) - 1]
+        return holder != "super()" and holder not in self.classes
 
     @staticmethod
     def made(now: Use) -> bool:
@@ -760,7 +785,7 @@ def _judged[R: (Use, Import), B: (BrokenUse, BrokenImport)](
         definition = lost == was.symbol
         if now.status == "ambiguous":
             ambiguous.append(make(was, now, lost))
-        elif now not in told and (verdict := after.verdict(now, lost, definition=definition)):
+        elif now not in told and (verdict := after.verdict(was, now, lost, definition=definition)):
             told.add(now)
             if verdict == "lead":
                 leads.append(now)

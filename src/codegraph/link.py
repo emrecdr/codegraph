@@ -1728,7 +1728,7 @@ class _Uses:
         limits: a class's `__getattribute__` is read as answering only what the class lacks, its own members as
         defined; and a subclass here that defines the member is not weighed, as a test file's way (`_Ways`), a
         constructor's exactness and `__new__`'s dispatch would each need reading (review round 5 of 0.5.1)."""
-        return any(self.graph.lookup(cls, name) for name in ("__getattr__", "__getattribute__"))
+        return self.graph._late(cls)
 
     def _requested(self, path: str, raw: RawUse, *, read: bool) -> list[_Reach]:
         """A member of a test's or a fixture's parameter pytest fills with a fixture's value (codegraph 0.5.0, item 1):

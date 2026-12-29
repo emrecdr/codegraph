@@ -20,7 +20,7 @@ from .words import words_of
 SCHEMA = 4
 #: The library's own version, written beside the schema's: a fix to extraction changes the facts with no new schema,
 #: so a cache of them is keyed by this too.
-VERSION = "0.5.8"
+VERSION = "0.5.9"
 
 Kind = Literal["function", "class", "method", "variable"]
 #: Where an import resolved: a file here, outside the repository (the standard library or a package), to more than
@@ -272,6 +272,11 @@ class Graph:
             elif not private:
                 todo += [target for target, _written in self._bases.get(here, ()) if target]
         return tuple(sorted(found))
+
+    def _late(self, cls: str) -> bool:
+        """Whether the class `cls` may answer on its object a member no class here defines, as the code runs: by a
+        `__getattr__` or `__getattribute__` here, its own or a base's. One rule for the uses' link and for `diff`."""
+        return any(self.lookup(cls, name) for name in ("__getattr__", "__getattribute__"))
 
     def open_bases(self, cls: str) -> tuple[str, ...]:
         """The bases up the walk from the class `cls` that are no class here, any of which may define any member: one
