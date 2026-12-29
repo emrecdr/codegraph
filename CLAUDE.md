@@ -283,10 +283,10 @@ of 0.4.1). Where the class that lost a member defines a `__getattr__` or `__geta
 (`Graph._late`, link's rule too), a use of the member on an object goes in `possibly_broken` too, and one through the
 class, `super()` or a bare name in the class's body stays broken (`_After.answered`, codegraph 0.5.9, adk-review, amb
 #1703; measured on the histories of 27 repositories: two commits, one of them werkzeug's, 27 uses named broken that ran;
-limits: a read through another name of the class or a class method's `cls` is a lead, and a `__getattr__` a subclass
-alone defines is not weighed). A head record reaching a definition still there is never broken, nor a use of a member of
-a class the change removes (gone at its head path too) where a class at the head defines a member of that name or the
-removed class had a
+limits: a read through another name of the class, a class method's `cls` or a parameter declared `type[Client]` is a
+lead, and a `__getattr__` a subclass alone or a metaclass defines is not weighed, amb #1710). A head record reaching a
+definition still there is never broken, nor a use of a member of a class the change removes (gone at its head path too)
+where a class at the head defines a member of that name or the removed class had a
 base outside, as the object may be the class renamed: its own name, where read, is the break (amb #1204: a class renamed
 alone listed each member read on a parameter of it), and the use left out is a lead where `possible_callers` holds it;
 where no class may hold the member it stays broken (review round 3 of 0.4.1: renamed and the member removed at once), as

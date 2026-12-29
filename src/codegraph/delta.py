@@ -321,8 +321,9 @@ class _After:
         which still ran). Python asks it for an object's attribute alone (CPython 3.14), so one read through the class
         stays broken, by the base's `on`, a call's, or the class's name before the member's, a patch's
         (`patch.object(Client, "old")`), and so do `super().old()` and a bare name in the class's body. Limits: a read
-        through another name of the class, or a class method's `cls`, is a lead, as no record says it is the class; and
-        a `__getattr__` a subclass alone defines is not weighed, so a use on its object is broken."""
+        through another name of the class, a class method's `cls` or a parameter declared `type[Client]` is a lead, as
+        no record says it is the class; and a `__getattr__` a subclass alone defines, or a metaclass here, which answers
+        `Client.old`, is not weighed, so a use it answers is broken (adk-review's made-up uses, amb #1710)."""
         path, _, qualname = _owner(lost).partition("::")
         if was.on == "class" or not self.head._late(f"{self.moved.get(path, path)}::{qualname}"):
             return False
