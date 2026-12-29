@@ -40,7 +40,7 @@ from .model import in_repo
 from .search import Bag, Words
 
 #: A byte-order mark, which `extract` takes off and the words keep (a file holding one is parsed again for them).
-BOM = "﻿"
+BOM = "\ufeff"
 #: Characters of uncached text per worker of the pool; at one worker's worth or less (so below two workers), or below
 #: `FEWEST` files, the records are made here, where starting workers costs more than it saves (Graphify's
 #: `_extract_parallel`, measured for 0.4.0).

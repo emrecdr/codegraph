@@ -181,7 +181,7 @@ def extract(path: str, text: str) -> FileFacts:
     """The facts of the file at `path`: unparsed, with why, where its path is none git lists, it is no Python, or it
     does not parse. Whether it is a test is the caller's rule, which `link` applies. A caller may keep them by the
     path, the text and `VERSION`, and hand them back to `build` (`extracted`)."""
-    text = text.removeprefix("﻿")  # a byte-order mark, as Windows editors save it: Python's import takes it
+    text = text.removeprefix("\ufeff")  # a byte-order mark, as Windows editors save it: Python's import takes it
     tree, why = _tree(path, text)
     if tree is None:
         return FileFacts(File(path, test=False, parsed=False, why=why))
@@ -192,7 +192,7 @@ def symbols_of(path: str, text: str) -> tuple[Symbol, ...] | None:
     """The definitions `extract` gives the file at `path`, read alone: the parse and the walk of its statements, and
     none of its other facts (its uses, its fixtures, its `sys.path` edits); None where `extract` gives it unparsed.
     For a caller that reads no other fact: codegraph_rag's diff reads a file's text as it was for its definitions."""
-    text = text.removeprefix("﻿")
+    text = text.removeprefix("\ufeff")
     tree, _why = _tree(path, text)
     return None if tree is None else tuple(_walked(path, text, tree).symbols.values())
 
@@ -338,7 +338,7 @@ def _notebook(rows: list[str]) -> bool:
     `core/text.py` tells one: a Databricks notebook, its first line the mark (a byte-order mark and blanks around it
     aside; Databricks reads it on the first line alone, so a comment above it makes the file a plain module), or one
     with a `# %%` cell, Jupytext's and VS Code's percent format."""
-    return rows[0].lstrip("﻿").strip() == NOTEBOOK or any(row.startswith(_CELL) for row in rows)
+    return rows[0].lstrip("\ufeff").strip() == NOTEBOOK or any(row.startswith(_CELL) for row in rows)
 
 
 def _set_aside(rows: list[str], number: int) -> None:

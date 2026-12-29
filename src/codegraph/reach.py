@@ -558,7 +558,7 @@ def code_lines(text: str) -> frozenset[int]:
     caller that holds the text, to give `impact` only these: codegraph_rag's rule (`impact_of_diff`), moved here
     (codegraph 0.5.0, item 2, amb #1214/#1215). Text no UTF-8 holds, a lone surrogate, does not tokenize either, as
     it does not parse (`extract`; the read-only audit of 2026-12-23, P2: UnicodeEncodeError went out of here)."""
-    text = text.removeprefix("﻿")
+    text = text.removeprefix("\ufeff")
     try:
         tokens = list(tokenize.generate_tokens(io.StringIO(text).readline))
     except tokenize.TokenError, SyntaxError, ValueError:
