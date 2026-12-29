@@ -25,7 +25,7 @@ build-backend = "hatchling.build"
 
 [project.optional-dependencies]
 # The MCP server of codegraph_rag, at the version the three repositories share (adk-spec pins the same).
-mcp = ["mcp==2.4.0"]
+mcp = ["mcp==2.4.1"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/codegraph", "src/codegraph_rag"]
