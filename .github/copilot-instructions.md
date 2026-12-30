@@ -162,9 +162,15 @@ definition, a fallback, another import, or a package's submodule or folder answe
 may have brought that the base did not find, nor the submodule itself (`from x import x` reaching `x/x.py` asks it only
 where the base found the name there, `_asks`), nor behind a module that may bind the name only as its code runs, by its
 import's status, and held it no other way at the base (`_Names._left_open`); one a module's `__getattr__` on the way may
-answer in `ambiguous`; limits: an import behind one whose name a module only dropped, the definition still standing, a
-use through a module that passed the name on, `pkg.old()`, and `import pkg` and `from pkg import folder`,
-`pkg/__init__.py` alone removed, listed though they run, `pkg` a namespace package (amb #1618); `ambiguous` apart;
+answer in `ambiguous`; a limit: `import pkg` and `from pkg import folder`, `pkg/__init__.py` alone removed, listed
+though they run, `pkg` a namespace package (amb #1618); a name a module only passed on and binds no more, its definition
+standing, is asked of that module by an import and a use alike (0.5.10): `from mid import old`, each import behind it,
+`mid.old()` and a patch of `"mid.old"` are broken, `lost` `mid.py::old`, an id no definition has (`_After.stopped`,
+`_After.dropped`), never a use an import of the name binds (`_After.given`); limits: the module's own last name
+(`link.link`), but in a patch, a name the module still imports under `TYPE_CHECKING` (`_After.typed`), a name asked of a
+module an object holds that the head resolves nowhere, a patch of one that is itself a module mid.py took through a
+second, a patch of `"mid.old"` once mid.py itself is gone, and a `with` over an object whose class lost `__enter__` or
+`__exit__` and defines `__getattr__` are in no list; `ambiguous` apart;
 `possibly_broken`, the head's `possible_callers` of each removed definition, and each use `unresolved` in a file where a
 star import that runs may bind any name (`delta._open`: from outside, from a file not read, or through a module such a
 star binds names in; review round 1 of 0.4.1), its written name starting with the module's top name it lost (a star

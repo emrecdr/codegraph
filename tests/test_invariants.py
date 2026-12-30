@@ -17,7 +17,7 @@ from pathlib import Path
 
 import pytest
 
-from codegraph import Delta, Graph, build, diff, looks_like_test
+from codegraph import BrokenImport, BrokenUse, Delta, Graph, build, diff, looks_like_test
 from codegraph.config import declared
 from codegraph.extract import extract, facts_of
 from codegraph.link import link
@@ -214,9 +214,45 @@ def renamed(seed: int) -> tuple[dict[str, str], dict[str, str]]:
     return files, head
 
 
+def dropped(seed: int) -> tuple[dict[str, str], dict[str, str]]:
+    """A tree, and the same tree with one import at a module's top taken out: a module that stops passing a name on
+    (codegraph 0.5.10), which `renamed` seldom makes alone."""
+    files = tree(seed)
+    pick = random.Random(seed + 3_000_000)
+    held = [
+        (path, at)
+        for path, text in sorted(files.items())
+        for at, line in enumerate(text.splitlines())
+        if line.startswith(("from ", "import ")) and line != "import pytest"
+    ]
+    if not held:
+        return files, files
+    path, at = pick.choice(held)
+    lines = files[path].splitlines()
+    return files, {**files, path: "\n".join((*lines[:at], *lines[at + 1 :], ""))}
+
+
+#: One name bound to two modules by two functions' own imports, both dropping what each function patches: which one a
+#: use asks was read from a set.
+TWICE = "from unittest import mock\n" + "".join(
+    f"def f{one}():\n    import {one} as m\n    mock.patch.object(m, 'old').start()\n" for one in ("ash", "elm")
+)
+
+
+def _lost(one: BrokenUse | BrokenImport, base: Graph, head: Graph) -> bool:
+    """Whether `lost` is what the base's record reached, or else a name a module of the base passed on, no definition of
+    it, and binds no more at the head: for a use, one its own name holds."""
+    if one.lost == (one.base.symbol or one.base.target):
+        return True
+    module, _, name = one.lost.partition("::")
+    passed = {(module, name), (module, "*")} & set(base._bound_at_top) and one.lost not in base._kinds
+    asked = isinstance(one, BrokenImport) or name in one.head.name.split(".")[1:]
+    return bool(passed) and asked and head._binds_not(module, name)
+
+
 def _diff_holds(base: Graph, head: Graph, seed: int) -> None:
     """What every delta holds: nothing against itself; removed and added by id; each broken record matched by its key
-    (a read past which its code called, by the call written the same),
+    (a read past which its code called, by the call written the same), with what it lost (`_lost`),
     reaching nothing gone at the head in its place; the ambiguous an ambiguous record's; the possibly broken unresolved
     calls none of the broken holds; each list sorted."""
     assert diff(base, base) == Delta(), seed
@@ -228,7 +264,7 @@ def _diff_holds(base: Graph, head: Graph, seed: int) -> None:
         kinds = (one.base.kind, one.head.kind)
         assert kinds[0] == kinds[1] or kinds in (("read", "call"), ("read", "decorator")), seed
     for one in (*delta.broken_uses, *delta.broken_imports):
-        assert one.base.status == "local" and one.lost == (one.base.symbol or one.base.target), seed
+        assert one.base.status == "local" and _lost(one, base, head), seed
         assert one.lost not in ids | files and one.head.status != "ambiguous" and not one.head.symbol, seed
     assert all("ambiguous" in (one.base.status, one.head.status) for one in delta.ambiguous), seed
     told = {one.head for one in delta.broken_uses}
@@ -240,10 +276,10 @@ def _diff_holds(base: Graph, head: Graph, seed: int) -> None:
 @pytest.mark.parametrize("first", range(0, SEEDS, 50))
 def test_a_change_made_at_random_gives_a_delta_that_holds_what_every_delta_holds(first: int) -> None:
     """The graph diff (amb #1179-#1181) over trees whose names collide on purpose, each changed by a rename that misses
-    some files."""
+    some files, and by an import taken out."""
     for seed in range(first, first + 50):
-        base, head = renamed(seed)
-        _diff_holds(build(base, commit="a"), build(head, commit="b"), seed)
+        for base, head in (renamed(seed), dropped(seed)):
+            _diff_holds(build(base, commit="a"), build(head, commit="b"), seed)
 
 
 def test_the_same_change_gives_the_same_delta_under_every_hash_seed() -> None:
@@ -258,7 +294,11 @@ def test_the_same_change_gives_the_same_delta_under_every_hash_seed() -> None:
         )
         for case in golden["cases"]
         if "head" in case
-    ] + [(*renamed(seed), None) for seed in range(30)]
+    ]
+    pairs += [(*change(seed), None) for seed in range(30) for change in (renamed, dropped)]
+    passes = {"utils.py": "def old(): pass\n", "use.py": TWICE}
+    before, after = ({**passes, "ash.py": one, "elm.py": one} for one in ("from utils import old\n", ""))
+    pairs.append((before, after, None))
     code = (
         "import hashlib, json, sys\nfrom codegraph import build, diff\n"
         "pairs = json.load(sys.stdin)\n"

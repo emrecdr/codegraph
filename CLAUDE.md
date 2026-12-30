@@ -265,12 +265,22 @@ it says, `local` where a name bound no way is `missing`, and the base found no o
 import of what it lost, 18 of the breaks planted in nine packages, measured); measured on 7,274 made-up
 projects, one change each, every import run alone under CPython 3.14: 2,437
 named broken raise, 20 run, each of a folder of a package whose `__init__.py` alone went; limits, named: an import of
-another name of a module that fails, fails with it, as the module's own import says it; one behind an import whose name
-a module only dropped, the definition still standing, is in no list (that import is in `missing_imports`, a package's
-`__init__.py` giving none); a use through a module that passed the name on, `pkg.old()`, is not named, where the import
-that passed it on is; and `import pkg`, `from pkg import *` and `from pkg import folder`, `pkg/__init__.py` alone
-removed, are listed though CPython runs them, `pkg` a namespace package then (amb #1618: no such import in 54
-repositories' histories, measured); `ambiguous` apart, a candidate or the reach gone; `possibly_broken` the head's
+another name of a module that fails, fails with it, as the module's own import says it; and `import pkg`, `from pkg
+import *` and `from pkg import folder`, `pkg/__init__.py` alone removed, are listed though CPython runs them, `pkg` a
+namespace package then (amb #1618: no such import in 54 repositories' histories, measured); a name a module only passed
+on and binds no more, its definition standing, is asked of that module by an import and a use alike (codegraph 0.5.10,
+the owner's approval of 2026-12-30): `from mid import old`, a package's `__init__.py` or not, each import behind it,
+`mid.old()` and a patch of `"mid.old"` are broken, `lost` `mid.py::old`, the name as mid.py's own, an id no definition
+has (`_After.stopped`, `_After.dropped`), the definition's where that went too; a use an import of the name binds, a
+bare `old()` or `json.loads()` of `from mid import json`, asks mid.py for nothing (`_After.given`); measured on the
+histories of 27 repositories: three commits, seven uses, six of them a test's patch, one mended after months, each
+raising; limits, named: the module's own last name (`link.link`; aiohttp's `aiohttp.client_reqrep.http` names http.py
+itself), but in a patch, a name the module still imports under `TYPE_CHECKING` (`_After.typed`: celery gives its own
+lazily), a name asked of a module an object holds that the head resolves nowhere, a patch of one that is itself a module
+mid.py took through a second (`from api import tools`), and a patch of `"mid.old"` once mid.py itself is gone, are in no
+list, nor is a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__`, though Python
+asks the class alone (TypeError; ten classes lost one there, none of them with a `__getattr__`); `ambiguous` apart, a
+candidate or the reach gone; `possibly_broken` the head's
 `possible_callers` of each removed definition, and each use `unresolved` in a file where a star import that runs may
 bind any name (`delta._open`: one from outside, from a file not read, or through a module such a star binds names in;
 review round 1 of 0.4.1), its written name starting with the module's top name it lost (a star binds no attribute:

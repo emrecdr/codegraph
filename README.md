@@ -420,12 +420,18 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   `lost`, and so is each import behind it; and `from . import sub` in a package's `__init__.py`, sub.py removed. It is
   none where mid.py binds the name otherwise too (a fallback's `old = None`), where a submodule or a folder of the
   package answers, or for a name the base never found through a star import that broke. An import of another name of
-  mid.py, or of mid.py itself, fails with it and is not listed: mid.py's own import says it. Limits, named: where mid.py
-  only drops `old` and its definition stands, `from mid import old` is in `missing_imports`, or in no list where mid is
-  a package, and an import behind it is in none; a use through a module that passed the name on, `mid.old()`, is not
-  listed; and a package whose `__init__.py` alone goes is a namespace package, so `import pkg`, `from pkg import *` and
-  `from pkg import folder` run, and are listed all the same. A name asked for by `hasattr(m, "old")`, or read by
-  `getattr(m, "old", default)`, is no use once it is gone, so never broken (0.5.6); called on the spot, `getattr(m, "old", default)()`, it is listed
+  mid.py, or of mid.py itself, fails with it and is not listed: mid.py's own import says it. Where mid.py only stops
+  passing `old` on and its definition stands (0.5.10), `from mid import old`, each import behind it, `mid.old()` and a
+  patch of `"mid.old"` are listed too, `lost` the name as mid.py's own, `mid.py::old`; what the import bound, a bare
+  `old()`, is not, as the import is the break. Limits, named: such a name is not listed where it is the module's own
+  last name (`link.link`, but in a patch), where mid.py still imports it under `if TYPE_CHECKING:`, as a package that
+  gives its names lazily does, where an object holds the module and nothing says so, in a patch of one that is itself a
+  module mid.py took through a second (`from api import tools`), or in a patch of `"mid.old"` once mid.py itself is
+  gone; a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__` is in no list,
+  though Python raises TypeError, as it asks the class alone; and a package whose `__init__.py` alone goes is a
+  namespace package, so `import pkg`, `from pkg import *` and `from pkg import folder` run, and are listed all the same.
+  A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`, is no use once it is gone, so never
+  broken (0.5.6); called on the spot, `getattr(m, "old", default)()`, it is listed
   as `m.old()` is, a limit. Another limit, named: an import a `try:` around it catches (`except ImportError:`) is listed
   as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does. So is
   one under `if TYPE_CHECKING:`, which Python never runs, but on which a type checker fails; its `type_checking` says
@@ -493,7 +499,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
 - `missing_imports` (0.5.0): each head `Import` of status `missing` (`from m import name`, m a file here that binds the
   name no way: ImportError) the base did not hold so, paired by path, module, name and the name bound, one to one: one
   the change adds (a second of the same, in another function, too), or changes to a name the module never binds. One
-  the change breaks by removing the name is in `broken_imports`, with what it lost, and never listed twice.
+  the change breaks by removing the name, or by the module's no longer passing it on (0.5.10), is in `broken_imports`,
+  with what it lost, and never listed twice.
 
 ```python
 from codegraph import diff
@@ -668,14 +675,15 @@ These shapes hold from one release to the next:
   opaque, handed back to `build` alone and kept by path, text and `VERSION`.
 - `diff(base, head, moved=None) -> Delta`, and `Delta`'s `broken_uses`, `broken_imports` and `ambiguous`: tuples of
   `BrokenUse` and `BrokenImport`, each of `base` and `head` (the record at each side, a `Use` or an `Import`) and
-  `lost` (the definition's id or the file's path the base reached); since 0.5.0 (amb #1247-#1252, #1248) `misfits`, a
-  tuple of `Misfit(use, symbol, why, name)`, `why` one of `too many`, `missing`, `unknown keyword`, `twice`,
+  `lost` (the definition's id or the file's path the base reached, or, from 0.5.10, `mid.py::old` for a name mid.py only
+  passed on and binds no more, an id no definition of either graph has); since 0.5.0 (amb #1247-#1252, #1248) `misfits`,
+  a tuple of `Misfit(use, symbol, why, name)`, `why` one of `too many`, `missing`, `unknown keyword`, `twice`,
   `positional-only` and `abstract`, and `missing_imports`, a tuple of `Import`, each with a default, so a `Delta` built
-  by keyword still builds; `ambiguous` is offered, with no caller, as `impact` is. Limits, named: a candidate set, and a dispatching call's overrides, hold this project's
-  classes alone, so an override outside the project (a plugin's subclass) is not weighed; a method whose call's `on`
-  is empty is read both ways, so one positional argument too many is missed there; a definition
-  replaced from outside its module (`module.f = fake` in a test) is read as defined; a metaclass outside the standard
-  library's, on a receiver, is not read.
+  by keyword still builds; `ambiguous` is offered, with no caller, as `impact` is. Limits, named: a candidate set, and a
+  dispatching call's overrides, hold this project's classes alone, so an override outside the project (a plugin's
+  subclass) is not weighed; a method whose call's `on` is empty is read both ways, so one positional argument too many
+  is missed there; a definition replaced from outside its module (`module.f = fake` in a test) is read as defined; a
+  metaclass outside the standard library's, on a receiver, is not read.
 - Offered, with no caller, so a change to it needs no notice (neither tool reads it: adk-review's answer of 2026-12-23,
   amb #1533, and adk-spec's code, checked the same day):
   `impact(base, head, changed, *, depth=2, budget=200, moved=None, tests=False, kinds=None) -> Impact`, `changed`

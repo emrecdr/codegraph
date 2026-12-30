@@ -89,3 +89,10 @@ Format:
 - What happened: a class lost a method, and its own `__getattr__` still answered the name. The histories of 27 repositories held two such commits; one, werkzeug's, had 27 uses named broken, and each still ran. Such a use on an object is now a lead in `possibly_broken`. A use through the class or `super()` stays broken, as Python never asks `__getattr__` there.
 - What we left out: a `__getattr__` that a subclass alone defines, as no commit measured held it.
 - Where we stand now: adk-review 2.7.0 pins v0.5.8, and names the shape as a limit in its guide until it takes this version.
+
+## 2026-12-30: a name a module stops passing on (v0.5.10)
+- Where we stood: 0.5.9 released; `mid.old()`, where mid.py drops its import of `old` and the definition stays, was a named limit since 0.5.7.
+- What we set out to do: measure how often real code breaks so, then close it, by the owner's word of 2026-12-30.
+- What happened: the histories of 27 repositories held two such commits. Each took an unused import out of a module whose tests patch the name there; one was mended after three days, one after three and a half months. `diff` now asks the module a name is read through, for an import and a use alike, and says `mid.py::old` is gone. An import of such a name moved from `missing_imports` to `broken_imports`.
+- What changed our mind: the tests passed while real code still held false alarms. Planted removals in real packages showed two shapes, and a replay of real commits two more: celery's names under `TYPE_CHECKING`, which it gives lazily, and an aiohttp patch that names a module itself. Each is a test now.
+- What we left out: a `with` over an object whose class lost `__enter__` and defines `__getattr__`, as no commit measured held it.
