@@ -443,7 +443,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   namespace package, so `import pkg`, `from pkg import *` and `from pkg import folder` run, and are listed all the same.
   A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`, is no use once it is gone, so never
   broken (0.5.6); called on the spot, `getattr(m, "old", default)()`, it is listed
-  as `m.old()` is, a limit. Another limit, named: an import a `try:` around it catches (`except ImportError:`) is listed
+  as `m.old()` is, a limit, and so is a use such a check keeps from running, `if hasattr(m, "old"): m.old()`. Another
+  limit, named: an import a `try:` around it catches (`except ImportError:`) is listed
   as any other, though Python runs the fallback; a caller that holds the text sets it aside, as adk-review does. So is
   one under `if TYPE_CHECKING:`, which Python never runs, but on which a type checker fails; its `type_checking` says
   so, and it is in no list where its module still finds the name by an import under `TYPE_CHECKING` too (0.5.7). A use
