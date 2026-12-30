@@ -427,7 +427,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   last name (`link.link`, but in a patch), where mid.py still imports it under `if TYPE_CHECKING:`, as a package that
   gives its names lazily does, where an object holds the module and nothing says so, in a patch of one that is itself a
   module mid.py took through a second (`from api import tools`), or in a patch of `"mid.old"` once mid.py itself is
-  gone; a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__` is in no list,
+  gone; nor is `mid.old()` where mid.py's own import of `old` stands and breaks, `old` gone behind it, as that import is
+  the break, though one a `try:` catches leaves `mid.old()` to raise; a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__` is in no list,
   though Python raises TypeError, as it asks the class alone; and a package whose `__init__.py` alone goes is a
   namespace package, so `import pkg`, `from pkg import *` and `from pkg import folder` run, and are listed all the same.
   A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`, is no use once it is gone, so never

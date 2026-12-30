@@ -125,6 +125,18 @@ def test_a_deleted_module_breaks_an_import_of_it_from_its_package_unless_a_folde
     assert kept.broken_imports == ()
 
 
+def test_a_candidate_gone_is_told_though_the_head_reaches_the_one_left() -> None:
+    """`n.send()` of an `Email` or an `Sms`, `Sms` gone and each branch an `Email` now: settled at the head, the use was
+    read either way before, so what is gone is told apart."""
+    email, sms = "class Email:\n    def send(self): pass\n", "class Sms:\n    def send(self): pass\n"
+    use = "from m import Email, Sms\ndef run(k):\n    n = Email()\n    if k:\n        n = Sms()\n    n.send()\n"
+    head = {"m.py": email, "use.py": use.replace("Email, Sms", "Email").replace("Sms()", "Email()")}
+    delta = diff(*changed({"m.py": email + sms, "use.py": use}, head))
+    assert [(one.head.name, one.head.symbol, one.lost) for one in delta.ambiguous] == [
+        ("n.send", "m.py::Email.send", "m.py::Sms.send")
+    ]
+
+
 def test_a_use_whose_head_is_ambiguous_where_its_reach_is_gone_is_listed_apart() -> None:
     """A use that reached a definition now gone and whose head two files answer is listed apart, never broken: which
     file a run takes is not known (amb #1180)."""
@@ -1097,8 +1109,7 @@ def test_a_name_read_through_a_module_that_stops_passing_it_on_is_a_broken_use(
     files: dict[str, str], head: dict[str, str | None], tmp_path: Path
 ) -> None:
     """Codegraph 0.5.10: `mid.old()` was in no list, `old` still defined where it was or renamed with mid.py's import of
-    it. Measured on the histories of 27 repositories: two commits took an import out of a module whose tests patch the
-    name there, one of them mended after months. A module's own `__getattr__` may answer it: a lead."""
+    it (measured: `_After.dropped`). A module's own `__getattr__` may answer it: a lead."""
     users = [f"use{at}" for at in range(len(READS))]
     files = {
         "utils.py": STANDS,
@@ -1184,6 +1195,13 @@ STILL: dict[str, tuple[str, str, str]] = {
     ),
     "asked for by its name": ("from utils import old\n", "x = 1\n", "getattr(mid, 'old', None)"),
     "a builtin's name patched": ("from utils import old as open\n", "x = 1\n", "mock.patch('mid.open').start()"),
+    "made by its patch": ("from utils import old\n", "x = 1\n", "mock.patch('mid.old', create=True).start()"),
+    "made by its patch on the module": (
+        "from utils import old\n",
+        "x = 1\n",
+        "mock.patch.object(mid, 'old', create=True).start()",
+    ),
+    "a parameter named as the module": ("from utils import old\n", "x = 1\n", "(lambda mid: mid.old())(mock.Mock())"),
 }
 
 
@@ -1200,6 +1218,34 @@ def test_a_name_a_module_may_still_give_is_not_broken_where_its_import_went(
 
 #: A patch of a module another module imports, by its name there.
 PATCHED = "from unittest import mock\ndef run():\n    with mock.patch('pkg.far.link'): return 1\n"
+
+
+def test_a_package_beside_a_module_file_of_its_name_is_the_one_asked(tmp_path: Path) -> None:
+    """Python takes `models/__init__.py` before models.py (CPython 3.14): asked of either, a graph compared with itself
+    held a break, and so did a package that gives the name still (the simplify pass of 0.5.10)."""
+    passes, use = "from json import loads\n", "import models\ndef run(): return models.loads('1')\n"
+    files = {"models.py": passes, "models/__init__.py": "", "use.py": use}
+    assert raises(tmp_path / "same", files, ["use"])[0].startswith("AttributeError")
+    assert diff(*changed(files, {})) == Delta()
+    alone = {"models.py": passes, "use.py": use}
+    given = {"models.py": "", "models/__init__.py": passes}
+    assert raises(tmp_path / "given", applied(alone, given), ["use"]) == [""]
+    assert diff(*changed(alone, given)).broken_uses == ()
+    assert raises(tmp_path / "gone", applied(alone, {"models/__init__.py": ""}), ["use"])[0].startswith(
+        "AttributeError"
+    )
+    gone = diff(*changed(alone, {"models/__init__.py": ""})).broken_uses
+    assert [(one.head.name, one.lost) for one in gone] == [("models.loads", "models.py::loads")]
+
+
+def test_a_star_in_a_folder_whose_name_holds_the_id_s_mark_is_read() -> None:
+    """A path may hold `::` on POSIX: an id is split at its last, as everywhere (the simplify pass of 0.5.10)."""
+    use = "import mid\ndef run(): return mid.old()\n"  # beside mid.py, as a run of it finds it
+    files = {"d/x::y/utils.py": STANDS, "d/x::y/mid.py": "from utils import *\n", "d/x::y/use.py": use}
+    base, head = changed(files, {"d/x::y/mid.py": ""})
+    assert [one.symbol for one in base.uses if one.name == "mid.old"] == ["d/x::y/utils.py::old"]
+    broken = diff(base, head).broken_uses
+    assert [(one.head.name, one.lost) for one in broken] == [("mid.old", "d/x::y/mid.py::old")]
 
 
 def test_a_module_named_as_a_name_it_dropped_is_read_whole_and_asked_for_nothing(tmp_path: Path) -> None:
@@ -1259,6 +1305,10 @@ def test_a_name_a_package_imports_for_a_type_checker_alone_may_still_be_given(tm
         plain = diff(*changed(files, {path: "import typing\nif typing.TYPE_CHECKING:\n    from json import loads\n"}))
         assert (plain.broken_uses, plain.broken_imports) == ((), ())
         assert [one.name for one in plain.missing_imports] == ([] if module == "pkg" else ["loads"])
+        inside = "import typing\ndef f():\n    if typing.TYPE_CHECKING:\n        from json import loads\n"
+        assert raises(tmp_path / f"{module}in", applied(files, {path: inside}), ["use"])[0].startswith("ImportError")
+        broken = diff(*changed(files, {path: inside}))  # a function's own import gives a module's reader nothing
+        assert [one.lost for one in (*broken.broken_uses, *broken.broken_imports)] == [f"{path}::loads"] * 2
 
 
 def test_uses_of_a_name_thousands_of_modules_pass_on_are_judged_in_time() -> None:
@@ -1284,6 +1334,13 @@ def test_a_name_a_module_moved_with_the_change_drops_is_broken_with_its_path_bef
     assert raises(tmp_path / "head", applied(files, head), ["use"])[0].startswith("AttributeError")
     told = diff(*changed(files, head), {"lib/mid.py": "core/mid.py"})
     assert [(one.head.name, one.lost) for one in told.broken_uses] == [("mid.old", "lib/mid.py::old")]
+    # Patched on another name of the module, the use reaches nothing at the head: its import says which module it asks.
+    patch = "from unittest import mock\nfrom lib import mid as m\ndef run(): mock.patch.object(m, 'old').start()\n"
+    files, head = {**files, "use.py": patch}, {**head, "use.py": patch.replace("from lib", "from core")}
+    assert raises(tmp_path / "patch", files, ["use"]) == [""]
+    assert raises(tmp_path / "patched", applied(files, head), ["use"])[0].startswith("AttributeError")
+    told = diff(*changed(files, head), {"lib/mid.py": "core/mid.py"})
+    assert [(one.head.name, one.lost) for one in told.broken_uses] == [("m.old", "lib/mid.py::old")]
 
 
 @pytest.mark.parametrize("importing", ["", "from mid import mid\n"])

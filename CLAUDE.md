@@ -277,8 +277,10 @@ histories of 27 repositories: three commits, seven uses, six of them a test's pa
 raising; limits, named: the module's own last name (`link.link`; aiohttp's `aiohttp.client_reqrep.http` names http.py
 itself), but in a patch, a name the module still imports under `TYPE_CHECKING` (`_After.typed`: celery gives its own
 lazily), a name asked of a module an object holds that the head resolves nowhere, a patch of one that is itself a module
-mid.py took through a second (`from api import tools`), and a patch of `"mid.old"` once mid.py itself is gone, are in no
-list, nor is a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__`, though Python
+mid.py took through a second (`from api import tools`), a patch of `"mid.old"` once mid.py itself is gone, and a use
+through a module whose own import of the name stands and breaks (`mid.old()`, `old` gone from utils.py: that import is
+the break, each import behind it listed; one a `try:` catches leaves the use to raise AttributeError, CPython 3.14), are
+in no list, nor is a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__`, though Python
 asks the class alone (TypeError; ten classes lost one there, none of them with a `__getattr__`); `ambiguous` apart, a
 candidate or the reach gone; `possibly_broken` the head's
 `possible_callers` of each removed definition, and each use `unresolved` in a file where a star import that runs may

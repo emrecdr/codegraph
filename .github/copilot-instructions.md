@@ -169,7 +169,8 @@ standing, is asked of that module by an import and a use alike (0.5.10): `from m
 `_After.dropped`), never a use an import of the name binds (`_After.given`); limits: the module's own last name
 (`link.link`), but in a patch, a name the module still imports under `TYPE_CHECKING` (`_After.typed`), a name asked of a
 module an object holds that the head resolves nowhere, a patch of one that is itself a module mid.py took through a
-second, a patch of `"mid.old"` once mid.py itself is gone, and a `with` over an object whose class lost `__enter__` or
+second, a patch of `"mid.old"` once mid.py itself is gone, a use through a module whose own import of the name stands
+and breaks (that import is the break), and a `with` over an object whose class lost `__enter__` or
 `__exit__` and defines `__getattr__` are in no list; `ambiguous` apart;
 `possibly_broken`, the head's `possible_callers` of each removed definition, and each use `unresolved` in a file where a
 star import that runs may bind any name (`delta._open`: from outside, from a file not read, or through a module such a
