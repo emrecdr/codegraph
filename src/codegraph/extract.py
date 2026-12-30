@@ -597,7 +597,9 @@ class _Walker:
         """The names an assignment at a module's or a class's top defines. A bare annotation, `x: int`, is one too, on
         purpose: it is how a dataclass, a NamedTuple, a TypedDict or a pydantic model declares its members, which
         lookup answers, though Python binds no class attribute there (the code review of 0.2.11-0.2.12 asked).
-        A method's `self.x: int` is no such declaration, and sets nothing (`_set_by`)."""
+        A method's `self.x: int` is no such declaration, and sets nothing (`_set_by`). A limit: a name a class body
+        declares `global` is read as the class's member, though Python binds the module's (review round 3 of 0.5.10;
+        measured: one class body of the standard library and site-packages holds a `global`, of `__class__`)."""
         if scope == "function":
             return
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]

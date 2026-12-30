@@ -108,6 +108,7 @@ from .model import (
     _CALLS,
     _EVERY_CLASS,
     _EVERY_OBJECT,
+    _EVERY_TYPE,
     _STDLIB,
     _WAYS,
     LOCALS,
@@ -1221,11 +1222,6 @@ _Place = tuple[str, str, tuple[str, ...]]
 #: reads the definition, and the rest reaches what the status says; `_Uses.of` makes its records, never this as one.
 _Reach = tuple[Status, str, str, tuple[str, ...], bool]
 _NOWHERE: _Reach = ("unresolved", "", "", (), False)
-#: The members every class holds, `type`'s own beside every object's: a read of one on a value that is the class itself
-#: (`cls.__name__`, `Alias.__qualname__`, `kind().__mro__`) is no use, as one of `_EVERY_OBJECT` is (review round 1 of
-#: 0.5.3, CPython 3.14: kept unresolved, it read 'C' as missing). `__abstractmethods__` is none: a class that defines
-#: no abstract method lacks it (AttributeError).
-_EVERY_TYPE = (_EVERY_OBJECT | frozenset(dir(type))) - {"__abstractmethods__"}
 _OUTSIDE: _Reach = ("external", "", "", (), False)
 #: What `_Uses._python` gives for a member of an object of a type of Python's own: no use (`of`), and where it is read
 #: for the class of an object it gives (`_object`: `x = d.get(k); x.run()`), an object of no class known.

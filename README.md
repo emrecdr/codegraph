@@ -424,7 +424,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   passing `old` on and its definition stands (0.5.10), `from mid import old`, each import behind it, `mid.old()` and a
   patch of `"mid.old"` are listed too, `lost` the name as mid.py's own, `mid.py::old`; what the import bound, a bare
   `old()`, is not, as the import is the break. An import is in `ambiguous` instead where mid.py may bind the name as its
-  code runs, its import moved into a function that declares it `global`; a use there is listed as broken all the same, a
+  code runs, its import moved into a function that declares it `global`; a use there is listed as broken all the same,
+  and so is an import where mid.py is a package's `__init__.py`, as the graph cannot tell the two apart: each a
   limit. Limits, named: such a name is not listed where mid.py still imports it under `if TYPE_CHECKING:`, as a package
   that gives its names lazily does, where an object holds the module and nothing says so, in a patch of one that is
   itself a module mid.py took through a second (`from api import tools`), in a patch of `"mid.old"` once mid.py itself
@@ -432,8 +433,9 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   of `old` stands and breaks, `old` gone behind it, as that import is the break, though one a `try:` catches leaves
   `mid.old()` to raise; nor a bare `old()` whose own file dropped its import of `old`, or took it through a star of a
   module that dropped it (NameError); nor a name taken through a star import of the module that dropped it (`from app
-  import old`, `app/__init__.py` holding `from app.mid import *`), `pkg.old()` where `old` is removed from a module the
-  package takes by a star, `pkg.sub.old()` once the package imports `sub` no more, a function that shares its
+  import old`, `app/__init__.py` holding `from app.mid import *`), one dropped by a module that holds any star import
+  too, one a dropped star import brought that is a module or a name outside, `pkg.old()` where `old` is removed from a
+  module the package takes by a star, `pkg.sub.old()` once the package imports `sub` no more, a function that shares its
   submodule's name once the package passes on the module alone, a name a class body imports too, nor a fixture a
   conftest.py imports no more; a `with` over an object whose class lost `__enter__` or `__exit__` and defines
   `__getattr__` is in no list,
@@ -475,7 +477,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   patch of the class never ask it, and stay broken (AttributeError). A `__getattr__` that only a subclass or a metaclass
   defines is not weighed, a limit, and one under `if TYPE_CHECKING:` alone is read as answering, a lead. So may `object`
   answer a method every object has, `__init__` or `__repr__`, once a class still there defines its own no more:
-  `super().__init__()` is a lead (0.5.10), as `object`'s may take other arguments. And each read
+  `super().__init__()` is a lead (0.5.10), as `object`'s may take other arguments, and so is what `type` answers on the
+  class itself, `Kind.mro()`. And each read
   of a builtin's name that its module defines no more, `lib.open`, as
   `mock.patch("lib.open")` creates such a name on a module (0.5.7), and no graph tells the patch from a read or from
   `monkeypatch`'s patch, which raise; a call of it, `lib.open()`, is broken.
