@@ -423,12 +423,16 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   mid.py, or of mid.py itself, fails with it and is not listed: mid.py's own import says it. Where mid.py only stops
   passing `old` on and its definition stands (0.5.10), `from mid import old`, each import behind it, `mid.old()` and a
   patch of `"mid.old"` are listed too, `lost` the name as mid.py's own, `mid.py::old`; what the import bound, a bare
-  `old()`, is not, as the import is the break. Limits, named: such a name is not listed where it is the module's own
-  last name (`link.link`, but in a patch), where mid.py still imports it under `if TYPE_CHECKING:`, as a package that
-  gives its names lazily does, where an object holds the module and nothing says so, in a patch of one that is itself a
-  module mid.py took through a second (`from api import tools`), or in a patch of `"mid.old"` once mid.py itself is
-  gone; nor is `mid.old()` where mid.py's own import of `old` stands and breaks, `old` gone behind it, as that import is
-  the break, though one a `try:` catches leaves `mid.old()` to raise; a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__` is in no list,
+  `old()`, is not, as the import is the break. An import is in `ambiguous` instead where mid.py may bind the name as its
+  code runs, its import moved into a function that declares it `global`; a use there is listed as broken all the same, a
+  limit. Limits, named: such a name is not listed where mid.py still imports it under `if TYPE_CHECKING:`, as a package
+  that gives its names lazily does, where an object holds the module and nothing says so, in a patch of one that is
+  itself a module mid.py took through a second (`from api import tools`), in a patch of `"mid.old"` once mid.py itself
+  is gone, or where a star import from outside the repository brought it; nor is `mid.old()` where mid.py's own import
+  of `old` stands and breaks, `old` gone behind it, as that import is the break, though one a `try:` catches leaves
+  `mid.old()` to raise; nor a bare `old()` whose own file dropped its import of `old`, or took it through a star of a
+  module that dropped it (NameError); a `with` over an object whose class lost `__enter__` or `__exit__` and defines
+  `__getattr__` is in no list,
   though Python raises TypeError, as it asks the class alone; and a package whose `__init__.py` alone goes is a
   namespace package, so `import pkg`, `from pkg import *` and `from pkg import folder` run, and are listed all the same.
   A name asked for by `hasattr(m, "old")`, or read by `getattr(m, "old", default)`, is no use once it is gone, so never
@@ -465,7 +469,8 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   class's own `__getattr__` or `__getattribute__`, or a base's here, answer a member the class lost (0.5.9):
   `client.old()` on an object is a lead, as what it returns is not read; `Client.old(client)`, `super().old()` and a
   patch of the class never ask it, and stay broken (AttributeError). A `__getattr__` that only a subclass or a metaclass
-  defines is not weighed, a limit. And each read of a builtin's name that its module defines no more, `lib.open`, as
+  defines is not weighed, a limit, and one under `if TYPE_CHECKING:` alone is read as answering, a lead. And each read
+  of a builtin's name that its module defines no more, `lib.open`, as
   `mock.patch("lib.open")` creates such a name on a module (0.5.7), and no graph tells the patch from a read or from
   `monkeypatch`'s patch, which raise; a call of it, `lib.open()`, is broken.
 - `misfits` (0.5.0): `Misfit(use, symbol, why, name)`, each head call whose arguments no signed definition it may run
@@ -701,8 +706,9 @@ These shapes hold from one release to the next:
   getter, is listed too, as no record tells it (6 of the standard library's 1,353 property reads, all in its tests;
   none in codegraph, adk-spec, adk-review or site-packages). `callees`, `protocol_callers` and `tests_for` are offered,
   with no caller, as `impact` is.
-- Offered, with no caller, as `impact` is: `Graph.off_path() -> tuple[OffPath, ...]`, each `OffPath(path, line, module, files)`: an import outside, by its path,
-  line and module as written, and `files`, sorted, the files here that would answer it, were their folder on the path.
+- Offered, with no caller, as `impact` is: `Graph.off_path() -> tuple[OffPath, ...]`, each `OffPath(path, line, module,
+  files)`: an import outside, by its path, line and module as written, and `files`, sorted, the files here that would
+  answer it, were their folder on the path.
 - SCHEMA 4 (0.5.0, amb #1247, #1249, #1251, #1252), each new field with a default, so a record a caller builds
   (`Use(path=, user=, line=, name=, kind=, status=, symbol=)`) still builds: `Symbol.params`, `signed` and `marks`;
   `Use.arguments`, `last` and `on` (amb #1271: `class`, `object` or empty, on a call reaching a definition alone); the
@@ -957,8 +963,8 @@ contextlib.closing(x) as y` binds, `x` (as `with y as z` does, `y = closing(x)`)
 file imports it, of no class known where a class here defines `__copy__` (`__deepcopy__`), `__reduce_ex__` or
 `__reduce__` or the argument is not read, never outside; a member `getattr(x, "m")` names, and one `hasattr(x, "m")`
 asks for or `getattr(x, "m", default)` reads only where its module or its object's class may hold it, as Python answers
-False or gives the default (0.5.6; called on the spot, `getattr(x, "m", default)()` is the call `x.m()`); a patch's target, a `read` of
-what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
+False or gives the default (0.5.6; called on the spot, `getattr(x, "m", default)()` is the call `x.m()`); a patch's
+target, a `read` of what `mock.patch("a.b.c")`, `mocker.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", value)` or
 `monkeypatch.delattr("a.b.c")` names, read as `mock.patch` reads it (the longest module, then its names and members), or
 of the member `patch.object(x, "m")`, `monkeypatch.setattr(x, "m", value)` or `monkeypatch.delattr(x, "m")` names, read
 as any member is, where `unittest.mock` or the `mock` package binds the callee by every import of it, or pytest passes
@@ -969,9 +975,9 @@ no use, where only the target's last part is missing. Past a function or a varia
 class is not read as above, so a use reaches the deepest definition it can. A member no class here defines is outside
 the repository where a base is, as Python finds it there; unresolved otherwise. Of the special methods Python runs where
 no code names them, a call of a class (`__init__`, `__new__`) and a `with` over an object of a class known here
-(`__enter__`, `__exit__` and their async kin) are read; a limit, named: a `with` over any other object, an operator (`a == b`), a loop (`__iter__`), a builtin (`len(shop)`) and a call of an object
-(`shop(1)`, kept as a call no graph resolves) are not, so such a method's `callers` are only those that name it
-(measured
+(`__enter__`, `__exit__` and their async kin) are read; a limit, named: a `with` over any other object, an operator (`a
+== b`), a loop (`__iter__`), a builtin (`len(shop)`) and a call of an object (`shop(1)`, kept as a call no graph
+resolves) are not, so such a method's `callers` are only those that name it (measured
 on 2026-12-25 against the calls that ran in five projects' tests: 0 to 2 more calls in each of the owner's
 repositories). A call or a decorator whose name goes on past the definition it reaches (`f.cache_clear()`,
 `logger.info()`, `self.writer.run()`, `Model.model_validate()`,
@@ -1180,15 +1186,16 @@ Ids are `<repo>/<path>` and `<repo>/<path>::<Name>`, as `find_code` (`find`) giv
 exactly is refused, naming what it may be (a misspelt name, its file's names closest to it, then the name's
 definitions in other files), and never taken; a name in a file that was not parsed is said not known, with why. A
 consumer's pin says when a change reaches it: a folder (`path`, `editable`, a uv workspace member) at once; a git
-commit once the commit holds it, else on its next pin bump; a version from an index on a release. What crosses repositories is found by codegraph's own resolution, never guessed: an import
-two repositories answer stays ambiguous, and an import of a repository the consumer declares no dependency on is a
-finding, never a link. A repository's imports read as outside that a file of its own would answer, were its folder on
-the path (`graph.off_path()`), but one a link follows into another repository, are one `off_path` finding a repository:
-a lead to configure (pytest's `pythonpath`, a packaged project), never a link, which every answer that follows imports
-or uses is at least of. Every answer says what it is "at least" of, first, after its counts. Each list of an answer in
-text shows its first 30 lines, or fewer where the whole answer would not fit otherwise (said after its first line,
-where a list was cut so; a `limit` asked is kept), and counts the rest, paged with `limit` and `offset` (`--limit`, `--offset`), so a long
-list never pushes out the next, and what the answer is at least of shows on every page; JSON holds every record whole.
+commit once the commit holds it, else on its next pin bump; a version from an index on a release. What crosses
+repositories is found by codegraph's own resolution, never guessed: an import two repositories answer stays ambiguous,
+and an import of a repository the consumer declares no dependency on is a finding, never a link. A repository's imports
+read as outside that a file of its own would answer, were its folder on the path (`graph.off_path()`), but one a link
+follows into another repository, are one `off_path` finding a repository: a lead to configure (pytest's `pythonpath`, a
+packaged project), never a link, which every answer that follows imports or uses is at least of. Every answer says what
+it is "at least" of, first, after its counts. Each list of an answer in text shows its first 30 lines, or fewer where
+the whole answer would not fit otherwise (said after its first line, where a list was cut so; a `limit` asked is kept),
+and counts the rest, paged with `limit` and `offset` (`--limit`, `--offset`), so a long list never pushes out the next,
+and what the answer is at least of shows on every page; JSON holds every record whole.
 
 ### `impact`
 
@@ -1306,8 +1313,9 @@ no graph follows; never the read half of a call written past it (`chunk.cache_cl
 Where the tests are left out and only they call it, the answer says so (`No caller outside the tests, 2 in them; ask
 with tests for theirs.`), counted in `Callers.test_callers`. Where the definition is a special method Python runs with
 no code naming it (`__len__` for `len(shop)`, `__eq__`, `__call__`), `callers`, `impact` by definition and `connections`
-say so in what the answer is at least of (0.5.6, `connections` since 0.5.7), as codegraph reads such a run only for a call of a class and a `with`
-over an object whose class it knows; `__exit__` and its kin are said so too, for a `with` over any other object.
+say so in what the answer is at least of (0.5.6, `connections` since 0.5.7), as codegraph reads such a run only for a
+call of a class and a `with` over an object whose class it knows; `__exit__` and its kin are said so too, for a `with`
+over any other object.
 
 `callees` answers the other way: what a definition's code (or a file's, a folder's, a repository's) calls, directly or
 on down (`transitive`, `max_depth`), across repositories, a call of a class running its `__init__`, and a dispatching

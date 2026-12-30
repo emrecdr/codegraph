@@ -419,6 +419,7 @@ class _Walk:
             bound = {name for name, how in one.declared.items() if how == "global" and name in one.names}
             self.top |= bound
             self.loose |= bound
+            self.lasting |= {name for name in bound if any(how is not _DELETED for how in one.names[name])}
             self.again |= bound
             self.valued |= bound
             _shared(one)
@@ -881,7 +882,7 @@ class _Walk:
     def _bind(self, scope: _Scope, name: str, how: _How, line: int) -> None:
         value = how[0] != "def" and how is not _DELETED
         if how is not _DELETED and (scope.kind == "module" or scope.declared.get(name) == "global"):
-            self.lasting.add(name)  # Python refuses a `global` after the binding
+            self.lasting.add(name)
         if scope.kind == "module":
             if name in self.top:
                 self.again.add(name)
@@ -1087,6 +1088,10 @@ class _Walk:
     def _declare(self, node: ast.Global | ast.Nonlocal, scope: _Scope, _user: str, _typed: bool) -> None:
         for name in node.names:
             scope.declared[name] = "global" if isinstance(node, ast.Global) else "nonlocal"
+            if scope.kind == "class" and isinstance(node, ast.Global) and name in scope.lines:
+                # bound under one `if` or `try` with its `global`, a block's last statement walked first: Python refuses
+                # a `global` after the binding (review round 1 of 0.5.10: the module's name was read as the class's)
+                self._bind(scope, name, ("other",), scope.lines.pop(name))
 
     def _capture(self, node: ast.AST, scope: _Scope, user: str, typed: bool) -> None:
         """An exception's name or a pattern's capture (`_captured`), bound where it stands, and what it holds."""

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 import types
 from textwrap import indent
 
@@ -949,6 +950,10 @@ def test_an_import_of_a_name_its_module_binds_no_way_is_missing_and_each_use_thr
         ("from sys import modules\nmodules[__name__].gone = 1\n", {}),
         ("from sys import path, modules as held\nheld[__name__].gone = 1\n", {}),
         ("from sys import (\n    modules,\n)\nmodules[__name__].gone = 1\n", {}),
+        ("from sys import \\\n    modules\nmodules[__name__].gone = 1\n", {}),
+        ("from sys import (\n    path,  # searched (first)\n    modules,\n)\nmodules[__name__].gone = 1\n", {}),
+        ("def init():\n    try:\n        global gone\n        gone = 1\n    finally: pass\ninit()\n", {}),
+        ("class C:\n    if True:\n        global gone\n        gone = 1\n", {}),
         ("import enum\nenum.IntEnum._convert_('gone', 'lib', lambda name: False)\n", {}),
     ],
     ids=[
@@ -976,6 +981,10 @@ def test_an_import_of_a_name_its_module_binds_no_way_is_missing_and_each_use_thr
         "modules imported from sys",
         "modules imported under another name",
         "modules imported over several lines",
+        "modules imported past a backslash",
+        "modules imported past a comment",
+        "a global in a function's block",
+        "a global in a class's block",
         "_convert_",
     ],
 )
@@ -986,6 +995,15 @@ def test_a_name_its_module_may_bind_after_all_is_never_missing(lib: str, extra: 
     path = "lib/__init__.py" if extra else "lib.py"
     g = graph({path: lib, "user.py": "from lib import gone\n", **extra})
     assert [one.status for one in _imports(g, "user.py")] == ["local"]
+
+
+def test_a_text_full_of_what_may_give_sys_modules_is_read_in_time() -> None:
+    """A pattern over the text looked from each `sys as s` to the end of the file, and from each parenthesis left open
+    (review round 1 of 0.5.10: 8,000 comments took 13.8 s, measured)."""
+    text = "def f():\n    import sys as s\n" * 8000 + "# from sys import (path\n" * 8000
+    began = time.process_time()
+    assert build({"lib.py": text}, commit="c").unparsed() == ()
+    assert time.process_time() - began < 5.0
 
 
 @pytest.mark.parametrize(

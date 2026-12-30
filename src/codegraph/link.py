@@ -3017,7 +3017,7 @@ class _Fixtures:
         held: _Binds = {}
         cut = False
         for name, ident in self.own.get(path, {}).items():
-            bound = ident.partition("::")[2]
+            bound = ident.rpartition("::")[2]  # a path may hold `::` (`model._file_of`)
             held[name] = ("" if self._bound_twice(path, bound) else ident, bound)
         for one in _imports_of(self.graph, path):
             if one.lazy or one.type_checking:

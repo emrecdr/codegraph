@@ -572,6 +572,14 @@ def test_a_fixture_s_name_a_module_binds_two_ways_is_unknown() -> None:
     assert requested(g, "tests/test_d.py::test_d") == [("db", "local", "tests/test_d.py::db")]
 
 
+@pytest.mark.parametrize("folder", ["d/xy", "d/x::y"])
+def test_a_fixture_a_star_may_bind_again_is_unknown_in_a_folder_whose_name_holds_the_id_s_mark(folder: str) -> None:
+    """An id is split at its last `::`, as a path may hold one (review round 1 of 0.5.10)."""
+    box = "import pytest\n@pytest.fixture\ndef box(): return 1\n"
+    files = {f"{folder}/test_a.py": f"{box}from fx import *\ndef test_a(box): pass\n", f"{folder}/fx.py": box}
+    assert [one.status for one in graph(files).uses if one.kind == "fixture"] == ["unresolved"]
+
+
 def test_a_base_class_s_parametrize_mark_gives_each_class_below_it_its_values() -> None:
     """Review round 3 of 0.4.0 (H1): a class's `parametrize` mark, a decorator or its `pytestmark`, was read for the
     functions in its own body alone, where pytest gives a class's marks to each class below it, through the MRO, so a

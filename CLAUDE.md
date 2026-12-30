@@ -274,13 +274,19 @@ the owner's approval of 2026-12-30): `from mid import old`, a package's `__init_
 has (`_After.stopped`, `_After.dropped`), the definition's where that went too; a use an import of the name binds, a
 bare `old()` or `json.loads()` of `from mid import json`, asks mid.py for nothing (`_After.given`); measured on the
 histories of 27 repositories: three commits, seven uses, six of them a test's patch, one mended after months, each
-raising; limits, named: the module's own last name (`link.link`; aiohttp's `aiohttp.client_reqrep.http` names http.py
-itself), but in a patch, a name the module still imports under `TYPE_CHECKING` (`_After.typed`: celery gives its own
-lazily), a name asked of a module an object holds that the head resolves nowhere, a patch of one that is itself a module
-mid.py took through a second (`from api import tools`), a patch of `"mid.old"` once mid.py itself is gone, and a use
-through a module whose own import of the name stands and breaks (`mid.old()`, `old` gone from utils.py: that import is
-the break, each import behind it listed; one a `try:` catches leaves the use to raise AttributeError, CPython 3.14), are
-in no list, nor is a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__`, though Python
+raising; the module is asked for the part after those that name it, by the import that binds the first
+(`_After._asking`, `_naming`: `app.util.retry.time` asks for `time`, `link.link` for `link`, aiohttp's patch of
+`aiohttp.client_reqrep.http` for nothing; a call that reaches nothing only by that import, as a parameter may be named
+as a module is; review round 1 of 0.5.10), never for a submodule no file listed is, `from . import _core`
+(`_After.gave`); an import of a name the module may bind as its code runs since, a function's `global`, is in
+`ambiguous` (`_Names.maybe`), a use of it broken all the same, a limit; limits, named: a name the module still imports
+under `TYPE_CHECKING` (`_After.typed`: celery gives its own lazily), a name asked of a module an object holds that the
+head resolves nowhere, a patch of one that is itself a module mid.py took through a second (`from api import tools`), a
+patch of `"mid.old"` once mid.py itself is gone, a name a dropped star import from outside brought, a use through a
+module whose own import of the name stands and breaks (`mid.old()`, `old` gone from utils.py: that import is the break,
+each import behind it listed; one a `try:` catches leaves the use to raise AttributeError, CPython 3.14), and a bare
+`old()` whose own file dropped its import, or took it through a star of a module that dropped it (NameError), are in no
+list, nor is a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__`, though Python
 asks the class alone (TypeError; ten classes lost one there, none of them with a `__getattr__`); `ambiguous` apart, a
 candidate or the reach gone; `possibly_broken` the head's
 `possible_callers` of each removed definition, and each use `unresolved` in a file where a star import that runs may
@@ -295,10 +301,12 @@ of 0.4.1). Where the class that lost a member defines a `__getattr__` or `__geta
 (`Graph._late`, link's rule too), a use of the member on an object goes in `possibly_broken` too, and one through the
 class, `super()` or a bare name in the class's body stays broken (`_After.answered`, codegraph 0.5.9, adk-review, amb
 #1703; measured on the histories of 27 repositories: two commits, one of them werkzeug's, 27 uses named broken that ran;
-limits: a read through another name of the class, a class method's `cls` or a parameter declared `type[Client]` is a
-lead, and a `__getattr__` a subclass alone or a metaclass defines is not weighed, amb #1710). A head record reaching a
-definition still there is never broken, nor a use of a member of a class the change removes (gone at its head path too)
-where a class at the head defines a member of that name or the removed class had a
+a call by its `on`, a read by what the file binds the name before the member's to, `_After._a_class`, never by how it
+is spelled, amb #1721 and review round 1 of 0.5.10; limits: a read through a variable that holds the class, a class
+method's `cls` or a parameter declared `type[Client]` is a lead, as is one a `__getattr__` under `TYPE_CHECKING` alone
+seems to answer, and a `__getattr__` a subclass alone or a metaclass defines is not weighed, amb #1710). A head record
+reaching a definition still there is never broken, nor a use of a member of a class the change removes (gone at its head
+path too) where a class at the head defines a member of that name or the removed class had a
 base outside, as the object may be the class renamed: its own name, where read, is the break (amb #1204: a class renamed
 alone listed each member read on a parameter of it), and the use left out is a lead where `possible_callers` holds it;
 where no class may hold the member it stays broken (review round 3 of 0.4.1: renamed and the member removed at once), as
@@ -362,9 +370,9 @@ the file's head path): adk-review's code map (codegraph 0.5.0, item 2, amb #1214
 `changed`, each line's innermost definition on its own side (`innermost`), a line outside every definition its file's
 module code (a variable bound again, in an `if` and its `else` or a loop, is one definition whose lines are its
 first binding's, so a change to a later binding reads as the module's code: a limit, named, adk-review's question of
-2026-12-23, amb #1554); the core holds no text, so a comment or a blank line reads as code, never less: a caller with the text
-gives the lines of code alone (`code_lines`; every line where the text does not tokenize, one no UTF-8 holds among
-them). `users`, breadth first from each changed definition and each inside one
+2026-12-23, amb #1554); the core holds no text, so a comment or a blank line reads as code, never less: a caller with
+the text gives the lines of code alone (`code_lines`; every line where the text does not tokenize, one no UTF-8 holds
+among them). `users`, breadth first from each changed definition and each inside one
 (`within`: a class's methods, an attribute a changed method sets) through `uses_of`, past the first step only through
 uses of `kinds` where given (the first through every kind: a changed constant's readers, amb #1234), to `depth`, a
 head-side definition's read on the head and a base-side one's on the base, one both find listed once, the head's, a
@@ -429,7 +437,8 @@ empty): a patch's target, checked by patching it under CPython.
   `job.items[].run`; a string is read (`import_module("a.b")`, `getattr(x, "m")`, a patch's target:
   `mock.patch("a.b.c")`, `monkeypatch.setattr("a.b.c", v)`, `patch.object(x, "m")`) only where it is a dotted name.
 - **Deterministic**: the same code gives byte-identical `to_json()`, whatever order the files came in and whatever
-  the process's hash seed (test_invariants.py builds the same trees under several seeds). Keep every record tuple sorted.
+  the process's hash seed (test_invariants.py builds the same trees under several seeds). Keep every record tuple
+  sorted.
 - **Never guess**: an import that two files answer is `ambiguous`, each in `candidates` (`importers` and `tests_for`
   count them only with `candidates=True`, a "may" answer; a regular package or a module on every run's path before
   another root's namespace portion, as CPython takes it in any order, so a file only the portion holds past it is no
@@ -474,9 +483,9 @@ empty): a patch's target, checked by patching it under CPython.
   defined several times, only where each definition gives the class (`uses._Walk._every_return`, codegraph 0.5.6: one
   whose return is not read is `unknown`, never silent, as click's `convert_type` read its first overload's class where
   the last definition returned another, found by comparing the graph with the calls that ran in its tests; a definition
-  after its `@overload` stubs, or the one that runs beside one an `if TYPE_CHECKING:` holds, is declared by them, and one
-  that gives only None is no evidence, `_gives_none`), and none where something but a definition binds the name too, a
-  module's, a fixture's or, bound again in its class body, a method's (`make = other`; so is `make = cache(make)`, a
+  after its `@overload` stubs, or the one that runs beside one an `if TYPE_CHECKING:` holds, is declared by them, and
+  one that gives only None is no evidence, `_gives_none`), and none where something but a definition binds the name too,
+  a module's, a fixture's or, bound again in its class body, a method's (`make = other`; so is `make = cache(make)`, a
   limit; a `del`, codegraph 0.5.7, or an exception's name, 0.5.8, binds it to nothing else); a method's undeclared
   return is not read (a limit: an override may return another, `return self` among them); a value's class read through
   another's, as deep as the code goes, with an explicit stack (`link._Uses._settle`: the prototype's recursion raised
@@ -601,11 +610,11 @@ empty): a patch's target, checked by patching it under CPython.
   (`link._module_type`, `_Uses._declares_module`; review round 1 of 0.5.5: each read the class outside, `external`),
   and `Mod("m")` makes a module of no file, outside: uses.py knows no alias, so it keeps what each function at the
   module's top declared by a name returns, and each request declared by a name its declaration in `RawUse.classes`
-  (`uses._Walk._declared_request`), which link reads as a declared local's where it is no `ModuleType`. What `typing.cast(T, x)`, `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)`
-  return is of the argument's class (`cast`'s declared `T`, a declaration), and `with contextlib.closing(x) as y` binds
-  `x` (`closing(x)` itself is a `closing` object), as does `with y as z` over a name bound once to `closing(x)`
-  (`uses._Walk._element`, review round 1 of 0.5.2: read as the `closing` object's, outside), each by CPython 3.14: read
-  by the callee's last name as written,
+  (`uses._Walk._declared_request`), which link reads as a declared local's where it is no `ModuleType`. What
+  `typing.cast(T, x)`, `copy.copy(x)`, `copy.deepcopy(x)` and `dataclasses.replace(x, ...)` return is of the argument's
+  class (`cast`'s declared `T`, a declaration), and `with contextlib.closing(x) as y` binds `x` (`closing(x)` itself is
+  a `closing` object), as does `with y as z` over a name bound once to `closing(x)` (`uses._Walk._element`, review round
+  1 of 0.5.2: read as the `closing` object's, outside), each by CPython 3.14: read by the callee's last name as written,
   bound at the module's top (`uses._Walk._passed`, `RawType.via`, the root `passed`), and by its dotted name as the
   file imports it, no file here answering it (`uses.PASSING`, `_Uses._passing`), else as the callee's call's result;
   where a class here on the object's way, or below it where a subclass's object may be it, defines `__copy__`
@@ -687,18 +696,18 @@ empty): a patch's target, checked by patching it under CPython.
   working tree of a repository is skipped, and a child folder that may not be searched for `.git` (EACCES, which
   `Path.exists` reads as no `.git`), or a repository git lists no Python file in (`discover.NO_PYTHON`; the read-only
   audit of 2026-12-23: it vanished unsaid) or none but those named so an answer cannot print them
-  (`discover.UNPRINTED`; review round 1 of 0.5.4: it was said to hold none), is a `skipped` finding, never silence; a workspace or a manifest that cannot
-  be read, or a manifest not UTF-8, is a `ValueError` naming it, as one that does not parse: exit 2, and a tool error
-  saying why (the principal audit of 2026-12-15, validated: a traceback, and "Error executing tool workspace" from every
-  tool, the reason withheld); so is a workspace folder that holds `.git` and no repository, refused by discovery with
-  its parent named and each folder left out below it (`discover.ItselfARepositoryError`, `discover._itself`, the
-  API's `Workspace.open` too; the MCP server does not start on it; the read-only audit of 2026-12-23, moved into
-  discovery by the simplify pass of 0.5.4; review round 1 of 0.5.4: the refusal hid them; review round 2: refused
-  only where none was left out, a repository holding a chmod 000 `pgdata/` was a workspace of no repository),
-  unless it holds a workspace manifest and left one out, a workspace whose findings say why, and a workspace
-  of no repository says why in one wording (`render.none_read`), the command line advising `-C` only where no finding
-  says what was left out (`cli._elsewhere`). A TOML text nested too deep or too large for `tomllib`
-  (RecursionError, MemoryError) does not parse either: a manifest so is that `ValueError`, a repository's
+  (`discover.UNPRINTED`; review round 1 of 0.5.4: it was said to hold none), is a `skipped` finding, never silence; a
+  workspace or a manifest that cannot be read, or a manifest not UTF-8, is a `ValueError` naming it, as one that does
+  not parse: exit 2, and a tool error saying why (the principal audit of 2026-12-15, validated: a traceback, and "Error
+  executing tool workspace" from every tool, the reason withheld); so is a workspace folder that holds `.git` and no
+  repository, refused by discovery with its parent named and each folder left out below it
+  (`discover.ItselfARepositoryError`, `discover._itself`, the API's `Workspace.open` too; the MCP server does not start
+  on it; the read-only audit of 2026-12-23, moved into discovery by the simplify pass of 0.5.4; review round 1 of 0.5.4:
+  the refusal hid them; review round 2: refused only where none was left out, a repository holding a chmod 000 `pgdata/`
+  was a workspace of no repository), unless it holds a workspace manifest and left one out, a workspace whose findings
+  say why, and a workspace of no repository says why in one wording (`render.none_read`), the command line advising `-C`
+  only where no finding says what was left out (`cli._elsewhere`). A TOML text nested too deep or too large for
+  `tomllib` (RecursionError, MemoryError) does not parse either: a manifest so is that `ValueError`, a repository's
   pyproject.toml or uv.lock reads as none through codegraph's own reader (`config._toml`; the read-only audit of
   2026-12-23: a deep nest of arrays stopped every tool, the reason hidden). `discover.py` and `cache.py` hold all its
   I/O (`cache.source_hash` reads the package's own modules); `records.py` starts its pool's interpreters. Markdown
@@ -709,9 +718,10 @@ empty): a patch's target, checked by patching it under CPython.
   escaped, and a manifest entry's is never taken (`discover._entry_name`; the principal audit of 2026-12-15, validated:
   one became a repository's name, raw in every id): a folder in a `skipped` finding, a folder an entry carves out of
   another escaped in its own, a repository's files in one `unparsed` finding (`discover._unprinted`; at a pin's commit,
-  `read_at`'s Python files alone, said at the commit), which every answer about it is at least of (`query._unparsed`); a pin's rev, folder or group, a distribution's name and a path git's diff names are printed
-  escaped (`model.escaped`). Printed raw, a file named `a\nfake_finding.py` forged a line of an answer (an outside
-  report on 0.4.1), and one not UTF-8 stopped the MCP server (probed).
+  `read_at`'s Python files alone, said at the commit), which every answer about it is at least of (`query._unparsed`); a
+  pin's rev, folder or group, a distribution's name and a path git's diff names are printed escaped (`model.escaped`).
+  Printed raw, a file named `a\nfake_finding.py` forged a line of an answer (an outside report on 0.4.1), and one not
+  UTF-8 stopped the MCP server (probed).
 - **Each repository's own graph is built as it is, never under its name**: a golden case answers otherwise under a
   `<repo>/` prefix (the standard library's, which looks at the tree's top; two did in 0.3.2); every file of codegraph's
   configuration names (`config.NAMES`) git lists, at any depth, goes to `build` as `config`, and into the repository's
@@ -748,12 +758,13 @@ empty): a patch's target, checked by patching it under CPython.
   taken (read without whitespace around it; a name its file, one of the workspace, does not define is said so, with
   the file's names closest to it, ignoring case, then the name's definitions in other files, and a bare name with the
   workspace's closest at `query.CLOSE`: `query._not_defined`, `_near`, the read-only audit of 2026-12-23, review round
-  1 of 0.5.4; a name in a file not parsed is said not known, with why, never "no definition"); a document's code span, or link to a Python file, links to its own repository's code only where it names
-  exactly one definition or file, with Graphify's guards for prose words (`docs.py`). What is read from text or from
-  history is listed apart, never among the graph's files or tests: the tests naming a changed module in a string
-  (`RepoImpact.mentioned`), the documents naming the changed code (`docs`) and the files that usually change with it
-  (`changed_with`). Of the shortest chains of imports, `path` takes the one with the fewest ambiguous steps (an outside
-  report on 0.4.1: it took one through an import two files answer over a clear one as short).
+  1 of 0.5.4; a name in a file not parsed is said not known, with why, never "no definition"); a document's code span,
+  or link to a Python file, links to its own repository's code only where it names exactly one definition or file, with
+  Graphify's guards for prose words (`docs.py`). What is read from text or from history is listed apart, never among the
+  graph's files or tests: the tests naming a changed module in a string (`RepoImpact.mentioned`), the documents naming
+  the changed code (`docs`) and the files that usually change with it (`changed_with`). Of the shortest chains of
+  imports, `path` takes the one with the fewest ambiguous steps (an outside report on 0.4.1: it took one through an
+  import two files answer over a clear one as short).
 - **Calls and uses across repositories** (`calls.py`): a consumer's use that its own graph found outside the repository
   or resolved nowhere, and that its build with its dependencies resolves into another repository, is kept as codegraph's
   `Use` under workspace ids (`Workspace.uses`), in `rag.<consumer>.links.json` beside the links, read back field by
@@ -807,16 +818,16 @@ empty): a patch's target, checked by patching it under CPython.
   cut on its own (`render.Page`: `limit` lines from `offset`, `LINES` unless asked, and fewer by `FITS` where the
   whole answer would not fit, said after its first line where a list was cut so: `render.fitted`, the read-only audit
   of 2026-12-23, review round 2 of 0.5.4: said at its end, `bounded` cut it), the rest counted
-  with how to ask for it, so no list pushes another out before `bounded`'s last cut at `LIMIT`; the at-least list, and a diff's files
-  not followed, from 0 again where the offset passes its end, so every page says them and a long one still pages
-  (`render._kept`; the principal audit of 2026-12-15, validated: a second page read "... 1 before these" where the
+  with how to ask for it, so no list pushes another out before `bounded`'s last cut at `LIMIT`; the at-least list, and a
+  diff's files not followed, from 0 again where the offset passes its end, so every page says them and a long one still
+  pages (`render._kept`; the principal audit of 2026-12-15, validated: a second page read "... 1 before these" where the
   findings were); a chain is one step a line, nearest first, the whole chain where `detailed`; `impact` gives the
   changed repository first, then the soonest reached, and every repository's tests to run before any long list, each
   repository's under its reach (a pinned consumer's run the code its pin holds: the read-only audit of 2026-12-23,
-  P2); JSON holds every record whole (the audit of 0.4.0: cut at its end, `duplicate_groups` lost its not-parsed files and
-  `impact` a repository's tests to run). The command line refuses what the MCP schema refuses, exit 2 (`cli._between`,
-  its bounds shared; a group of `connections` one of `query.GROUP_NAMES`, `--group`'s choices and the schema's enum),
-  and the API a limit, a budget or a depth below 1 (`model.at_least_one`).
+  P2); JSON holds every record whole (the audit of 0.4.0: cut at its end, `duplicate_groups` lost its not-parsed files
+  and `impact` a repository's tests to run). The command line refuses what the MCP schema refuses, exit 2
+  (`cli._between`, its bounds shared; a group of `connections` one of `query.GROUP_NAMES`, `--group`'s choices and the
+  schema's enum), and the API a limit, a budget or a depth below 1 (`model.at_least_one`).
 - **Asked on several threads at once**: each MCP tool runs on a worker thread, and Claude Code sends read-only tools in
   parallel. One open runs at a time (`workspace.Opener`): a call that comes while one runs waits, then shares one more
   open with every call that came meanwhile, given the newest workspace as `previous`, so an answer is never older than
@@ -1015,6 +1026,6 @@ word, shared with adk-spec and adk-review and changed in the three together.
 - GitHub Copilot is supported beside Claude Code: `.github/copilot-instructions.md` states this file's rules (change the
   two together), `.github/instructions/` holds path-specific rules (the two packages' source, tests, the golden file,
   workflows), `.github/agents/` a developer and a reviewer, `.github/skills/` the procedures (validate-change, with its
-  `corpus_diff.py`; rag-benchmark; real-calls; add-golden-case; cpython-ground-truth; simplify; code-review; release; and
-  record-decision, record-problem and audit-records for `docs/project-records/`), and
+  `corpus_diff.py`; rag-benchmark; real-calls; add-golden-case; cpython-ground-truth; simplify; code-review; release;
+  and record-decision, record-problem and audit-records for `docs/project-records/`), and
   `.github/workflows/copilot-setup-steps.yml` the cloud agent's environment.

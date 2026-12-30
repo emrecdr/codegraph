@@ -85,18 +85,15 @@ _TOO_MANY = "not parsed: a notebook with more lines IPython runs than are set as
 #: (`facts_of`), said as the parser's own `RecursionError` is (`_parse`).
 _TOO_DEEP = "too deeply nested to read"
 #: What a module's text names where it may bind names at its top by no statement read (`FileFacts.dynamic`), beside the
-#: builtins its code reads (`uses.WRITING`): `sys.modules`, by another name of either too (`import sys as s`, `from sys
-#: import modules`, review round 3 of 0.5.7), and enum's `global_enum` and
+#: builtins its code reads (`uses.WRITING`) and the imports that give `sys.modules` by another name (`_the_modules`,
+#: review round 3 of 0.5.7): `sys.modules`, and enum's `global_enum` and
 #: `_convert_`, which write a class's members into the module by its name (CPython 3.14: `re`'s flags, `signal`'s,
 #: `socket`'s, `ssl`'s and `calendar`'s constants), each a name of its own, never inside a longer one
 #: (`_try_to_convert_date`: adk-review's planted changes, amb #1589, an import of a name such a module lacks went
 #: unnamed). What stands before a name is looked at once the name is found: a pattern that starts by looking behind
 #: tries every character, a tenth of site-packages' build (measured for 0.5.7). A limit, named: a helper elsewhere that
 #: writes a module's names by its `__name__` otherwise is not read.
-_DYNAMIC = re.compile(
-    r"sys\.modules\b|sys as \w(?s:.*)\.modules\b|from sys import[^\n(]*(?:\([^)]*)?\bmodules\b"
-    r"|global_enum\b(?<!\wglobal_enum)|_convert_\b(?<!\w_convert_)"
-)
+_DYNAMIC = re.compile(r"sys\.modules\b|global_enum\b(?<!\wglobal_enum)|_convert_\b(?<!\w_convert_)")
 #: One of `uses.WRITING`, looked for in a text that names the module `builtins`, which may give it in any way:
 #: `builtins.exec`, `from builtins import exec as run`, `getattr(builtins, "exec")`, `__builtins__`.
 _BUILTINS = re.compile(r"\b(?:builtins|__builtins__)\b")
@@ -236,7 +233,9 @@ def _facts(path: str, text: str, tree: ast.Module) -> FileFacts:
     uses = _by_definitions(used, walker.symbols, unique=True)
     pytest = "fixture" in text or "def test" in text or "parametrize" in text
     dynamic = writes or bool(
-        _DYNAMIC.search(text) or ("builtins" in text and _BUILTINS.search(text) and _WRITING.search(text))
+        _DYNAMIC.search(text)
+        or any(_the_modules(one, text) for one in walker.imports)
+        or ("builtins" in text and _BUILTINS.search(text) and _WRITING.search(text))
     )
     fixtures, requests, values, passed = pytest_facts(tree) if pytest else ([], [], [], [])
     return FileFacts(
@@ -254,6 +253,15 @@ def _facts(path: str, text: str, tree: ast.Module) -> FileFacts:
         dynamic=dynamic,
         loose=loose,
     )
+
+
+def _the_modules(one: RawImport, text: str) -> bool:
+    """Whether an import gives `sys.modules` by another name: `from sys import modules`, or `import sys as s` in a text
+    that names a `.modules`. Read from the imports, as a pattern over the text missed one written over two lines or
+    beside a comment, and took the square of the text (review round 1 of 0.5.10)."""
+    if one.module != "sys" or one.level:
+        return False
+    return one.name == "modules" or (not one.name and one.bound != "sys" and ".modules" in text)
 
 
 def _walked(path: str, text: str, tree: ast.Module) -> _Walker:
