@@ -269,6 +269,8 @@ class _Scope:
     names: dict[str, list[_How]] = field(default_factory=dict)
     lines: dict[str, int] = field(default_factory=dict)
     declared: dict[str, str] = field(default_factory=dict)
+    #: The names a class body binds to something that stays, no exception's name or one deleted alone (`_DELETED`).
+    lasting: set[str] = field(default_factory=set)
     #: A function's own statement, whose blocks `_Flow` reads for which bindings reach each load, once a load asks.
     node: ast.FunctionDef | ast.AsyncFunctionDef | None = None
     flow: _Flow | None = None
@@ -901,6 +903,8 @@ class _Walk:
             if value:
                 self.valued.add(f"{scope.owner}.{name}")
             scope.lines[name] = min(scope.lines.get(name, line), line)
+            if how is not _DELETED:
+                scope.lasting.add(name)
         else:
             scope.names.setdefault(name, []).append(how)
 
@@ -1091,7 +1095,8 @@ class _Walk:
             if scope.kind == "class" and isinstance(node, ast.Global) and name in scope.lines:
                 # bound under one `if` or `try` with its `global`, a block's last statement walked first: Python refuses
                 # a `global` after the binding (review round 1 of 0.5.10: the module's name was read as the class's)
-                self._bind(scope, name, ("other",), scope.lines.pop(name))
+                # An exception's name is gone as its handler ends (review round 2 of 0.5.10).
+                self._bind(scope, name, _OTHER if name in scope.lasting else _DELETED, scope.lines.pop(name))
 
     def _capture(self, node: ast.AST, scope: _Scope, user: str, typed: bool) -> None:
         """An exception's name or a pattern's capture (`_captured`), bound where it stands, and what it holds."""

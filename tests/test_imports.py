@@ -1146,6 +1146,14 @@ TAKEN = {
         f"def go():\n    global gone\n{indent(CAUGHT, '    ')}    for gone in (1,): pass\ngo()\n",
         True,
     ),
+    "a class body's global under one block with its handler": (
+        f"class C:\n    if True:\n        global gone\n{indent(CAUGHT, '        ')}",
+        False,
+    ),
+    "a class body's global by both, under one block": (
+        f"class C:\n    if True:\n        global gone\n{indent(CAUGHT, '        ')}        def gone(): pass\n",
+        True,
+    ),
     "a class body's global by both": (
         f"class C:\n    global gone\n{indent(CAUGHT, '    ')}    def gone(): pass\n",
         True,

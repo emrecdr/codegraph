@@ -807,8 +807,10 @@ class Graph:
         namespace package that may answer. diff's rule for a name a change removes (`delta._After`), and link's for an
         import `missing` (codegraph 0.5.0, item 11, amb #1247/#1248), which it asks before any import is so, as it reads
         no import's status. The graph reaches such a module where it binds the name two ways, not at all, or was not
-        read (`link._Uses`): only "not at all" is a break."""
-        if module not in self._parsed or f"{module}::{name}" in self._kinds:
+        read (`link._Uses`): only "not at all" is a break. Never a name Python gives every module, `__doc__` (review
+        round 2 of 0.5.10, CPython 3.14: `from pkg import __doc__` ran, and was read as broken once pkg/__init__.py
+        took it from core.py no more, or lib.py wrote its own no more)."""
+        if name in _EVERY_MODULE or module not in self._parsed or f"{module}::{name}" in self._kinds:
             return False
         if (module, name) in self._bound_at_top or (module, "*") in self._bound_at_top:
             return False
@@ -1058,6 +1060,28 @@ _ARGUMENT = re.compile(r"|\*\*?|[^\W\d]\w*")
 _DRIVE = re.compile(r"[A-Za-z]:")
 #: `object`, as written or by the module's import, which open_bases never names.
 _EVERY_CLASS = frozenset({"object", "builtins.object"})
+#: The members every object holds, Python's own as a builtin's name is: a read of one its class here does not define,
+#: no base outside, `self.__class__` or `self.__dict__`, is no use, as it was (`_Uses._object`'s `read`: 534 of the
+#: 4,959 reads kept otherwise in the standard library, site-packages and five repositories, review round 2 of 0.4.1).
+#: A limit, named: a class all of whose classes up its method order but `object` declare `__slots__` naming neither
+#: gives objects with no `__dict__` or `__weakref__`, and is itself without `__weakref__` (CPython 3.14: AttributeError;
+#: one over a plain base inherits both), and their reads are no use all the same, here and in
+#: `link._EVERY_TYPE` (review round 3 of 0.5.3: taking `__weakref__` out of `_EVERY_TYPE` kept every class's read
+#: unresolved, an ordinary class's too, and changed no record of the corpora, measured).
+_EVERY_OBJECT = frozenset(dir(object)) | {"__dict__", "__module__", "__weakref__"}
+#: The names every module gives that no statement of it binds, `__path__` a package's alone (CPython 3.14).
+_EVERY_MODULE = (_EVERY_OBJECT - {"__module__", "__weakref__"}) | {
+    "__annotate__",
+    "__annotations__",
+    "__builtins__",
+    "__cached__",
+    "__file__",
+    "__loader__",
+    "__name__",
+    "__package__",
+    "__path__",
+    "__spec__",
+}
 #: The standard library's top modules, the same on every platform (`sys.stdlib_module_names`).
 _STDLIB = frozenset(sys.stdlib_module_names)
 

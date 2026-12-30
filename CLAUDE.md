@@ -275,18 +275,23 @@ has (`_After.stopped`, `_After.dropped`), the definition's where that went too; 
 bare `old()` or `json.loads()` of `from mid import json`, asks mid.py for nothing (`_After.given`); measured on the
 histories of 27 repositories: three commits, seven uses, six of them a test's patch, one mended after months, each
 raising; the module is asked for the part after those that name it, by the import that binds the first
-(`_After._asking`, `_naming`: `app.util.retry.time` asks for `time`, `link.link` for `link`, aiohttp's patch of
+(`_After._at`, `_naming`: `app.util.retry.time` asks for `time`, `link.link` for `link`, aiohttp's patch of
 `aiohttp.client_reqrep.http` for nothing; a call that reaches nothing only by that import, as a parameter may be named
 as a module is; review round 1 of 0.5.10), never for a submodule no file listed is, `from . import _core`
-(`_After.gave`); an import of a name the module may bind as its code runs since, a function's `global`, is in
-`ambiguous` (`_Names.maybe`), a use of it broken all the same, a limit; limits, named: a name the module still imports
+(`_After.gave`), nor for a name an import that failed before the change was to bind, nor one Python gives every module,
+`__doc__` (`model._EVERY_MODULE`, asked by `Graph._binds_not`; review round 2 of 0.5.10); an import of a name the module
+may bind as its code runs since, a function's `global`, is in `ambiguous` (`_Names.maybe`), a use of it broken all the same, a limit; limits, named: a name the module still imports
 under `TYPE_CHECKING` (`_After.typed`: celery gives its own lazily), a name asked of a module an object holds that the
 head resolves nowhere, a patch of one that is itself a module mid.py took through a second (`from api import tools`), a
 patch of `"mid.old"` once mid.py itself is gone, a name a dropped star import from outside brought, a use through a
 module whose own import of the name stands and breaks (`mid.old()`, `old` gone from utils.py: that import is the break,
 each import behind it listed; one a `try:` catches leaves the use to raise AttributeError, CPython 3.14), and a bare
 `old()` whose own file dropped its import, or took it through a star of a module that dropped it (NameError), are in no
-list, nor is a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__`, though Python
+list, nor (review round 2 of 0.5.10) are a name taken through a star import of the module that dropped it (`from app
+import old`, `app.old()`), `pkg.old()` with `old` removed from a module the package takes by a star, `pkg.sub.old()`
+once the package imports `sub` no more, a call of a function that shares its submodule's name once the package passes on
+the module alone, a name a class body's import seems to bind at the module's top, and a fixture a conftest.py imports no
+more, nor is a `with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__`, though Python
 asks the class alone (TypeError; ten classes lost one there, none of them with a `__getattr__`); `ambiguous` apart, a
 candidate or the reach gone; `possibly_broken` the head's
 `possible_callers` of each removed definition, and each use `unresolved` in a file where a star import that runs may
@@ -304,7 +309,10 @@ class, `super()` or a bare name in the class's body stays broken (`_After.answer
 a call by its `on`, a read by what the file binds the name before the member's to, `_After._a_class`, never by how it
 is spelled, amb #1721 and review round 1 of 0.5.10; limits: a read through a variable that holds the class, a class
 method's `cls` or a parameter declared `type[Client]` is a lead, as is one a `__getattr__` under `TYPE_CHECKING` alone
-seems to answer, and a `__getattr__` a subclass alone or a metaclass defines is not weighed, amb #1710). A head record
+seems to answer, and a `__getattr__` a subclass alone or a metaclass defines is not weighed, amb #1710; one through a
+parameter or a local named as a class of its own file is read as the class's; so is a use of a member every object has,
+`super().__init__()`, a lead once a class still there drops its own, on the class and by `super()` too, as `object`
+answers it, `model._EVERY_OBJECT`, review round 2 of 0.5.10). A head record
 reaching a definition still there is never broken, nor a use of a member of a class the change removes (gone at its head
 path too) where a class at the head defines a member of that name or the removed class had a
 base outside, as the object may be the class renamed: its own name, where read, is the break (amb #1204: a class renamed

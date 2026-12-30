@@ -79,12 +79,19 @@ one that is itself a module mid.py took through a second (`from api import tools
 itself is gone, `mid.join()` where mid.py dropped a star import from outside the repository, and `mid.old()` where
 mid.py's own import of `old` stands and breaks: that import is the break, though where a `try:` catches it the use
 raises AttributeError (CPython 3.14). Nor is a bare `old()` whose own file dropped its import of `old`, or took it
-through a star of a module that dropped it (NameError: a linter names the first; review round 1 of 0.5.10). Nor is a
-`with` over an object whose class lost `__enter__` or `__exit__` and defines `__getattr__`, though Python asks the class
-alone and raises TypeError (CPython 3.14; measured on the histories of 27 repositories: of ten classes that lost one,
-none defined it). Two more: an import a `try:` around it catches is listed as any other, as no graph says that one does,
-and so is one under `if TYPE_CHECKING:`, which Python never runs and a type checker fails on, `Import.type_checking`
-saying so (review round 2 of 0.5.7), read with the imports its module holds under it.
+through a star of a module that dropped it (NameError: a linter names the first; review round 1 of 0.5.10). Nor are
+these, each older than 0.5.10 but the first (review round 2 of 0.5.10, CPython 3.14 and pytest 9.2): a name taken
+through a star import of the module that dropped it (`from app import old`, `app.old()`, app/__init__.py's `from
+app.mid import *`), and `pkg.old()`, `old` removed from a module that package takes by a star; `pkg.sub.old()` once the
+package imports its submodule `sub` no more, as another import may still bind it; a call of a function that shares its
+submodule's name, `from pkg import sub`, once the package passes on the module alone; a name a class body's import seems
+to bind at the module's top, as no record says where an import stands; and a fixture a conftest.py imports no more, its
+definition standing. Nor is a `with` over an object whose class lost `__enter__` or `__exit__` and defines
+`__getattr__`, though Python asks the class alone and raises TypeError (CPython 3.14; measured on the histories of 27
+repositories: of ten classes that lost one, none defined it). Two more: an import a `try:` around it catches is listed
+as any other, as no graph says that one does, and so is one under `if TYPE_CHECKING:`, which Python never runs and a
+type checker fails on, `Import.type_checking` saying so (review round 2 of 0.5.7), read with the imports its module
+holds under it.
 
 Since codegraph 0.5.0 (amb #1247, #1249, #1251, #1252, #1248): the head's calls that cannot run what they reach
 (`misfits`, `_Fits`), each signed definition's parameters (`Symbol.params`) against the call's arguments
@@ -109,6 +116,8 @@ from pathlib import PurePosixPath
 
 from .model import (
     _EVERY_CLASS,
+    _EVERY_MODULE,
+    _EVERY_OBJECT,
     _MAKER_MARKS,
     _STDLIB,
     LOCALS,
@@ -272,12 +281,14 @@ class _After:
         self.held = {one.path for one in base.files}
         #: The base path of each file git moved, by its head path.
         self.came = {now: was for was, now in moved.items()}
-        #: The modules here each name of a file is bound to by an import that may run and reaches no definition, each
-        #: with the import's line.
-        self.targets: dict[tuple[str, str], list[tuple[int, str]]] = defaultdict(list)
+        #: The modules here each name of a file is bound to by an import that may run and reaches no definition.
+        self.targets: dict[tuple[str, str], set[str]] = defaultdict(set)
         for one in head.imports:
             if one.status == "local" and not one.symbol and one.name != "*" and not one.type_checking:
-                self.targets[one.path, one.bound].append((one.line, one.target))
+                self.targets[one.path, one.bound].add(one.target)
+        #: What `_by_name` and `_imported` answered, each question once.
+        self.named: dict[tuple[tuple[str, ...], str, str], str] = {}
+        self.imported: dict[tuple[str, str], list[tuple[str, str]]] = {}
         self.open = _open(head)
 
     def moved_here(self, symbol: Symbol) -> bool:
@@ -350,40 +361,58 @@ class _After:
         patch of `"mid.old"`, once mid.py imports `old` no more (codegraph 0.5.10, CPython 3.14: AttributeError;
         measured on the histories of 27 repositories: two commits took an import out of a module whose tests patch the
         name there, one of them mended after months). It asks a module for the part of its name after those that name
-        the module (`_asking`): `mid.json.loads` asks for `json`. A name the module defined itself is `lost`'s, and one
+        the module (`_at`): `mid.json.loads` asks for `json`. A name the module defined itself is `lost`'s, and one
         an import binds, `old()` of `from mid import old`, that import's (`_unbound`)."""
         if was.status != "local" or now.status not in ("local", "unresolved") or now.symbol:
             return ""
         parts = tuple(now.name.split("."))
         if now.target in self.given.get((now.path, parts[0]), ()):
             return ""
-        for module, places in self._asking(now, parts):  # several where nothing says which module the name is read from
-            passed = (parts[at] for at in places if at < len(parts) and self._passed(was, now, module, parts[at]))
-            if (name := next(passed, "")) and (stopped := self.stopped(module, name)):
-                return stopped
-        return ""
-
-    def _asking(self, now: Use, parts: tuple[str, ...]) -> Iterator[tuple[str, Iterable[int]]]:
-        """The base's modules the head's use may ask for a part of its name, each with that part's place: after the
-        parts that name the module (`_naming`), or, where none does (`import mid as m`, `api.m`), the first the module
-        passed on. The module whose file the use reaches; where it reaches nothing, for a read, a patch's target, each
-        whose dotted name its first parts are, from whatever root, `mid.old` naming mid.py before app/mid.py, then the
-        one an import binds its first part to, the import above the use and nearest to it first, as a function's own
-        stands in it (review round 1 of 0.5.10: two functions' patches of two modules under one name each named the
-        first by path). A call is matched so by its imports alone: `service.old()` on a parameter beside a service.py
-        that dropped `old` was read as broken (review round 1 of 0.5.10). A limit: a name asked of a module an object
-        holds that the head resolves nowhere (`mod.old`, a fixture's `mod`) is not told."""
-        held = self.targets.get((now.path, parts[0]), ())
         if now.status == "local":
-            if module := _read_as(now.target, self.came, self.held):
-                yield module, _naming(now.target, parts, {target for _line, target in held})
-            return
-        for at in range(1, len(parts) if now.kind == "read" else 0):
-            for one in sorted(self.base._answering.get(parts[:at], ()), key=lambda one: len(module_parts(one))):
-                yield one, (at,)
-        for _line, target in sorted(held, key=lambda one: (one[0] > now.line, abs(one[0] - now.line), one[1])):
-            if module := _read_as(target, self.came, self.held):
-                yield module, _naming(target, parts, {target})
+            module = _read_as(now.target, self.came, self.held)
+            return self._at(was, now, module, now.target, parts)
+        if now.kind == "read" and (stopped := self._by_name(was, now, parts)):
+            return stopped
+        asked = (self._at(was, now, module, target, parts) for module, target in self._imported(now.path, parts[0]))
+        return next(filter(None, asked), "")
+
+    def _at(self, was: Use, now: Use, module: str, target: str, parts: tuple[str, ...]) -> str:
+        """What `stopped` says of the part of a use's name after those that name the head's module `target`
+        (`_naming`), or, where none does (`api.m`), of the first the base's `module` passed on."""
+        if not module or not any(self._passed(was, now, module, name) for name in parts[1:]):
+            return ""
+        bound = self.targets.get((now.path, parts[0]), frozenset())
+        places = _naming(target, parts, bound)
+        passed = (parts[at] for at in places if at < len(parts) and self._passed(was, now, module, parts[at]))
+        return self.stopped(module, name) if (name := next(passed, "")) else ""
+
+    def _by_name(self, was: Use, now: Use, parts: tuple[str, ...]) -> str:
+        """What `stopped` says of a read that reaches nothing, a patch's target, of each of the base's modules whose
+        dotted name its first parts are, from whatever root, `mid.old` naming mid.py before app/mid.py. Never of a
+        call: `service.old()` on a parameter beside a service.py that dropped `old` was read as broken (review round 1
+        of 0.5.10). Asked once a name and a reach: 2,000 reads of `box.os` on objects, beside as many modules `box`
+        that import `os`, took 18 s (review round 2 of 0.5.10, measured)."""
+        asked = parts, was.symbol, was.target
+        if asked not in self.named:
+            held = (
+                (one, parts[at])
+                for at in range(1, len(parts))
+                for one in sorted(
+                    (one for one in self.base._answering.get(parts[:at], ()) if self._passed(was, now, one, parts[at])),
+                    key=lambda one: len(module_parts(one)),
+                )
+            )
+            self.named[asked] = next(filter(None, (self.stopped(one, name) for one, name in held)), "")
+        return self.named[asked]
+
+    def _imported(self, path: str, name: str) -> list[tuple[str, str]]:
+        """The base's and the head's file of each module an import binds a file's `name` to, by path. A limit: where two
+        functions of one file patch two modules under one name and both dropped it, each use's `lost` says the first,
+        as no record says which function an import stands in."""
+        if (path, name) not in self.imported:
+            held = ((_read_as(one, self.came, self.held), one) for one in sorted(self.targets.get((path, name), ())))
+            self.imported[path, name] = [one for one in held if one[0]]
+        return self.imported[path, name]
 
     def _passed(self, was: Use, now: Use, module: str, name: str) -> bool:
         """Whether the base's `module` passed on the `name` the base's use read: by a star, where the use reached the
@@ -402,11 +431,22 @@ class _After:
         )
 
     def gave(self, module: str, name: str) -> list[Import]:
-        """The base's imports at `module`'s top that bound `name` to something a graph knows: never one that asks the
-        module itself, a package's `from . import _core` whose `_core` no file listed is. A compiled or a generated
+        """The base's imports at `module`'s top that bound `name` to something a graph knows. Never one that asks the
+        module itself, a package's `from . import _core` whose `_core` no file listed is: a compiled or a generated
         submodule answers each import of it with that line gone too (review round 1 of 0.5.10, CPython 3.14: `from pkg
-        import _core` was read as broken), as `link._may_bind` weighs for an import `missing`."""
-        return [one for one in self.base._bound_at_top.get((module, name), ()) if one.target != module]
+        import _core` was read as broken), as `link._may_bind` weighs for an import `missing`. Nor one whose module
+        binds the name no way: it failed before the change (review round 2 of 0.5.10: a `try:` around `from core
+        import nope`, taken out of mid.py, broke the same `try:` behind it, which runs)."""
+        held = self.base._bound_at_top.get((module, name), ())
+        return [
+            one for one in held if one.symbol or one.status in ("external", "ambiguous") or self._found(module, one)
+        ]
+
+    def _found(self, module: str, one: Import) -> bool:
+        """Whether an import of the base's `module` that reaches a file, no definition, gave the name something."""
+        if one.status != "local" or one.target == module:
+            return False
+        return not (_asked(one) and self.base._binds_not(one.target, one.name))
 
     def nothing(self, now: Use | Import, lost: str, *, definition: bool) -> bool:
         """Whether the head's record reaches nothing in place of `lost`: nowhere; outside the repository, for an
@@ -457,12 +497,18 @@ class _After:
         or a metaclass here, which answers `Client.old`, is not weighed, so a use it answers is broken (adk-review's
         made-up uses, amb #1710); and one that stands under `TYPE_CHECKING` alone, which Python never runs, is read as
         answering, a lead (amb #1721: pytest's and pluggy's are the three found in the packages measured, each on a
-        class that fills its objects as it runs)."""
+        class that fills its objects as it runs). And whether `object` answers it, on the class and by `super()` too: a
+        class still there that drops its `__init__` or `__repr__` runs `object`'s, which may take other arguments, so
+        each use of it is a lead (review round 2 of 0.5.10, CPython 3.14: `super().__init__()` ran, and was broken;
+        measured: 63 of 13,302 commits drop one, none of whose uses was read as broken)."""
         path, _, qualname = _owner(lost).rpartition("::")
-        if was.on == "class" or not self.head._late(f"{self.moved.get(path, path)}::{qualname}"):
-            return False
+        cls = f"{self.moved.get(path, path)}::{qualname}"
         parts, name = tuple(now.name.split(".")), lost.rpartition(".")[2]
         if name not in parts[1:]:
+            return False
+        if name in _EVERY_OBJECT and self.ids.get(cls) == "class" and f"{cls}.{name}" not in self.ids:
+            return True
+        if was.on == "class" or not self.head._late(cls):
             return False
         holder = parts[: parts.index(name, 1)]
         return holder[-1] != "super()" and (was.on == "object" or not self._a_class(now.path, holder))
@@ -478,7 +524,9 @@ class _After:
         """Whether the dotted name `holder` is a class where the file `path` writes it: a name it has for one, or a
         class's name after a module's or a class's (`m.Client`, a patch's text among them). Never an object's attribute
         or a variable that is only named as a class is, somewhere (review round 1 of 0.5.10: `client.old()` beside
-        another file's `class client`, and `self.User.old()`, read as broken where `__getattr__` answered)."""
+        another file's `class client`, and `self.User.old()`, read as broken where `__getattr__` answered). A limit: a
+        parameter or a local named as a class of its own file is read as that class, `User = user.User()`, then
+        `User.old`, as no record says what a function binds (review round 2 of 0.5.10; a call's `on` does)."""
         if (path, ".".join(holder)) in self.classes:
             return True
         within = (path, holder[0]) in self.classes or (path, holder[0]) in self.targets
@@ -515,7 +563,7 @@ class _After:
         if now.status == "local":
             return now.target in modules
         read = now.name.partition(".")[0]
-        return any(target in modules for _line, target in self.targets.get((now.path, read), ()))
+        return not modules.isdisjoint(self.targets.get((now.path, read), ()))
 
     def binding(self, module: str, name: str) -> list[Import]:
         """The imports that may bind `name` at a module's top as it runs: each of the name, and each star import."""
@@ -523,9 +571,10 @@ class _After:
         return [*held.get((module, name), ()), *held.get((module, "*"), ())]
 
     def answers(self, module: str, name: str) -> bool:
-        """Whether a module holds `name` by no import, or may, as it was not read: a definition of it, or a package's
-        submodule or folder, which Python tries once the package's own code binds no such name."""
-        if module not in self.head._parsed or f"{module}::{name}" in self.ids:
+        """Whether a module holds `name` by no import, or may, as it was not read: a definition of it, a name Python
+        gives every module, or a package's submodule or folder, which Python tries once the package's own code binds no
+        such name."""
+        if name in _EVERY_MODULE or module not in self.head._parsed or f"{module}::{name}" in self.ids:
             return True
         held = PurePosixPath(module)
         if held.stem != "__init__":

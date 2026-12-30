@@ -167,13 +167,16 @@ though they run, `pkg` a namespace package (amb #1618); a name a module only pas
 standing, is asked of that module by an import and a use alike (0.5.10): `from mid import old`, each import behind it,
 `mid.old()` and a patch of `"mid.old"` are broken, `lost` `mid.py::old`, an id no definition has (`_After.stopped`,
 `_After.dropped`), never a use an import of the name binds (`_After.given`); the module is asked for the part after
-those that name it, by the import that binds the first (`_After._asking`, `_naming`), never for a submodule no file
+those that name it, by the import that binds the first (`_After._at`, `_naming`), never for a submodule no file
 listed is (`_After.gave`); an import of a name it may bind as its code runs since is in `ambiguous` (`_Names.maybe`), a
 use of it broken all the same, a limit; limits: a name the module still imports under `TYPE_CHECKING` (`_After.typed`),
 a name asked of a module an object holds that the head resolves nowhere, a patch of one that is itself a module mid.py
 took through a second, a patch of `"mid.old"` once mid.py itself is gone, a name a dropped star import from outside
 brought, a use through a module whose own import of the name stands and breaks (that import is the break), a bare
-`old()` whose own file dropped its import or took it through a star of a module that dropped it, and a `with` over an
+`old()` whose own file dropped its import or  took it through a star of a module that dropped it, a name taken through a
+star import of the module that dropped it, `pkg.old()` with `old` removed from a module the package takes by a star,
+`pkg.sub.old()` once the package imports `sub` no more, a function that shares its submodule's name once the package
+passes on the module alone, a name a class body imports too, a fixture a conftest.py imports no more, and a `with` over an
 object whose class lost `__enter__` or `__exit__` and defines `__getattr__` are in no list; `ambiguous` apart;
 `possibly_broken`, the head's `possible_callers` of each removed definition, and each use `unresolved` in a file where a
 star import that runs may bind any name (`delta._open`: from outside, from a file not read, or through a module such a
@@ -186,11 +189,12 @@ the module it lost was looked up in holds its own `__getattr__` (PEP 562), an im
 review round 3 of 0.4.1). Where the class that lost a member defines a `__getattr__` or `__getattribute__` here, its own
 or a base's, a use of the member on an object goes in `possibly_broken` too, and one through the class or `super()`
 stays broken (`_After.answered`, 0.5.9, amb #1703; a read by what the file binds the name before the member's to,
-`_After._a_class`, 0.5.10, amb #1721). A head record reaching a definition still there is never broken, nor
-a use of a member of a class the change removes (gone at its head path too) where a class at the head defines a member
-of that name or the removed class had a base outside: its own name, where read, is the break (amb #1204), and the use is
-a lead where `possible_callers` holds it; where no class may hold the member, it stays broken (review round 3 of 0.4.1),
-as does one written through that name
+`_After._a_class`, 0.5.10, amb #1721), but a member every object has, `super().__init__()`, a lead there too once a
+class still there drops its own (`model._EVERY_OBJECT`, 0.5.10). A head record reaching a definition still there is
+never broken, nor a use of a member of a class the change removes (gone at its head path too) where a class at the head
+defines a member of that name or the removed class had a base outside: its own name, where read, is the break (amb
+#1204), and the use is a lead where `possible_callers` holds it; where no class may hold the member, it stays broken
+(review round 3 of 0.4.1), as does one written through that name
 (`Workspace.make()`, review round 2 of 0.4.1), nor a function's annotation, in its body, as CPython never evaluates a
 local variable's, or in its signature, which 3.14 defers (review round 3 of 0.4.1; a named limit:
 `functools.singledispatch`'s `register` and a framework that reads a signature evaluate it), nor a module's own

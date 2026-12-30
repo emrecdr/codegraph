@@ -1374,9 +1374,9 @@ def test_a_class_a_module_dropped_and_the_change_renamed_is_read_off_the_module(
     assert [one.head.name for one in diff(*changed(files, head)).broken_uses] == ["mid.W.make"]
 
 
-def test_a_patch_of_two_modules_under_one_name_says_the_one_its_function_imports() -> None:
-    """The import above the use and nearest to it is its function's (review round 1 of 0.5.10: both said ash.py)."""
-    patch = "def f{0}():\n    import {0} as m\n\n\n    mock.patch.object(m, 'old').start()\n"  # the next import nearer
+def test_a_patch_of_two_modules_under_one_name_says_one_of_them_a_limit() -> None:
+    """Each is broken, and `lost` says the first module by path: no record says which function an import stands in."""
+    patch = "def f{0}():\n    import {0} as m\n    mock.patch.object(m, 'old').start()\n"
     use = "from unittest import mock\n" + patch.format("ash") + patch.format("elm")
     files = {
         "utils.py": STANDS,
@@ -1385,7 +1385,199 @@ def test_a_patch_of_two_modules_under_one_name_says_the_one_its_function_imports
         "use.py": use,
     }
     broken = diff(*changed(files, {"ash.py": "", "elm.py": ""})).broken_uses
-    assert [(one.head.user, one.lost) for one in broken] == [("fash", "ash.py::old"), ("felm", "elm.py::old")]
+    assert [(one.head.user, one.lost) for one in broken] == [("fash", "ash.py::old"), ("felm", "ash.py::old")]
+    broken = diff(*changed(files, {"elm.py": ""})).broken_uses  # the one that dropped it, where one did
+    assert [(one.head.user, one.lost) for one in broken] == [("felm", "elm.py::old")]
+
+
+@pytest.mark.parametrize("name", ["__doc__", "__name__", "__file__"])
+def test_a_name_every_module_has_is_never_dropped(name: str, tmp_path: Path) -> None:
+    """Python gives it to each module (review round 2 of 0.5.10); `__title__` it does not."""
+    use = f"import pkg\nfrom pkg import {name}\ndef run(): return str(pkg.{name})\n"
+    files = {
+        "pkg/__init__.py": f"from .core import {name}, f\n",
+        "pkg/core.py": "'doc'\ndef f(): pass\n",
+        "use.py": use,
+    }
+    head = {"pkg/__init__.py": "from .core import f\n"}
+    assert raises(tmp_path / "head", applied(files, head), ["use"]) == [""]
+    assert diff(*changed(files, head)) == Delta()
+    files = {path: text.replace(name, "__title__") for path, text in files.items()}
+    files["pkg/core.py"] = "__title__ = 'core'\ndef f(): pass\n"
+    broken = diff(*changed(files, head))
+    assert [one.lost for one in (*broken.broken_imports, *broken.broken_uses)] == ["pkg/__init__.py::__title__"] * 2
+
+
+def test_a_name_every_module_has_is_never_lost_with_the_module_s_own(tmp_path: Path) -> None:
+    """lib.py assigns its `__doc__` no more, and Python still gives it one (review round 2 of 0.5.10); lib.py gone, each
+    import of it is broken."""
+    files = {
+        "lib.py": "__doc__ = 'lib'\n",
+        "mid.py": "from lib import __doc__\n",
+        "use.py": "import lib\nfrom mid import __doc__\ndef run(): return lib.__doc__, __doc__\n",
+    }
+    assert raises(tmp_path / "head", applied(files, {"lib.py": ""}), ["use"]) == [""]
+    delta = diff(*changed(files, {"lib.py": ""}))
+    assert [one.id for one in delta.removed] == ["lib.py::__doc__"]
+    assert delta == Delta(removed=delta.removed)
+    broken = diff(*changed(files, {"lib.py": None})).broken_imports  # use.py's own import of lib, never of mid's name
+    assert [(one.head.path, one.head.module) for one in broken] == [("mid.py", "lib"), ("use.py", "lib")]
+
+
+def test_a_method_every_object_has_is_a_lead_once_its_class_drops_its_own(tmp_path: Path) -> None:
+    """`object`'s runs in its place, on the class and by `super()` too, and may refuse the arguments (review round 2 of
+    0.5.10: each was broken). With the class gone there is no `object`'s to run."""
+    lib = "class Base:\n    def __init__(self): pass\n    def __repr__(self): return 'base'\n    def go(self): pass\n"
+    lib += "class Sub(Base):\n    def __init__(self): super().__init__()\n"
+    use = "from lib import Base, Sub\ndef run(): return Sub(), Base().__repr__(), Base.__repr__(Base())\n"
+    head = {"lib.py": lib.replace("    def __init__(self): pass\n    def __repr__(self): return 'base'\n", "")}
+    files = {"lib.py": lib, "use.py": use}
+    assert raises(tmp_path / "head", applied(files, head), ["use"]) == [""]
+    delta = diff(*changed(files, head))
+    assert delta.broken_uses == ()
+    assert {one.name for one in delta.possibly_broken} == {"super().__init__", "Base().__repr__", "Base.__repr__"}
+    head = {"lib.py": lib[lib.index("class Sub") :]}
+    assert "Base.__repr__" in {one.head.name for one in diff(*changed(files, head)).broken_uses}
+    # Moved whole, its own still there, and the import left behind.
+    files = {"pkg/__init__.py": "", "pkg/lib.py": lib, "pkg/use.py": use.replace("from lib", "from .lib")}
+    delta = diff(*changed(files, {"pkg/lib.py": None, "pkg/kinds.py": lib}), {"pkg/lib.py": "pkg/kinds.py"})
+    assert "Base.__repr__" in {one.head.name for one in delta.broken_uses}
+
+
+#: What breaks, or runs, and `diff` says otherwise: the files, the change, and the names it calls broken.
+UNTOLD: dict[str, tuple[dict[str, str], dict[str, str | None], str, list[str]]] = {
+    "a star import of the module that dropped it": (
+        {"app/__init__.py": "from app.mid import *\n", "app/mid.py": "from utils import old\n", "utils.py": STANDS},
+        {"app/mid.py": ""},
+        "import app\ndef run():\n    from app import old\n    return app.old()\n",
+        [],
+    ),
+    "a definition behind a package's star": (
+        {"pkg/__init__.py": "from .core import *\n", "pkg/core.py": STANDS},
+        {"pkg/core.py": "def kept(): pass\n"},
+        "import pkg\ndef run(): return pkg.old()\n",
+        [],
+    ),
+    "a submodule its package imports no more": (
+        {"pkg/__init__.py": "from . import sub\n", "pkg/sub.py": STANDS},
+        {"pkg/__init__.py": ""},
+        "import pkg\ndef run(): return pkg.sub.old()\n",
+        [],
+    ),
+    "a function named as its submodule": (
+        {"pkg/__init__.py": "from .sub import sub\n", "pkg/sub.py": "def sub(): return 1\n"},
+        {"pkg/__init__.py": ""},
+        "from pkg import sub\ndef run(): return sub()\n",
+        [],
+    ),
+    "a class body's own import": (
+        {"mid.py": "from utils import old\nclass Z:\n    from utils import old\n", "utils.py": STANDS},
+        {"mid.py": "class Z:\n    from utils import old\n"},
+        "import mid\ndef run(): return mid.old()\n",
+        [],
+    ),
+    "a local named as a class of its file": (
+        {"user.py": "class User:\n    def old(self): return 1\n"},
+        {"user.py": "class User:\n    def __getattr__(self, name): return 1\n"},
+        "import user\nfrom user import User\ndef run():\n    User = user.User()\n    return User.old\n",
+        ["User.old"],
+    ),
+}
+
+
+@pytest.mark.parametrize(("files", "head", "use", "told"), UNTOLD.values(), ids=UNTOLD)
+def test_what_diff_reads_otherwise_than_python_a_limit(
+    files: dict[str, str], head: dict[str, str | None], use: str, told: list[str], tmp_path: Path
+) -> None:
+    """Limits, each named in delta.py: review round 2 of 0.5.10. The base runs; the head raises where nothing is told,
+    and runs where something is."""
+    files = {**files, "use.py": use}
+    assert raises(tmp_path / "base", files, ["use"]) == [""]
+    assert (raises(tmp_path / "head", applied(files, head), ["use"]) == [""]) == bool(told)
+    delta = diff(*changed(files, head))
+    assert [one.head.name for one in delta.broken_uses] == told
+    assert (delta.broken_imports, delta.ambiguous, delta.possibly_broken, delta.missing_imports) == ((), (), (), ())
+
+
+def test_a_fixture_a_conftest_imports_no_more_is_in_no_list_a_limit(tmp_path: Path) -> None:
+    """Pytest finds no `db` and fails the test, its definition still in fx.py (review round 2 of 0.5.10)."""
+    files = {
+        "fx.py": "import pytest\n@pytest.fixture\ndef db(): return 1\n",
+        "conftest.py": "from fx import db\n",
+        "test_a.py": "def test_a(db): assert db\n",
+    }
+    run = [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    write(tmp_path / "base", files)
+    write(tmp_path / "head", applied(files, {"conftest.py": ""}))
+    ran = [subprocess.run(run, cwd=tmp_path / side, capture_output=True, text=True) for side in ("base", "head")]
+    assert [one.returncode for one in ran] == [0, 1] and "fixture 'db' not found" in ran[1].stdout
+    assert diff(*changed(files, {"conftest.py": ""})) == Delta()
+
+
+@pytest.mark.parametrize("core", ["core.py", "core/__init__.py"])
+def test_an_import_that_failed_before_the_change_gave_nothing_to_drop(core: str, tmp_path: Path) -> None:
+    """A `try:` around it catches it before and after (review round 2 of 0.5.10: broken by the change)."""
+    guard = "try:\n    from {} import nope\nexcept ImportError:\n    nope = None\n"
+    files = {core: "x = 1\n", "mid.py": guard.format("core").replace("nope = None", "pass")}
+    files["use.py"] = guard.format("mid") + "def run(): return nope\n"
+    assert (
+        raises(tmp_path / "base", files, ["use"]) == raises(tmp_path / "head", files | {"mid.py": ""}, ["use"]) == [""]
+    )
+    delta = diff(*changed(files, {"mid.py": ""}))
+    assert (delta.broken_imports, delta.broken_uses, delta.ambiguous) == ((), (), ())
+
+
+def test_a_name_two_files_may_give_is_dropped_with_its_import(tmp_path: Path) -> None:
+    """Whichever of the two Python took, mid.py gives it no more."""
+    files = {f"{root}/pk/core.py": f"def old(): return '{root}'\n" for root in ("one", "two")}
+    files |= {"mid.py": "from pk.core import old\n", "test_a.py": "from mid import old\ndef test_a(): assert old()\n"}
+    ini = "[pytest]\npythonpath = one two\n"
+    run = [sys.executable, "-B", "-m", "pytest", "-q", "-p", "no:cacheprovider"]
+    ran = []
+    for side, held in (("base", files), ("head", files | {"mid.py": ""})):
+        write(tmp_path / side, held | {"pytest.ini": ini})
+        ran.append(subprocess.run(run, cwd=tmp_path / side, capture_output=True, text=True))
+    assert ran[0].returncode == 0 and "cannot import name 'old' from 'mid'" in ran[1].stdout
+    config = {"pytest.ini": ini}
+    base = build(files, commit="b", config=config, tests=looks_like_test)
+    head = build(files | {"mid.py": ""}, commit="h", config=config, tests=looks_like_test)
+    assert [one.status for one in base.imports if one.path == "mid.py"] == ["ambiguous"]
+    assert [(one.head.path, one.lost) for one in diff(base, head).broken_imports] == [("test_a.py", "mid.py::old")]
+
+
+def test_a_patch_and_a_read_of_one_written_name_are_each_judged_by_what_they_reached(tmp_path: Path) -> None:
+    """`mid.old` on an object named as mid.py is lost with its class's, and the patch with mid.py's import."""
+    kinds = "class Mid:\n    old = 1\n"
+    use = "from kinds import Mid\ndef run(mid: Mid = Mid()): return mid.old\n"
+    patch = "from unittest import mock\ndef run(): mock.patch('mid.old').start()\n"
+    files = {"kinds.py": kinds, "utils.py": STANDS, "mid.py": "from utils import old\n", "a.py": use, "b.py": patch}
+    head = {"kinds.py": "class Mid: pass\n", "mid.py": ""}
+    assert all(said.startswith("AttributeError") for said in raises(tmp_path, applied(files, head), ["a", "b"]))
+    broken = [(one.head.path, one.lost) for one in diff(*changed(files, head)).broken_uses]
+    assert broken == [("a.py", "kinds.py::Mid.old"), ("b.py", "mid.py::old")]
+    files["mid.py"] = files["utils.py"]  # a.py's alone, whatever mid.py defines
+    broken = [(one.head.path, one.lost) for one in diff(*changed(files, {"kinds.py": head["kinds.py"]})).broken_uses]
+    assert broken == [("a.py", "kinds.py::Mid.old")]
+
+
+def test_an_import_that_reached_nothing_gave_nothing_to_drop() -> None:
+    """One that names no file here, a relative one, is asked for no module's name (it raised ValueError)."""
+    files = {"mid.py": "from .gone import nope\n", "use.py": "from mid import nope\ndef run(): return nope()\n"}
+    delta = diff(*changed(files, {"mid.py": ""}))
+    assert (delta.broken_imports, delta.broken_uses, delta.ambiguous) == ((), (), ())
+
+
+def test_reads_named_as_thousands_of_modules_of_one_name_are_judged_in_time() -> None:
+    """`box.os` on an object, beside as many modules `box` that import `os`: 18 s, each read asking each module (review
+    round 2 of 0.5.10, measured)."""
+    many = 2000
+    files = {f"d{i}/box.py": "import os\n" for i in range(many)} | {"kinds.py": "class Box:\n    os = 1\n"}
+    files["use.py"] = "from kinds import Box\n" + "".join(f"def f{i}(box: Box): return box.os\n" for i in range(many))
+    base, head = changed(files, {"kinds.py": "class Box: pass\n"})
+    began = time.process_time()
+    delta = diff(base, head)
+    assert time.process_time() - began < 5.0
+    assert len(delta.broken_uses) == many
 
 
 ANSWERS = "class User:\n    def __getattr__(self, name): return lambda: 1\n"

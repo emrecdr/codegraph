@@ -431,7 +431,11 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   is gone, or where a star import from outside the repository brought it; nor is `mid.old()` where mid.py's own import
   of `old` stands and breaks, `old` gone behind it, as that import is the break, though one a `try:` catches leaves
   `mid.old()` to raise; nor a bare `old()` whose own file dropped its import of `old`, or took it through a star of a
-  module that dropped it (NameError); a `with` over an object whose class lost `__enter__` or `__exit__` and defines
+  module that dropped it (NameError); nor a name taken through a star import of the module that dropped it (`from app
+  import old`, `app/__init__.py` holding `from app.mid import *`), `pkg.old()` where `old` is removed from a module the
+  package takes by a star, `pkg.sub.old()` once the package imports `sub` no more, a function that shares its
+  submodule's name once the package passes on the module alone, a name a class body imports too, nor a fixture a
+  conftest.py imports no more; a `with` over an object whose class lost `__enter__` or `__exit__` and defines
   `__getattr__` is in no list,
   though Python raises TypeError, as it asks the class alone; and a package whose `__init__.py` alone goes is a
   namespace package, so `import pkg`, `from pkg import *` and `from pkg import folder` run, and are listed all the same.
@@ -469,7 +473,9 @@ is found; without it, that break has no counterpart. Its `Delta` holds sorted tu
   class's own `__getattr__` or `__getattribute__`, or a base's here, answer a member the class lost (0.5.9):
   `client.old()` on an object is a lead, as what it returns is not read; `Client.old(client)`, `super().old()` and a
   patch of the class never ask it, and stay broken (AttributeError). A `__getattr__` that only a subclass or a metaclass
-  defines is not weighed, a limit, and one under `if TYPE_CHECKING:` alone is read as answering, a lead. And each read
+  defines is not weighed, a limit, and one under `if TYPE_CHECKING:` alone is read as answering, a lead. So may `object`
+  answer a method every object has, `__init__` or `__repr__`, once a class still there defines its own no more:
+  `super().__init__()` is a lead (0.5.10), as `object`'s may take other arguments. And each read
   of a builtin's name that its module defines no more, `lib.open`, as
   `mock.patch("lib.open")` creates such a name on a module (0.5.7), and no graph tells the patch from a read or from
   `monkeypatch`'s patch, which raise; a call of it, `lib.open()`, is broken.
